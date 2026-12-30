@@ -5,6 +5,8 @@
 //   SB_SYSTEMS[system].read(name, net, want)    { jobs, complete, narrowed, note }: every open job on it. narrowed: it was only asked for the wanted places
 //   SB_SYSTEMS[system].fill(name, job, net)     the facts of one job that the list does not carry
 //   SB_SYSTEMS[system].all(name, net)           the whole list with all texts in one request, where a system has that
+//   SB_SYSTEMS[system].one(name, job, net)      one advert by itself, where fill is not there for that. texts: its list has every text, so that is asked for
+// A job has text(), the words our rules read, and html(), what its employer wrote, for the opened job (studio-advert.mjs). Neither is stored.
 // net.json and net.text ask (studio-run.mjs): they obey robots.txt, wait between two requests to one site and throw what went wrong.
 // Not here on purpose: Pinpoint and the programming door of SmartRecruiters, whose robots.txt say no, and LinkedIn, Indeed and Glassdoor.
 const SB_CAP = 400; // the most jobs read from one very large list; a longer one is "read in part"
@@ -30,6 +32,8 @@ function sbXml(text) {
 const sbParts = (xml, name) => [...xml.matchAll(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}\\s*>`, 'g'))].map((hit) => hit[1]);
 const sbRaw = (xml, name) => { const inside = sbParts(xml, name)[0]; return inside === undefined ? '' : inside.includes('<![CDATA[') ? inside.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1') : ssUnescape(inside); };
 const sbTag = (xml, name) => ssOne(sbRaw(xml, name));
+// A part of an advert that a system gives by itself, with its heading.
+const sbPart = (name, html) => (html ? (name ? `<h3>${String(name).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</h3>` : '') + html : '');
 
 // ---------- Greenhouse ----------
 const sbGreenhouse = (name) => `https://boards-api.greenhouse.io/v1/boards/${name}/jobs`;
@@ -47,7 +51,7 @@ function sbGreenhousePlace(job) {
 function sbGreenhouseJob(job) {
   const said = String(job.location?.name || '').toLowerCase();
   return { id: String(job.id || ''), title: job.title, url: job.absolute_url, place: sbGreenhousePlace(job), posted: sbDay(job.first_published), until: sbDay(job.application_deadline), department: sbJoin((job.departments || []).map((one) => one?.name), ' / '),
-    mode: said.includes('hybrid') ? 'hybrid' : /\bremote\b|\bdistributed\b/.test(said) ? 'remote' : '', company: job.company_name, ...(job.content === undefined ? {} : { text: () => ssPlain(job.content) }) };
+    mode: said.includes('hybrid') ? 'hybrid' : /\bremote\b|\bdistributed\b/.test(said) ? 'remote' : '', company: job.company_name, ...(job.content === undefined ? {} : { text: () => ssPlain(job.content), html: () => job.content }) };
 }
 async function sbReadGreenhouse(name, net, want, texts = false) {
   const data = await net.json(sbGreenhouse(name) + (texts ? '?content=true' : ''));
@@ -59,16 +63,20 @@ const sbFillGreenhouse = async (name, job, net) => sbGreenhouseJob(await net.jso
 
 // ---------- Lever ----------
 const SB_LEVER_WAYS = { remote: 'remote', hybrid: 'hybrid', 'on-site': 'onsite', onsite: 'onsite' };
+const sbLever = (eu, name) => `https://api${eu ? '.eu' : ''}.lever.co/v0/postings/${name}`;
+function sbLeverJob(job) {
+  const said = job.categories || {}, pay = job.salaryRange || {}, spots = (said.allLocations?.length ? said.allLocations : [said.location]).filter(Boolean);
+  return { id: job.id, title: job.text, url: job.hostedUrl, applyUrl: job.applyUrl, place: spots.length === 1 ? ssWithCountry(spots[0], job.country) : sbJoin(spots, ' / '), posted: sbDay(job.createdAt), department: sbJoin([said.department, said.team], ' / '),
+    type: said.commitment, mode: SB_LEVER_WAYS[String(job.workplaceType || '').toLowerCase()] || '', pay: pay.min && pay.max ? `${pay.currency || ''} ${pay.min} to ${pay.max}` : '',
+    text: () => ssLines([job.descriptionPlain, ...(job.lists || []).map((one) => (one.text || '') + '\n' + ssPlain(one.content)), job.additionalPlain].filter(Boolean).join('\n')).slice(0, SS_TEXT_MAX),
+    html: () => [job.description, ...(job.lists || []).map((one) => sbPart(one.text, `<ul>${one.content || ''}</ul>`)), job.additional].filter(Boolean).join('\n') };
+}
 const sbReadLever = (eu) => async (name, net) => {
-  const list = await net.json(`https://api${eu ? '.eu' : ''}.lever.co/v0/postings/${name}?mode=json`);
+  const list = await net.json(sbLever(eu, name) + '?mode=json');
   sbNeed(Array.isArray(list));
-  return { jobs: list.map((job) => {
-    const said = job.categories || {}, pay = job.salaryRange || {}, spots = (said.allLocations?.length ? said.allLocations : [said.location]).filter(Boolean);
-    return { id: job.id, title: job.text, url: job.hostedUrl, applyUrl: job.applyUrl, place: spots.length === 1 ? ssWithCountry(spots[0], job.country) : sbJoin(spots, ' / '), posted: sbDay(job.createdAt), department: sbJoin([said.department, said.team], ' / '),
-      type: said.commitment, mode: SB_LEVER_WAYS[String(job.workplaceType || '').toLowerCase()] || '', pay: pay.min && pay.max ? `${pay.currency || ''} ${pay.min} to ${pay.max}` : '',
-      text: () => ssLines([job.descriptionPlain, ...(job.lists || []).map((one) => (one.text || '') + '\n' + ssPlain(one.content)), job.additionalPlain].filter(Boolean).join('\n')).slice(0, SS_TEXT_MAX) };
-  }) };
+  return { jobs: list.map(sbLeverJob) };
 };
+const sbOneLever = (eu) => async (name, job, net) => sbLeverJob(await net.json(sbLever(eu, name) + '/' + encodeURIComponent(job.id)));
 
 // ---------- Ashby ----------
 async function sbReadAshby(name, net) {
@@ -78,7 +86,7 @@ async function sbReadAshby(name, net) {
     const way = String(job.workplaceType || (job.isRemote ? 'remote' : '')).toLowerCase();
     return { id: job.id, title: job.title, url: job.jobUrl, applyUrl: job.applyUrl, place: sbJoin([ssWithCountry(job.location, job.address?.postalAddress?.addressCountry), ...(job.secondaryLocations || []).map((one) => one?.location)], ' / '), posted: sbDay(job.publishedAt),
       department: sbJoin([job.department, job.team], ' / '), type: String(job.employmentType || '').replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(), mode: way, pay: String(job.compensation?.scrapeableCompensationSalarySummary || job.compensation?.compensationTierSummary || '').replace(/(?<![A-Z])\$/g, 'US$'), // it writes CA$ and A$ itself
-      text: () => ssLines(job.descriptionPlain).slice(0, SS_TEXT_MAX) || ssPlain(job.descriptionHtml) };
+      text: () => ssLines(job.descriptionPlain).slice(0, SS_TEXT_MAX) || ssPlain(job.descriptionHtml), html: () => job.descriptionHtml || job.descriptionPlain };
   }) };
 }
 
@@ -92,7 +100,7 @@ async function sbReadWorkable(name, net) {
     const place = sbJoin(spots.length ? spots : [sbJoin([job.city, job.state, job.country])], ' / ');
     if (jobs.has(id)) jobs.get(id).place = sbJoin([jobs.get(id).place, place], ' / '); // one job in several towns comes as several rows
     else jobs.set(id, { id, title: job.title, url: job.url, applyUrl: job.application_url, place, posted: sbDay(job.published_on || job.created_at), department: job.department, type: String(job.employment_type || '').toLowerCase(), mode: job.telecommuting ? 'remote' : '',
-      company: data.name, text: () => ssPlain(job.description) });
+      company: data.name, text: () => ssPlain(job.description), html: () => job.description });
   }
   return { jobs: [...jobs.values()] };
 }
@@ -106,7 +114,7 @@ async function sbReadRecruitee(name, net) {
     const spots = sbParts(locations, 'location').map((one) => sbJoin([sbTag(one, 'city'), sbTag(one, 'state'), sbTag(one, 'country')]));
     return { id: tag('id') || tag('slug'), title: tag('title'), url: tag('careers_url'), applyUrl: tag('apply_url'), place: sbJoin(spots.length ? spots : [sbJoin([tag('city'), tag('country')])], ' / '), posted: sbDay(tag('published_at')), until: sbDay(tag('close_at')),
       department: tag('department'), type: tag('employment_type_code').replace(/_/g, ' '), mode: ['remote', 'hybrid'].find((one) => tag(one) === 'true') || (tag('on_site') === 'true' ? 'onsite' : ''), company: tag('company_name'),
-      text: () => ssPlain(sbRaw(rest, 'description') + '\n' + sbRaw(rest, 'requirements')) };
+      text: () => ssPlain(sbRaw(rest, 'description') + '\n' + sbRaw(rest, 'requirements')), html: () => sbRaw(rest, 'description') + sbPart('Requirements', sbRaw(rest, 'requirements')) };
   }) };
 }
 
@@ -134,7 +142,8 @@ async function sbReadPersonio(name, net) {
   return { jobs: sbParts(xml, 'position').map((job) => {
     const advert = sbParts(job, 'jobDescriptions')[0] || '', offices = sbParts(job, 'additionalOffices')[0] || '', rest = job.replace(/<jobDescriptions[\s\S]*?<\/jobDescriptions>|<additionalOffices[\s\S]*?<\/additionalOffices>/g, ''), tag = (one) => sbTag(rest, one);
     return { id: tag('id'), title: tag('name'), url: `https://${host}/job/${tag('id')}`, place: sbJoin([tag('office'), ...sbParts(offices, 'office')], ' / '), posted: sbDay(tag('createdAt')), department: tag('department'), type: sbJoin([tag('employmentType'), tag('schedule')], ' / ').replace(/-/g, ' '),
-      company: tag('subcompany'), text: () => sbParts(advert, 'jobDescription').map((one) => sbTag(one, 'name') + '\n' + ssPlain(sbRaw(one, 'value'))).join('\n').slice(0, SS_TEXT_MAX) };
+      company: tag('subcompany'), text: () => sbParts(advert, 'jobDescription').map((one) => sbTag(one, 'name') + '\n' + ssPlain(sbRaw(one, 'value'))).join('\n').slice(0, SS_TEXT_MAX),
+      html: () => sbParts(advert, 'jobDescription').map((one) => sbPart(sbTag(one, 'name'), sbRaw(one, 'value'))).join('\n') };
   }) };
 }
 
@@ -150,7 +159,7 @@ async function sbReadTeamtailor(name, net) {
     for (const item of page) {
       const link = sbTag(item, 'link'), id = /\/jobs\/(\d+)/.exec(link)?.[1] || link, way = sbTag(item, 'remoteStatus').toLowerCase();
       const spots = sbParts(item, 'tt:location').map((one) => sbJoin([sbTag(one, 'tt:city') || sbTag(one, 'tt:name'), sbTag(one, 'tt:country')]));
-      jobs.set(id, { id, title: sbTag(item, 'title'), url: link, place: sbJoin(spots, ' / '), posted: sbDay(sbTag(item, 'pubDate')), department: sbTag(item, 'tt:department'), mode: { fully: 'remote', hybrid: 'hybrid', none: 'onsite' }[way] || '', text: () => ssPlain(sbRaw(item, 'description')) });
+      jobs.set(id, { id, title: sbTag(item, 'title'), url: link, place: sbJoin(spots, ' / '), posted: sbDay(sbTag(item, 'pubDate')), department: sbTag(item, 'tt:department'), mode: { fully: 'remote', hybrid: 'hybrid', none: 'onsite' }[way] || '', text: () => ssPlain(sbRaw(item, 'description')), html: () => sbRaw(item, 'description') });
     }
     complete = page.length < SB_TT_PAGE || jobs.size === before;
   }
@@ -169,7 +178,7 @@ async function sbReadBamboo(name, net) {
 }
 async function sbFillBamboo(name, job, net) {
   const said = (await net.json(`https://${name}.bamboohr.com/careers/${encodeURIComponent(job.id)}/detail`))?.result?.jobOpening || {}, place = said.location || {};
-  return { place: sbJoin([place.city, place.state, place.addressCountry]), posted: sbDay(said.datePosted), text: ssPlain(said.description), pay: typeof said.compensation === 'string' ? said.compensation : '' };
+  return { place: sbJoin([place.city, place.state, place.addressCountry]), posted: sbDay(said.datePosted), text: ssPlain(said.description), html: () => said.description, pay: typeof said.compensation === 'string' ? said.compensation : '' };
 }
 
 // ---------- Breezy, HireHive, HiBob ----------
@@ -186,7 +195,7 @@ async function sbReadHireHive(name, net) {
     const data = await net.json(`https://${name}.hirehive.com/api/v2/jobs?page=${page}&page_size=100`);
     sbNeed(Array.isArray(data?.items));
     jobs.push(...data.items.map((job) => ({ id: String(job.id || '').replace(/^job_/, ''), title: job.title, url: job.hosted_url, place: sbJoin([job.location, job.country?.name]), posted: sbDay(job.published_date), type: String(job.type?.name || '').toLowerCase(), pay: job.salary,
-      department: job.category?.name ?? job.category, text: () => ssLines(job.description?.text).slice(0, SS_TEXT_MAX) || ssPlain(job.description?.html) })));
+      department: job.category?.name ?? job.category, text: () => ssLines(job.description?.text).slice(0, SS_TEXT_MAX) || ssPlain(job.description?.html), html: () => job.description?.html || job.description?.text })));
     more = Boolean(data.meta?.has_next_page);
   }
   return { jobs, complete: !more };
@@ -195,7 +204,8 @@ async function sbReadHiBob(name, net) {
   const home = `https://${name}.careers.hibob.com`, data = await net.json(home + '/api/job-ad', { headers: { companyidentifier: name } });
   sbNeed(Array.isArray(data?.jobAdDetails));
   return { jobs: data.jobAdDetails.map((job) => ({ id: String(job.id || ''), title: job.title, url: `${home}/jobs/${job.id}`, place: ssWithCountry(job.site, job.country), posted: sbDay(job.publishedAt), department: job.department, type: String(job.employmentType || '').toLowerCase(),
-    mode: /hybrid|remote/i.exec(job.workspaceType || '')?.[0].toLowerCase() || '', text: () => ['description', 'responsibilities', 'requirements', 'benefits'].map((key) => ssPlain(job[key])).filter(Boolean).join('\n').slice(0, SS_TEXT_MAX) })) };
+    mode: /hybrid|remote/i.exec(job.workspaceType || '')?.[0].toLowerCase() || '', text: () => ['description', 'responsibilities', 'requirements', 'benefits'].map((key) => ssPlain(job[key])).filter(Boolean).join('\n').slice(0, SS_TEXT_MAX),
+    html: () => [['', job.description], ['Responsibilities', job.responsibilities], ['Requirements', job.requirements], ['Benefits', job.benefits]].map(([name, html]) => sbPart(name, html)).join('\n') })) };
 }
 
 // ---------- Workday ----------
@@ -259,7 +269,7 @@ async function sbReadWorkday(name, net, want) {
 async function sbFillWorkday(name, job, net) {
   const { home, api } = sbWorkday(name), said = (await net.json(api + job.url.slice(home.length)))?.jobPostingInfo;
   if (!said || said.posted === false || said.canApply === false) return null;
-  return { title: said.title, place: sbJoin([ssWithCountry(said.location, said.country?.descriptor), ...(said.additionalLocations || [])], ' / '), posted: sbDay(said.startDate), until: sbDay(said.endDate), text: ssPlain(said.jobDescription), type: String(said.timeType || '').toLowerCase(),
+  return { title: said.title, place: sbJoin([ssWithCountry(said.location, said.country?.descriptor), ...(said.additionalLocations || [])], ' / '), posted: sbDay(said.startDate), until: sbDay(said.endDate), text: ssPlain(said.jobDescription), html: () => said.jobDescription, type: String(said.timeType || '').toLowerCase(),
     mode: /hybrid|remote/i.exec(said.remoteType || '')?.[0].toLowerCase() || '' };
 }
 
@@ -305,12 +315,12 @@ async function sbReadTikTok(town, net) {
 const SB_SYSTEMS = {
   greenhouse: { label: 'Greenhouse', read: sbReadGreenhouse, fill: sbFillGreenhouse, all: sbAllGreenhouse, home: (name) => 'https://job-boards.greenhouse.io/' + name },
   greenhouse_eu: { label: 'Greenhouse', read: sbReadGreenhouse, fill: sbFillGreenhouse, all: sbAllGreenhouse, home: (name) => 'https://job-boards.eu.greenhouse.io/' + name },
-  lever: { label: 'Lever', read: sbReadLever(false), home: (name) => 'https://jobs.lever.co/' + name }, lever_eu: { label: 'Lever', read: sbReadLever(true), home: (name) => 'https://jobs.eu.lever.co/' + name },
-  ashby: { label: 'Ashby', read: sbReadAshby, home: (name) => 'https://jobs.ashbyhq.com/' + encodeURIComponent(name) }, workable: { label: 'Workable', read: sbReadWorkable, home: (name) => `https://apply.workable.com/${name}/` },
-  recruitee: { label: 'Recruitee', read: sbReadRecruitee, home: (name) => `https://${name.includes('.') ? name : name + '.recruitee.com'}/` }, rippling: { label: 'Rippling', read: sbReadRippling, home: (name) => `https://ats.rippling.com/${name}/jobs` },
-  personio: { label: 'Personio', read: sbReadPersonio, calls: 2, home: (name) => `https://${name.includes('.') ? name : name + '.jobs.personio.de'}/` }, teamtailor: { label: 'Teamtailor', read: sbReadTeamtailor, calls: 5, home: (name) => `https://${name.includes('.') ? name : name + '.teamtailor.com'}/jobs` },
+  lever: { label: 'Lever', read: sbReadLever(false), one: sbOneLever(false), home: (name) => 'https://jobs.lever.co/' + name }, lever_eu: { label: 'Lever', read: sbReadLever(true), one: sbOneLever(true), home: (name) => 'https://jobs.eu.lever.co/' + name },
+  ashby: { label: 'Ashby', read: sbReadAshby, texts: true, home: (name) => 'https://jobs.ashbyhq.com/' + encodeURIComponent(name) }, workable: { label: 'Workable', read: sbReadWorkable, texts: true, home: (name) => `https://apply.workable.com/${name}/` },
+  recruitee: { label: 'Recruitee', read: sbReadRecruitee, texts: true, home: (name) => `https://${name.includes('.') ? name : name + '.recruitee.com'}/` }, rippling: { label: 'Rippling', read: sbReadRippling, home: (name) => `https://ats.rippling.com/${name}/jobs` },
+  personio: { label: 'Personio', read: sbReadPersonio, calls: 2, texts: true, home: (name) => `https://${name.includes('.') ? name : name + '.jobs.personio.de'}/` }, teamtailor: { label: 'Teamtailor', read: sbReadTeamtailor, calls: 5, texts: true, home: (name) => `https://${name.includes('.') ? name : name + '.teamtailor.com'}/jobs` },
   bamboohr: { label: 'BambooHR', read: sbReadBamboo, fill: sbFillBamboo, home: (name) => `https://${name}.bamboohr.com/careers` }, breezy: { label: 'Breezy', read: sbReadBreezy, home: (name) => `https://${name}.breezy.hr/` },
-  hirehive: { label: 'HireHive', read: sbReadHireHive, calls: 5, home: (name) => `https://${name}.hirehive.com/` }, hibob: { label: 'HiBob', read: sbReadHiBob, home: (name) => `https://${name}.careers.hibob.com/` },
+  hirehive: { label: 'HireHive', read: sbReadHireHive, calls: 5, texts: true, home: (name) => `https://${name}.hirehive.com/` }, hibob: { label: 'HiBob', read: sbReadHiBob, texts: true, home: (name) => `https://${name}.careers.hibob.com/` },
   workday: { label: 'Workday', read: sbReadWorkday, fill: sbFillWorkday, calls: 3 + SB_CAP / 20, home: (name) => sbWorkday(name).home },
   amazon: { label: 'Amazon Jobs', read: sbReadAmazon, calls: 5, home: (country) => 'https://www.amazon.jobs/en/search?country=' + country }, tiktok: { label: 'TikTok Careers', read: sbReadTikTok, calls: 5, home: (town) => 'https://lifeattiktok.com/search?location_code_list=' + town },
 };

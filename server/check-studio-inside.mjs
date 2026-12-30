@@ -150,7 +150,7 @@ const visit = async (address, init = {}) => {
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, BACKUPS: {}, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', STUDIO_FETCH: visit };
 globalThis.fetch = async (address) => { throw new Error('A request that nobody expected: ' + address); };
 let studio = new ScrapeStudio({ storage }, env), woken = 0;
-env.STUDIO = { idFromName: (name) => name, get: () => ({ async fetch(...args) { woken++; return studio.fetch(...args); } }) };
+env.STUDIO = { idFromName: (name) => name, get: () => ({ async fetch(...args) { woken++; return studio.fetch(new Request(...args)); } }) };
 // Its steps, one alarm after the other, until it has nothing left. Each step stays within the 50 requests and 50 database calls of the Free plan.
 let steps = 0;
 async function works(most = 200) {
@@ -415,7 +415,7 @@ assert.equal((await askState(made.id)).state, 'failed');
 made = await ask({ kind: 'project' });
 clock = Math.max(clock, alarm); alarm = null;
 await call('/api/staff/scrapes/' + made.id, { method: 'DELETE' });
-await studio.fetch();
+await studio.fetch(new Request('https://studio/wake'));
 await works();
 assert.equal((await askState(made.id)).state, 'cancelled', 'a request that was cancelled is not done');
 made = await ask({ kind: 'project', repeat: 'morning' });
@@ -551,7 +551,7 @@ made = await ask({ kind: 'people', ask: { companies: ['aa.ie', 'bb.ie'], most: 1
 clock = Math.max(clock, alarm); alarm = null;
 kept.set('run', { id: made.id, kind: 'people', at: new Date().toISOString(), want: ['Ireland'], boards: [], sites: [], people: ['aa.ie', 'bb.ie'], fills: {}, tries: {}, notes: [], total: 2, died: { 'people aa.ie': 1 }, sum: { read: 0, jobs: 0, created: 0, closed: 0, failed: 0, people: 0, news: 0 } });
 await call('/api/staff/scrapes');
-await studio.fetch();
+await studio.fetch(new Request('https://studio/wake'));
 await works(4);
 assert.equal(asked.some((one) => one.host === 'aa.ie'), false);
 done = (await call('/api/staff/scrapes?people=1')).asks.find((one) => one.id === made.id);
@@ -1057,6 +1057,79 @@ assert.deepEqual(await titled('Welder'), [1, '1 Welder Welder_N1 open']);
 assert.deepEqual(await titled('Senior Welder'), [1, '1 Senior Welder Senior-Welder_N1 open']);
 role('workday:omega/wd1/Careers:N1', 'welder');
 assert.deepEqual(await titled('Chief Welder'), [1, '1 Chief Welder Senior-Welder_N1 open'], 'a role of a customer has the address before');
+
+// ---------- The website of an employer ----------
+// It stands in its adverts, or on the home page of its board, which is asked for once. A website of somebody else is not taken, and what the team typed stays.
+anew();
+for (const [board, name, more] of [['lever:beta', 'Beta Foods'], ['greenhouse:acme', 'Acme'], ['greenhouse:big', 'Big Co'], ['ashby:Gamma Labs', 'Gamma Labs'], ['workable:delta', 'Delta'], ['teamtailor:zeta', 'Zeta'], ['recruitee:theta', 'Theta'], ['personio:eps', 'Epsilon'], ['bamboohr:eta', 'Eta'],
+  ['lever:iota', 'Iota', { site: 'iota.ie' }], ['lever:kappa', 'Kappa']]) source(board, name, more);
+const posted = (name, ...ids) => lever(name, ...ids).map((one) => ({ ...one, createdAt: clock })), first_published = new Date(clock).toISOString();
+const place = '<p>Work.</p>', rss = (title, id) => `<rss><channel><item><title>${title}</title><link>https://zeta.teamtailor.com/jobs/${id}</link><description>&lt;p&gt;Coffee&lt;/p&gt;</description><tt:location><tt:city>Dublin</tt:city><tt:country>Ireland</tt:country></tt:location></item></channel></rss>`;
+site(list('beta'), [{ ...posted('beta', 'b1')[0], description: '<p>More on <a href="https://www.betafoods.ie/team">our own site</a>.</p>' }]);
+site(list('iota'), posted('iota', 'i1'));
+site(list('kappa'), posted('kappa', 'k1'));
+for (const [name, content] of [['acme', '&lt;p&gt;Work.&lt;/p&gt;'], ['big', '&lt;p&gt;Write to jobs@bigco.ie&lt;/p&gt;']]) { site(gh(name), { jobs: [ghJob(1, 'Clerk', 'Dublin', { first_published, absolute_url: `https://boards.greenhouse.io/${name}/jobs/1` })] }); site(gh(name) + '/1', { ...ghJob(1, 'Clerk', 'Dublin', { first_published, absolute_url: `https://boards.greenhouse.io/${name}/jobs/1` }), content }); }
+site('api.ashbyhq.com/posting-api/job-board/Gamma%20Labs?includeCompensation=true', { jobs: [{ id: 'g1', title: 'Clerk', jobUrl: 'https://jobs.ashbyhq.com/Gamma%20Labs/g1', location: 'Dublin', descriptionHtml: place, descriptionPlain: 'Work.' }] });
+site('apply.workable.com/api/v1/widget/accounts/delta?details=true', { name: 'Delta', jobs: [{ shortcode: 'D1', title: 'Clerk', url: 'https://apply.workable.com/j/D1', city: 'Naas', country: 'Ireland', description: place }] });
+site('zeta.teamtailor.com/jobs.rss', rss('Barista', '77-barista'));
+site('theta.recruitee.com/api/feeds/offers.xml', '<offers><offer><id>5</id><title>Clerk</title><careers_url>https://theta.recruitee.com/o/clerk</careers_url><city>Cork</city><country>Ireland</country></offer></offers>');
+site('eps.jobs.personio.de/xml?language=en', '<workzag-jobs><position><id>7</id><name>Clerk</name><office>Dublin</office></position></workzag-jobs>');
+site('eta.bamboohr.com/careers/list', { result: [{ id: 1, jobOpeningName: 'Clerk', atsLocation: { city: 'Dublin', country: 'Ireland' } }] });
+site('eta.bamboohr.com/careers/1/detail', { result: { jobOpening: { description: place } } });
+// Their home pages: where each system has the website, one that names somebody else, one that refuses, one that does not answer, one that asks to slow down.
+site('job-boards.greenhouse.io/acme', '<a class="logo" href="https://www.acme.com/">Acme</a>');
+site('jobs.ashbyhq.com/Gamma%20Labs', '<script>window.x={"publicWebsite":"https://gammalabs.io"}</script>');
+site('apply.workable.com/api/v1/accounts/delta', { name: 'Delta', url: 'https://delta.ie' });
+site('zeta.teamtailor.com/jobs', '<a href="https://www.pier.ie/">pier.ie</a>');
+site('theta.recruitee.com/', () => reply('', 403));
+site('eps.jobs.personio.de/', () => reply('', 500));
+site('jobs.lever.co/kappa', () => reply('', 429));
+const homes = ['jobs.lever.co/beta', 'jobs.lever.co/iota', 'jobs.lever.co/kappa', 'job-boards.greenhouse.io/acme', 'job-boards.greenhouse.io/big', 'jobs.ashbyhq.com/Gamma%20Labs', 'apply.workable.com/api/v1/accounts/delta', 'zeta.teamtailor.com/jobs', 'theta.recruitee.com/', 'eps.jobs.personio.de/', 'eta.bamboohr.com/careers'];
+const looked = () => homes.filter((one) => asked.some(({ key }) => key === one)), sites = () => Object.fromEntries(rows('SELECT board, site FROM scrape_sources').map((one) => [one.board.split(':')[1], one.site]));
+done = await read();
+assert.deepEqual([done.state, done.found], ['done', 11], done.message);
+assert.deepEqual(sites(), { beta: 'betafoods.ie', acme: 'acme.com', big: 'bigco.ie', 'Gamma Labs': 'gammalabs.io', delta: 'delta.ie', zeta: '', theta: '', eps: null, eta: null, iota: 'iota.ie', kappa: null });
+assert.deepEqual(looked(), homes.filter((one) => !/beta|iota|big|bamboohr/.test(one)), 'no home page where the adverts name it, the team typed it, or it has no place for it');
+for (const one of rows('SELECT studio_id, company_site, received_at, updated_at FROM job_finds')) {
+  assert.equal(one.company_site, sites()[one.studio_id.split(':')[1]] || null, one.studio_id + ' has the website of its employer');
+  assert.equal(one.updated_at, one.received_at, 'that is no news about the job');
+}
+assert.equal((await call('/api/staff/scrape-sources?q=zeta')).sources[0].site, null, 'the team reads "not known"');
+// The next reading looks only where nobody answered.
+asked = [];
+site('eps.jobs.personio.de/', '<a class="logo" href="https://epsilon.eu">x</a>');
+await read();
+assert.deepEqual([looked(), sites().eps, sites().kappa], [['jobs.lever.co/kappa', 'eps.jobs.personio.de/'], 'epsilon.eu', null]);
+// The team types the website of one where none was found: it stands with the employer and with its jobs.
+site('zeta.ie/', '<html><body><a href="https://zeta.teamtailor.com/jobs">Jobs</a></body></html>');
+await read({ kind: 'employer', value: 'zeta.ie' });
+assert.deepEqual([sites().zeta, row("SELECT company_site FROM job_finds WHERE studio_id LIKE 'teamtailor:zeta:%'").company_site], ['zeta.ie', 'zeta.ie']);
+// A search is not kept waiting for websites, and one reading looks at 150 home pages.
+const crowd = Array.from({ length: 160 }, (_, n) => 'crew' + n);
+anew(...crowd.map((name) => 'lever:' + name));
+for (const name of crowd) site(list(name), posted(name, name));
+await read({ kind: 'search', ask: { titles: ['Accountant'], most: 1000 } });
+assert.equal(asked.some(({ host }) => host === 'jobs.lever.co'), false);
+for (const seen of [150, 160]) { await read(); assert.equal(asked.filter(({ host, key }) => host === 'jobs.lever.co' && !key.endsWith('robots.txt')).length, seen); }
+
+// ---------- An advert that somebody opens while a reading is at work ----------
+// They share what the object knows about each site: it is asked once a second, whoever asks.
+anew('lever:beta', 'lever:kappa', 'lever:iota');
+for (const name of ['beta', 'kappa', 'iota']) site(list(name), posted(name, name + '1', name + '2'));
+for (const id of ['beta1', 'beta2']) site('api.lever.co/v0/postings/beta/' + id, { ...posted('beta', id)[0], description: '<p>Sums.</p>' });
+clock += 60000;
+made = await ask({ kind: 'project' });
+[clock, alarm] = [Math.max(clock, alarm), null];
+const advertOf = async (id) => (await studio.fetch(new Request('https://studio/advert', { method: 'POST', body: JSON.stringify({ board: 'lever:beta', id, urls: [] }) }))).json();
+const [, ...adverts] = await settle(Promise.all([studio.alarm(), advertOf('beta1'), advertOf('beta2')]));
+assert.deepEqual(adverts, Array(2).fill({ parts: [['p', 'Sums.']], cut: false }));
+await works();
+assert.equal((await askState(made.id)).state, 'done');
+const theirs = asked.filter(({ host }) => host === 'api.lever.co'), turns = theirs.map(({ at }) => at);
+assert.equal(theirs.filter(({ key }) => !key.endsWith('/robots.txt')).length, 5, 'three lists and two adverts');
+for (let n = 1; n < turns.length; n++) assert.ok(turns[n] - turns[n - 1] >= 1000, 'asked too fast');
+await settle(advertOf('beta1'));
+assert.equal(alarm, null, 'an advert starts no reading');
 
 // ---------- Kept clean ----------
 anew();

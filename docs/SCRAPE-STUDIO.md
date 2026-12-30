@@ -14,6 +14,8 @@ Jobs found > Requests**, and it begins at once.
 | `server/job-places.mjs` | Which countries a place is in, the way of working and the kind of contract |
 | `server/studio-keep.mjs` | [What is kept](#what-is-kept): no entry that is no job, no double, and the pay as numbers |
 | `server/studio-people.mjs` | Work addresses that stand on an employer's own pages |
+| `server/studio-site.mjs` | Which website belongs to an employer ([Their website](#what-the-team-can-ask-for)) |
+| `server/studio-advert.mjs` | [The advert](#the-advert) in the opened job |
 | `server/studio-list.mjs` | The employers it starts with |
 | `server/studio-set.mjs` | The team's settings: the countries, how old an advert may be, how long a job stays |
 | `server/scrape-studio.mjs` | The list of jobs, the requests, and the door for [one outside](#a-scrape-studio-outside) |
@@ -21,8 +23,8 @@ Jobs found > Requests**, and it begins at once.
 | `server/job-fits.mjs` | Which job suits which customer |
 | `dist/staff-jobs-*.js` | The page. `staff-jobs-search.js` is the search itself, without a page |
 
-Migrations `0047`, `0050`, `0057`, `0071` and `0072`. Checks: `server/check-studio-inside.mjs` (it reads made-up websites with a made-up clock), `check-studio-languages.mjs`,
-`check-studio-keep.mjs`, `check-job-places.mjs`, `check-scrape-studio.mjs`, `check-job-list.mjs`, `check-jobs-search.mjs`, `check-job-fits.mjs`, and `check-jobs-page.mjs`, which clicks
+Migrations `0047`, `0050`, `0057`, `0071` and `0072`. Checks: `server/check-studio-inside.mjs` (it reads made-up websites with a made-up clock), `check-studio-advert.mjs`,
+`check-studio-languages.mjs`, `check-studio-keep.mjs`, `check-job-places.mjs`, `check-scrape-studio.mjs`, `check-job-list.mjs`, `check-jobs-search.mjs`, `check-job-fits.mjs`, and `check-jobs-page.mjs`, which clicks
 through the page in a real Chrome.
 
 ## The rules
@@ -34,7 +36,8 @@ through the page in a real Chrome.
 - **A no is a no.** A site that refuses, or shows a page to prove that one is a person, is left alone and named under Employers. There is no way around it here, and none is to be built.
 - **Nothing about a customer goes in.** The form refuses an email address, the full name of a customer (however its accents, hyphens and apostrophes are written) and
   the addresses of LinkedIn, Indeed and Glassdoor. It cannot know a first name alone. Starting a request from a customer fills in only their job titles.
-- **No text of an advert is kept.** It is read once for its level, languages, sponsorship, way of working and pay, and then forgotten.
+- **No text of an advert is kept.** It is read once for its level, languages, sponsorship, way of working and pay, and then forgotten. Whoever opens a job reads it on the employer's
+  site at that moment ([The advert](#the-advert)).
 - **Nothing useless is kept.** Jobs go 7 days after their employer last showed them, or after the days the team chose ([What is kept](#what-is-kept)).
 
 ## What the team can ask for
@@ -67,6 +70,11 @@ address it had. Its row takes the new one. Only when the old address is a role o
 **Which addresses are taken:** only work addresses that stand on the employer's own page, with the page and the day. Never one made out of a name, never a private one, and
 never one for complaints, privacy or accessibility. Somebody on the do-not-contact list does not come back.
 
+**Their website:** HR emails are looked for on the employer's own website, and a job shows them when it knows that website. While a list is read, its adverts are looked through for an address that fits the
+employer's name. When they have none, the home page of the list is asked for, once: most systems have a place for the website there (BambooHR, Workday and Rippling have none). No address is ever built out of a
+name, and one that does not fit the name is not taken, because a wrong website is worse than none. Where none was found nobody looks again, until somebody types the website under **Employers > Add an employer**.
+One reading looks at 150 home pages at most, the next one goes on.
+
 ## How it runs
 
 Reading long lists takes more processor time than a Worker gets on Cloudflare's Free plan (10 ms). So the reading runs in one Durable Object, which the Free plan has too and which
@@ -82,8 +90,8 @@ gets 30 seconds for each step. `wrangler.jsonc` binds it as `STUDIO`. There is o
 **The employers** are in the table `scrape_sources`. The first look, or the first request, puts in those of `server/studio-list.mjs`: 755 public lists, 67 of them picked by
 the team. A later version of that file (`SO_VERSION`) adds new ones and never changes or switches on one that is there.
 
-**To add a job system:** one entry in `SB_SYSTEMS` in `server/studio-boards.mjs` (its name, its home page, how to read its list), its address in `SB_HOSTS` or `SB_SUBS`, and a
-made-up list in `server/check-studio-inside.mjs`.
+**To add a job system:** one entry in `SB_SYSTEMS` in `server/studio-boards.mjs` (its name, its home page, how to read its list, and `texts`, `one` or `fill` when it gives its adverts), its address in
+`SB_HOSTS` or `SB_SUBS`, a made-up list in `server/check-studio-inside.mjs` and a made-up advert in `server/check-studio-advert.mjs`.
 
 ## What the team sees
 
@@ -127,15 +135,29 @@ stands how many jobs it would leave. A choice that leaves nothing stays visible 
 - **Its address holds the search** with its order, the part that is open and the request it shows, so it can be sent to a colleague. It never names a customer. Back closes a job, then goes to the search before.
 - **When there is a newer list** while somebody searches, the page offers it above the list and does not move what is on screen.
 - **Saved searches** are for the whole team, at most 40. A name or an email address of a customer in one is refused.
-- **One job** opens beside the list, on a phone from below: place, days, pay, contract, languages, what else the advert says, who hires at this employer, whose list it is on, and when it will be deleted.
+- **One job** opens beside the list, on a phone from below: place, days, pay, contract, languages, what else the advert says, when it will be deleted, who hires at this employer, whose list it is on, and
+  [the advert](#the-advert) itself.
 
 **How it works.** The page loads all open jobs once (`/api/staff/jobs-found/list`, 1,500 at a time, kept a day by the browser until the list changes) and looks through them itself (`dist/staff-jobs-search.js`). So every
 filter answers at once, and a search costs the database nothing. Going through the jobs in the database for each search would use up the rows of a day with two hundred searches. Routes, for owners and admins:
-`GET /api/staff/jobs-found` (what the page starts with), `/list`, `/contacts`, `/marks?ids=&customer=` (how well up to 50 jobs fit), `?job=<id>`, `POST /searches`, `DELETE /searches/<id>`, and
+`GET /api/staff/jobs-found` (what the page starts with), `/list`, `/contacts`, `/marks?ids=&customer=` (how well up to 50 jobs fit), `?job=<id>`, `/advert?job=<id>`, `POST /searches`, `DELETE /searches/<id>`, and
 `POST /api/staff/scrape-keep`.
 
 **To add a filter:** 1. a column in a new migration, worked out when a job comes in (`jfCheckJob`), never when somebody searches; 2. its name in `JL_JOB` (`server/job-list.mjs`), and `JL_FORMAT` up by one; 3. a line in
 `dist/staff-jobs-search.js` and one in `staff-jobs-board.js`; 4. `JL_FILTERS`, so that it can be saved; 5. `server/check-jobs-search.mjs`, which compares every number beside a filter with a plain count.
+
+## The advert
+
+The words of an advert are not stored, so the opened job reads them on the employer's own site. It asks 0.4 seconds after the job was opened: whoever only goes through the list asks nobody for anything. The words stand
+last in the job, so nothing moves when they come.
+
+- **Asked by the reader itself.** `/api/staff/jobs-found/advert?job=<id>` hands the list, the number and the address of the advert to the Durable Object, and nothing else. So robots.txt, one request a second and
+  "a no is a no" count here too, also while every employer is being read.
+- **Only text.** Headings, paragraphs and lists, never markup of somebody else, at most 400 pieces or 40,000 letters. Points that somebody typed are a list too, and a sentence that was copied out of a PDF in
+  several lines is one sentence again.
+- **Forgotten.** The last 20 adverts, and the last list when it is not longer than 4 MB, stay in the memory of the object for 10 minutes, and 20 in the open page. Nothing is written down.
+- **Where from.** Greenhouse, Lever, BambooHR and Workday give a single advert. Ashby, Workable, Recruitee, Personio, Teamtailor, HireHive and HiBob give all of theirs with the list. Rippling, Breezy, Amazon and TikTok
+  give none that can be shown here. Then the job says why, and **Open advert** leads to it, as when a site refuses, does not answer or has taken the advert down.
 
 ## Languages
 

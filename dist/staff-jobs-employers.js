@@ -40,7 +40,7 @@ export function employerList({ store, onAdd, onJobs }) {
     jobs?.setAttribute('aria-label', jobs.textContent + ' of ' + one.name);
     const line = el('li', { class: 'jf-employer' }, el('div', { class: 'jf-main' }, el('p', { class: 'crm-msg-head' }, el('strong', { text: one.name }),
       el('span', { class: 'crm-chips' }, one.chosen ? chip('Picked', 'info', 'The team picked this employer') : null, one.agency ? chip('Agency') : null, off ? chip('Not read', 'muted') : null)),
-    el('p', { class: 'crm-meta' }, el('a', { class: 'd-link', href: one.url, target: '_blank', rel: 'noopener noreferrer', text: one.system }), ' · ' + (one.readAt ? 'read ' + when(one.readAt) : 'not read yet')), one.problem ? el('p', { class: 'jf-why', text: one.problem }) : null),
+    el('p', { class: 'crm-meta' }, el('a', { class: 'd-link', href: one.url, target: '_blank', rel: 'noopener noreferrer', text: one.system }), ...(one.site ? [' · ', el('a', { class: 'd-link', href: 'https://' + one.site, target: '_blank', rel: 'noopener noreferrer', text: one.site })] : []), ' · ' + (one.readAt ? 'read ' + when(one.readAt) : 'not read yet')), one.problem ? el('p', { class: 'jf-why', text: one.problem }) : null),
     el('div', { class: 'jf-aside' }, jobs, turn));
     return line;
   }

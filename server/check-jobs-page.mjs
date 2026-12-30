@@ -323,6 +323,40 @@ try {
   assert.equal(await page.run('document.activeElement.textContent'), 'Staff Nurse');
   assert.doesNotMatch(await hash(), /job=/);
 
+  // ---------- The words of the advert: read a moment after it was opened, and last in it, so that nothing moves ----------
+  const advert = 'GET /api/staff/jobs-found/advert', reads = () => page.requests.filter((line) => line.startsWith(advert)).length;
+  const words = { parts: [['h', 'What you do'], ['p', 'Sell boats.\nEvery day.'], ['li', 'Small <b>boats</b>'], ['li', 'Big boats'], ['p', 'Write to us.']], cut: true };
+  browser.answer('admin', advert, 200, words);
+  browser.late('admin', advert, 400);
+  await page.run("globalThis.jumps = 0; new PerformanceObserver((list) => { for (const one of list.getEntries()) if (!one.hadRecentInput) globalThis.jumps += one.value; }).observe({ type: 'layout-shift' }); 1");
+  await page.click('.jf-title', 'Office Manager');
+  await page.sees('.jf-one .jf-text', 'Reading it on the employer’s site…');
+  await page.sees('.jf-one .jf-text h5', 'What you do');
+  assert.deepEqual(await page.run("[...document.querySelectorAll('.jf-text > *')].map((one) => [one.tagName, ...[...(one.children.length ? one.children : [one])].map((line) => line.innerText)].join(' | '))"),
+    ['H5 | What you do', 'P | Sell boats.\nEvery day.', 'UL | Small <b>boats</b> | Big boats', 'P | Write to us.', 'P | It is longer than that. Press Open advert to read the rest there.'], 'its words, and nothing of its markup');
+  assert.equal(await page.run('jumps'), 0, 'nothing moves when they come');
+  // Whoever goes through the list asks an employer only for the job where they stay, and going back to one shows it at once.
+  const read = reads();
+  await page.run("for (const name of ['Staff Nurse', 'Sales Manager', 'Sales Development Representative']) sight('.jf-title', name).click(); 1");
+  await page.sees('.jf-one-title', 'Sales Development Representative');
+  await page.sees('.jf-one .jf-text h5');
+  assert.equal(reads(), read + 1);
+  await page.click('.jf-title', 'Office Manager');
+  await page.sees('.jf-one-title', 'Office Manager');
+  assert.equal(await page.run("Boolean(document.querySelector('.jf-text h5'))"), true, 'it was here a moment ago');
+  await page.quiet();
+  await page.run('new Promise((done) => { setTimeout(done, 500); })');
+  assert.equal(reads(), read + 1);
+  // It cannot be read: the reason stands there, and the next look tries again. The last answer is the Worker's own: this site has no Scrape Studio.
+  browser.late('admin', advert);
+  for (const [status, data, why] of [[503, { error: 'Try again later.' }, 'Try again later. Press Open advert to read it there.'], [200, { why: 'The employer’s site gave no text.' }, 'The employer’s site gave no text.'], [undefined, undefined, 'This employer’s adverts can only be read on its own page. Press Open advert to read it there.']]) {
+    browser.answer('admin', advert, status, data);
+    await page.click('.jf-title', 'Staff Nurse');
+    await page.sees('.jf-one .jf-text', why);
+    await page.click('.jf-one .button', 'Close');
+    await page.gone('.jf-one');
+  }
+
   // ---------- For one customer: their roles, and every language a job needs ----------
   await page.click('.jf-who .pick-open');
   await page.click('.pick-pop:popover-open .pick-line', 'Eva Example');
@@ -512,9 +546,11 @@ try {
   await phone.quiet();
   const fits = () => phone.run('document.documentElement.scrollWidth <= innerWidth');
   assert.equal(await fits(), true, 'nothing is wider than the phone');
+  browser.answer('admin', advert, 200, words);
   await phone.click('.jf-title', 'Sales Manager');
   await phone.sees('.d-sheet', 'Sales Manager');
   await phone.sees('.d-sheet', 'Read from Lever');
+  await phone.sees('.d-sheet .jf-text h5', 'What you do');
   assert.match(await phone.run('location.hash'), /job=/);
   assert.equal(await fits(), true);
   await phone.run('history.back()');
