@@ -13,9 +13,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
@@ -210,7 +209,7 @@ try {
 
   section('3. "Start applying" is pressed in the window of the customer');
   ops = await browser.open('owner', '/staff#customers', { width: 1280, height: 900 });
-  const W = '.cb-window', S = '.st-dialog', openCustomer = (person, more = {}) => ops.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: ${JSON.stringify({ id: person.id, ...more })} }))`);
+  const S = '.st-dialog', openCustomer = (person, more = {}) => ops.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: ${JSON.stringify({ id: person.id, ...more })} }))`);
   await ops.quiet();
   mails.length = 0;
   await openCustomer(NORA);

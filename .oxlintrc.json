@@ -1,0 +1,32 @@
+{
+  "plugins": ["eslint", "oxc"],
+  "categories": { "correctness": "error" },
+  "env": { "es2024": true, "browser": true },
+  "ignorePatterns": ["dist/jszip-*", "dist/pdf-reader-*", "dist/pdf-worker-*", "applyjet/**", "operations/**"],
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": ["error", { "args": "none", "caughtErrors": "none", "ignoreRestSiblings": true, "varsIgnorePattern": "^_" }],
+    "no-unused-expressions": ["error", { "allowShortCircuit": true, "allowTernary": true }],
+    "array-callback-return": "error",
+    "no-case-declarations": "error",
+    "no-constructor-return": "error",
+    "no-extra-boolean-cast": "error",
+    "no-fallthrough": "error",
+    "no-global-assign": "error",
+    "no-prototype-builtins": "error",
+    "no-redeclare": "error",
+    "no-self-compare": "error",
+    "no-template-curly-in-string": "error",
+    "no-throw-literal": "error",
+    "no-unneeded-ternary": "error",
+    "no-unreachable": "error",
+    "no-unreachable-loop": "error",
+    "no-useless-return": "error",
+    "no-control-regex": "off",
+    "no-useless-escape": "off"
+  },
+  "overrides": [
+    { "files": ["server/*.mjs"], "rules": { "no-undef": "off", "no-unused-vars": "off" } },
+    { "files": ["server/build.mjs", "server/check-*.mjs", "scripts/**"], "env": { "node": true }, "rules": { "no-undef": "error" } }
+  ]
+}

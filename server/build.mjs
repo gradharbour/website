@@ -157,7 +157,7 @@ source[funnelIndex] = 'const { FUNNEL_EMAILS, renderFunnelEmail } = (() => {\n' 
 // The page of a CV is drawn by one file, here and in the browser of the team (dist/staff-cv-draw.js). cv-files.mjs gets it in front of itself, also in its own scope.
 const draw = (await readFile(new URL('../dist/staff-cv-draw.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n'), drawn = [...draw.matchAll(/^export (?:const|function) (\w+)/gm)].map(([, name]) => name).join(', ');
 const filesIndex = modules.indexOf('cv-files');
-source[filesIndex] = `const { ${drawn} } = (() => {\n${draw.replace(/^export /gm, '')}\nreturn { ${drawn} };\n})();\n` + source[filesIndex];
+source[filesIndex] = `// oxlint-disable-next-line no-unused-vars -- the page uses the others\nconst { ${drawn} } = (() => {\n${draw.replace(/^export /gm, '')}\nreturn { ${drawn} };\n})();\n` + source[filesIndex];
 // The commit this build comes from, served at /api/version (docs/RELEASE.md). dirty: tracked files had changes that were
 // not committed, so the site would not match any commit. Both are null where git is not available.
 const git = (...args) => {

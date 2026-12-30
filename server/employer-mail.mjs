@@ -28,8 +28,7 @@ const EMPLOYER_MAIL_ANSWERS = {
   nothing: { name: 'nothing', from: [], also: [] },
 };
 const EMPLOYER_MAIL_LABELS = { rejection: 'no', interview: 'interview', assessment: 'test', offer: 'offer', action: 'needs', acknowledgement: 'receipt' };
-// Why a person reads it. The words stand in dist/staff-mail.js.
-const EMPLOYER_MAIL_WHY = ['unclear', 'which', 'address', 'sender', 'spam', 'program', 'long', 'old', 'over', 'moved'];
+// Why a person reads it (why): unclear, which, address, sender, spam, program, long, old, over or moved. The words stand in dist/staff-mail.js.
 // The interview does not stay where it was: it gets another time, or it is off.
 const EMPLOYER_MAIL_SHIFT = /\b(?:re-?schedul\w*|new (?:time|date|slot)|mov(?:e|ed|ing) (?:your|the|our) (?:interview|call|meeting)|(?:interview|call|meeting) (?:has been|was|is|will be) moved|verschoben|verschieben)\b/i;
 const EMPLOYER_MAIL_OFF = /\b(?:postpon\w*|cancel\w*|called off|put (?:off|back)|(?:can ?not|can't|can no longer|unable to) (?:make|attend|hold|keep|do)|no longer (?:able|available|possible|take place)|(?:another|a different) (?:time|date|day|slot)|abgesagt)\b/i;
