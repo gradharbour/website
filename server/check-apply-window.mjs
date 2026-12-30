@@ -101,7 +101,7 @@ socket.onmessage = (event) => {
   const said = JSON.parse(event.data);
   if (said.id) { answers.get(said.id)(said); answers.delete(said.id); }
   if (said.method === 'Runtime.exceptionThrown') problems.push(said.params.exceptionDetails.exception?.description || said.params.exceptionDetails.text);
-  if (said.method === 'Log.entryAdded' && said.params.entry.level === 'error' && !/\b409\b|ERR_CONNECTION|ERR_INCOMPLETE/.test(said.params.entry.text)) problems.push(said.params.entry.text);
+  if (said.method === 'Log.entryAdded' && said.params.entry.level === 'error' && !/\b409\b|ERR_CONNECTION|ERR_INCOMPLETE|ERR_EMPTY_RESPONSE/.test(said.params.entry.text)) problems.push(said.params.entry.text); // what a page says of a program that has ended
 };
 let number = 0, page;
 const send = (method, params = {}, sessionId = page) => new Promise((resolve, reject) => {

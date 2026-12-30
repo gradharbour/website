@@ -232,11 +232,20 @@ try {
   await toast(page, '“Ben Customer” kept.');
   await page.sees('.dp-kind-list .dp-marks', 'Kept');
   assert.deepEqual([stands(), await marks(page), await page.text('#dp-status')], ['kept', ['Kept'], '1 record']);
-  // Churned it is in a list of its own. Undo gives back what stood there before.
+  // Churned it is in a list of its own, also when that list was open a moment before. Undo gives back what stood there before.
+  await place(page, 'Churned');
+  await page.sees(...churned);
+  await place(page, 'In use');
+  await page.sees(...ben);
   await tick('Ben Customer');
   await page.click('.dp-bar button', 'Churn 1');
   await toast(page, '“Ben Customer” churned.');
   assert.deepEqual([stands(), await titles(page), await page.text('#dp-status')], ['churned', [], '0 records']);
+  await place(page, 'Churned');
+  await page.sees(...churned);
+  assert.deepEqual(await titles(page), ['Account Archword', 'Ben Customer']);
+  await place(page, 'In use');
+  await page.gone(...churned);
   await page.click('.d-toasts button', 'Undo');
   await page.sees(...ben);
   assert.deepEqual([stands(), await marks(page)], ['kept', ['Kept']]);
@@ -256,6 +265,18 @@ try {
   await closed(page);
   await toast(page, '“Ben Customer” kept.');
   assert.deepEqual([stands(), await titles(page)], ['kept', ['Account Archword']]);
+  await page.click('.d-toasts button', 'Undo');
+  await page.sees(...ben);
+  assert.equal(stands(), 'churned');
+  // The list was asked for again and its answer is on its way while somebody is kept: it is older than that, and does not bring them back.
+  browser.late('owner', LIST, 700);
+  await page.click('#dp-root .lk-refresh');
+  await tick('Ben Customer');
+  await page.click('.dp-bar button', 'Keep 1');
+  await page.gone(...ben);
+  browser.late('owner', LIST);
+  await page.quiet();
+  assert.deepEqual([stands(), await titles(page), await page.text('#dp-status')], ['kept', ['Account Archword'], '1 record']);
   await page.click('.d-toasts button', 'Undo');
   await page.sees(...ben);
   assert.equal(stands(), 'churned');

@@ -72,7 +72,6 @@ function accountUsed(db, user, at) {
 async function accountDeletion(request, env, user, origin) {
   const db = env.DB, data = await readJson(request), at = now(), ids = JSON.stringify([user.id]);
   const told = (action) => trackActivity(db, 'customer', user, action, user.id, at, { candidateId: user.id, afterWrite: true });
-  if (data.keep === true || data.leave === true) user.tracked = true; // else the log calls every request to this address a wish to be deleted (activity.mjs)
   if (data.keep === true) {
     const [stays, mail] = accountStays(db, ids, null);
     const [done] = await batch(db, [stays, told('Account kept'), mail]);
