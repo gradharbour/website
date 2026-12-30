@@ -274,3 +274,14 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - `server/check-window-real.mjs` now presses each of these buttons and looks whether the next button is really on the screen: a laptop, a phone and a tablet held sideways, as an admin and as an owner, with facts as long as a real person's.
 - A press with the mouse could get lost: the window draws itself again with every bit of news, and a button that was replaced between press and release did nothing. It happened most while forms were being filled in. Now nothing is drawn while a button is held down (`draw` in `window.js`). Seen first as a test that failed only when the computer was busy.
 - Not done for Akshay: confirming the facts, approving and the switch stay a person's press.
+
+## 30 December 2026: a full test of the live site and what it found
+
+- Asked for by Deepak: test the front end, the back end and the automations. Branch `deepak/qa-30-dec`. No migration, no new setting.
+- Looked at on the live site, without changing anything there: every public page and link, every page and tab of Operations, the customer window, the customer dashboard, about 130 addresses with and without a log-in, and the log of the scheduled runs. No server error.
+- Repaired, each with a test that failed first:
+  - Overview said "The older engine needs attention" although that engine is switched off. It now raises an alarm only when it is switched on. Emails that were closed as "Not sent" no longer count as waiting, there and in the weekly report card.
+  - A customer whose job mailbox stopped got a "Reconnect" email every day without an end. Now it goes at once, after 3 days and after 10 days. The task of the team stays.
+  - Boxes such as "I accept ...", "I understand that my data ..." or "I authorise ..." did not count as consent, so an answer to one form was used again on the next. Now a person answers them on every form.
+  - With a wide letter the buttons on Customers covered the help on a phone, and the buttons of the customer window took two lines on a tablet.
+- Checks that failed on GitHub for a reason of their own: a date that names its year around New Year, the new day at midnight, and ApplyJet's `test_facts`, which still expected the marks that the page takes out of a draft. The Linux repairs of Akshay (`akshay/checks-on-linux`) are in this branch; the new look of the home page in that branch is not.

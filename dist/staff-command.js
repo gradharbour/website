@@ -1203,7 +1203,7 @@ function engineCard(engine) {
   if (!engine) return card('engine-title', 'Engine health', null, answers.get(ENGINE)?.error ? failure('The engine status did not load.', ENGINE) : quiet('Loading…'));
   const h = engine.health;
   const integrations = Object.entries(engine.integrations || {});
-  return card('engine-title', 'Engine health', el('span', { class: 'd-pill', 'data-state': h.issues.length ? 'warn' : null, text: h.issues.length ? 'Needs attention' : 'Healthy' }),
+  return card('engine-title', 'Engine health', el('span', { class: 'd-pill', 'data-state': h.issues.length ? 'warn' : h.on === false ? 'off' : null, text: h.issues.length ? 'Needs attention' : h.on === false ? 'Off' : 'Healthy' }),
     el('ul', { class: 'd-health' }, [
       ['Last run', h.lastRun ? ago(h.lastRun) : 'None recorded', h.lastRun ? 'Last application service run: ' + fmtTime(h.lastRun) + '.' : 'No run recorded yet.'],
       ['Recent runs', h.recentRuns.length, 'Runs recorded recently.'],

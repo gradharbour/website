@@ -1932,7 +1932,7 @@ sql.exec("UPDATE staff_tasks SET status = 'done'");
 sql.exec("UPDATE applydesk_autopilot SET running = 0");
 
 // Mailbox health: a read that fails with an auth error marks the mailbox disconnected; the control says "Reconnect job email";
-// the customer gets one email asking to reconnect (once per 24 hours) and the owner one task.
+// the customer gets an email asking to reconnect (at once, after 3 days and after 10 days) and the owner one task.
 const mbPath = await t19Start('c-mb19');
 await connect('c-mb19');
 appliedRole('c-mb19', { company: 'Mailco', host: 'careers.mailco.example' });
@@ -1966,14 +1966,26 @@ assert.ok(!/refresh|token|c-mb19b\.jobs/.test(mbMails()[0].text), 'no secrets in
 await t19.health(env, t19Min(120));
 assert.equal(mbMails().length, 1, 'once per 24 hours');
 await t19.health(env, t19Min(25 * 60));
-assert.equal(mbMails().length, 2, 'and again after 24 hours');
+assert.equal(mbMails().length, 1, 'not every day (QA 30 Dec 2026)');
 assert.equal(t19Tasks('ApplyJet: reconnect job email%').length, 2, 'the owner task is made once for each disconnect');
-await t19.health(env, t19Min(26 * 60));
+const mbDay = 24 * 60;
+await t19.health(env, t19Min(3 * mbDay + 5));
+assert.equal(mbMails().length, 2, 'a reminder after 3 days');
+await t19.health(env, t19Min(6 * mbDay));
+assert.equal(mbMails().length, 2);
+await t19.health(env, t19Min(10 * mbDay + 5));
+assert.equal(mbMails().length, 3, 'the last one after 10 days');
+for (const days of [12, 14, 20, 45]) await t19.health(env, t19Min(days * mbDay));
+assert.equal(mbMails().length, 3, 'then no more: the task of the team stays');
 assert.equal(t19Tasks('ApplyJet: reconnect job email%').length, 2);
+// It stops again later: that is a new disconnect with its own emails.
+sql.prepare("UPDATE job_mailboxes SET connected_at = ?, disconnected_at = ? WHERE candidate_id = 'c-mb19b'").run(t19Min(46 * mbDay), t19Min(47 * mbDay));
+await t19.health(env, t19Min(47 * mbDay + 5));
+assert.equal(mbMails().length, 4, 'a new disconnect is told again');
 // A paused customer is not chased.
 sql.exec("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'c-mb19b'");
-await t19.health(env, t19Min(60 * 60));
-assert.equal(mbMails().length, 2);
+await t19.health(env, t19Min(51 * mbDay));
+assert.equal(mbMails().length, 4);
 // One customer whose mail keeps failing must not block the next customer (limit 1 per tick).
 for (const id of ['c-mbx19', 'c-mby19']) {
   customer(id);

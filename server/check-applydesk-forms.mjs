@@ -133,6 +133,13 @@ assert.deepEqual(asked(q('radio', 'Have you worked for our company before?', ['Y
 assert.deepEqual(asked(q('text', 'Why this role?', [], { long: true })), ['long', false, 0]);
 assert.deepEqual([asked(q('text', 'What is your preferred programming language?')), asked(q('text', 'Who referred you?'))], [['text', true, 0], ['text', false, 0]], '"preferred" is no referral: kept for the next form');
 assert.deepEqual(asked(q('checkbox', 'I agree to the privacy notice')), ['consent', false, 0]);
+// Forms ask for consent in many words. Each is asked for every form and never kept for the next one (QA 30 Dec 2026).
+for (const words of ['I accept the candidate notice', 'I understand that my data will be stored', 'I authorise you to contact my referees', 'I authorize a background check', 'I have read and understood the candidate information',
+  'I have read and accept the above', 'I allow you to keep my CV for other roles', 'I give permission to share my details with your clients', 'Keep my details on file for 12 months', 'I hereby declare the above is correct']) {
+  assert.deepEqual(asked(q('checkbox', words)), ['consent', false, 0], words);
+}
+// A box about what somebody can do is no consent.
+for (const words of ['I have a full driving licence', 'I can work at weekends', 'I am available immediately']) assert.notEqual(asked(q('checkbox', words))?.[0], 'consent', words);
 // No application needs the number of somebody's papers: never asked, never kept, never typed. Its box stays empty, and a form that insists on it is for a person.
 for (const label of ['PPS number', 'Passport number', 'Date of birth', 'IBAN']) {
   assert.deepEqual(one(q('text', label), F), { answers: [], asks: [], byHand: [label] }, label + ' is not asked');

@@ -1,4 +1,4 @@
-"""form_answers.py: what an employer's form asks, answered from the confirmed facts, for gradharbour/pc.py (docs/AUTO-APPLY.md of the website, step 3).
+"""form_answers.py: what an employer's form asks, answered from the confirmed facts, for gradharbour/pc.py (../docs/AUTO-APPLY.md of the website, step 3).
 
   page     what Claude reads: the questions, the advert, the facts and the answers the customer gave before         -> {"page"}
   check    what Claude wrote, held against the same facts           -> {"answers": [{id, answer, proof}], "wrong": [what to correct], "left": how many}

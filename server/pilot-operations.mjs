@@ -1,23 +1,26 @@
+// on: the older engine can run at all (serviceTick, application-jobs.mjs). Switched off it has no run to miss, and the emails it would send wait for nobody:
+// the customer emails have a sender and an alert of their own (ops-alerts.mjs). An email that was closed ("Not sent: too late.") waits for nothing.
 async function pilotHealth(env) {
   const db=env.DB;
+  const on=typeof env.GRADHARBOUR_SERVICE_RUN_KEY==='string' && env.GRADHARBOUR_SERVICE_RUN_KEY.length>=32;
   const [checkpoints,queue,uncertain,disconnected]=await Promise.all([
     all(stmt(db,"SELECT key,value FROM service_control WHERE key IN ('last_run','previous_run') ORDER BY key")),
-    stmt(db,"SELECT MIN(next_at) AS oldest,COUNT(*) AS total FROM service_mail WHERE sent_at IS NULL AND (attempts>=3 OR next_at<?)",serviceFuture(-60)).first(),
+    stmt(db,"SELECT MIN(next_at) AS oldest,COUNT(*) AS total FROM service_mail WHERE "+SERVICE_MAIL_OPEN+" AND (attempts>=3 OR next_at<?)",serviceFuture(-60)).first(),
     stmt(db,"SELECT COUNT(*) AS total FROM delegated_work WHERE state='checking' AND (attempts>=3 OR send_started_at<?)",serviceFuture(-30)).first(),
     stmt(db,"SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NOT NULL").first(),
   ]);
   const last=checkpoints[0]?JSON.parse(checkpoints[0].value):null;
   const issues=[];
-  if (!last || Date.parse(last.at)<Date.now()-45*60000) issues.push('The job that runs every 5 minutes has not finished once in the last 45 minutes.');
+  if (on && (!last || Date.parse(last.at)<Date.now()-45*60000)) issues.push('The job that runs every 5 minutes has not finished once in the last 45 minutes.');
   if (last && ['retry','partial'].includes(last.discovery)) {
     const names=Array.isArray(last.failedSources) ? last.failedSources.filter(name=>typeof name==='string').slice(0,6) : [];
     issues.push(names.length ? 'Vacancy source(s) that did not complete on the last run: '+names.join(', ')+'.' : 'A vacancy source did not complete on the last run.');
   }
   if (last?.outcomes==='retry') issues.push('Recruiter reply processing needs a retry.');
-  if (queue.total) issues.push(queue.total+' message(s) overdue or repeatedly failing.');
+  if (on && queue.total) issues.push(queue.total+' message(s) overdue or repeatedly failing.');
   if (uncertain.total) issues.push(uncertain.total+' application attempt(s) need confirmation.');
   if (disconnected.total) issues.push(disconnected.total+' job-search mailbox(es) are disconnected.');
-  return {lastRun:last?.at||null,recentRuns:checkpoints.map(row=>JSON.parse(row.value)),failedEmail:queue.total,oldestEmail:queue.oldest,uncertain:uncertain.total,
+  return {on,lastRun:last?.at||null,recentRuns:checkpoints.map(row=>JSON.parse(row.value)),failedEmail:queue.total,oldestEmail:queue.oldest,uncertain:uncertain.total,
     disconnected:disconnected.total,issues};
 }
 

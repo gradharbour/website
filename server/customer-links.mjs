@@ -217,6 +217,7 @@ const SERVICE_MAIL_DAYS = 8;
 // QA 17 Dec 2026 (G10): an email past its window, or a set-up reminder no longer needed, ends as "Not sent" with this
 // reason in bridge_error (serviceMailExpire), so Operations shows it as closed, not as queued for ever.
 const SERVICE_MAIL_ENDED = 'Not sent: ';
+const SERVICE_MAIL_OPEN = `sent_at IS NULL AND (bridge_error IS NULL OR substr(bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) <> '${SERVICE_MAIL_ENDED}')`;
 const SERVICE_MAIL_LATE = 'Customer emails were not sent in time';
 
 // The team's answer to a customer who wrote to support@ (supportReplyMail, support-drafts.mjs) goes back to the address they

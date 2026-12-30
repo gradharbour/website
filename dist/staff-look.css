@@ -370,13 +370,14 @@ body.staff-page .customer-content #task-work.portal-panel > #refresh-tasks { gri
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.lk-title, .s-view > .portal-panel:not([hidden], .is-off)) ~ .portal-panel > h2:first-child { font-size: 21px; }
 /* "All pages" on a phone: the tiles stand in the panel itself, without a frame around them. */
 @media (max-width: 720px) { html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs { align-items: end; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; } }
-/* Customers on a phone: the two buttons beside the title, the sentence under them. */
+/* Customers on a phone: the two buttons beside the title, the sentence under them. With a wide letter there is no room beside the title and its help, so the
+   buttons go under it: they lay over the help on the computers of GitHub, which have no other letter (30 Dec 2026). */
 @media (max-width: 760px) {
-  body.staff-page #customers .cd-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+  body.staff-page #customers .cd-head { align-items: center; gap: 4px 8px; }
   body.staff-page #customers .cd-head > div:first-child { display: contents; }
-  body.staff-page #customers .cd-head h2 { margin: 0; font-size: 24px; white-space: nowrap; }
-  body.staff-page #customers .cd-head p { grid-area: 2 / 1 / auto / -1; }
-  body.staff-page #customers .cd-head-side { grid-area: 1 / 2; flex-wrap: nowrap; }
+  body.staff-page #customers .cd-head h2 { flex: 1 0 auto; margin: 0; font-size: 24px; white-space: nowrap; }
+  body.staff-page #customers .cd-head p { order: 1; flex: 1 0 100%; }
+  body.staff-page #customers .cd-head-side { flex: none; flex-wrap: nowrap; }
 }
 
 /* ---------- The menu of a piece of work (staff-line-menu.js) ----------

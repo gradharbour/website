@@ -132,7 +132,7 @@ async function opsProblems(env, at) {
     stmt(db, "SELECT value FROM crm_settings WHERE key = 'bridge'").first(),
     stmt(db, 'SELECT value FROM automation_state WHERE key = ?', AUTOMATION_WAITING).first(),
     stmt(db, 'SELECT value FROM automation_state WHERE key = ?', JF_STATE).first(),
-    service ? pilotHealth({ DB: db }) : null,
+    service ? pilotHealth({ ...env, DB: db }) : null,
     spendProblems({ DB: db }, at),
     engineLife(db, at),
     all(stmt(db, 'SELECT id, holder, label FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?', at)),

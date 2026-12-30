@@ -21,7 +21,9 @@ const APPLYDESK_DECLINE_REASONS = { level: 'Wrong level', field: 'Wrong kind of 
 const FORM_YES = /^\s*(?:yes|y|true|i am|i do|i have|i will)\b/i;
 const FORM_NO = /^\s*(?:no|n|false|i am not|i'?m not|i do not|i don'?t|i have not|i haven'?t|i will not|i won'?t)\b/i;
 const FORM_DECLINE = /prefer not|decline to|do not wish|don'?t wish|not to (?:say|disclose|answer|self-identify)|rather not|choose not|not disclosed|i don'?t want to answer/i;
-const FORM_CONSENT = /privacy|consent|i agree|agree to|terms|gdpr|data protection|acknowledge|i confirm|confirm that|i certify|i declare|accurate and complete|true and complete/i;
+const FORM_CONSENT = new RegExp(['privacy|consent|i agree|agree to|terms|gdpr|data protection|acknowledge|i confirm|confirm that|i certify|accurate and complete|true and complete',
+  String.raw`\bi (?:hereby )?(?:accept|understand|authori[sz]e|allow|permit|declare|have read|give (?:my |you )?permission)\b`,
+  String.raw`\b(?:stor|process|retain|keep|hold|shar)(?:e|es|ing)? (?:my|your) (?:personal )?(?:data|details|information|cv|r[eé]sum[eé]|application|profile)\b`].join('|'), 'i');
 const FORM_DIVERSITY = /\bgender\b|\bsex\b|pronoun|ethnic|\brace\b|racial|disabilit|veteran|sexual orientation|transgender|religio|belief/i;
 // Numbers of a person's papers, their bank and their birthday. No application needs them (Akshay, 28 Dec 2026: "pps number is not taken"): they are
 // never asked, never kept and never typed by software. An optional box stays empty.

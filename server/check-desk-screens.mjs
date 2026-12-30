@@ -1983,7 +1983,7 @@ await section('The next step of a lead is a line of words, red only when it is l
   assert.match(card('Late Test').textContent, /Next: Call back/);
   assert.match(chips('Late Test')[0][0], /^Overdue, \d{1,2} \w{3}/);
   assert.equal(chips('Late Test')[0][1], 'bad');
-  assert.match(chips('Call Test')[0][0], /^Call \d{1,2} \w{3,4}, \d\d:\d\d$/);
+  assert.match(chips('Call Test')[0][0], /^Call \d{1,2} \w{3,4}(?: \d{4})?, \d\d:\d\d$/);
   // The keyboard stays on the card that was moved, in its new column.
   page.plus = null;
   card('Step Test').focus();

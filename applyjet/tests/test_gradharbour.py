@@ -467,7 +467,10 @@ class OneCustomer(World):
             self.assertIn(text, draft)
         self.assertNotIn("Stamp", draft)                         # the permission itself is only in the record
         theirs_now = self.op("readFacts", id="p-nora")
-        self.assertEqual((theirs_now["draft"]["text"].strip(), theirs_now["confirmed"]), (draft.strip(), None))
+        # The page takes our marks out: whoever presses Confirm confirms every part (engineFactsRead, server/engine-staff.mjs).
+        marked = "\n".join(x.removesuffix(" (to be confirmed)") if x.startswith("## ") else x for x in draft.splitlines() if not x.startswith("**DRAFT, to be confirmed.**"))
+        self.assertEqual((theirs_now["draft"]["text"].strip(), theirs_now["confirmed"]), (re.sub(r"\n{3,}", "\n\n", marked).strip(), None))
+        self.assertNotIn("to be confirmed", theirs_now["draft"]["text"])
         self.assertTrue(theirs_now["cv"]["id"])                  # which CV it was made from, so the page can say when there is a newer one
         self.assertEqual(theirs_now["draft"]["cvId"], theirs_now["cv"]["id"])
         self.assertEqual([x.name for x in self.home.rglob("*") if x.suffix == ".pdf"], [])      # GradHarbour's rule: the file is never kept

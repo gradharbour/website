@@ -652,7 +652,7 @@ async function founderOverview(db) {
         l.score AS leadScore, l.target_role AS leadRole, l.phone, e.message
         FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
         WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd),
-    one("SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'"),
+    one(`SELECT MAX(sent_at) AS lastSent, SUM(${SERVICE_MAIL_OPEN}) AS pending FROM service_mail WHERE kind LIKE 'week%'`),
     list(graphWeeksSql(), crmNextDay(week.startDay, 7 - 7 * GRAPH_WEEKS), crmNextDay(week.startDay, 7)),
   ]);
   const applied = (key) => (own?.[key] || 0) + (engine?.[key] || 0);
