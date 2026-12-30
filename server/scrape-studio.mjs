@@ -190,7 +190,7 @@ const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => c
   RETURNING received_at = ?3 AS created`;
 const JF_GONE = `UPDATE job_finds SET status = g.how, closed_at = ?2, closed_reason = g.reason, updated_at = ?2
   FROM (SELECT json_extract(value, '$.link') AS link, json_extract(value, '$.how') AS how, json_extract(value, '$.reason') AS reason FROM json_each(?1)) AS g
-  WHERE job_finds.link = g.link AND (job_finds.status = 'open' OR (job_finds.status = 'dropped' AND g.how = 'closed')) RETURNING job_finds.status AS status`;
+  WHERE job_finds.link = g.link AND (+job_finds.status = 'open' OR (+job_finds.status = 'dropped' AND g.how = 'closed')) RETURNING job_finds.status AS status`;
 // The whole list ("full": when it was started). Its jobs get that time, so that what is not in it can go once all of it is here: when as many
 // jobs carry the time as the list has. A job that came or changed after the start stays, and so does all of a list that was started later.
 const JF_LISTED = "UPDATE job_finds SET listed_at = max(COALESCE(listed_at, ''), ?2) WHERE link IN (SELECT json_extract(value, '$.link') FROM json_each(?1))";
@@ -241,7 +241,7 @@ async function jfSave(db, { jobs = [], gone = [], agent, at = now(), extra = [],
     else shut.push({ link: agentUrlKey(url), how: record.how === 'dropped' ? 'dropped' : 'closed', reason: jfText(record.reason, 200) });
   }
   const list = JSON.stringify([...rows.values()]);
-  const results = await batch(db, [stmt(db, JF_UPSERT, list, agent.name, at), stmt(db, JF_GONE, JSON.stringify(shut), at), ...extra.map((one) => (typeof one === 'function' ? one(list) : one)),
+  const results = await batch(db, [stmt(db, JF_UPSERT, list, agent.sentBy || agent.name, at), stmt(db, JF_GONE, JSON.stringify(shut), at), ...extra.map((one) => (typeof one === 'function' ? one(list) : one)),
     ...fitGoneStatements(db, at)]); // last: they look at what is closed now
   const learned = JF_NEWS_KINDS.flatMap((kind) => [...news[kind]].map((name) => kind + ' ' + name));
   if (learned.length) await run(stmt(db, JF_LEARN, JSON.stringify(learned), at));

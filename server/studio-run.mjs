@@ -3,14 +3,15 @@
 // Worker on the Free plan far less. Rules:
 //   - It reads only when somebody of the team asked, or at the times they chose. Nothing runs by itself.
 //   - One step is one alarm: at most SR_CALLS requests to other sites and SR_DB calls to the database (the plan allows 50 each), SR_LANES sites side by
-//     side. What is left waits for the next step, a second later. A step that dies is done again, board by board, so one list can stop nobody.
-//   - A job that is not on a board's whole list any more is closed. A list that is suddenly empty is believed when it is empty twice.
+//     side. What is left waits for the next step, a second later. A step that dies is done again, piece by piece, so one list or website can stop nobody.
+//   - A job that is not on a board's whole list any more is closed. A list that is suddenly empty or not there is believed the second time.
 //   - The text of an advert is read for its level, languages and sponsorship (studio-words.mjs) and then forgotten.
 //   - Nothing about a customer is ever here: the object knows the request, the boards and their jobs.
 // The order: srTake (the next request) > srPlan (what it needs) > srRound (one step) > srFinish (what is told about it).
 const SR_LANES = 5, SR_CALLS = 45, SR_DB = 44, SR_ROUND_MS = 20000;
 const SR_SAVE = 250;           // jobs in one statement
 const SR_FILLS = 6;            // adverts read one by one before other boards have their turn
+const SR_UNSURE = 20;          // new adverts of one board that are opened only to see where the job is
 const SR_ALL_AT = 12;          // more new adverts than this on a Greenhouse board: its whole list with all texts is one request
 const SR_TRIES = 3, SR_FAULTS = 5;
 const SR_FRESH_HOURS = 12;     // a search does not read a board again that was read this lately
@@ -19,7 +20,8 @@ const SR_TELL_MS = 8000;
 const SR_HOME = ['Ireland'];   // the jobs that are always kept
 const SR_FOUND = 1000;         // the most jobs one request lists
 const SR_OBJECT = 'one';
-const srAgent = () => ({ id: 'agent:scrape-studio', email: 'agent:scrape-studio', name: 'Scrape Studio', isOwner: false, isAgent: true });
+// sentBy: its own mark on the jobs it brings, so that the whole list of a Scrape Studio outside with the same name takes none of them away.
+const srAgent = () => ({ id: 'agent:scrape-studio', email: 'agent:scrape-studio', name: 'Scrape Studio', sentBy: 'Scrape Studio inside', isOwner: false, isAgent: true });
 const SR_AGENCY = /\b(?:recruit(?:ment|ers?|ing|ings)?|staffing|headhunt\w*|executive search|search (?:&|and) selection|talent (?:solutions|partners|acquisition partners)|employment agency|personnel|resourcing|cpl|morgan mckinley|hays|sigmar|brightwater|reperio|eolas|stelfox|la cr[eè]me|frs|osborne|collins mcnicholas|mason alexander|next generation|accreate|gempool|realtime|computer futures|robert walters|robert half|michael page|adecco|manpower|manpowergroup|randstad|harvey nash|barden|berkley group|abrivia|azon|careerwise|lincoln recruitment|principal connections|verkom|archer recruitment|icds|ergo resourcing|solas it|mcs group|vanrath|hero recruitment|matrix recruitment|excel recruitment|alternatives|3d personnel|orange recruitment)\b/i;
 
 // ---------- Waking it ----------
@@ -66,24 +68,32 @@ const srWrite = (statement) => run(statement); // "run" is the request at work i
 async function srStep({ store, env, hosts }) {
   const meter = automationMeter(env), db = meter.env.DB, agent = srAgent();
   let run = await store.get('run');
+  if (run?.over) return srStopped(store, db, agent, run);
   try {
-    if (!run) {
+    if (run) {
+      // Before the round, because a step that dies never comes to its end. Cancelled, or cleared away: what was saved stays.
+      const state = (await stmt(db, 'SELECT state FROM scrape_requests WHERE id = ?', run.id).first())?.state;
+      if (!['waiting', 'taken'].includes(state)) { await srClear(store, run); return 1000; }
+      if (state === 'waiting') await jfTell(db, agent, run.id, { state: 'taken' });
+    } else {
       run = await srTake(db);
       if (!run) return null;
       await store.put('run', run); // before anybody is told: a step that dies here goes on with it
       await jfTell(db, agent, run.id, { state: 'taken' });
     }
     const net = snNet({ hosts, store, calls: SR_CALLS, ask: env.STUDIO_FETCH || fetch });
-    const wait = await srRound({ store, db, net, run, agent, hosts, dbLeft: () => SR_DB - meter.used });
-    run.faults = 0;
+    const work = { store, db, net, run, agent, hosts, dbLeft: () => SR_DB - meter.used }, wait = await srRound(work);
     const left = srLeft(run);
     if (left && Date.now() - (run.told || 0) >= SR_TELL_MS) {
       run.told = Date.now();
       await jfTell(db, agent, run.id, { state: 'taken', done: run.total - left, total: run.total, message: srWords(run) }); // 409: somebody cancelled it
     }
     if (left) {
+      const lost = work.step.fault && !work.step.did; // nothing went into the database
+      if (lost && (run.faults || 0) + 1 >= SR_FAULTS) throw work.step.fault;
+      run.faults = lost ? (run.faults || 0) + 1 : 0;
       await store.put('run', run);
-      return wait;
+      return lost ? 60000 : wait;
     }
     const { found, message, jobs, failed } = await srFinish(db, run);
     await jfTell(db, agent, run.id, { state: failed ? 'failed' : 'done', found, message, done: run.total, total: run.total }, jobs);
@@ -97,14 +107,17 @@ async function srStep({ store, env, hosts }) {
     console.error('Scrape Studio stopped in a step:', String(error?.message || error).slice(0, 200));
     if (!run) return 60000;
     run.faults = (run.faults || 0) + 1;
-    if (run.faults < SR_FAULTS) {
-      await store.put('run', run);
-      return 60000;
-    }
-    await srClear(store, run);
-    await jfTell(db, agent, run.id, { state: 'failed', message: 'It stopped because of a fault. What it had read is kept. Ask again, and tell an owner when it stops again.' }).catch(() => {});
-    return 1000;
+    run.over = run.faults >= SR_FAULTS;
+    await store.put('run', run);
+    return run.over ? srStopped(store, db, agent, run) : 60000;
   }
+}
+// It ends with a fault. The team is told first, as often as it takes, and only then it is forgotten: nobody else would ever end this request.
+async function srStopped(store, db, agent, run) {
+  const told = await jfTell(db, agent, run.id, { state: 'failed', message: 'It stopped because of a fault. What it had read is kept. Ask again, and tell an owner when it stops again.' }).then(() => true, (error) => [404, 409].includes(error?.status));
+  if (!told) return 300000;
+  await srClear(store, run);
+  return 1000;
 }
 async function srClear(store, run) {
   const old = [...await store.list({ prefix: 'robots:', limit: 1000 })].filter(([, kept]) => !(kept?.at > Date.now() - SN_ROBOTS_MS)).map(([key]) => key);
@@ -165,51 +178,60 @@ const srWords = ({ kind, sum }) => (['contacts', 'people'].includes(kind) ? `${s
 // ---------- One round: several sites side by side, each one after the other ----------
 // The boards of one system stand on one server, so they share a lane. Every Workday customer has a server of its own.
 const srLane = (board) => { const [system] = sbCut(board); return system === 'workday' ? board.split('/')[0] : system === 'greenhouse_eu' ? 'greenhouse' : system; };
+// The pieces of work that are left. key: how a piece is named in storage. calls, db: what it may need of this step.
+const srPieces = (run) => [...Object.keys(run.fills).map((board) => ({ key: 'fill ' + board, lane: srLane(board), fill: board, calls: SR_FILLS + 1, db: 3 })),
+  ...run.boards.map((board) => ({ key: 'board ' + board, lane: srLane(board), board, calls: srNeeds(board), db: 5 })),
+  ...run.sites.map((site) => ({ key: 'site ' + site, lane: 'site ' + site, site, calls: 14, db: 6 })),
+  ...run.people.map((site) => ({ key: 'people ' + site, lane: 'people ' + site, people: site, calls: SE_PAGES + 4, db: 6 }))];
 async function srRound(work) {
   const { store, net, run, dbLeft } = work, until = Date.now() + SR_ROUND_MS, busy = new Set(), held = { calls: 0, db: 0 }, trying = new Set();
-  const step = work.step = { did: false, full: false, alone: false }; // did: something was read. full: no request is left. alone: one board is the whole step
-  // The last step died while it read these: now one alone in each step. The one that does it twice more is left out.
+  // did: something was read and is stored. full: no request is left. alone: one piece is the whole step. fault: what stopped us, not a site
+  const step = work.step = { did: false, full: false, alone: false, fault: null };
+  // The last step died while it did these: now one alone in each step. The one that does it twice more is left out.
   const died = await store.get('trying');
   if (died?.length) {
     const alone = died.length === 1 ? died[0] : null, again = alone && ((run.died ||= {})[alone] = (run.died[alone] || 0) + 1) > 1;
-    run.careful = [...new Set([...(run.careful || []), ...died])].filter((board) => run.boards.includes(board));
-    if (again && run.boards.includes(alone)) { srDrop(run, alone); await srTrouble(work, alone, snStop('big', 'its list is too long to be read here')); }
+    if (again) await srGiveUp(work, alone, 'big');
+    const left = new Set(srPieces(run).map((piece) => piece.key));
+    run.careful = [...new Set([...(run.careful || []), ...died])].filter((key) => left.has(key));
     await store.put('run', run);
     await store.delete('trying');
   }
   const paused = (lane) => (run.paused?.[lane] || 0) > Date.now();
   const next = () => {
-    if (Date.now() > until || step.full) return null;
-    const lanes = new Map(), put = (lane, task) => { if (busy.has(lane) || paused(lane)) return; const list = lanes.get(lane); if (list) list.n += 1; else lanes.set(lane, { task, n: 1 }); };
-    if (run.careful?.length) return busy.size || step.alone ? null : (step.alone = true, { lane: srLane(run.careful[0]), board: run.careful[0], calls: srNeeds(run.careful[0]), db: 5 });
-    for (const board of Object.keys(run.fills)) put(srLane(board), { fill: board, calls: SR_FILLS + 1, db: 3 });
-    for (const board of run.boards) put(srLane(board), { board, calls: srNeeds(board), db: 4 });
-    for (const site of run.sites) put('site ' + site, { site, calls: 14, db: 6 });
-    for (const site of run.people) put('people ' + site, { people: site, calls: SE_PAGES + 4, db: 6 });
+    if (Date.now() > until || step.full || step.fault) return null;
+    const pieces = srPieces(run), lanes = new Map();
+    if (run.careful?.length) {
+      if (busy.size || step.alone) return null;
+      step.alone = true;
+      return pieces.find((piece) => piece.key === run.careful[0]) || null;
+    }
+    for (const piece of pieces) if (!busy.has(piece.lane) && !paused(piece.lane)) { const list = lanes.get(piece.lane); if (list) list.n += 1; else lanes.set(piece.lane, { piece, n: 1 }); }
     // The longest lane first: it is the one that everybody waits for.
-    for (const [lane, { task }] of [...lanes].sort((a, b) => b[1].n - a[1].n)) if (net.left() - held.calls >= task.calls && dbLeft() - held.db >= task.db) return { lane, ...task };
+    for (const { piece } of [...lanes.values()].sort((a, b) => b.n - a.n)) if (net.left() - held.calls >= piece.calls && dbLeft() - held.db >= piece.db) return piece;
     return null;
   };
   const worker = async () => {
-    for (let task; (task = next());) {
-      busy.add(task.lane);
-      held.calls += task.calls;
-      held.db += task.db;
-      const reader = net.task();
+    for (let piece; (piece = next());) {
+      busy.add(piece.lane);
+      held.calls += piece.calls;
+      held.db += piece.db;
+      const reader = net.task(), mine = { ...work, reader };
       try {
-        if (task.board) {
-          srDrop(run, task.board);
-          await store.put('trying', [...trying.add(task.board)]);
-          await srBoard({ ...work, reader }, task.board).catch((error) => srTrouble(work, task.board, error));
-          trying.delete(task.board);
-        } else if (task.fill) await srFill({ ...work, reader }, task.fill);
-        else if (task.site) await srSite({ ...work, reader }, task.site);
-        else await srPeople({ ...work, reader }, task.people);
+        if (run.careful) run.careful = run.careful.filter((key) => key !== piece.key);
+        await store.put('trying', [...trying.add(piece.key)]);
+        await (piece.board ? srBoard(mine, piece.board) : piece.fill ? srFill(mine, piece.fill) : piece.site ? srSite(mine, piece.site) : srPeople(mine, piece.people));
+      } catch (error) { // the database, or a fault of ours: the piece is done again, and after three times left out
+        console.error('Scrape Studio could not store', piece.key + ':', String(error?.message || error).slice(0, 160));
+        const tries = run.tries['own ' + piece.key] = (run.tries['own ' + piece.key] || 0) + 1;
+        if (tries < SR_TRIES || !await srGiveUp(work, piece.key, 'odd').then(() => true, () => false)) srPutBack(run, piece);
+        step.fault ??= error;
       } finally {
+        trying.delete(piece.key);
         reader.end();
-        busy.delete(task.lane);
-        held.calls -= task.calls;
-        held.db -= task.db;
+        busy.delete(piece.lane);
+        held.calls -= piece.calls;
+        held.db -= piece.db;
       }
     }
   };
@@ -218,20 +240,44 @@ async function srRound(work) {
   const waits = Object.values(run.paused || {}).filter((time) => time > Date.now());
   return waits.length && !step.did ? Math.min(...waits) - Date.now() + 50 : 1000;
 }
-const srNeeds = (board) => (SB_SYSTEMS[sbCut(board)[0]]?.calls || 1) + 2; // its robots.txt, and one more
-function srDrop(run, board) {
-  run.boards = run.boards.filter((one) => one !== board);
-  if (run.careful) run.careful = run.careful.filter((one) => one !== board);
+function srPutBack(run, { board, site, people }) {
+  if (board && !run.boards.includes(board)) run.boards.push(board);
+  if (site && !run.sites.includes(site)) run.sites.push(site);
+  if (people && !run.people.includes(people)) run.people.push(people);
 }
+// A piece that is left out, and what the team reads about it.
+async function srGiveUp(work, key, kind) {
+  const { run, store } = work, at = key.indexOf(' '), what = key.slice(0, at), name = key.slice(at + 1);
+  if (what === 'board') {
+    if (run.boards.includes(name)) srDrop(run, name);
+    await srTrouble(work, name, snStop(kind, 'left out'));
+  } else if (what === 'fill') {
+    if (!run.fills[name]) return;
+    delete run.fills[name];
+    await store.delete('fill:' + name); // its new jobs come with the next reading
+  } else {
+    if (what === 'site') run.sites = run.sites.filter((one) => one !== name); else run.people = run.people.filter((one) => one !== name);
+    run.sum.failed += 1;
+    run.notes.push(`${hcDomain(name) || 'The address'} could not be read: ${kind === 'big' ? 'its pages are too long' : 'what it says could not be stored'}.`);
+  }
+  work.step.did = true;
+}
+const srNeeds = (board) => (SB_SYSTEMS[sbCut(board)[0]]?.calls || 1) + 2; // its robots.txt, and one more
+const srDrop = (run, board) => { run.boards = run.boards.filter((one) => one !== board); };
 
 // ---------- One board ----------
 const srEurope = (job) => /\b(?:EMEA|Europe|European Union|EU|EEA)\b/i.test(job.place || '') && (job.mode === 'remote' || /\bremote\b/i.test(job.place || ''));
-// Kept: every job in Ireland, one from home for all of Europe, and abroad what the search asks for.
+// Kept: every job in Ireland, one from home for all of Europe, and abroad what the search asks for. "ask": the list does not say where it is ("2 Locations"),
+// so the advert has to.
 function srWanted(run, job) {
   if (!job.id || !job.title || !job.url) return false;
   if (job.here || ssFits(job.place, SR_HOME) === true || srEurope(job)) return true;
-  return run.want.length > SR_HOME.length && ssFits(job.place, run.want.slice(SR_HOME.length)) === true && srTitleFits(run.ask, job.title);
+  const abroad = run.want.length > SR_HOME.length, fits = ssFits(job.place, abroad ? run.want.slice(SR_HOME.length) : SR_HOME);
+  if (fits === false || (fits === null && !job.asked) || (abroad && !srTitleFits(run.ask, job.title))) return false;
+  return fits || 'ask';
 }
+// Still wanted with what its advert says? An advert that says less about the place than the list did takes nothing away.
+const srStays = (run, before, after) => srWanted(run, { ...after, asked: false }) === true || (ssFits(after.place, run.want) === null && srWanted(run, { ...before, asked: false }) === true);
 // Adverts with an address that opens, each address once. A few employers still print theirs with http, and their sites answer on https.
 const srSecure = (link) => (typeof link === 'string' ? link.replace(/^http:\/\//i, 'https://') : link);
 function srOpenable(jobs) {
@@ -256,8 +302,10 @@ function srRecord(source, job, at) {
     found_on: SB_SYSTEMS[system].label, system: SB_SYSTEMS[system].label.toLowerCase(), agency: Boolean(source.agency) || SR_AGENCY.test(company), posted: job.posted, until: job.until, checked_at: at,
     ...(text ? { level: ssLevel(job.title, text), needs_language: said.needs, written_in: said.written, visa: ssVisa(text) } : {}) };
 }
-const srSource = (db, board) => stmt(db, 'SELECT board, name, site, agency, misses FROM scrape_sources WHERE board = ?', board);
-const srKnown = (db, board) => stmt(db, "SELECT studio_id AS id, url, title, place FROM job_finds WHERE studio_id > ?1 AND studio_id < ?2 AND status = 'open'", board + ':', board + ';');
+const srSource = (db, board) => stmt(db, 'SELECT board, name, site, agency, blank FROM scrape_sources WHERE board = ?', board);
+// +status: found by the board. Without the plus SQLite goes through every open job of all employers instead, for each board again, and a reading of
+// everybody would use up what the plan allows a day.
+const srKnown = (db, board) => stmt(db, "SELECT studio_id AS id, url, title, place FROM job_finds WHERE studio_id > ?1 AND studio_id < ?2 AND +status = 'open'", board + ':', board + ';');
 async function srSave({ db, run, agent }, source, records, { gone = [], extra = [] } = {}) {
   const sum = { created: 0, closed: 0 };
   for (let at = 0; at === 0 || at < records.length; at += SR_SAVE) {
@@ -273,57 +321,73 @@ async function srSave({ db, run, agent }, source, records, { gone = [], extra = 
 async function srBoard(work, board) {
   const { db, reader, run, store } = work, [system, name] = sbCut(board), tool = SB_SYSTEMS[system], at = now();
   const [about, had] = await batch(db, [srSource(db, board), srKnown(db, board)]), source = about.results[0], known = new Map(had.results.map((job) => [job.id.slice(board.length + 1), job]));
+  srDrop(run, board);
   if (!source || !tool) return;
-  const read = await tool.read(name, reader, run.want), wanted = read.jobs.filter((job) => srWanted(run, job)), here = srOpenable(wanted), ids = new Set(read.jobs.map((job) => String(job.id)));
-  work.step.did = true;
-  // Its whole list was empty the last time too, or it never had a job here: then it is true.
-  const empty = !read.jobs.length && known.size > 0 && !source.misses;
-  const gone = read.complete === false || empty ? [] : [...known].filter(([id, job]) => !ids.has(id) && (!read.narrowed || ssFits(job.place, run.want) === true)).map(([, job]) => ({ id: job.id, url: job.url, reason: 'It is not on the employer’s own list any more.' }));
-  // The list of these systems has no text. A job that is new, or has another title now, is read by itself; the others stay as they are.
-  let save = here, fill = [];
-  if (tool.fill) {
-    fill = here.filter((job) => known.get(String(job.id))?.title !== ssOne(job.title));
-    save = [];
-    if (fill.length > SR_ALL_AT && tool.all) {
-      const full = new Map((await tool.all(name, reader)).map((job) => [String(job.id), job]));
-      save = fill.map((job) => full.get(String(job.id)) || job);
-      fill = [];
+  let read, wanted, here, records, fill = [], unsure = 0;
+  try {
+    read = await tool.read(name, reader, run.want);
+    wanted = read.jobs.filter((job) => { const said = srWanted(run, job); return said === true || (said && (known.has(String(job.id)) || ++unsure <= SR_UNSURE)); });
+    here = srOpenable(wanted);
+    // The list of these systems has no text. A job that is new, or has another title now, is read by itself; the others stay as they are.
+    let save = here;
+    if (tool.fill) {
+      fill = here.filter((job) => known.get(String(job.id))?.title !== ssOne(job.title));
+      save = [];
+      if (fill.length > SR_ALL_AT && tool.all) {
+        const full = new Map((await tool.all(name, reader)).map((job) => [String(job.id), job]));
+        save = fill.map((job) => full.get(String(job.id)) || job);
+        fill = [];
+      }
     }
-  }
+    records = save.map((job) => srRecord(source, job, at));
+  } catch (error) { return srTrouble(work, board, error); }
+  const ids = new Set(read.jobs.map((job) => String(job.id)));
+  // Its list was empty or not there the last time too, or it never had a job here: then it is true.
+  const empty = !read.jobs.length && known.size > 0 && !source.blank;
+  const gone = read.complete === false || empty ? [] : [...known].filter(([id, job]) => !ids.has(id) && (!read.narrowed || ssFits(job.place, run.want) === true)).map(([, job]) => ({ id: job.id, url: job.url, reason: 'It is not on the employer’s own list any more.' }));
   const shut = wanted.length - here.length;
   const problem = empty ? 'Its list was empty. It is looked at once more before its jobs are closed.' : read.note || (shut ? srMany(shut, 'job', 'jobs') + ' left out: no address of their own.' : null);
-  await srSave(work, source, save.map((job) => srRecord(source, job, at)), { gone, extra: [
-    stmt(db, 'UPDATE scrape_sources SET read_at = ?2, tried_at = ?2, jobs = ?3, problem = ?4, misses = ?5 WHERE board = ?1', board, at, empty ? known.size : here.length, problem, empty ? 1 : 0),
-    stmt(db, "UPDATE job_finds SET listed_at = ?3 WHERE studio_id > ?1 AND studio_id < ?2 AND status = 'open' AND max(COALESCE(listed_at, ''), updated_at) < ?4", board + ':', board + ';', at, new Date(Date.parse(at) - SR_SEEN_DAYS * 86400000).toISOString()),
+  if (fill.length) await store.put('fill:' + board, fill.map(({ text, ...job }) => job));
+  await srSave(work, source, records, { gone, extra: [
+    stmt(db, 'UPDATE scrape_sources SET read_at = ?2, tried_at = ?2, jobs = ?3, problem = ?4, misses = ?5, blank = ?5 WHERE board = ?1', board, at, empty ? known.size : here.length, problem, empty ? 1 : 0),
+    // Only what is on the list that was just read: a job abroad from an earlier search is not asked for now, and nobody may say that it is still there.
+    stmt(db, "UPDATE job_finds SET listed_at = ?2 WHERE studio_id IN (SELECT value FROM json_each(?1)) AND +status = 'open' AND max(COALESCE(listed_at, ''), updated_at) < ?3",
+      JSON.stringify([...known].filter(([id]) => ids.has(id)).map(([, job]) => job.id)), at, new Date(Date.parse(at) - SR_SEEN_DAYS * 86400000).toISOString()),
     ...(here.length ? [jfSeenStatement(db, here.slice(0, JF_SEEN).map((job) => srSecure(job.url)), at)] : [])] });
+  work.step.did = true;
   run.sum.read += 1;
   run.sum.jobs += here.length;
   if (run.kind === 'employer') Object.assign(run, { board, name: source.name, all: read.jobs.length });
-  if (fill.length) {
-    run.fills[board] = fill.length;
-    await store.put('fill:' + board, fill.map(({ text, ...job }) => job));
-  }
+  if (fill.length) run.fills[board] = fill.length;
 }
-// The adverts of a board one by one. One that is gone is left out; one that cannot be read is kept with what the list says.
+// The adverts of a board one by one. One that is gone is left out; one that cannot be read is kept with what the list says. A site that gives its list but
+// asks again and again to slow down with its adverts is not waited for.
 async function srFill(work, board) {
-  const { db, reader, run, store } = work, [system, name] = sbCut(board), tool = SB_SYSTEMS[system], at = now(), jobs = await store.get('fill:' + board) || [], records = [];
+  const { db, reader, run, store } = work, [system, name] = sbCut(board), tool = SB_SYSTEMS[system], at = now(), jobs = await store.get('fill:' + board) || [], records = [], keep = (job, more = job) => { if (srStays(run, job, more)) records.push(more); };
   const source = await srSource(db, board).first();
-  let stop = null;
-  while (jobs.length && records.length < SR_FILLS && !stop) {
+  let read = 0, stop = null;
+  while (jobs.length && read < SR_FILLS && !stop) {
     const [job] = jobs;
     try {
       const more = await tool.fill(name, job, reader);
-      if (more) records.push({ ...job, ...Object.fromEntries(Object.entries(more).filter(([, value]) => value !== '' && value != null)) });
+      if (more) keep(job, { ...job, ...Object.fromEntries(Object.entries(more).filter(([, value]) => value !== '' && value != null)) });
     } catch (error) {
       if (!error.kind && !error.status) console.warn('Scrape Studio could not read an advert of', board + ':', String(error.message).slice(0, 120));
-      if (error.kind === 'room' || error.kind === 'busy') { stop = error; if (error.until) (run.paused ||= {})[srLane(board)] = error.until; break; }
-      if (['refused', 'robots'].includes(error.kind)) { records.push(...jobs.splice(0)); break; }
-      if (error.kind !== 'gone' && error.status !== 404) records.push(job);
+      if (error.kind === 'room' || error.kind === 'busy') {
+        stop = error;
+        if (error.until) (run.paused ||= {})[srLane(board)] = error.until;
+        const tries = run.tries['adverts ' + board] = read ? 0 : (run.tries['adverts ' + board] || 0) + 1;
+        if (tries >= SR_TRIES) jobs.splice(0).forEach((one) => keep(one));
+        break;
+      }
+      if (['refused', 'robots'].includes(error.kind)) { jobs.splice(0).forEach((one) => keep(one)); break; }
+      if (error.kind !== 'gone' && error.status !== 404) keep(job);
     }
     jobs.shift();
+    read += 1;
   }
-  work.step.did = true;
   if (records.length) await srSave(work, source, records.map((job) => srRecord(source, job, at)));
+  if (read || !jobs.length) work.step.did = true;
   if (jobs.length) { await store.put('fill:' + board, jobs); run.fills[board] = jobs.length; return; }
   delete run.fills[board];
   await store.delete('fill:' + board);
@@ -337,14 +401,14 @@ async function srTrouble(work, board, error) {
   if (kind === 'busy') (run.paused ||= {})[srLane(board)] = error.until || Date.now() + 5000;
   if ((kind === 'busy' && tries < SR_TRIES) || (kind === 'down' && tries < 2)) { run.boards.push(board); return; }
   if (kind === 'odd') console.warn('Scrape Studio could not read', board + ':', String(error?.message || error).slice(0, 160));
+  const words = SR_PROBLEM[kind] || 'Its answer could not be read.', at = now();
+  // Not there for the second time: its jobs are closed. The fifth time: it is not read any more. Other trouble between them changes nothing (blank).
+  const [about, , had] = await batch(db, [srSource(db, board), stmt(db, `UPDATE scrape_sources SET tried_at = ?2, problem = CASE WHEN ?4 AND blank >= 4 THEN ?3 || ' Taken off the list.' ELSE ?3 END, misses = misses + 1, blank = blank + ?4, state = CASE WHEN ?4 AND blank >= 4 THEN 'off' ELSE state END WHERE board = ?1`,
+    board, at, words, kind === 'gone' ? 1 : 0), srKnown(db, board)]);
   work.step.did = true;
   run.sum.failed += 1;
-  const words = SR_PROBLEM[kind] || 'Its answer could not be read.', at = now();
   run.notes.push(words);
-  // Gone twice: its jobs are closed. Gone five times: it is not read any more.
-  const [about, , had] = await batch(db, [srSource(db, board), stmt(db, `UPDATE scrape_sources SET tried_at = ?2, problem = CASE WHEN ?4 AND misses >= 4 THEN ?3 || ' Taken off the list.' ELSE ?3 END, misses = misses + 1, state = CASE WHEN ?4 AND misses >= 4 THEN 'off' ELSE state END WHERE board = ?1`,
-    board, at, words, kind === 'gone' ? 1 : 0), srKnown(db, board)]);
-  if (kind === 'gone' && about.results[0]?.misses >= 1 && had.results.length) {
+  if (kind === 'gone' && about.results[0]?.blank >= 1 && had.results.length) {
     await srSave({ db, run, agent }, about.results[0], [], { gone: had.results.map((job) => ({ id: job.id, url: job.url, reason: 'The employer’s list of jobs is not there any more.' })) });
   }
 }
@@ -386,16 +450,17 @@ async function srSite(work, typed) {
     found = { board: '', stop: error };
     if (!error.kind) console.warn('Scrape Studio could not look for the list of an employer:', String(error.message).slice(0, 160));
   }
-  work.step.did = true;
-  run.sites = run.sites.filter((one) => one !== typed);
+  const over = () => { work.step.did = true; run.sites = run.sites.filter((one) => one !== typed); };
   if (!found.board) {
+    over();
     run.sum.failed += 1;
     run.notes.push(found.stop ? `${hcDomain(typed) || 'The address'} could not be read: ${found.stop.message}.` : `No list of jobs that can be read was found on ${hcDomain(typed) || 'this page'}. Enter the address of its careers page, or of one of its jobs.`);
     return;
   }
   const [, slug] = sbCut(found.board), name = (found.name || slug.split('/')[0].replace(/\.[a-z.]+$/i, '').replace(/[-_]+/g, ' ').replace(/(^| )\p{L}/gu, (one) => one.toUpperCase())).slice(0, 160);
   await srWrite(stmt(db, `INSERT INTO scrape_sources (board, name, site, agency, chosen, added_by, added_at) VALUES (?1, ?2, ?3, ?4, 1, 'the team', ?5)
-    ON CONFLICT(board) DO UPDATE SET state = 'on', chosen = 1, misses = 0, site = COALESCE(scrape_sources.site, excluded.site)`, found.board, name, found.site || null, SR_AGENCY.test(name) ? 1 : 0, now()));
+    ON CONFLICT(board) DO UPDATE SET state = 'on', chosen = 1, misses = 0, blank = 0, site = COALESCE(scrape_sources.site, excluded.site)`, found.board, name, found.site || null, SR_AGENCY.test(name) ? 1 : 0, now()));
+  over();
   if (!run.boards.includes(found.board)) { run.boards.unshift(found.board); run.total += 1; }
 }
 
@@ -408,14 +473,13 @@ async function srPeople(work, site) {
     if (!error.kind) console.warn('Scrape Studio could not look for contacts:', String(error.message).slice(0, 160));
     read = { contacts: [], pages: 0, stop: error };
   }
-  work.step.did = true;
-  run.people = run.people.filter((one) => one !== site);
-  run.sum.read += 1;
-  if (!read.pages) { run.sum.failed += 1; run.notes.push(`${site} could not be read: ${read.stop?.message || 'it did not answer'}.`); return; }
+  const over = () => { work.step.did = true; run.people = run.people.filter((one) => one !== site); run.sum.read += 1; };
+  if (!read.pages) { over(); run.sum.failed += 1; run.notes.push(`${site} could not be read: ${read.stop?.message || 'it did not answer'}.`); return; }
   const room = run.most ? Math.max(0, run.most - run.sum.people) : read.contacts.length;
-  if (!read.contacts.length || !room) return;
+  if (!read.contacts.length || !room) return over();
   const known = read.company || (await stmt(db, "SELECT company FROM job_finds WHERE company_site = ? AND agency = 0 LIMIT 1", site).first())?.company || site.split('.')[0].replace(/^./, (one) => one.toUpperCase());
   const { counts } = await hcTake(db, read.contacts.slice(0, room).map((one) => ({ ...one, company: known.slice(0, 160), company_domain: site, verification: 'printed', source: 'Scrape Studio', source_on: todayInDublin(), country: read.irish ? 'IE' : null, ...(run.tag ? { ask: run.id } : {}) })), agent);
+  over();
   run.sum.people += counts.created + counts.updated + counts.unchanged;
   run.sum.news += counts.created;
 }
@@ -452,7 +516,7 @@ async function srFinish(db, { id, kind, at, ask, sum, notes, board, name, all: m
   }
   if (kind === 'employer') {
     if (!board) return { found: 0, failed: true, message: notes[0] || 'Its list of jobs could not be read.', jobs: null };
-    const jobs = (await all(stmt(db, "SELECT id FROM job_finds WHERE studio_id > ?1 AND studio_id < ?2 AND status = 'open' ORDER BY fresh_on DESC, id DESC LIMIT ?3", board + ':', board + ';', SR_FOUND))).map((row) => row.id);
+    const jobs = (await all(stmt(db, "SELECT id FROM job_finds WHERE studio_id > ?1 AND studio_id < ?2 AND +status = 'open' ORDER BY fresh_on DESC, id DESC LIMIT ?3", board + ':', board + ';', SR_FOUND))).map((row) => row.id);
     return { found: jobs.length, jobs, message: `${name} is on the list of employers now (${SB_SYSTEMS[sbCut(board)[0]].label}). ${srMany(many, 'open job', 'open jobs')} in all, ${jobs.length.toLocaleString('en-IE')} in Ireland.` };
   }
   if (kind === 'search') {
@@ -486,7 +550,7 @@ async function srStaffSources(env, url) {
 async function srStaffSource(request, env, user) {
   const db = env.DB, data = await readJson(request, 2048), board = sbBoard(data.board);
   if (!board || !['on', 'off'].includes(data.state)) fail(422, 'Choose an employer from the list.');
-  const [saved] = await batch(db, [stmt(db, 'UPDATE scrape_sources SET state = ?2, misses = 0, problem = NULL, tried_at = NULL, changed_by = ?3 WHERE board = ?1 AND state <> ?2', board, data.state, user.email),
+  const [saved] = await batch(db, [stmt(db, 'UPDATE scrape_sources SET state = ?2, misses = 0, blank = 0, problem = NULL, tried_at = NULL, changed_by = ?3 WHERE board = ?1 AND state <> ?2', board, data.state, user.email),
     trackActivity(db, 'staff', user, data.state === 'on' ? 'Scrape Studio reads an employer again' : 'Scrape Studio stopped reading an employer', board, now(), { afterWrite: true })]);
   const row = await stmt(db, `SELECT ${SR_SELECT} FROM scrape_sources s WHERE s.board = ?`, board).first();
   if (!row) fail(404, 'This employer is not on the list.');

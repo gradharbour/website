@@ -13,7 +13,7 @@ const SE_NAME = /(?:\p{Lu}[\p{L}'’-]+(?:[^\S\n]+(?:de|van|von|der|di|la|mac|mc
 // The links of a page on the employer's own site, the ones about jobs first: [{ url, words }].
 function seLinks({ url, html }, site) {
   const seen = new Map();
-  for (const [, , address, words] of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(["'])([^"'#]+)[^"']*\1[^>]*>([\s\S]{0,300}?)<\/a>/gi)) {
+  for (const [, , address, words] of html.matchAll(/<a\b[^>]{0,2000}?\bhref\s*=\s*(["'])([^"'#]+)[^"']*\1[^>]*>([\s\S]{0,300}?)<\/a>/gi)) {
     let to;
     try { to = new URL(ssUnescape(address), url); } catch { continue; }
     if (to.protocol === 'http:') to.protocol = 'https:';
@@ -33,7 +33,7 @@ function seOwns(local, name) {
 function seContacts({ html }, site, roles = []) {
   const found = new Map();
   // Block ends become line ends and every mailto stands in the text as its address, so that a name and a job are looked for beside it.
-  const text = ssPlain(html.replace(/<a\b[^>]*?\bhref\s*=\s*["']mailto:([^"'?]+)[^"']*["'][^>]*>([\s\S]{0,300}?)<\/a>/gi, (all, address, words) => { let plain = address; try { plain = decodeURIComponent(address); } catch { /* as it stands */ } return ` ${words} ${plain} `; }), 200000);
+  const text = ssPlain(html.replace(/<a\b[^>]{0,2000}?\bhref\s*=\s*["']mailto:([^"'?]+)[^"']*["'][^>]*>([\s\S]{0,300}?)<\/a>/gi, (all, address, words) => { let plain = address; try { plain = decodeURIComponent(address); } catch { /* as it stands */ } return ` ${words} ${plain} `; }), 200000);
   const hits = [...text.matchAll(/(?<![\w.+-])[A-Za-z0-9][\w.+'-]{0,63}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}(?![\w-])/g)];
   for (const [n, hit] of hits.entries()) {
     const email = hit[0].toLowerCase(), local = email.split('@')[0];
@@ -50,7 +50,7 @@ function seContacts({ html }, site, roles = []) {
   return [...found.values()];
 }
 // How a site calls itself.
-const seCompany = ({ html }) => ssOne(ssUnescape(/<meta\b[^>]*?property\s*=\s*["']og:site_name["'][^>]*?content\s*=\s*["']([^"']{2,80})["']/i.exec(html)?.[1] || /<meta\b[^>]*?content\s*=\s*["']([^"']{2,80})["'][^>]*?property\s*=\s*["']og:site_name["']/i.exec(html)?.[1] || ''));
+const seCompany = ({ html }) => ssOne(ssUnescape(/<meta\b[^>]{0,500}?property\s*=\s*["']og:site_name["'][^>]{0,500}?content\s*=\s*["']([^"']{2,80})["']/i.exec(html)?.[1] || /<meta\b[^>]{0,500}?content\s*=\s*["']([^"']{2,80})["'][^>]{0,500}?property\s*=\s*["']og:site_name["']/i.exec(html)?.[1] || ''));
 
 // Every page of one employer that may name somebody who hires. Returns { contacts, pages, company, stop }: stop says why nothing could be read.
 async function sePeople(site, net, { roles = [] } = {}) {

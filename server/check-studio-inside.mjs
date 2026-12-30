@@ -98,7 +98,7 @@ const sql = new DatabaseSync(':memory:');
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((one) => one.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
-let calls = 0;
+let calls = 0, broken = null; // broken: which statements the database refuses now
 class Statement {
   constructor(query, args = []) { this.query = query; this.args = args; }
   bind(...args) {
@@ -107,10 +107,11 @@ class Statement {
   }
   read() {
     const prepared = sql.prepare(this.query);
+    if (broken?.(this.query)) throw new Error('D1_ERROR: made up');
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args), meta: { changes: 0 } };
     return { success: true, results: [], meta: prepared.run(...this.args) };
   }
-  async first() { calls++; return sql.prepare(this.query).get(...this.args) || null; }
+  async first() { calls++; return this.read().results[0] || null; }
   async all() { calls++; return this.read(); }
   async run() { calls++; return this.read(); }
 }
@@ -234,7 +235,7 @@ assert.match(done.message, /3 employers could not be read/);
 assert.equal(done.done, done.total);
 assert.deepEqual(rows("SELECT title FROM job_finds WHERE studio_id LIKE 'greenhouse:acme:%' ORDER BY title").map((one) => one.title), ['Engineer', 'Sales Development Representative'], 'jobs in Ireland and those from home for all of Europe. New York is not kept');
 let job = row("SELECT * FROM job_finds WHERE studio_id = 'greenhouse:acme:1'");
-assert.deepEqual([job.company, job.company_site, job.level, job.visa, job.sent_by, job.system, job.found_on, job.agency, job.status], ['Acme', 'acme.ie', 'mid', 'refuses', 'Scrape Studio', 'greenhouse', 'Greenhouse', 0, 'open'], 'the advert was read for what it says');
+assert.deepEqual([job.company, job.company_site, job.level, job.visa, job.sent_by, job.system, job.found_on, job.agency, job.status], ['Acme', 'acme.ie', 'mid', 'refuses', 'Scrape Studio inside', 'greenhouse', 'Greenhouse', 0, 'open'], 'the advert was read for what it says');
 assert.equal(row("SELECT level FROM job_finds WHERE studio_id = 'greenhouse:big:100'").level, 'graduate', 'many new adverts come with one request');
 assert.equal(asked.filter((one) => one.key.startsWith(gh('big'))).length, 2, 'the list, and the list with all texts');
 job = row("SELECT * FROM job_finds WHERE studio_id = 'ashby:Gamma Labs:g1'");
@@ -451,7 +452,171 @@ assert.equal(deaths, 3);
 assert.match(about(deadly).problem, /too long/);
 assert.ok(about('greenhouse:acme').read_at > made.askedAt, 'the others were read');
 
+// ---------- Trouble: a new start for each ----------
+const quiet = async (work) => { const said = [console.error, console.warn]; console.error = console.warn = () => {}; try { return await work(); } finally { [console.error, console.warn] = said; } };
+const anew = (...boards) => { sql.exec('DELETE FROM job_finds; DELETE FROM scrape_sources; DELETE FROM scrape_requests'); kept.clear(); alarm = null; web = {}; asked = []; studio = new ScrapeStudio({ storage }, env); for (const board of boards) source(board, board.split(':')[1].split('/')[0]); };
+const read = async (data = { kind: 'project' }, most = 200) => { clock += 60000; const { id } = await ask(data); await works(most); return askState(id); };
+const list = (name) => 'api.lever.co/v0/postings/' + name + '?mode=json', lever = (name, ...ids) => ids.map((id) => ({ id, text: 'Accountant', hostedUrl: `https://jobs.lever.co/${name}/${id}`, categories: { location: 'Galway' }, createdAt: Date.parse('2026-12-20'), descriptionPlain: 'Sums.' }));
+const stand = (order = 'studio_id') => rows('SELECT title, place, status FROM job_finds ORDER BY ' + order).map((one) => Object.values(one).join(' / '));
+
+// Other trouble before it does not make the first empty list, or the first "not there", the second.
+for (const [first, second] of [[500, () => reply([])], [403, () => reply('', 404)]]) {
+  anew('lever:beta');
+  site(list('beta'), lever('beta', 'b1'));
+  await read();
+  site(list('beta'), () => reply('', first));
+  for (let n = 0; n < 4; n++) await read();
+  site(list('beta'), second);
+  await read();
+  assert.deepEqual([stand(), about('lever:beta').state], [['Accountant / Galway / open'], 'on'], first + ', then the first time');
+  await read();
+  assert.deepEqual(stand(), ['Accountant / Galway / closed'], first + ', then the second time');
+}
+
+// The adverts of an employer ask to slow down for ever: its jobs are kept with what the list says, and whoever waits behind it is served.
+const wd = 'omega.wd1.myworkdayjobs.com/wday/cxs/omega/Careers', wdJob = (id, title, land, place = land) => ({ id, land, title, externalPath: `/job/x/${title.replace(/ /g, '-')}_${id}`, locationsText: place, postedOn: 'Posted Today' });
+// field: what its filter is called. lands: the values of that filter that it offers. where: what the advert says of the place.
+const workday = (jobs, lands, { field = 'locationCountry', name = 'Country', where = {} } = {}) => {
+  site(wd + '/jobs', ({ init }) => {
+    const { appliedFacets, offset } = JSON.parse(init.body), ids = Object.values(appliedFacets).flat(), fit = ids.length ? jobs.filter((one) => ids.includes('id-' + one.land)) : jobs;
+    return reply({ total: offset ? 0 : fit.length, jobPostings: fit.slice(offset, offset + 20), facets: [{ facetParameter: field, descriptor: name, values: lands.map((land) => ({ descriptor: land, id: 'id-' + land })) }] });
+  });
+  for (const one of jobs) site(wd + one.externalPath, { jobPostingInfo: { title: one.title, location: one.locationsText, country: { descriptor: where[one.id] || one.land }, startDate: '2026-12-29', jobDescription: '<p>Work.</p>' } });
+};
+anew('workday:omega/wd1/Careers', 'lever:beta');
+site(list('beta'), lever('beta', 'b1'));
+workday([wdJob('R1', 'Analyst', 'Ireland', 'Dublin')], ['Ireland']);
+site(wd + '/job/x/Analyst_R1', () => reply('', 429));
+done = await read(undefined, 20);
+assert.equal(done.state, 'done');
+assert.deepEqual(stand('title'), ['Accountant / Galway / open', 'Analyst / Dublin / open']);
+assert.equal(asked.filter((one) => one.key.endsWith('Analyst_R1')).length, 3);
+
+// The database refuses for a while: every employer is read again. When it goes on, the request ends with words, even if that takes a while too.
+const names = Array.from({ length: 12 }, (_, n) => 'e' + n), writes = (query) => /^\s*(?:UPDATE|INSERT|DELETE)/i.test(query);
+for (const steps of [2, 8]) {
+  anew(...names.map((name) => 'lever:' + name));
+  for (const name of names) site(list(name), lever(name, name));
+  clock += 60000;
+  made = await ask({ kind: 'project' });
+  await quiet(async () => {
+    for (let n = 0; alarm !== null; n++) {
+      assert.ok(n < 60);
+      clock = Math.max(clock, alarm); alarm = null;
+      broken = n > 0 && n <= steps ? writes : asked.length || n ? null : (query) => asked.length > 0 && writes(query);
+      await settle(studio.alarm());
+    }
+  });
+  broken = null;
+  done = await askState(made.id);
+  if (steps === 2) assert.deepEqual([done.state, stand().length], ['done', 12], 'no employer is lost: ' + done.message);
+  else assert.match(done.state + ' ' + done.message, /^failed It stopped because of a fault/);
+  assert.equal(kept.has('run'), false);
+}
+await quiet(async () => {
+  anew('lever:beta');
+  site(list('beta'), []);
+  broken = (query) => /json_object\('at'/.test(query); // the last thing it writes
+  assert.equal((await read(undefined, 10)).state, 'failed', 'a fault at the very end comes to an end too');
+  broken = null;
+});
+
+// Three websites side by side with heavy pages: none waits for the others for ever. And a request that is cancelled is forgotten before the next round.
+anew();
+const heavy = '<!--' + 'x'.repeat(2 * 1048576) + '-->';
+for (const name of ['aa.ie', 'bb.ie', 'cc.ie']) {
+  site(name + '/', `<html><body>${Array.from({ length: 9 }, (_, n) => `<a href="/careers/${n}">Careers ${n}</a>`).join('')}${heavy}</body></html>`);
+  for (let n = 0; n < 9; n++) site(name + '/careers/' + n, `<html><body>careers@${name}${heavy}</body></html>`);
+}
+done = null;
+clock += 60000;
+made = await ask({ kind: 'people', ask: { companies: ['aa.ie', 'bb.ie', 'cc.ie'], most: 100 } });
+await works(6);
+done = (await call('/api/staff/scrapes?people=1')).asks.find((one) => one.id === made.id);
+assert.deepEqual([done.state, done.found], ['done', 3], done.message);
+made = await ask({ kind: 'people', ask: { companies: ['aa.ie'], most: 100 } });
+kept.set('run', { id: made.id, kind: 'people', boards: [], sites: [], people: ['aa.ie'], fills: {}, tries: {}, notes: [], sum: {} });
+await call('/api/staff/scrapes/' + made.id, { method: 'DELETE' });
+asked = [];
+await works(3);
+assert.deepEqual([asked.length, kept.has('run')], [0, false]);
+// A website that lets the step die twice when it is alone is left out as well.
+kept.set('trying', ['people aa.ie']);
+made = await ask({ kind: 'people', ask: { companies: ['aa.ie', 'bb.ie'], most: 100 } });
+clock = Math.max(clock, alarm); alarm = null;
+kept.set('run', { id: made.id, kind: 'people', at: new Date().toISOString(), want: ['Ireland'], boards: [], sites: [], people: ['aa.ie', 'bb.ie'], fills: {}, tries: {}, notes: [], total: 2, died: { 'people aa.ie': 1 }, sum: { read: 0, jobs: 0, created: 0, closed: 0, failed: 0, people: 0, news: 0 } });
+await call('/api/staff/scrapes');
+await studio.fetch();
+await works(4);
+assert.equal(asked.some((one) => one.host === 'aa.ie'), false);
+done = (await call('/api/staff/scrapes?people=1')).asks.find((one) => one.id === made.id);
+assert.match(done.state + ' ' + done.message, /^done .*1 website could not be read/);
+
+// Half a list closes nothing: Amazon breaks off, and at Workday a job comes in between two pages.
+anew('amazon:IRL');
+const parcels = Array.from({ length: 150 }, (_, n) => ({ id_icims: String(1000 + n), title: 'Role ' + n, job_path: '/en/jobs/' + (1000 + n), normalized_location: 'Dublin, IRL', posted_date: 'December 20, 2026' })), page = (from) => `www.amazon.jobs/en/search.json?country=IRL&result_limit=100&offset=${from}&sort=recent`;
+site(page(0), { error: null, hits: 150, jobs: parcels.slice(0, 100) });
+site(page(100), { error: null, hits: 150, jobs: parcels.slice(100) });
+await read();
+const opened = () => row("SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open'").n;
+assert.equal(opened(), 150);
+for (const half of [{ error: 'later', hits: 0 }, { error: null, hits: 0, jobs: [] }]) {
+  site(page(100), half);
+  await read();
+  assert.equal(opened(), 150);
+}
+site(page(0), { error: null, hits: 99, jobs: parcels.slice(0, 99) });
+await read();
+assert.equal(opened(), 99, 'a whole list that is shorter closes the others');
+anew('workday:omega/wd1/Careers');
+const many = Array.from({ length: 40 }, (_, n) => wdJob('R' + n, 'Role ' + n, 'Ireland', 'Dublin'));
+workday(many, ['Ireland']);
+await read();
+assert.equal(opened(), 40);
+const plain = web[wd + '/jobs'];
+let once = 0;
+site(wd + '/jobs', (one) => { if (JSON.parse(one.init.body).offset === 20 && !once++) { many.unshift(wdJob('N1', 'Role new', 'Ireland', 'Dublin')); } return plain(one); });
+await read();
+assert.equal(row("SELECT COUNT(*) AS n FROM job_finds WHERE status <> 'open'").n, 0);
+
+// Workday and places abroad. Only the jobs of the search are kept from there, a town is looked for by its offices, and a job abroad that nobody asks
+// for any more is not called "still there".
+const uk = [wdJob('I1', 'Account Executive', 'Ireland', 'Dublin'), wdJob('U1', 'Account Executive', 'United Kingdom', 'London'), wdJob('U2', 'Forklift Driver', 'United Kingdom', 'London'), wdJob('U3', 'Account Executive', 'United Kingdom', '2 Locations')];
+anew('workday:omega/wd1/Careers');
+workday(uk, ['Ireland', 'United Kingdom']);
+const wants = (...places) => ({ kind: 'search', ask: { titles: ['Account Executive'], places, most: 1000 } });
+assert.equal((await read(wants('United Kingdom'))).found, 2);
+assert.deepEqual(stand(), ['Account Executive / Dublin, Ireland / open', 'Account Executive / London, United Kingdom / open', 'Account Executive / 2 Locations, United Kingdom / open']);
+await read(wants('London'));
+assert.equal(stand().every((one) => one.endsWith('open')), true, 'a town is no country: nothing is closed by it');
+anew('workday:omega/wd1/Careers');
+workday(uk, ['Ireland', 'United Kingdom']);
+assert.equal((await read(wants('London'))).found, 1, 'London is found without a filter for it');
+uk.splice(1);
+for (let n = 0; n < 5; n++) { clock += 40 * 86400000; await read(); }
+await settle(P.retention(env));
+assert.deepEqual(stand(), ['Account Executive / Dublin, Ireland / open'], 'the job in London was cleared away as forgotten, the one in Dublin was seen again');
+// Offices whose names say nothing: the advert decides.
+anew('workday:omega/wd1/Careers');
+workday([wdJob('D1', 'Analyst', 'Dublin'), wdJob('H1', 'Nurse', 'Remote'), wdJob('H2', 'Baker', 'Remote')], ['Dublin', 'Remote'], { field: 'locations', name: 'Locations', where: { D1: 'Ireland', H1: 'United States of America', H2: 'Ireland' } });
+await read();
+assert.deepEqual(stand(), ['Analyst / Dublin, Ireland / open', 'Baker / Remote, Ireland / open']);
+
+// No statement of a reading goes through all open jobs: with every employer that would be more than the plan allows a day.
+const said = new Set();
+broken = (query) => { said.add(query); return false; };
+workday([wdJob('D1', 'Analyst', 'Dublin')], ['Dublin'], { field: 'locations', name: 'Locations', where: { D1: 'Ireland' } });
+await read();
+broken = null;
+const through = [...said].filter((query) => /job_finds/.test(query)).filter((query) => sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...Array(query.split('?').length - 1).fill('[]')).some((one) => /job_finds_status_idx|SCAN (?:job_finds|j)\b/.test(one.detail)));
+assert.ok([...said].filter((query) => /job_finds/.test(query)).length >= 4);
+assert.deepEqual(through, []);
+// A Scrape Studio outside that has the same name and sends its whole list takes nothing away from this one.
+assert.equal(rows("SELECT DISTINCT sent_by FROM job_finds")[0].sent_by, 'Scrape Studio inside');
+
 // ---------- Kept clean ----------
+sql.exec("UPDATE scrape_requests SET state = 'done' WHERE state IN ('waiting', 'taken')");
+for (const n of [1, 2, 3, 4, 5]) source('lever:rest' + n, 'Rest ' + n);
 clock += 100 * 86400000;
 await settle(P.retention(env));
 assert.equal(row('SELECT COUNT(*) AS n FROM scrape_requests').n, 0, 'old requests are cleared away');

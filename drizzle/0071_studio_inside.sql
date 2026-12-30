@@ -15,7 +15,8 @@ CREATE TABLE scrape_sources (
   tried_at TEXT,
   jobs INTEGER CHECK (jobs IS NULL OR jobs >= 0),
   problem TEXT CHECK (problem IS NULL OR length(problem) <= 200),
-  misses INTEGER NOT NULL DEFAULT 0 CHECK (misses >= 0)
+  misses INTEGER NOT NULL DEFAULT 0 CHECK (misses >= 0),
+  blank INTEGER NOT NULL DEFAULT 0 CHECK (blank >= 0)
 );
 --> statement-breakpoint
 CREATE INDEX scrape_sources_state_idx ON scrape_sources (state, chosen, jobs);

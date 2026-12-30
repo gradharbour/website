@@ -93,7 +93,12 @@ function snNet({ hosts, store, calls, ask = fetch }) {
   };
   // task: the board that asks. What it has read counts against all of them until it is through (end).
   const body = async (reply, most, task) => {
-    while (net.held > SN_HELD) await snSleep(100);
+    // Others hold too much: wait until they are through, ten seconds at most. Two that wait for each other would wait for ever, so one of them gives
+    // back what it holds and comes again in the next step.
+    for (let n = 0; net.held > SN_HELD; n++) {
+      if (n >= 100) { await reply.body?.cancel(); throw snStop('room', 'too much is being read at the same time'); }
+      await snSleep(100);
+    }
     const reader = reply.body?.getReader(), decoder = new TextDecoder();
     let text = '', size = 0;
     if (!reader) return text;
@@ -183,8 +188,9 @@ function snNet({ hosts, store, calls, ask = fetch }) {
         try { return JSON.parse(text); } catch { throw /^\s*</.test(text) && snChallenge(text) ? snStop('refused', 'it does not let programs read this') : snStop('odd', 'its answer is no list'); }
       },
       text: async (url, more = {}) => (await get(task, url, { accept: 'application/xml, text/xml;q=0.9, */*;q=0.5', ...more })).text,
-      // A page of a website: { url, html }.
+      // A page of a website: { url, html }. The page before it is done with.
       async page(url) {
+        task.end();
         const reply = await get(task, url, { accept: 'text/html,application/xhtml+xml', most: SN_PAGE_BYTES });
         if (snChallenge(reply.text)) throw snStop('refused', 'it does not let programs read this');
         return { url: reply.url, html: /html|text\/plain|^$/i.test(reply.type) ? reply.text : '' };

@@ -208,20 +208,24 @@ const sbFacets = (nodes) => (nodes || []).flatMap((node) => {
   const values = node.values || [], plain = values.filter((one) => one.id && !('facetParameter' in one)).map((one) => [one.descriptor || '', one.id]);
   return [...(plain.length ? [[node.facetParameter || '', node.descriptor || '', plain]] : []), ...sbFacets(values.filter((one) => 'facetParameter' in one))];
 });
-// The filter for the wanted places: by country when it has one, else by every office whose name fits. null: it offers no filter for places at all. {}: no office fits.
+// The filter for the wanted places: { ids: { field: [id] }, country, cut }. By country when every wanted place is one ("London" is none), else by every
+// office whose name fits or does not say. null: it offers no filter for places at all. No ids: no office fits. cut: it has more offices than can be asked for.
+const SB_OFFICES = 60;
+const sbLand = (word) => Object.values(SP_COUNTRIES).some((name) => name.toLowerCase() === spKey(word));
 function sbWorkdayFilter(facets, want) {
-  let offices = null;
+  let offices = null, cut = false;
   for (const [field, name, values] of sbFacets(facets)) {
     const words = (field + ' ' + name).toLowerCase();
     if (words.includes('country')) {
       const ids = values.filter(([label]) => ssFits(label, want) === true).map(([, id]) => id);
-      if (ids.length) return { [field]: ids };
+      if (ids.length && want.every((word) => sbLand(word) || values.some(([label]) => ssFits(label, [word]) === true))) return { ids: { [field]: ids }, country: true, cut: false };
     } else if (/\blocations?\b/.test(words) && !words.includes('type')) {
-      const ids = values.filter(([label]) => ssFits(label, want) !== false).map(([, id]) => id);
-      offices = { ...offices, ...(ids.length ? { [field]: ids.slice(0, 60) } : {}) };
+      const said = values.map(([label, id]) => [ssFits(label, want), id]), ids = [...said.filter(([fits]) => fits === true), ...said.filter(([fits]) => fits === null)].map(([, id]) => id);
+      cut ||= ids.length > SB_OFFICES;
+      offices = { ...offices, ...(ids.length ? { [field]: ids.slice(0, SB_OFFICES) } : {}) };
     }
   }
-  return offices;
+  return offices && { ids: offices, country: false, cut };
 }
 function sbWorkdayDay(text) {
   const said = String(text || '').toLowerCase(), ago = said.includes('today') ? 0 : said.includes('yesterday') ? 1 : Number(/(?<!\d)(\d{1,4})\+? days? ago/.exec(said)?.[1] ?? NaN);
@@ -229,27 +233,29 @@ function sbWorkdayDay(text) {
 }
 async function sbReadWorkday(name, net, want) {
   const { home, api } = sbWorkday(name), ask = (appliedFacets, offset) => net.json(api + '/jobs', { body: { appliedFacets, limit: 20, offset, searchText: '' } });
-  const everywhere = ssEverywhere(want), jobs = new Map();
-  let page = await ask({}, 0), filter = {};
+  const everywhere = ssEverywhere(want), irish = !everywhere && want.every((word) => spKey(word) === 'ireland'), jobs = new Map();
+  let page = await ask({}, 0), filter = null;
   if (!everywhere) {
     filter = sbWorkdayFilter(page.facets, want);
-    if (filter && !Object.keys(filter).length) return { jobs: [], narrowed: true, note: 'None of its offices are in your places.' };
-    if (filter) page = await ask(filter, 0);
+    if (filter && !Object.keys(filter.ids).length) return { jobs: [], narrowed: true, note: 'None of its offices are in your places.' };
+    if (filter) page = await ask(filter.ids, 0);
   }
-  const total = Number(page.total) || 0;
-  let seen = 0;
+  let seen = 0, total = Number(page.total) || 0; // only the first page says how many there are
   while (page.jobPostings?.length) {
     for (const job of page.jobPostings) {
       const path = job.externalPath || '';
-      // A list that was asked for the country has only jobs there, whatever its places say ("2 Locations").
-      if (path) jobs.set(path, { id: (/_([A-Za-z0-9-]+)$/.exec(path)?.[1] || path.split('/').at(-1)).slice(0, 80), title: job.title, url: home + path, place: job.locationsText, posted: sbWorkdayDay(job.postedOn), here: Boolean(filter && Object.keys(filter).length) });
+      // here: a list that was asked for Ireland has only jobs there, whatever its places say ("2 Locations"). asked: it is one of the wanted places, or
+      // an office whose name does not say where it is. What such a job says itself decides (srFill).
+      if (path) jobs.set(path, { id: (/_([A-Za-z0-9-]+)$/.exec(path)?.[1] || path.split('/').at(-1)).slice(0, 80), title: job.title, url: home + path, place: job.locationsText, posted: sbWorkdayDay(job.postedOn), here: Boolean(irish && filter?.country), asked: Boolean(filter) });
     }
     seen += page.jobPostings.length;
-    if (seen >= total || seen >= SB_CAP) break;
-    page = await ask(filter || {}, seen);
+    if (jobs.size >= total || seen >= SB_CAP) break; // a job that came in between two pages moves the others on: one more page then
+    page = await ask(filter?.ids || {}, seen);
+    total = Math.max(total, Number(page.total) || 0);
   }
-  const complete = seen >= total && (everywhere || filter !== null);
-  return { jobs: [...jobs.values()], complete, narrowed: !everywhere, note: complete ? '' : `The newest ${seen} of ${total}.` };
+  // Whole: every job it speaks of is here, and it was asked for all of the wanted places.
+  const whole = jobs.size >= total;
+  return { jobs: [...jobs.values()], complete: whole && (everywhere || Boolean(filter && !filter.cut && (filter.country || irish))), narrowed: !everywhere, note: whole ? '' : `The newest ${jobs.size} of ${total}.` };
 }
 async function sbFillWorkday(name, job, net) {
   const { home, api } = sbWorkday(name), said = (await net.json(api + job.url.slice(home.length)))?.jobPostingInfo;
@@ -261,27 +267,28 @@ async function sbFillWorkday(name, job, net) {
 // ---------- Amazon and TikTok: one list for each country or town ----------
 async function sbReadAmazon(country, net) {
   const jobs = new Map();
-  let total = 1, seen = 0;
-  while (seen < Math.min(total, SB_CAP)) {
-    const data = await net.json(`https://www.amazon.jobs/en/search.json?country=${country}&result_limit=100&offset=${seen}&sort=recent`), page = data.jobs || [];
-    total = Number(data.hits) || 0;
+  let total = 0, seen = 0, more = true;
+  while (more) {
+    const data = await net.json(`https://www.amazon.jobs/en/search.json?country=${country}&result_limit=100&offset=${seen}&sort=recent`), page = data.jobs;
+    if (data.error || !Array.isArray(page)) throw new Error('its list answers with an error');
+    total = Math.max(total, Number(data.hits) || 0);
     for (const job of page) {
       const id = String(job.id_icims || job.id);
       jobs.set(id, { id, title: job.title, url: 'https://www.amazon.jobs' + job.job_path, place: job.normalized_location || job.location, posted: sbDay(job.posted_date), department: job.job_category || job.business_category, type: String(job.job_schedule_type || '').replace(/-/g, ' '), company: 'Amazon',
         text: () => ssPlain((job.description || '') + '\n' + (job.basic_qualifications || '')) });
     }
     seen += page.length;
-    if (!page.length) break;
+    more = page.length > 0 && jobs.size < total && seen < SB_CAP;
   }
-  return { jobs: [...jobs.values()], complete: seen >= total, narrowed: true, note: seen >= total ? '' : `The newest ${seen} of ${total}.` };
+  return { jobs: [...jobs.values()], complete: jobs.size >= total, narrowed: true, note: jobs.size >= total ? '' : `The newest ${jobs.size} of ${total}.` };
 }
 async function sbReadTikTok(town, net) {
   const jobs = new Map();
-  let total = 1, seen = 0;
-  while (seen < Math.min(total, SB_CAP)) {
+  let total = 0, seen = 0, more = true;
+  while (more) {
     const data = await net.json('https://api.lifeattiktok.com/api/v1/public/supplier/search/job/posts', { body: { keyword: '', limit: 100, offset: seen, location_code_list: [town] }, headers: { 'website-path': 'tiktok' } }), page = data.data?.job_post_list || [];
     if (data.code) throw new Error('its list answers with error ' + Number(data.code));
-    total = Number(data.data?.count) || 0;
+    total = Math.max(total, Number(data.data?.count) || 0);
     for (const job of page) {
       const names = [], kind = String(job.recruit_type?.en_name || '').toLowerCase();
       for (let at = job.city_info; at && names.length < 6; at = at.parent) names.push(at.en_name);
@@ -289,9 +296,9 @@ async function sbReadTikTok(town, net) {
         text: () => [job.description, job.requirement].map((one) => ssPlain(one)).filter(Boolean).join('\n').slice(0, SS_TEXT_MAX) });
     }
     seen += page.length;
-    if (!page.length) break;
+    more = page.length > 0 && jobs.size < total && seen < SB_CAP;
   }
-  return { jobs: [...jobs.values()], complete: seen >= total, narrowed: true, note: seen >= total ? '' : `The first ${seen} of ${total}.` };
+  return { jobs: [...jobs.values()], complete: jobs.size >= total, narrowed: true, note: jobs.size >= total ? '' : `The first ${jobs.size} of ${total}.` };
 }
 
 // ---------- The table of systems ----------
@@ -305,8 +312,8 @@ const SB_SYSTEMS = {
   personio: { label: 'Personio', read: sbReadPersonio, calls: 2, home: (name) => `https://${name.includes('.') ? name : name + '.jobs.personio.de'}/` }, teamtailor: { label: 'Teamtailor', read: sbReadTeamtailor, calls: 5, home: (name) => `https://${name.includes('.') ? name : name + '.teamtailor.com'}/jobs` },
   bamboohr: { label: 'BambooHR', read: sbReadBamboo, fill: sbFillBamboo, home: (name) => `https://${name}.bamboohr.com/careers` }, breezy: { label: 'Breezy', read: sbReadBreezy, home: (name) => `https://${name}.breezy.hr/` },
   hirehive: { label: 'HireHive', read: sbReadHireHive, calls: 5, home: (name) => `https://${name}.hirehive.com/` }, hibob: { label: 'HiBob', read: sbReadHiBob, home: (name) => `https://${name}.careers.hibob.com/` },
-  workday: { label: 'Workday', read: sbReadWorkday, fill: sbFillWorkday, calls: 2 + SB_CAP / 20, home: (name) => sbWorkday(name).home },
-  amazon: { label: 'Amazon Jobs', read: sbReadAmazon, calls: 4, home: (country) => 'https://www.amazon.jobs/en/search?country=' + country }, tiktok: { label: 'TikTok Careers', read: sbReadTikTok, calls: 4, home: (town) => 'https://lifeattiktok.com/search?location_code_list=' + town },
+  workday: { label: 'Workday', read: sbReadWorkday, fill: sbFillWorkday, calls: 3 + SB_CAP / 20, home: (name) => sbWorkday(name).home },
+  amazon: { label: 'Amazon Jobs', read: sbReadAmazon, calls: 5, home: (country) => 'https://www.amazon.jobs/en/search?country=' + country }, tiktok: { label: 'TikTok Careers', read: sbReadTikTok, calls: 5, home: (town) => 'https://lifeattiktok.com/search?location_code_list=' + town },
 };
 const sbCut = (board) => { const at = String(board).indexOf(':'); return [String(board).slice(0, at), String(board).slice(at + 1)]; };
 const SB_WRITTEN = { workday: /^[a-z0-9-]+\/wd\d*\/[\w.-]+$/i, ashby: /^[^\s:|/?#](?:[^:|/?#]{0,118}[^\s:|/?#])?$/, amazon: /^[A-Z]{3}$/ };
