@@ -4,7 +4,7 @@
 
 - Reviewed all 53 branch tips and reachable commit metadata (292 unique commits), the 16 issue records and 49 PRs available before this work. 42 PRs merged, #25 closed without merge. Open PRs were #5 (fit check), #13 (theme), #20 (CI), #61 (draft wording), #64 (Dossier evaluation) and #65 (approval policy). These counts describe the starting inventory.
 - #60 directs development to `apply-desk-autopilot-design` at `9732e01`, 55 ahead and one behind `main` at `add5ba4`. The handoff records tasks 1–6, 13 and 17 as released via #46 through migration 0032. No live verification. Branch migrations include 0033 support inbox and 0034 cloud sessions.
-- [Handoff](docs/superpowers/HANDOFF-apply-desk-autopilot.md) and [progress notes](docs/superpowers/progress/2026-12-13-apply-desk-autopilot.md) record tasks 14–16, 18–20 and 7 built on the branch. Task 8 at `93fddc2` awaits review. The previous paid runner is stopped. Do not restart it.
+- The handoff and the progress notes (taken out on 30 December, in the history) record tasks 14–16, 18–20 and 7 built on the branch. Task 8 at `93fddc2` awaits review. The previous paid runner is stopped. Do not restart it.
 - #50 remains open. PR #61 targets the design branch and contains a documentation draft only. No submitted review was present. Keep both wording switches off. #65 remains a proposal.
 
 ## Changes for review
@@ -16,7 +16,7 @@
 
 ## 15 December 2026: knowledge library, stage 1a gaps
 
-- Branch `claude/knowledge-gaps-f65245`, with `main` merged up to `89fbfd1` (#93). Plan: [knowledge gaps](docs/superpowers/plans/2026-12-15-knowledge-gaps.md). No migration.
+- Branch `claude/knowledge-gaps-f65245`, with `main` merged up to `89fbfd1` (#93). No migration.
 - Built: code facts and their hash, one service catalogue, shared copy rules, the stricter publish gate, support hours, templates merged with the library, `GET /api/agent/knowledge`, one home for the WhatsApp number, and the drift check with its allowlist.
 - Needs a founder's written OK before merge: the agent route, the template merge and the new publish rules.
 - Evidence: all 41 checks in `checks.yml` passed twice locally. The new Operations panels were not opened in a browser.
@@ -296,3 +296,10 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Left as it is: a role whose page has no sign that the job is still open goes to a person, also when its text can be read.
 - Akshay is an owner of Operations too since 29 December 2026, as they asked in writing: their address stands in `GRADHARBOUR_OWNER_EMAIL` after the two that were there.
 - `check-desk-screens` failed from 30 December on, also without this change: a call in two days is then in the next year, and the page rightly writes the year. The check allows it now.
+
+## 30 December 2026: clean-up
+
+- Order by Deepak in writing: clean up the junk in the whole website and backend.
+- Taken out: 168 old pictures and test notes in `docs/design` and `docs/qa` (41 MB), finished plans and progress notes, `ROADMAP.md`, three test scripts that no longer passed and that nothing ran, eight pictures of the site that no page shows, 726 style selectors without an element, and three values in the code that nothing read.
+- Everything stays in the history of the repository. No live data was deleted, no page, address or table changed.
+- Evidence: every page of the site, the customer dashboard and Operations was drawn with the old and with the new style sheets, light and dark, on a phone and on a computer, and each element was compared: no difference.

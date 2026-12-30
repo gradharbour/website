@@ -91,9 +91,8 @@ at the same time, and the mobile size in the browser.
 | #58 Health, digests, honest numbers | 19 | `server/applydesk-autopilot.mjs` (digests, health), `server/application-jobs.mjs` | `node server/check-applydesk-autopilot.mjs`, `node server/check-customer-tracking.mjs` |
 | #59 Cloud apply + phone approval | 20 | `server/applydesk-cloud.mjs`, `docs/APPLYDESK-CLOUD.md` | `node server/check-applydesk-cloud.mjs` |
 
-Each issue's text lists exactly what must be true ("Check: ..."). The plan,
-`docs/superpowers/plans/2026-12-13-apply-desk-autopilot.md`, has the full rules for each task under
-`### Task N`. The spec, `docs/superpowers/specs/2026-12-13-apply-desk-autopilot-design.md`, says why.
+Each issue's text lists exactly what must be true ("Check: ..."). The spec,
+`docs/superpowers/specs/2026-12-13-apply-desk-autopilot-design.md`, says why.
 
 Main API routes (all under http://localhost:8787):
 

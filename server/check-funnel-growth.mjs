@@ -355,7 +355,7 @@ for (const name of ['robots.txt', 'sitemap.xml', 'llms.txt', 'site.webmanifest',
 }
 assert.match(await (await request('/robots.txt')).text(), /Sitemap: https:\/\/[^\s]+\/sitemap\.xml/);
 assert.equal((await request('/og-image.png')).headers.get('content-type'), 'image/png');
-assert.equal((await request('/grads-640.webp')).headers.get('content-type'), 'image/webp');
+assert.equal((await request('/ph-services-800.webp')).headers.get('content-type'), 'image/webp');
 for (const path of ['/faq', '/dashboard-tour', '/data-privacy']) {
   const response = await request(path);
   assert.equal(response.status, 200, path);

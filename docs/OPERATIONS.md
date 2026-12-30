@@ -159,7 +159,7 @@ Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work,
 
 ## ApplyJet autopilot
 
-ApplyJet finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application or solves a CAPTCHA. It types an emailed code only when an owner turned that on; it is off. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
+ApplyJet finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application or solves a CAPTCHA. It types an emailed code only when an owner turned that on; it is off. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). Its design: `docs/superpowers/specs/2026-12-13-apply-desk-autopilot-design.md`. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
 
 **Control** (Operations > Control, `/staff#control`; the old address `#engine` still leads there; owners and admins) is where the tool that finds roles and writes CVs is started, paused and set up. `server/engine-staff.mjs` answers it, `docs/AGENT-LINK.md` lists its routes.
 

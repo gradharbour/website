@@ -623,15 +623,6 @@ body.staff-page .wf-journey-detail { margin: 4px 0 12px; color: var(--d-ink-2); 
 body.staff-page .wf-journey-held { margin: -4px 0 12px; padding: 0 0 0 18px; color: var(--ink); }
 body.staff-page .wf-journey-held li::marker { color: var(--d-warn); }
 body.staff-page .wf-journey-held::before { content: "Also held up"; display: block; margin: 0 0 4px -18px; color: var(--d-warn); font-weight: 700; }
-body.staff-page .wf-journey-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-body.staff-page .wf-journey-steps li { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font); }
-body.staff-page .wf-journey-word { color: var(--d-ink-2); font-weight: 500; }
-body.staff-page .wf-journey-steps li.is-done::before { content: "\2713"; color: var(--d-good); font-weight: 800; }
-body.staff-page .wf-journey-steps li.is-waiting { border-color: var(--d-warn); }
-body.staff-page .wf-journey-steps li.is-waiting::before { content: "!"; color: var(--d-warn); font-weight: 800; }
-body.staff-page .wf-journey-steps li.is-now { border: 2px solid var(--d-accent); box-shadow: 0 0 0 3px var(--d-accent-soft); font-weight: 800; }
-body.staff-page .wf-journey-steps li.is-now::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--d-accent); }
-body.staff-page .wf-journey-steps li.is-not-yet { border-style: dashed; opacity: .65; }
 body.staff-page .wf-node.is-now .wf-card { stroke: var(--d-accent); stroke-width: 3.5; animation: wf-now 1.8s ease-in-out infinite; }
 body.staff-page .wf-node.is-not-yet { opacity: .5; }
 body.staff-page .wf-now-flag rect { fill: var(--d-accent); }
@@ -895,6 +886,5 @@ body.staff-page .ct-feed > .crm-meta { margin: 0; overflow-wrap: anywhere; }
 }
 
 /* Settings > Launch checklist (staff-launch.js): status, name, then what it needs on its own line. */
-.launch-group { margin-top: 1rem; }
 .launch-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; }
 .launch-detail { flex-basis: 100%; color: var(--d-ink-2); font-size: 0.875rem; overflow-wrap: anywhere; }
