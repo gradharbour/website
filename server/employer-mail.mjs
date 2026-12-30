@@ -268,7 +268,7 @@ async function employerMailRequireStays(db, candidateId) {
 
 // ---------- The job inbox ----------
 const EMPLOYER_MAIL_BOXES = { all: "e.state IN ('ask', 'done', 'undone')", ask: "e.state = 'ask'", ...Object.fromEntries(['interview', 'test', 'offer', 'needs', 'no'].map((answer) => [answer, `e.state = 'done' AND e.answer = '${answer}'`])) };
-EMPLOYER_MAIL_BOXES.first = `(${EMPLOYER_MAIL_BOXES.ask} OR (e.state IN ('done', 'undone') AND NOT EXISTS (SELECT 1 FROM employer_mails w WHERE w.state = 'ask')))`;
+EMPLOYER_MAIL_BOXES.first = `(${EMPLOYER_MAIL_BOXES.ask} OR (e.state IN ('done', 'undone') AND NOT EXISTS (SELECT 1 FROM employer_mails w WHERE w.state = 'ask' AND w.shelf IS NULL)))`;
 const EMPLOYER_MAIL_PAGE = 40;
 const EMPLOYER_MAIL_READ_CALLS = 38; // of the 50 of one request: the log-in and the rights take a few
 async function employerMailBox(db, asked) {
@@ -277,10 +277,10 @@ async function employerMailBox(db, asked) {
   if (before && !/^\d{4}-\d\d-\d\dT[\d:.]+Z\|[0-9a-f]{32}$/.test(before)) fail(422, 'Send before as the last answer gave it.');
   // Each word has to stand somewhere in the customer, the job, the sender or the subject.
   const words = field(asked.get('find'), 'Search', 100).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6), [at, id] = before.split('|'), { list, one } = readTogether(db);
-  const [rows, count, who] = await Promise.all([list(`${EMPLOYER_MAIL_ROWS} WHERE ${EMPLOYER_MAIL_BOXES[box]} AND (?1 IS NULL OR e.candidate_id = ?1) AND (?2 = '' OR (e.received_at, e.id) < (?2, ?3))
+  const [rows, count, who] = await Promise.all([list(`${EMPLOYER_MAIL_ROWS} WHERE e.shelf IS NULL AND ${EMPLOYER_MAIL_BOXES[box]} AND (?1 IS NULL OR e.candidate_id = ?1) AND (?2 = '' OR (e.received_at, e.id) < (?2, ?3))
       ${words.map((_, index) => `AND instr(lower(COALESCE(${CUSTOMER_NAME}, '') || ' ' || COALESCE(m.company, '') || ' ' || COALESCE(m.role, '') || ' ' || e.sender || ' ' || e.subject), ?${index + 4}) > 0`).join(' ')}
       ORDER BY e.received_at DESC, e.id DESC LIMIT ${EMPLOYER_MAIL_PAGE + 1}`, customer, at, id || '', ...words),
-    one("SELECT COUNT(*) AS n FROM employer_mails WHERE state = 'ask'"), one(`SELECT COALESCE(${CUSTOMER_NAME}, 'A customer') AS name, (SELECT g.address FROM job_mailboxes g WHERE g.candidate_id = c.id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS gmail FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?1`, customer)]);
+    one("SELECT COUNT(*) AS n FROM employer_mails WHERE state = 'ask' AND shelf IS NULL"), one(`SELECT COALESCE(${CUSTOMER_NAME}, 'A customer') AS name, (SELECT g.address FROM job_mailboxes g WHERE g.candidate_id = c.id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS gmail FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?1`, customer)]);
   const page = rows.slice(0, EMPLOYER_MAIL_PAGE), last = page.at(-1);
   return json({ emails: await employerMailViews(db, page), next: rows.length > EMPLOYER_MAIL_PAGE ? last.receivedAt + '|' + last.id : null, count: count?.n || 0, box: box !== 'first' ? box : count?.n ? 'ask' : 'all', customer: who?.name || null, gmail: who?.gmail ? gmailPage(who.gmail) : null });
 }
@@ -330,7 +330,7 @@ async function employerMailRoute(request, env, url, user) {
   }
   if (!id && request.method === 'GET') {
     const customer = field(url.searchParams.get('customer'), 'Customer', 200) || null, role = field(url.searchParams.get('role'), 'Role', 200) || null;
-    const { list, one } = readTogether(db), mine = '(?1 IS NULL OR e.candidate_id = ?1) AND (?2 IS NULL OR a.match_id = ?2)';
+    const { list, one } = readTogether(db), mine = 'e.shelf IS NULL AND (?1 IS NULL OR e.candidate_id = ?1) AND (?2 IS NULL OR a.match_id = ?2)';
     const [waiting, others, count] = await Promise.all([list(`${EMPLOYER_MAIL_ROWS} WHERE e.state = 'ask' AND ${mine} ORDER BY e.received_at DESC LIMIT ${EMPLOYER_MAIL_LIST}`, customer, role),
       list(`${EMPLOYER_MAIL_ROWS} WHERE e.state IN ('done', 'undone') AND ${mine} ORDER BY e.received_at DESC LIMIT ${EMPLOYER_MAIL_LIST}`, customer, role),
       one(`SELECT COUNT(*) AS n FROM employer_mails e LEFT JOIN applications a ON a.id = e.application_id WHERE e.state = 'ask' AND ${mine}`, customer, role)]);

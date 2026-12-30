@@ -329,7 +329,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
 
 async function customerSessions(db, candidateId) {
   return all(stmt(db, `SELECT id, starts_at AS startsAt, duration_min AS durationMin, status FROM intro_calls
-    WHERE candidate_id = ? AND kind = 'session' ORDER BY starts_at DESC LIMIT 20`, candidateId));
+    WHERE candidate_id = ? AND kind = 'session' AND shelf IS NOT 'deleted' ORDER BY starts_at DESC LIMIT 20`, candidateId));
 }
 
 // The answer in candidate_search_preferences or, without one, the form's. A date from the form is used only when it
@@ -474,7 +474,7 @@ async function customerRows(db, team, customers, today) {
     list(`SELECT id, ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAverage, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAverage
       FROM (SELECT v.candidate_id AS id, v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM ${papers}) GROUP BY id`, ids),
     list(`SELECT candidate_id AS id, COUNT(*) AS total FROM service_deliverables WHERE candidate_id ${ASKED} AND status = 'in_progress' GROUP BY candidate_id`, ids),
-    list(`SELECT candidate_id AS id, MIN(starts_at) AS startsAt FROM intro_calls WHERE candidate_id ${ASKED} AND status = 'booked' AND starts_at >= ?2 GROUP BY candidate_id`, ids, now()),
+    list(`SELECT candidate_id AS id, MIN(starts_at) AS startsAt FROM intro_calls WHERE candidate_id ${ASKED} AND status = 'booked' AND starts_at >= ?2 AND shelf IS NULL GROUP BY candidate_id`, ids, now()),
   ]);
   const by = (rows) => { const map = new Map(rows.map((row) => [row.id, row])); return (id) => map.get(id) || {}; };
   const [roleOf, waitingOf, newestOf, emailedOf, updateOf, scoreOf, openOf, sessionOf] = [roles, waiting, newest, emailed, updates, scores, open, sessions].map(by);
@@ -525,13 +525,13 @@ async function founderProgress(db, reading) {
         c.id IN (SELECT m.candidate_id FROM matches m WHERE ${matchWaitingSql('m')}) DESC,
         ap.candidate_id IS NOT NULL DESC, c.created_at DESC, c.id LIMIT ${FOUNDER_ACCOUNTS}`), today),
     one('SELECT COUNT(*) AS total FROM candidates'),
-    list(`SELECT kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at <= ? ORDER BY starts_at`, dayStart, dayEnd),
+    list(`SELECT kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at <= ? AND shelf IS NULL ORDER BY starts_at`, dayStart, dayEnd),
     // Due today or overdue, oldest first: the same rule as the "due" filter of the Pipeline.
     list(`SELECT c.email, m.role, m.company FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
       WHERE a.follow_up_on <= ? AND a.status IN ('submitted', 'interview') ORDER BY a.follow_up_on, a.id LIMIT 50`, today),
     list("SELECT c.email, x.service FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id WHERE x.status = 'in_progress' ORDER BY x.updated_at, c.email, x.service LIMIT 50"),
     // Without spam, as the leads board and the New leads tile count them.
-    one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.status = 'new'
+    one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.status = 'new' AND l.shelf IS NULL
       AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`),
   ]);
   const rows = await customerRows(db, team, customers, today);
@@ -638,9 +638,9 @@ async function founderOverview(db) {
       FROM delegated_work d WHERE d.state = 'emailed'`, today, week.startDay, sinceDay(29)),
     one('SELECT COUNT(*) AS total FROM candidates c WHERE EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = c.id AND m.created_at >= ?)', activeSince(today)),
     // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
-    one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
+    one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ? AND l.shelf IS NULL
       AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`, since(6)),
-    one("SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
+    one("SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ? AND shelf IS NULL",
       dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()),
     // 200 applications: every follow-up that is due, the newest interviews and offers, then the newest of the rest. By last
     // change alone, the ones that needed work were the first to drop out (QA 23 Dec 2026, A3, B7 and H7).
@@ -651,7 +651,7 @@ async function founderOverview(db) {
     list(`SELECT c.id, c.kind, c.name, c.email, c.starts_at AS startsAt, c.status, c.duration_min AS durationMin, c.created_at AS createdAt,
         l.score AS leadScore, l.target_role AS leadRole, l.phone, e.message
         FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
-        WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd),
+        WHERE c.starts_at >= ? AND c.starts_at < ? AND c.shelf IS NULL ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd),
     one(`SELECT MAX(sent_at) AS lastSent, SUM(${SERVICE_MAIL_OPEN}) AS pending FROM service_mail WHERE kind LIKE 'week%'`),
     list(graphWeeksSql(), crmNextDay(week.startDay, 7 - 7 * GRAPH_WEEKS), crmNextDay(week.startDay, 7)),
   ]);

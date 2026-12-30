@@ -21,6 +21,7 @@ For people and for any AI: ChatGPT and Codex, Grok, Claude, Gemini, Copilot. All
 | A page of the website | `dist/<page>.html` | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | The customer's dashboard | `dist/dashboard.html`, `dist/customer-*.js` | [WORKFLOWS.md](WORKFLOWS.md) |
 | A page of Operations | `dist/staff.html`, `dist/staff-*.js` | [CRM.md](CRM.md), [OPERATIONS.md](OPERATIONS.md) |
+| A list on the Database page of Operations | `server/data-kinds.mjs` | [DATABASE-PAGE.md](DATABASE-PAGE.md) |
 | The text behind a small "?" | `dist/staff-help.js` | |
 | What the server does | `server/<name>.mjs`; a new file also goes in the list in `server/build.mjs` | [ARCHITECTURE.md](ARCHITECTURE.md), 3.1 |
 | A table or column of the database | a new file in `drizzle/` that only adds | [DATA-MODEL.md](DATA-MODEL.md) |
@@ -58,6 +59,7 @@ After a change, run the check of that line. It names every place that still says
 | What stands in the activity log | The activity log and Live | The words in `server/live.mjs` | `check-live.mjs` |
 | A page or a button of Operations | | The help text, the tour of the page | `check-help.mjs`, `check-staff-menu.mjs` |
 | A table with something about a customer | | What deleting removes: `server/forget.mjs`, `application-admin.mjs` | `check-application-service.mjs`, `check-funnel-growth.mjs` |
+| A table people should find on the Database page | Its number, its list, the search, archive and delete | Its entry in `server/data-kinds.mjs`, and `shelf` in every reader of the table | `check-data-page.mjs`, `check-data-shelf.mjs` |
 
 ## The folders
 

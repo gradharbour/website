@@ -59,7 +59,7 @@ function outreachPerson(row, boxes = {}) {
   const missing = outreachMissing(contact);
   return whyNot || missing ? { pile: 'parked', why: whyNot || missing, email, contact } : { pile: 'new', why: '', email, contact };
 }
-// Why nobody writes to a saved person yet, in words, or ''. The same rule in SQL is OUTREACH_READY (h: hiring_contacts).
+// Why nobody writes to a saved person yet, in words, or ''. The same rule in SQL is OUTREACH_READY (h: hiring_contacts), which also leaves out who was archived or deleted.
 function outreachMissing(contact) {
   if (contact.mailState) return { look: 'The website is only guessed', bounced: 'Their address does not work', left: 'They have left the company' }[contact.mailState];
   const no = [!contact.country && 'country', !contact.sourceUrl && 'source link', !contact.sourceOn && 'source day'].filter(Boolean);
@@ -68,7 +68,7 @@ function outreachMissing(contact) {
   if (contact.email.includes('+')) return 'An address with a plus: use the one without it';
   return contact.kind === 'other' ? (contact.title ? 'The job title has nothing to do with hiring' : 'The job title is missing') : '';
 }
-const OUTREACH_READY = `h.country = 'IE' AND h.source_url IS NOT NULL AND h.source_on IS NOT NULL AND h.mail_state = '' AND h.verification <> 'pattern' AND h.kind <> 'other' AND instr(h.email, '+') = 0`;
+const OUTREACH_READY = `h.shelf IS NULL AND h.country = 'IE' AND h.source_url IS NOT NULL AND h.source_on IS NOT NULL AND h.mail_state = '' AND h.verification <> 'pattern' AND h.kind <> 'other' AND instr(h.email, '+') = 0`;
 
 // ---------- Who is never written to ----------
 // The four lists, and everybody who is a customer or one of us. A company stands in hiring_contact_optouts as *@its-site. The address and its site are SQL expressions.
@@ -104,7 +104,7 @@ async function outreachUpload(request, env, user) {
   await outreachFirmNames(db, sent.rows);
   const checked = sent.rows.map((row) => outreachPerson(row, boxes)), emails = [...new Set(checked.map((one) => one.email).filter(Boolean))];
   const stopped = emails.length ? await outreachStopped(env, db, emails) : new Set();
-  const [there, today] = await batch(db, [stmt(db, `SELECT id, email, full_name AS fullName, first_name AS firstName, title, company, country, tag, note, source_url AS sourceUrl, source_on AS sourceOn, kind, invites, upload_id AS upload FROM hiring_contacts WHERE email IN (SELECT value FROM json_each(?))`, JSON.stringify(emails)),
+  const [there, today] = await batch(db, [stmt(db, `SELECT id, email, full_name AS fullName, first_name AS firstName, title, company, country, tag, note, source_url AS sourceUrl, source_on AS sourceOn, kind, invites, upload_id AS upload, shelf FROM hiring_contacts WHERE email IN (SELECT value FROM json_each(?))`, JSON.stringify(emails)),
     stmt(db, 'SELECT COUNT(*) AS n FROM hiring_contacts WHERE upload_id IS NOT NULL AND created_at >= ?', dublinMidnight(todayInDublin()))]);
   const known = new Map(there.results.map((row) => [row.email.toLowerCase(), row])), seen = new Set(), add = [], fill = [];
   let room = OUTREACH_DAY_PEOPLE - today.results[0].n;
@@ -114,6 +114,7 @@ async function outreachUpload(request, env, user) {
     seen.add(email);
     if (stopped.has(email)) return { pile: 'refused', why: 'Never to be written to: on a list, a customer, or one of us', email };
     const old = known.get(email);
+    if (old?.shelf) return { id: old.id, pile: 'here', why: `It was ${old.shelf}. Put it back on the Database page`, email };
     if (old) {
       const fills = OUTREACH_COLUMNS.filter((key) => !old[key] && contact[key]);
       if (fills.length) fill.push({ ...contact, id: old.id });
@@ -185,15 +186,15 @@ async function outreachUndo(request, env, user) {
 const OUTREACH_SHOWS = { ready: `${OUTREACH_READY} AND COALESCE(h.last_mail_at, '') < ?3 AND COALESCE(h.rest_until, '') <= ?4`, missing: `NOT (${OUTREACH_READY}) AND h.mail_state <> 'bounced' AND h.mail_state <> 'left'`, resting: `(h.last_mail_at >= ?3 OR h.rest_until > ?4)`, gone: "h.mail_state IN ('bounced', 'left')" };
 async function outreachPeople(env, url) {
   const db = env.DB, ask = url.searchParams, page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0)), show = OUTREACH_SHOWS[ask.get('show')] || '1', at = now(), settings = await outreachSettings(db);
-  const where = `(?1 IS NULL OR h.upload_id = ?1) AND ?3 = ?3 AND ?4 = ?4 AND ${show} AND (?2 IS NULL OR (${searchIn("h.email || ' ' || COALESCE(h.full_name, '') || ' ' || h.company || ' ' || COALESCE(h.tag, '')", '?2')}))`;
+  const where = `h.shelf IS NULL AND (?1 IS NULL OR h.upload_id = ?1) AND ?3 = ?3 AND ?4 = ?4 AND ${show} AND (?2 IS NULL OR (${searchIn("h.email || ' ' || COALESCE(h.full_name, '') || ' ' || h.company || ' ' || COALESCE(h.tag, '')", '?2')}))`;
   const params = [field(ask.get('upload'), 'Upload', 160) || null, searchWays(field(ask.get('q'), 'Search', 80)), outreachDaysAgo(at, settings.rest), at];
   const { list, one } = readTogether(db);
   const [rows, count, uploads, tags] = await Promise.all([
     list(`SELECT h.id, h.email, h.full_name AS fullName, h.title, h.company, h.company_domain AS site, h.kind, h.country, h.tag, h.note, h.source_url AS sourceUrl, h.source_on AS sourceOn, h.invites, h.verification, h.mail_state AS mailState, h.last_mail_at AS lastMailAt, h.rest_until AS restUntil, h.upload_id AS upload
       FROM hiring_contacts h WHERE ${where} ORDER BY h.updated_at DESC, h.id LIMIT ${OUTREACH_PART} OFFSET ${page * OUTREACH_PART}`, ...params),
     one(`SELECT COUNT(*) AS n FROM hiring_contacts h WHERE ${where}`, ...params),
-    list('SELECT upload_id AS id, COUNT(*) AS n, MIN(created_at) AS at, SUM(last_mail_at IS NOT NULL) AS written FROM hiring_contacts WHERE upload_id IS NOT NULL GROUP BY upload_id ORDER BY at DESC LIMIT 50'),
-    list(`SELECT h.tag AS id, COUNT(*) AS n, SUM(${OUTREACH_READY}) AS ready FROM hiring_contacts h WHERE h.tag IS NOT NULL GROUP BY h.tag ORDER BY MAX(h.updated_at) DESC LIMIT 50`)]);
+    list('SELECT upload_id AS id, COUNT(*) AS n, MIN(created_at) AS at, SUM(last_mail_at IS NOT NULL) AS written FROM hiring_contacts WHERE upload_id IS NOT NULL AND shelf IS NULL GROUP BY upload_id ORDER BY at DESC LIMIT 50'),
+    list(`SELECT h.tag AS id, COUNT(*) AS n, SUM(${OUTREACH_READY}) AS ready FROM hiring_contacts h WHERE h.tag IS NOT NULL AND h.shelf IS NULL GROUP BY h.tag ORDER BY MAX(h.updated_at) DESC LIMIT 50`)]);
   return json({ people: rows.map((row) => ({ ...row, kindLabel: HC_KINDS[row.kind], missing: outreachMissing(row) })), count: count.n, uploads, tags });
 }
 async function outreachPeopleFill(request, env, user) {

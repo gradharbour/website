@@ -17,6 +17,7 @@ export function accountTab(pane) {
     mailboxPart(pane),
     later(() => pane.ask('connections'), (data) => connections(pane, data), 'the job accounts'),
     later(() => pane.ask('file'), (file) => [logins(file), switches(file)], 'the log-ins'),
+    ...(pane.can.has('ops') ? [el('div', { class: 'portal-actions' }, el('a', { class: 'button secondary compact', href: '#database?of=customer:' + encodeURIComponent(pane.id), text: 'All data of this customer' }))] : []),
   ];
 }
 

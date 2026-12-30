@@ -306,12 +306,12 @@ function automationMeter(env) {
 // filter fields, oldest first, from the cursor (?1). Ids and categories only: never names, emails, messages or files.
 const AUTOMATION_SOURCES = {
   'enquiry.created': [['public_enquiries'], `SELECT id, created_at AS ts, NULL AS candidate, source FROM public_enquiries
-    WHERE created_at >= ?1 AND spam_status <> 'spam' ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND spam_status <> 'spam' AND shelf IS NULL ORDER BY created_at, id LIMIT 100`],
   'fitcheck.created': [['funnel_leads'], `SELECT id, created_at AS ts, NULL AS candidate, source, recommended_service FROM funnel_leads
-    WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND shelf IS NULL ORDER BY created_at, id LIMIT 100`],
   // A moved call keeps its booking: only new bookings count.
   'call.booked': [['intro_calls'], `SELECT id, created_at AS ts, candidate_id AS candidate, kind FROM intro_calls
-    WHERE created_at >= ?1 AND moved_from IS NULL ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND moved_from IS NULL AND shelf IS NULL ORDER BY created_at, id LIMIT 100`],
   'signup.created': [['candidates'], `SELECT id, created_at AS ts, id AS candidate FROM candidates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   'service.granted': [['customer_services'], `SELECT id, granted_at AS ts, candidate_id AS candidate, service FROM customer_services
@@ -337,10 +337,10 @@ const AUTOMATION_SOURCES = {
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   // Not the notices ApplyJet puts on a customer's dashboard (applydeskAskCustomer): those come from the team. Both spellings of its name (applydeskBothNames).
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
-    WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' AND message NOT LIKE 'ApplyJet:%' ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' AND message NOT LIKE 'ApplyJet:%' AND shelf IS NULL ORDER BY created_at, id LIMIT 100`],
   // A WhatsApp chat handed to the team (whatsapp.mjs). A chat handed over again later is a new event.
   'whatsapp.handoff': [['wa_chats'], `SELECT id || '@' || handoff_at AS id, handoff_at AS ts, NULL AS candidate, handoff_reason AS reason FROM wa_chats
-    WHERE handoff_at >= ?1 ORDER BY handoff_at, id LIMIT 100`],
+    WHERE handoff_at >= ?1 AND shelf IS NULL ORDER BY handoff_at, id LIMIT 100`],
   // A role entering Needs a person (needs_person_at is stamped by a trigger, whichever code moved it); entering again is a new event.
   'applydesk.needs_person': [['applydesk_queue'], `SELECT match_id || '@' || needs_person_at AS id, needs_person_at AS ts, candidate_id AS candidate, reason FROM applydesk_queue
     WHERE needs_person_at >= ?1 ORDER BY needs_person_at, match_id LIMIT 100`],

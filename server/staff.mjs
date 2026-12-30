@@ -41,7 +41,7 @@ const RIGHT_NAMES = {
   'service-access': 'Giving, changing and taking away a customer’s services',
   settings: 'Settings and the values for everybody',
   export: 'Exporting messages, tasks, applications and contacts as a file',
-  delete: 'Deleting contacts, tasks and website messages',
+  delete: 'Deleting: contacts, tasks, messages and everything else on the Database page, and customers with all of theirs',
   'service-control': 'The main switches, and approving that a customer’s data is deleted',
   team: 'Team access and the keys of agents',
 };
@@ -159,6 +159,8 @@ function staffNeed(pathname, method) {
   // WhatsApp (whatsapp.mjs): everyone who answers messages works the inbox; only owners change the number and the assistant.
   if (pathname === '/api/staff/whatsapp/settings') return 'settings';
   if (pathname === '/api/staff/whatsapp' || pathname.startsWith('/api/staff/whatsapp/')) return 'bookings';
+  // Database (data-page.mjs): owners and admins find, change, archive and put back; deleting is for owners.
+  if (['delete', 'erase', 'leave'].some((name) => pathname === '/api/staff/data/' + name)) return 'delete';
   return 'ops';
 }
 
@@ -309,7 +311,7 @@ async function listEnquiries(db, query, whose = null) {
       (!afterDate || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(afterDate) ||
        !afterId || !/^[0-9a-f-]{36}$/i.test(afterId))) fail(422, 'Choose a valid message page.');
   // Every filter but the spam view, in two parts, as the search comes last. The hidden-spam count uses these, so it counts only the spam the other filters let through.
-  const others = `(?1 = 'all' OR e.workflow_status = ?1) AND (?2 IS NULL OR e.created_at >= ?2) AND (?3 IS NULL OR e.created_at < ?3)
+  const others = `e.shelf IS NULL AND (?1 = 'all' OR e.workflow_status = ?1) AND (?2 IS NULL OR e.created_at >= ?2) AND (?3 IS NULL OR e.created_at < ?3)
     AND (?5 = 'all' OR ${CRM_FORM_KIND} = ?5) AND ${whose ? whose[0].replaceAll('??', '?7') : '?7 IS NULL'}`;
   const found = `(?6 IS NULL OR ${searchIn("concat_ws(' ', e.customer_name, e.reply_email, e.message)", '?6')})`;
   const shown = "(?4 = 'all' OR (?4 = 'only' AND e.spam_status = 'spam') OR (?4 = 'hide' AND e.spam_status <> 'spam'))";
@@ -320,9 +322,9 @@ async function listEnquiries(db, query, whose = null) {
       FROM public_enquiries e WHERE ${others} AND ${shown} AND (?8 IS NULL OR e.created_at < ?8 OR (e.created_at = ?8 AND e.id > ?9)) AND ${found}
       ORDER BY e.created_at DESC, e.id LIMIT ?10`, ...params, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
     stmt(db, `SELECT COALESCE(SUM(${shown}), 0) AS total, COALESCE(SUM(e.spam_status = 'spam'), 0) AS spam,
-      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
-      (SELECT COUNT(*) FROM support_messages m WHERE NOT EXISTS (SELECT 1 FROM support_replies r WHERE r.message_id = m.id)) AS support,
-      (SELECT COALESCE(SUM(${WA_NEEDS_REPLY}), 0) FROM wa_chats c WHERE c.state IN ('waiting', 'human')) AS whatsapp
+      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam' AND shelf IS NULL) AS waiting,
+      (SELECT COUNT(*) FROM support_messages m WHERE m.shelf IS NULL AND NOT EXISTS (SELECT 1 FROM support_replies r WHERE r.message_id = m.id)) AS support,
+      (SELECT COALESCE(SUM(${WA_NEEDS_REPLY}), 0) FROM wa_chats c WHERE c.shelf IS NULL AND c.state IN ('waiting', 'human')) AS whatsapp
       FROM public_enquiries e WHERE ${others} AND ${found}`, ...params).first(),
     // Bots and fake, throwaway or misspelled email addresses are refused, so only their daily counts exist.
     all(stmt(db, 'SELECT name, SUM(total) AS total FROM crm_daily_counts WHERE (? IS NULL OR day >= ?) AND (? IS NULL OR day <= ?) GROUP BY name',
@@ -576,7 +578,7 @@ async function staffSupport(db, query, whose = null) {
       COALESCE(length(COALESCE(i.subject || char(10) || char(10), '') || COALESCE(i.body, '')) > ${INBOUND_MAX_THREAD}, 0) AS cut, COALESCE(i.attachments, 0) AS attachments
     FROM support_messages s JOIN candidates c ON c.id = s.candidate_id LEFT JOIN matches m ON m.id = s.match_id AND m.candidate_id = s.candidate_id
       LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
-    WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2)) AND ${whose ? whose[0].replaceAll('??', '?4') : '?4 IS NULL'}
+    WHERE s.shelf IS NULL AND (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2)) AND ${whose ? whose[0].replaceAll('??', '?4') : '?4 IS NULL'}
     ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1, whose && whose[1]));
   const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(row=>{
     const message = { ...row, byEmail: Boolean(row.byEmail), cut: Boolean(row.cut) };
@@ -757,6 +759,8 @@ async function staffRoute(request, env, url, user) {
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
+  const dataResponse = await dataPageRoute(request, env, url, user);
+  if (dataResponse) return dataResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
   if (pathname === '/api/staff/contact' && method === 'GET') return messagesOf(env, user, searchParams, listEnquiries, WORK_WEBSITE_ROWS, 'enquiries');
@@ -767,9 +771,9 @@ async function staffRoute(request, env, url, user) {
     // The message row holds the only button that cancels its call, so a call that is still to come is cancelled first
     // (QA 23 Dec 2026). Otherwise the time stays taken and the guest is still expected.
     const at = now();
-    const upcoming = `SELECT starts_at AS startsAt FROM intro_calls WHERE enquiry_id = ? AND status = 'booked' AND starts_at > ?`;
+    const upcoming = "SELECT starts_at AS startsAt FROM intro_calls WHERE enquiry_id = ?1 AND status = 'booked' AND starts_at > ?2";
     await batch(DB, [
-      stmt(DB, `DELETE FROM public_enquiries WHERE id = ? AND NOT EXISTS (${upcoming})`, id, id, at),
+      dpToBin(DB, 'public_enquiries', id, user, at, ` AND NOT EXISTS (${upcoming})`),
       auditStaff(DB, user, 'Deleted website message', id, at, true),
     ]);
     const call = await stmt(DB, upcoming, id, at).first();

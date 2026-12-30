@@ -139,7 +139,7 @@ export const rowOnItsWay = (id) => (customers.get(id)?.here === false ? customer
 // the row that moved up when the first one was sent, the button that took its place, or the window that just opened over it. Before this,
 // a double click on a card opened its sheet and shut it again (QA 23 Dec 2026). Only for clicks that start in a desk tab or in a sheet.
 const CONTROLS = 'a, button, summary, label, li, tr';
-const DESK = '#my-work, #messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, .d-sheet';
+const DESK = '#my-work, #messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, #database, .d-sheet';
 let pressed = { control: null, desk: false };
 const controlOf = (event) => event.target.closest?.(CONTROLS) || null;
 const astray = (event) => event.detail > 1 && pressed.desk && controlOf(event) !== pressed.control;

@@ -20,6 +20,7 @@ The server checks the role on every request, so a hidden page or button is never
 | Tasks | Task board and list | All tasks | All tasks | Own tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No | No |
 | Team | Team access (owners only), ApplyJet agents, activity log | Yes | Yes | No | No |
+| Database | Everything the site keeps, sorted into lists: find, edit, archive, delete, put back ([DATABASE-PAGE.md](DATABASE-PAGE.md)) | Yes | Yes, without deleting | No | No |
 | Settings | Form and booking emails, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No | No |
 | Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | No | Only the older engine |
 
@@ -58,7 +59,7 @@ Messages lists every website form, newest first: contact messages, written sessi
 - A message nobody has answered for 2 days shows "Waiting" with the number of days. It turns red at 7 days.
 - Open a message to see the person sheet: one timeline for that email address (forms with their status, calls, the lead stage for owners and admins, and tasks), the reply templates, and one-click Gmail, WhatsApp, LinkedIn search and New task.
 - Gmail opens a draft in the company mailbox. WhatsApp opens a chat with the template text when the person gave a phone number. Mark the message Replied after sending. With the bridge on, a reply sent from the company Gmail marks the message Replied by itself, usually within 15 minutes.
-- A message whose call is still to come cannot be deleted, or the guest would keep a call that nobody could cancel. Choose "Cancel call" under More first, then delete the message.
+- A message whose call is still to come cannot be deleted, or the guest would keep a call that nobody could cancel. Choose "Cancel call" under More first, then delete the message. A deleted message can be put back for 30 days, on the Database page.
 
 ## Spam, bot and fake-email checks
 
@@ -122,7 +123,7 @@ Tasks sit on a board (To do, Doing, Waiting, Done) or in a list. Drag a card to 
 - Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates) and search.
 - The task sheet edits the title, notes, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.
 - In the list several open tasks can be ticked and given to somebody or moved to another day together.
-- Owners and admins manage every task. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes. A task with the email address of a customer on it is about that customer, and without a person of its own it is with their lead (`docs/OPERATIONS.md`, Team work).
+- Owners and admins manage every task. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes, and a deleted task can be put back for 30 days, on the Database page. A task with the email address of a customer on it is about that customer, and without a person of its own it is with their lead (`docs/OPERATIONS.md`, Team work).
 - What is due comes in one email each morning. A teammate also gets an email for each task someone gives them when an owner turns that on (Settings > Task emails, off as standard).
 
 ## Calls and the private link

@@ -158,7 +158,7 @@ async function supportDraftsTick(env, at = now(), { limit = 1, meter = { used: 0
       (SELECT COUNT(*) FROM automation_state a WHERE a.key LIKE 'support-ai:%' AND a.updated_at >= ?2) AS today
     FROM inbound_mail i ${customerNameJoins('i.candidate_id')}
       LEFT JOIN public_enquiries e ON e.id = i.enquiry_id LEFT JOIN support_messages s ON s.id = i.support_message_id
-    WHERE i.status = 'accepted' AND i.received_at >= ?1 AND i.body IS NOT NULL
+    WHERE i.status = 'accepted' AND i.received_at >= ?1 AND i.body IS NOT NULL AND i.shelf IS NULL AND s.shelf IS NULL AND e.shelf IS NULL
       AND ((i.support_message_id IS NOT NULL AND s.id IS NOT NULL AND s.reply IS NULL) OR (i.enquiry_id IS NOT NULL AND e.id IS NOT NULL AND e.spam_status <> 'spam' AND e.workflow_status = 'new'))
       AND (i.candidate_id IS NULL OR NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = i.candidate_id))
       AND NOT EXISTS (SELECT 1 FROM automation_state a WHERE a.key = 'support-ai:' || i.id)

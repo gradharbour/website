@@ -371,7 +371,7 @@ const fitSave = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (
 // only suggested so far does not count. The title comes first and without a list to unfold for every job, so a job costs one read row.
 const fitTitleHas = (needles) => needles.map((words, way) => '(' + words.map((word, at) => `instr(j.title_words, ?6 ->> '$[${way}][${at}]') > 0`).join(' AND ') + ')').join(' OR ');
 const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, most, needles = fitNeedles(person)) => list(`SELECT ${FIT_JOB} FROM job_finds j WHERE (j.updated_at, j.id) > (?1, ?2) AND (j.updated_at, j.id) <= (?3, ?4)
-    AND +j.status = 'open' AND (j.valid_until IS NULL OR j.valid_until >= ?5)
+    AND +j.status = 'open' AND j.shelf IS NULL AND (j.valid_until IS NULL OR j.valid_until >= ?5)
     AND (${fitTitleHas(needles) || '0'})
     AND (CASE WHEN j.level IS NOT NULL THEN j.level NOT IN (SELECT value FROM json_each(?10, '$.off'))
       ELSE NOT EXISTS (SELECT 1 FROM json_each(?10, '$.offWords') w WHERE instr(j.title_words, w.value) > 0) OR EXISTS (SELECT 1 FROM json_each(?10, '$.keepWords') w WHERE instr(j.title_words, w.value) > 0) END)
@@ -466,7 +466,7 @@ async function jobsFillTick(env, at = now()) {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(chosen.map((row) => ({ id: row.id,
       state: { since: row.more ? row.last.updatedAt : newest.at, after: row.more ? row.last.id : newest.id, rev: row.rev, day: today } }))), at), markNow(),
     stmt(db, `INSERT INTO job_fits (candidate_id, job_id, score, why_json, changed_by, created_at, updated_at) SELECT c.id, j.id, v.value ->> 'score', v.value ->> 'why', 'system', ?2, ?2 FROM json_each(?1) v
-      JOIN candidates c ON c.id = v.value ->> 'customer' JOIN job_finds j ON j.id = v.value ->> 'job' AND j.status = 'open' WHERE true ON CONFLICT DO NOTHING RETURNING candidate_id`, JSON.stringify(good), at),
+      JOIN candidates c ON c.id = v.value ->> 'customer' JOIN job_finds j ON j.id = v.value ->> 'job' AND j.status = 'open' AND j.shelf IS NULL WHERE true ON CONFLICT DO NOTHING RETURNING candidate_id`, JSON.stringify(good), at),
     // One line for the run, so that open screens read the numbers again. It names nobody.
     trackActivity(db, 'system', applydeskSystem(), 'Jobs found suggested for customers', 'jobs-found', at, { details: { jobs: good.length, customers: some.length }, afterWrite: true }),
   ]);
@@ -481,7 +481,7 @@ async function fitAddByItself(db, people, sameJob, at, today) {
   const { list } = readTogether(db);
   const best = (await Promise.all(people.map(async (row) => {
     const batchId = 'auto:' + today + ':' + row.id;
-    const jobs = await list(`SELECT f.job_id AS job FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ?1 AND f.state = 'suggested' AND j.status = 'open' AND f.score >= ?2
+    const jobs = await list(`SELECT f.job_id AS job FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ?1 AND f.state = 'suggested' AND j.status = 'open' AND j.shelf IS NULL AND f.score >= ?2
         AND ${fitOthers('j.url', '?1')} < ?3 AND (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = ?1 AND q.state = 'ready-to-decide') < 2 * ?4
       ORDER BY f.score DESC, f.job_id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM job_fits t WHERE t.batch_id = ?6))`, row.id, row.minFit, sameJob, row.cap, row.plan.mostToday, batchId);
     return { row, batchId, jobs: jobs.map(({ job }) => ({ job, match: crypto.randomUUID() })) };
@@ -506,7 +506,7 @@ function fitAddStatements(db, user, kind, customer, jobs, batchId, sameJob, at) 
       SELECT v.value ->> 'match', f.candidate_id, j.company, j.title, COALESCE(NULLIF(j.place, ''), CASE WHEN j.way = 'remote' THEN 'Remote' ELSE 'Not stated' END), j.url, '', '${FIT_SOURCE}',
         CASE WHEN f.score > 0 THEN json_object('score', f.score, 'verdict', '', 'flags', json(f.why_json)) END, ?3
       FROM json_each(?1) v JOIN job_fits f ON f.candidate_id = ?2 AND f.job_id = v.value ->> 'job' JOIN job_finds j ON j.id = f.job_id
-      WHERE f.state <> 'added' AND j.status = 'open' AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = ?2 AND m.url = j.url) AND ${fitOthers('j.url', '?2')} < ?4 RETURNING id`, asked, customer, at, sameJob),
+      WHERE f.state <> 'added' AND j.status = 'open' AND j.shelf IS NULL AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = ?2 AND m.url = j.url) AND ${fitOthers('j.url', '?2')} < ?4 RETURNING id`, asked, customer, at, sameJob),
     // A role that was taken off by the team comes back as the same one.
     stmt(db, `UPDATE matches SET closed_at = NULL, closed_reason = NULL WHERE candidate_id = ?2 AND decision = 'pending' AND closed_reason = '${FIT_TAKEN_OFF}'
       AND id IN (SELECT f.match_id FROM json_each(?1) v JOIN job_fits f ON f.candidate_id = ?2 AND f.job_id = v.value ->> 'job' JOIN job_finds j ON j.id = f.job_id WHERE f.state <> 'added' AND j.status = 'open' AND ${fitOthers('j.url', '?2')} < ?3)`, asked, customer, sameJob),
@@ -588,7 +588,7 @@ async function fitStaffList(env, url) {
   const [row, shared, counts, jobs, last] = await Promise.all([one(fitPersonSql(), id), one("SELECT value FROM crm_settings WHERE key = 'engine'"),
     list('SELECT state, COUNT(*) AS n FROM job_fits WHERE candidate_id = ?1 GROUP BY state', id),
     list(`SELECT ${JF_SELECT}, f.score, f.why_json AS why, f.state AS fit, f.changed_by AS changedBy, f.updated_at AS changedAt, m.id AS match, m.decision, m.closed_at AS roleClosedAt, m.closed_reason AS roleClosedWhy, q.state AS queue, ${fitOthers('j.url', '?1')} AS others,
-        (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts
+        (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site AND h.shelf IS NULL) AS contacts
       FROM job_fits f JOIN job_finds j ON j.id = f.job_id LEFT JOIN matches m ON m.id = COALESCE(f.match_id, (SELECT x.id FROM matches x WHERE x.url = j.url AND x.candidate_id = ?1)) LEFT JOIN applydesk_queue q ON q.match_id = m.id
       WHERE f.candidate_id = ?1 AND f.state IN (SELECT value FROM json_each(?2)) ORDER BY ${state === 'suggested' ? 'f.score DESC, j.fresh_on DESC, f.job_id DESC' : 'f.updated_at DESC, f.job_id DESC'} LIMIT ?4 OFFSET ?3`,
     id, JSON.stringify(FIT_STATES[state]), offset, show),
@@ -613,7 +613,7 @@ function fitJobIds(data) {
 async function fitStaffAdd(env, user, row, shared, ids, at) {
   const db = env.DB, { sameJob } = engineTeamValues(engineShared(shared?.value)), { list } = readTogether(db), asked = JSON.stringify(ids);
   const [jobs, declined, before] = await Promise.all([list(`SELECT ${FIT_JOB}, j.status, f.state, ${fitOthers('j.url', '?1')} AS others, (SELECT json_object('closed', m.closed_at, 'why', m.closed_reason, 'decision', m.decision) FROM matches m WHERE m.url = j.url AND m.candidate_id = ?1 LIMIT 1) AS mine
-      FROM json_each(?2) v JOIN job_finds j ON j.id = v.value LEFT JOIN job_fits f ON f.candidate_id = ?1 AND f.job_id = j.id`, row.id, asked), fitDeclinedFor(list, row.id), applydeskJobsBefore(list, row.id, '', at)]);
+      FROM json_each(?2) v JOIN job_finds j ON j.id = v.value LEFT JOIN job_fits f ON f.candidate_id = ?1 AND f.job_id = j.id WHERE j.shelf IS NULL`, row.id, asked), fitDeclinedFor(list, row.id), applydeskJobsBefore(list, row.id, '', at)]);
   const person = fitPerson(fitRows(row.profile), todayInDublin());
   person.declined = fitDeclinedKeys(declined);
   const left = ids.filter((id) => !jobs.some((job) => job.id === id)).map((job) => ({ job, why: 'This job was not found.' })), good = [], fresh = [];
@@ -676,7 +676,7 @@ async function fitStaffChange(request, env, user) {
   }
   const jobs = fitJobIds(data), skip = action === 'skip';
   const [saved] = await batch(db, [stmt(db, `UPDATE job_fits SET state = ?4, changed_by = ?3, updated_at = ?5 WHERE candidate_id = ?1 AND job_id IN (SELECT value FROM json_each(?2)) AND state IN (${skip ? "'suggested'" : "'skipped', 'undone'"})
-      ${skip ? '' : "AND EXISTS (SELECT 1 FROM job_finds j WHERE j.id = job_fits.job_id AND j.status = 'open')"} RETURNING job_id`, id, JSON.stringify(jobs), user.email, skip ? 'skipped' : 'suggested', at),
+      ${skip ? '' : "AND EXISTS (SELECT 1 FROM job_finds j WHERE j.id = job_fits.job_id AND j.status = 'open' AND j.shelf IS NULL)"} RETURNING job_id`, id, JSON.stringify(jobs), user.email, skip ? 'skipped' : 'suggested', at),
   trackActivity(db, by, user, skip ? 'Jobs found skipped' : 'Jobs found suggested again', id, at, noted)]);
   if (!saved.results.length && !skip) fail(409, 'The advert is closed, so it can not be suggested again.');
   return json({ done: saved.results.length });

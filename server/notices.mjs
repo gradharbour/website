@@ -12,7 +12,7 @@ const NOTICE_MOST = 100; // a bell shows 99 at most
 const NOTICE_NEWS = 20;
 
 // A line is shown only while its reader may open what it is about: a task that is deleted, or somebody else's when the role sees only its own,
-// has none. Customers, messages and calls are for 'ops', website messages and chats for 'bookings'. Somebody with "Applications" gets a line about one
+// has none, nor has one record that was archived or deleted (data-page.mjs). Customers, messages and calls are for 'ops', website messages and chats for 'bookings'. Somebody with "Applications" gets a line about one
 // role while they may work on it (apply-level.mjs), and hears of several, or of one that was taken, without which. The number on the bell counts with
 // the same condition. scope: what applyScope says for such a person, or null. place: where its value stands in the question.
 async function noticeSight(env, user) {
@@ -20,7 +20,9 @@ async function noticeSight(env, user) {
   return { can, scope: applyOnly(can) ? applyScope(await workTeam(env), user.email) : null };
 }
 const noticeRole = ([text], place, which) => `EXISTS (SELECT 1 FROM applydesk_queue q WHERE ${which} AND ${QUEUE_SHOWN} AND ${text.replaceAll('??', '?' + place)})`;
-const noticeShown = ({ can, scope }, place) => `(n.kind <> 'comment' AND n.ref_kind <> 'task' OR n.many > 1 OR n.kind = 'taken' OR EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = n.ref_id${can.includes('tasks-all') ? '' : ' AND t.assignee_email = n.email'}))`
+const NOTICE_TABLES = { task: 'staff_tasks', support: 'support_messages', website: 'public_enquiries', call: 'intro_calls', chat: 'wa_chats' };
+const noticeUsed = `(n.many > 1 OR CASE n.ref_kind ${Object.entries(NOTICE_TABLES).map(([kind, table]) => `WHEN '${kind}' THEN (SELECT shelf FROM ${table} WHERE id = n.ref_id)`).join(' ')} END IS NULL)`;
+const noticeShown = ({ can, scope }, place) => `${noticeUsed} AND (n.kind <> 'comment' AND n.ref_kind <> 'task' OR n.many > 1 OR n.kind = 'taken' OR EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = n.ref_id${can.includes('tasks-all') ? '' : ' AND t.assignee_email = n.email'}))`
   + (can.includes('ops') ? '' : ` AND n.kind NOT IN ('message', 'interview') AND (n.ref_kind IN ('task', ${can.includes('bookings') ? "'website', 'chat', " : ''}'work', '')${scope ? ` OR (n.ref_kind = 'role' AND (n.many > 1 OR n.kind = 'taken' OR ${noticeRole(scope, place, 'q.match_id = n.ref_id')}))` : ''})`);
 // Whether a line may name its customer, and its role: always for 'ops', else only of a role this person may work on.
 const noticeNames = ({ can, scope }, place) => can.includes('ops') ? '1' : !scope ? '0' : `(n.ref_kind = 'role' AND ${noticeRole(scope, place, 'q.candidate_id = n.candidate_id AND (n.many > 1 OR q.match_id = n.ref_id)')})`;

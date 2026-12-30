@@ -581,7 +581,7 @@ function taskForm(data, task, comments, prefill = {}) {
   if (task) { showQuick(); drawAbout(); }
   if (task && data.canDelete) {
     const remove = button('Delete task', async () => {
-      if (!window.confirm('Delete this task and its comments? This cannot be undone.')) return;
+      if (!window.confirm('Delete this task? It can be put back for 30 days, on the Database page.')) return;
       try {
         await api('/api/staff/tasks/' + encodeURIComponent(task.id), { method: 'DELETE' });
         close();

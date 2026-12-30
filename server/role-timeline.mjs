@@ -88,11 +88,11 @@ async function timelineEntries(base, { customer, role = null, before = null, top
       WHERE o.candidate_id = ?1 AND (?2 IS NULL OR o.match_id = ?2)`),
     read(['employer'], `SELECT s.sent_at AS at, s.email, s.sent_by AS who, m.id AS role, m.role AS title, m.company FROM hiring_contact_sends s JOIN matches m ON m.id = s.match_id WHERE s.candidate_id = ?1 AND ${mine}`),
     read(['employer'], OUTREACH_TIMELINE),
-    read(['messages'], 'SELECT s.created_at AS at, s.id, s.message AS text, s.match_id AS role FROM support_messages s WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2)'),
-    read(['messages'], `SELECT r.created_at AS at, s.id, r.reply AS text, r.actor_email AS who, s.match_id AS role FROM support_messages s JOIN support_replies r ON r.message_id = s.id WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2)`),
-    role ? [] : read(['messages'], 'SELECT i.starts_at AS at, i.kind, i.status, i.duration_min AS minutes, i.assignee_email AS who FROM intro_calls i WHERE i.candidate_id = ?1 AND ?2 IS NULL'),
-    read(['team'], `SELECT t.created_at AS at, t.id, t.title, t.created_by AS who, 0 AS done FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2)
-      UNION ALL SELECT t.done_at, t.id, t.title, COALESCE(t.done_by, ''), CASE WHEN t.done_by IS NULL AND EXISTS (SELECT 1 FROM staff_activity x WHERE x.subject_id = t.id AND x.action IN ${WORK_STORY_LINES} AND x.occurred_at = t.done_at AND x.details = '${WORK_DISMISSED}') THEN 2 ELSE 1 END FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.done_at IS NOT NULL`),
+    read(['messages'], 'SELECT s.created_at AS at, s.id, s.message AS text, s.match_id AS role FROM support_messages s WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2) AND s.shelf IS NOT \'deleted\''),
+    read(['messages'], `SELECT r.created_at AS at, s.id, r.reply AS text, r.actor_email AS who, s.match_id AS role FROM support_messages s JOIN support_replies r ON r.message_id = s.id WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2) AND s.shelf IS NOT 'deleted'`),
+    role ? [] : read(['messages'], 'SELECT i.starts_at AS at, i.kind, i.status, i.duration_min AS minutes, i.assignee_email AS who FROM intro_calls i WHERE i.candidate_id = ?1 AND ?2 IS NULL AND i.shelf IS NOT \'deleted\''),
+    read(['team'], `SELECT t.created_at AS at, t.id, t.title, t.created_by AS who, 0 AS done FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.shelf IS NOT 'deleted'
+      UNION ALL SELECT t.done_at, t.id, t.title, COALESCE(t.done_by, ''), CASE WHEN t.done_by IS NULL AND EXISTS (SELECT 1 FROM staff_activity x WHERE x.subject_id = t.id AND x.action IN ${WORK_STORY_LINES} AND x.occurred_at = t.done_at AND x.details = '${WORK_DISMISSED}') THEN 2 ELSE 1 END FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.shelf IS NOT 'deleted' AND t.done_at IS NOT NULL`),
     role ? [] : read(['service'], 'SELECT x.expires_on AS at, x.service FROM customer_services x WHERE x.candidate_id = ?1 AND ?2 IS NULL AND x.removed_at IS NULL'),
     timelineLog(db, { customer, role, before, topic }, ends),
   ]);
@@ -205,8 +205,8 @@ async function timelineAhead(base, { customer, role = null, topic = '' }) {
     wants('employer') ? interviewRoles(db, { customer, role }) : [],
     wants('applications') ? all(stmt(db, `SELECT m.id AS role, m.role AS title, m.company, a.status, a.follow_up_on AS follow, a.offer_until AS answer, a.offer_terms AS terms FROM matches m JOIN applications a ON a.match_id = m.id
       WHERE m.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2) AND (a.follow_up_on <> '' AND a.status IN ('submitted', 'interview') OR a.offer_until <> '' AND a.status = 'offer') LIMIT 50`, customer, role)) : [],
-    wants('messages') && !role ? all(stmt(db, "SELECT starts_at AS at, kind, duration_min AS minutes, assignee_email AS who FROM intro_calls WHERE candidate_id = ?1 AND status = 'booked' AND starts_at >= ?2 ORDER BY starts_at LIMIT 10", customer, at)) : [],
-    wants('team') ? all(stmt(db, `SELECT id, title, due_on AS at, assignee_email AS who FROM staff_tasks WHERE candidate_id = ?1 AND (?2 IS NULL OR match_id = ?2) AND status <> 'done' AND due_on <> '' AND (?3 = 'team' OR substr(id, 1, 6) <> 'offer-') ORDER BY due_on LIMIT 20`, customer, role, topic)) : [],
+    wants('messages') && !role ? all(stmt(db, "SELECT starts_at AS at, kind, duration_min AS minutes, assignee_email AS who FROM intro_calls WHERE candidate_id = ?1 AND status = 'booked' AND starts_at >= ?2 AND shelf IS NULL ORDER BY starts_at LIMIT 10", customer, at)) : [],
+    wants('team') ? all(stmt(db, `SELECT id, title, due_on AS at, assignee_email AS who FROM staff_tasks WHERE candidate_id = ?1 AND (?2 IS NULL OR match_id = ?2) AND shelf IS NULL AND status <> 'done' AND due_on <> '' AND (?3 = 'team' OR substr(id, 1, 6) <> 'offer-') ORDER BY due_on LIMIT 20`, customer, role, topic)) : [],
     wants('service') && !role ? all(stmt(db, 'SELECT service, expires_on AS at FROM customer_services WHERE candidate_id = ?1 AND removed_at IS NULL AND expires_on >= ?2 ORDER BY expires_on LIMIT 10', customer, today)) : [],
     wants('service') && !role ? customerPermission(db, customer) : null,
   ]);

@@ -47,7 +47,7 @@ async function jlStart(env, user) {
     one("SELECT COUNT(*) AS n FROM scrape_sources WHERE state = 'on'"),
     one(SR_KEEP_ROW, SR_KEPT),
     list(JF_ASKS_LAST),
-    list('SELECT company_domain AS site, COUNT(*) AS n FROM hiring_contacts GROUP BY company_domain'),
+    list('SELECT company_domain AS site, COUNT(*) AS n FROM hiring_contacts WHERE shelf IS NULL GROUP BY company_domain'),
     list(`SELECT ${JL_SEARCH} FROM job_searches ORDER BY id DESC LIMIT ${JL_SEARCHES}`),
     // Whom new roles may be found for today: the service is on, a paid one covers finding jobs, and they are not leaving.
     list(`SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, ${fitWaiting('c.id')} AS suggested, s.profile_json AS profile, p.target_roles AS older, p.location FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
@@ -69,7 +69,7 @@ async function jlList(env, url) {
   const after = url.searchParams.get('after') || '', [day, id] = after.split('/');
   if (after && !(jfDay(day) && /^\d{1,15}$/.test(id || ''))) fail(422, 'after must be the "next" of the last answer.');
   const part = await stmt(env.DB, `SELECT json_group_array(json_array(${Object.values(JL_JOB).join(', ')})) AS text, COUNT(*) AS n, MIN(fresh_on || '/' || printf('%015d', id)) AS next
-    FROM (SELECT * FROM job_finds WHERE status = 'open'${after ? ' AND (fresh_on, id) < (?1, ?2)' : ''} ORDER BY fresh_on DESC, id DESC LIMIT ${JL_PART})`, ...(after ? [day, Number(id)] : [])).first();
+    FROM (SELECT * FROM job_finds WHERE status = 'open' AND shelf IS NULL${after ? ' AND (fresh_on, id) < (?1, ?2)' : ''} ORDER BY fresh_on DESC, id DESC LIMIT ${JL_PART})`, ...(after ? [day, Number(id)] : [])).first();
   return jlAnswer(JL_JOB, 'jobs', part, JL_PART, url.searchParams.get('v') ? 'private, max-age=86400, immutable' : 'no-store');
 }
 
@@ -78,7 +78,7 @@ async function jlPeople(env, url) {
   const after = url.searchParams.get('after') || '0';
   if (!/^\d{1,15}$/.test(after)) fail(422, 'after must be the "next" of the last answer.');
   const part = await stmt(env.DB, `SELECT json_group_array(json(line)) AS text, COUNT(*) AS n, MAX(at) AS next
-    FROM (SELECT h.rowid AS at, json_array(${Object.values(JL_PERSON).join(', ')}) AS line FROM hiring_contacts h WHERE h.rowid > ?1 ORDER BY h.rowid LIMIT ${JL_PEOPLE})`, Number(after)).first();
+    FROM (SELECT h.rowid AS at, json_array(${Object.values(JL_PERSON).join(', ')}) AS line FROM hiring_contacts h WHERE h.rowid > ?1 AND h.shelf IS NULL ORDER BY h.rowid LIMIT ${JL_PEOPLE})`, Number(after)).first();
   return jlAnswer(JL_PERSON, 'contacts', part, JL_PEOPLE);
 }
 
@@ -120,13 +120,13 @@ async function jlOne(env, url) {
   if (!/^\d{1,15}$/.test(id)) fail(422, 'Choose a valid job.');
   const { one, list } = readTogether(env.DB), site = '(SELECT company_site FROM job_finds WHERE id = ?1)';
   const [job, kept, on, people, count, who] = await Promise.all([
-    one(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt, max(COALESCE(j.listed_at, ''), COALESCE(j.checked_at, ''), j.received_at) AS seen${customer ? ', ' + JL_THEIR : ''} FROM job_finds j ${customer ? JL_THEIRS('?2') : ''} WHERE j.id = ?1`, Number(id), ...(customer ? [customer] : [])),
+    one(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt, max(COALESCE(j.listed_at, ''), COALESCE(j.checked_at, ''), j.received_at) AS seen${customer ? ', ' + JL_THEIR : ''} FROM job_finds j ${customer ? JL_THEIRS('?2') : ''} WHERE j.id = ?1 AND j.shelf IS NULL`, Number(id), ...(customer ? [customer] : [])),
     one(SR_KEEP_ROW, SR_KEPT),
     list(`SELECT m.id AS role, m.candidate_id AS customer, ${CUSTOMER_NAME} AS name, c.email, q.state AS queue, m.closed_at AS closedAt FROM job_finds j JOIN matches m ON m.url = j.url JOIN candidates c ON c.id = m.candidate_id ${customerNameJoins('m.candidate_id')}
       LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE j.id = ? AND ${jlOn('m')} ORDER BY m.created_at DESC LIMIT 50`, Number(id)),
-    list(`SELECT h.id, h.email, h.full_name AS name, h.title, h.kind, h.verification AS sure, ${JL_PERSON.never} AS never FROM hiring_contacts h WHERE h.company_domain = ${site}
+    list(`SELECT h.id, h.email, h.full_name AS name, h.title, h.kind, h.verification AS sure, ${JL_PERSON.never} AS never FROM hiring_contacts h WHERE h.company_domain = ${site} AND h.shelf IS NULL
       ORDER BY CASE h.kind WHEN 'hr' THEN 0 WHEN 'talent' THEN 0 WHEN 'hiring-manager' THEN 1 WHEN 'inbox' THEN 2 ELSE 3 END, CASE h.verification WHEN 'printed' THEN 0 WHEN 'vendor' THEN 1 WHEN 'pattern' THEN 2 ELSE 3 END, h.email LIMIT ${JL_HIRING}`, Number(id)),
-    one(`SELECT COUNT(*) AS n FROM hiring_contacts WHERE company_domain = ${site}`, Number(id)),
+    one(`SELECT COUNT(*) AS n FROM hiring_contacts WHERE company_domain = ${site} AND shelf IS NULL`, Number(id)),
     customer ? one(JL_WHO, customer) : null,
   ]);
   if (!job) fail(404, 'This job is not here any more. It was deleted.');

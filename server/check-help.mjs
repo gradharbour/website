@@ -74,7 +74,7 @@ const start = async (who, path, shape) => {
 // Where each one is: the page, and what is pressed there first.
 const SPOTS = { 'my-work': ['my-work'], board: ['my-work', ['.wk-switch button', 'Board']], 'team-work': ['my-work', ['.wk-switch button', 'Team']], overview: ['today'], pipeline: ['pipeline'], customers: ['customers'], contacts: ['contacts'], 'jobs-found': ['jobs-found'],
   'apply-queue': ['apply-queue'], 'hr-emails': ['hiring-contacts'], messages: ['messages'], 'employer-emails': ['messages', ['#message-switch button', 'Job inbox']], tasks: ['tasks'], workflow: ['workflow'], whatsapp: ['whatsapp'], growth: ['growth'], access: ['team'], computers: ['team'], 'team-email': ['team'],
-  settings: ['settings'], control: ['control'], 'job-mailbox': ['customers?customer=ada&tab=account'] };
+  database: ['database'], settings: ['settings'], control: ['control'], 'job-mailbox': ['customers?customer=ada&tab=account'] };
 assert.deepEqual(Object.keys(SPOTS).sort(), Object.keys(HELP).sort(), 'every text is looked at');
 const spot = (key) => `.hp[aria-label="Help: ${HELP[key][0]}"]`;
 const seen = (page) => page.run(`[...document.querySelectorAll('.hp')].filter((node) => node.checkVisibility()).map((node) => node.getAttribute('aria-label').slice(6))`);

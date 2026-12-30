@@ -684,7 +684,8 @@ async function fillPerson(content, id, message = '') {
     const copyButton = button('Copy email', async () => { copyButton.textContent = await copy(person.email) ? 'Copied' : 'Copy did not work'; });
     const quick = el('div', { class: 'portal-actions crm-quick' }, person.dnc ? null : outside('Email in Gmail', gmailCompose(kit?.mailbox || '', person.email), 'primary'),
       person.dnc ? null : outside('WhatsApp', person.whatsapp), person.linkedinUrl ? outside('LinkedIn', person.linkedinUrl) : person.name ? outside('Find on LinkedIn', linkedinSearch(person.name)) : null,
-      copyButton, person.companyId ? button('Open company', () => openCompany(person.companyId)) : null);
+      copyButton, person.companyId ? button('Open company', () => openCompany(person.companyId)) : null,
+      me.can.has('ops') ? button('All data', () => { closeSheet(); location.hash = '#database?of=contact:' + encodeURIComponent(person.id); }) : null);
     const duplicates = mergePanel(person, refresh);
     const fine = button('It is fine', () => once(fine, note, () => orReload(note, refresh, async () => {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'PATCH', data: { updatedAt: person.updatedAt, needsReview: false } });
@@ -895,10 +896,10 @@ async function fillCompany(content, id, message = '') {
       fold('Edit details', form), logForm({ companyId: company.id }, refresh),
       part('People'), miniList(people, 'people:' + id) || el('p', { class: 'crm-meta', text: 'Nobody yet. Choose this company on a person to link them.' }),
       part('Timeline'), entryList(data.timeline, 'timeline:' + id),
-      me.can.has('delete') ? el('div', { class: 'portal-actions' }, sureButton('Remove company', 'Remove ' + company.name + ' for good?', note, async () => {
+      me.can.has('delete') ? el('div', { class: 'portal-actions' }, sureButton('Delete company', 'Delete ' + company.name + '?', note, async () => {
         await api(address, { method: 'DELETE' });
         companyNames = null;
-        leaveSheet(note, company.name + ' was removed.');
+        leaveSheet(note, company.name + ' was deleted. It can be put back for 30 days, on the Database page.');
       }, { danger: true })) : null], note, message);
   } catch (error) { sheetFailed(content, error); }
 }

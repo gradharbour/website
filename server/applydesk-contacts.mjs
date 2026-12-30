@@ -323,10 +323,10 @@ async function hcStaffList(env, role = '') {
   const here = 'SELECT h.email FROM hiring_contacts h WHERE h.company_domain IN (SELECT value FROM json_each(?1)) OR h.company_key IN (SELECT value FROM json_each(?2))';
   const { list, one } = readTogether(db);
   await outreachKeys(db);
-  const [contacts, sends, optouts] = await Promise.all([list(HC_CONTACT_SQL.replace('ORDER BY', `WHERE email IN (${here} OR h.company_key IS NULL) ORDER BY`), sites, keys),
+  const [contacts, sends, optouts] = await Promise.all([list(HC_CONTACT_SQL.replace('ORDER BY', `WHERE shelf IS NULL AND email IN (${here} OR h.company_key IS NULL) ORDER BY`), sites, keys),
     list(`SELECT email, match_id AS matchId, sent_by AS sentBy, sent_at AS sentAt FROM hiring_contact_sends WHERE email IN (${here})
       UNION ALL SELECT email, match_id, COALESCE(changed_by, 'the job mailbox'), sent_at FROM outreach_mails WHERE state = 'sent' AND step = 1 AND email IN (${here})`, sites, keys),
-    one('SELECT COUNT(*) AS n, (SELECT COUNT(*) FROM hiring_contacts) AS contacts FROM hiring_contact_optouts')]);
+    one('SELECT COUNT(*) AS n, (SELECT COUNT(*) FROM hiring_contacts WHERE shelf IS NULL) AS contacts FROM hiring_contact_optouts')]);
   const sent = new Map();
   const last = new Map();
   for (const s of sends) {
@@ -355,7 +355,7 @@ async function hcRoleAndContact(db, input) {
   const contactId = field(input.contactId, 'Contact', 200, true);
   const role = await stmt(db, HC_ROLE_SQL + ' AND m.id = ?', matchId).first();
   if (!role) fail(404, 'This role is not a sent role the team can follow up.');
-  const contact = await stmt(db, HC_CONTACT_SQL.replace(' ORDER BY company_domain, email LIMIT 5000', ' WHERE id = ?'), contactId).first();
+  const contact = await stmt(db, HC_CONTACT_SQL.replace(' ORDER BY company_domain, email LIMIT 5000', ' WHERE id = ? AND shelf IS NULL'), contactId).first();
   if (!contact) fail(404, 'This contact was not found. It may be on the do-not-contact list.');
   if (!hcRoleContacts(role, [contact]).length) fail(422, 'This contact is not linked to this role\'s employer.');
   const optedOut = await stmt(db, 'SELECT 1 AS x FROM hiring_contact_optouts WHERE email = ?', contact.email).first();

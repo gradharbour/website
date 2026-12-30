@@ -134,13 +134,13 @@ async function boardAnswer(env, customer, lead) {
     ask(`SELECT r.*, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM (SELECT * FROM (
         SELECT m.candidate_id AS customer, m.id AS role, m.company, m.role AS title, u.category, u.subject, u.received_at AS at, NULL AS mail FROM (${newestUpdates}) u JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id
         UNION ALL SELECT m.candidate_id, m.id, m.company, m.role, e.category, e.subject, e.received_at, NULL FROM job_mail_events e JOIN matches m ON m.id = e.work_id WHERE ${who.is('m.candidate_id')}
-        UNION ALL SELECT e.candidate_id, m.id, m.company, m.role, 'review', e.subject, e.received_at, e.id FROM employer_mails e LEFT JOIN applications a ON a.id = e.application_id LEFT JOIN matches m ON m.id = a.match_id WHERE e.state = 'ask' AND ${who.is('e.candidate_id')}
+        UNION ALL SELECT e.candidate_id, m.id, m.company, m.role, 'review', e.subject, e.received_at, e.id FROM employer_mails e LEFT JOIN applications a ON a.id = e.application_id LEFT JOIN matches m ON m.id = a.match_id WHERE e.state = 'ask' AND e.shelf IS NULL AND ${who.is('e.candidate_id')}
       ) x WHERE ${who.is('x.customer')} ORDER BY x.at DESC LIMIT ${BOARD_NEWEST}) r ${BOARD_NAMED} ORDER BY r.at DESC`),
     // Follow-up days that have come (the same rule as "Follow-up due" of the Pipeline), and open tasks about a customer.
     ask(`SELECT r.*, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM (SELECT 'follow' AS kind, a.id, m.candidate_id AS customer, m.id AS role, m.company AS what, m.role AS title, a.follow_up_on AS day FROM applications a JOIN matches m ON m.id = a.match_id
           WHERE a.follow_up_on <= :1 AND a.status IN ('submitted', 'interview') AND ${who.is('m.candidate_id')}
         UNION ALL SELECT 'task', t.id, k.id, NULL, t.title, NULL, t.due_on FROM staff_tasks t JOIN candidates k ON k.id = COALESCE(t.candidate_id, (SELECT z.id FROM candidates z WHERE z.email = t.contact_email COLLATE NOCASE LIMIT 1))
-          WHERE t.status <> 'done' AND ${who.is('k.id')}) r ${BOARD_NAMED} ORDER BY r.day IS NULL, r.day, r.kind, r.id LIMIT 200`, today),
+          WHERE t.status <> 'done' AND t.shelf IS NULL AND ${who.is('k.id')}) r ${BOARD_NAMED} ORDER BY r.day IS NULL, r.day, r.kind, r.id LIMIT 200`, today),
     // The goal, the hours and the last run of every customer somebody works for.
     ask(`SELECT c.id, sp.weekly_goal AS goal, COALESCE(p.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS cap, p.running, p.paused_until AS pausedUntil, e.settings_json AS settings, ${who.one ? "CASE WHEN json_valid(v.profile_json) THEN json_extract(v.profile_json, '$.locations') END" : 'NULL'} AS places,
         EXISTS (SELECT 1 FROM customer_services y WHERE y.candidate_id = c.id AND y.removed_at IS NULL AND y.expires_on >= :1) AS live,

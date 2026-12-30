@@ -92,15 +92,15 @@ const WORKFLOW_SERVICE_MAIL_FAILED = `sent_at IS NULL AND COALESCE(bridge_error,
       AND (attempts >= 5 OR bridge_error IS NOT NULL)`;
 const WORKFLOW_SQL = {
   enquiries: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
-    SUM(workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
-    MIN(CASE WHEN workflow_status = 'new' AND spam_status <> 'spam' THEN created_at END) AS oldestAt,
-    MAX(created_at) AS lastAt, 0 AS errors FROM public_enquiries`,
-  'fit-checks': `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(status = 'new') AS waiting,
-    MIN(CASE WHEN status = 'new' THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
-    FROM funnel_leads`,
-  'intro-calls': `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(status = 'booked' AND starts_at < ?1) AS waiting,
-    MIN(CASE WHEN status = 'booked' AND starts_at < ?1 THEN starts_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
-    FROM intro_calls`,
+    SUM(workflow_status = 'new' AND spam_status <> 'spam' AND shelf IS NULL) AS waiting,
+    MIN(CASE WHEN workflow_status = 'new' AND spam_status <> 'spam' AND shelf IS NULL THEN created_at END) AS oldestAt,
+    MAX(created_at) AS lastAt, 0 AS errors FROM public_enquiries WHERE shelf IS NOT 'deleted'`,
+  'fit-checks': `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(status = 'new' AND shelf IS NULL) AS waiting,
+    MIN(CASE WHEN status = 'new' AND shelf IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
+    FROM funnel_leads WHERE shelf IS NOT 'deleted'`,
+  'intro-calls': `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(status = 'booked' AND starts_at < ?1 AND shelf IS NULL) AS waiting,
+    MIN(CASE WHEN status = 'booked' AND starts_at < ?1 AND shelf IS NULL THEN starts_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
+    FROM intro_calls WHERE shelf IS NOT 'deleted'`,
   'sign-ups': `SELECT COUNT(*) AS rows, SUM(c.created_at >= ?2) AS week, SUM(v.id IS NULL) AS waiting,
     MIN(CASE WHEN v.id IS NULL THEN c.created_at END) AS oldestAt, MAX(c.created_at) AS lastAt, 0 AS errors
     FROM candidates c LEFT JOIN candidate_cvs v ON v.candidate_id = c.id`,
@@ -121,8 +121,8 @@ const WORKFLOW_SQL = {
     0 AS errors`,
   // Scrape Studio (studio-run.mjs): the jobs that came in, and requests nobody has answered. One that repeats was asked for long ago and is due only now, so
   // it has no age. A reading of everybody that failed is an error; an employer whose list cannot be read is an answer.
-  'job-search': `SELECT (SELECT COUNT(*) FROM scrape_requests) + EXISTS (SELECT 1 FROM job_finds) AS rows,
-    (SELECT COUNT(*) FROM job_finds WHERE updated_at >= ?2 AND received_at >= ?2) AS week,
+  'job-search': `SELECT (SELECT COUNT(*) FROM scrape_requests) + EXISTS (SELECT 1 FROM job_finds WHERE shelf IS NULL) AS rows,
+    (SELECT COUNT(*) FROM job_finds WHERE updated_at >= ?2 AND received_at >= ?2 AND shelf IS NULL) AS week,
     (SELECT COUNT(*) FROM scrape_requests WHERE state IN ('waiting', 'taken')) AS waiting,
     (SELECT MIN(asked_at) FROM scrape_requests WHERE state IN ('waiting', 'taken') AND repeat IS NULL) AS oldestAt,
     COALESCE((SELECT MAX(read_at) FROM scrape_sources), (SELECT MAX(done_at) FROM scrape_requests)) AS lastAt,
@@ -151,9 +151,9 @@ const WORKFLOW_SQL = {
     MAX(COALESCE((SELECT MAX(received_at) FROM application_updates), ''), COALESCE((SELECT MAX(received_at) FROM job_mail_events), '')) AS lastAt,
     0 AS errors`,
   interviews: workflowReachSql('applications a'),
-  support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
-    MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
-    FROM support_messages`,
+  support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL AND shelf IS NULL) AS waiting,
+    MIN(CASE WHEN reply IS NULL AND shelf IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
+    FROM support_messages WHERE shelf IS NOT 'deleted'`,
   // Customer service emails count only as errors here: an unsent one may wait on purpose (one weekly email a week, a deleted account).
   // Each failed try moves next_at on, so next_at tells which ones failed in the last day. A crm job is an error while it is retried
   // and for a day after it gave up.
@@ -239,9 +239,9 @@ const WORKFLOW_CUSTOMER_SQL = {
   replies: `SELECT COUNT(*) AS rows, SUM(received_at >= ?2) AS week, NULL AS waiting, NULL AS oldestAt, MAX(received_at) AS lastAt,
     0 AS errors FROM application_updates WHERE candidate_id = ?4`,
   interviews: workflowReachSql('applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4'),
-  support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
-    MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
-    FROM support_messages WHERE candidate_id = ?4`,
+  support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL AND shelf IS NULL) AS waiting,
+    MIN(CASE WHEN reply IS NULL AND shelf IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
+    FROM support_messages WHERE candidate_id = ?4 AND shelf IS NOT 'deleted'`,
   // A customer's service emails: waiting once due and unsent. One the site closed itself ("Not sent: ") waits for nothing.
   mail: `SELECT COUNT(*) AS rows, SUM(sent_at >= ?2) AS week,
     SUM(sent_at IS NULL AND next_at <= ?1 AND COALESCE(bridge_error, '') NOT LIKE 'Not sent: %') AS waiting,

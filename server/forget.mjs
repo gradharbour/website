@@ -107,6 +107,11 @@ function forgetElsewhere(db, { account, emails, outside }, user) {
 const forgetStays = (chats, calendar, texts, addresses) => [...(chats.stays ? ['chat'] : []), ...(calendar ? ['calendar'] : []), ...(texts.lists ? ['lists'] : []),
   ...(texts.single ? ['name'] : []), ...addresses.results.map((row) => row.stays)];
 
+// The last 9 digits of phone numbers as people type them. 01 234 5678 is an Irish number without its country code; "(0)" and the 0 after a country code are not part
+// of any number. A number with fewer digits says nothing, so it is left out.
+const phoneEnds = (phones) => phones.map((phone) => String(phone ?? '').replace(/\(\s*0\s*\)/, '').replace(/\D/g, '').replace(/^00/, '').replace(/^0/, '353'))
+  .filter((digits) => digits.length >= 9).map((digits) => digits.slice(-9));
+
 // Their WhatsApp chats: { ids, stays }. A chat is theirs when the last 9 digits of a number they gave are the same (087 555 0101 and
 // +353 87 555 0101 are one number). It stays when somebody else gave that number too: another contact, another customer, or a form from
 // another address. There 8 digits are enough, a whole number in Singapore or Norway, because a doubt keeps the chat.
@@ -117,9 +122,7 @@ async function forgetChats(db, { account, emails, people }) {
     UNION SELECT phone FROM intro_calls WHERE candidate_id = ?1 OR lower(email) IN (SELECT value FROM json_each(?2))
     UNION SELECT json_extract(profile_json, '$.phone') FROM application_permissions WHERE candidate_id = ?1
     UNION SELECT json_extract(profile_json, '$.phone') FROM onboarding_drafts WHERE candidate_id = ?1`, ...theirs));
-  // 01 234 5678 is an Irish number without its country code; "(0)" and the 0 after a country code are not part of any number.
-  const digits = phones.map(({ phone }) => String(phone ?? '').replace(/\(\s*0\s*\)/, '').replace(/\D/g, '').replace(/^00/, '').replace(/^0/, '353'));
-  const numbers = JSON.stringify(digits.filter((number) => number.length >= 9).map((number) => number.slice(-9)));
+  const numbers = JSON.stringify(phoneEnds(phones.map(({ phone }) => phone)));
   const same = (column) => `${recLastDigits(column, 8)} = substr(w.wa_id, -8)`;
   const chats = await all(stmt(db, `SELECT w.id, EXISTS (SELECT 1 FROM crm_people o WHERE o.id NOT IN (SELECT value FROM json_each(?3)) AND ${same('o.phone')})
       OR EXISTS (SELECT 1 FROM funnel_leads o WHERE lower(o.email) NOT IN (SELECT value FROM json_each(?2)) AND ${same('o.phone')})

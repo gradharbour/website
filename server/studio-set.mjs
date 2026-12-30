@@ -61,7 +61,7 @@ async function srStaffKeep(request, env, user) {
     stmt(db, `INSERT INTO scrape_sources (board, name, chosen, added_by, added_at) SELECT value ->> 'board', value ->> 'name', 1, 'Scrape Studio', ?2 FROM json_each(?1) WHERE true
       ON CONFLICT(board) DO UPDATE SET state = 'on', misses = 0, blank = 0, problem = NULL, tried_at = NULL, changed_by = ?3`, JSON.stringify(more.flatMap(srOwnLists)), at, user.email),
     stmt(db, "UPDATE scrape_sources SET state = 'off', changed_by = ?2 WHERE board IN (SELECT value FROM json_each(?1))", JSON.stringify(less.flatMap(srOwnLists).map((one) => one.board)), user.email),
-    stmt(db, `SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open' AND ${SR_OVER}`, ...srOverAt(srSet(JSON.stringify(next), Date.parse(clears)), clears)),
+    stmt(db, `SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open' AND shelf IS NULL AND ${SR_OVER}`, ...srOverAt(srSet(JSON.stringify(next), Date.parse(clears)), clears)),
     // More is wanted than before, and the readings until now left it out: no employer counts as read, or a search would say that all were read a short time ago.
     ...(wider ? [stmt(db, "UPDATE scrape_sources SET tried_at = NULL WHERE state = 'on'")] : []),
   ]);

@@ -116,9 +116,10 @@ async function retentionRun(env, at = now()) {
     trackActivity(db, 'system', applydeskSystem(), 'Portal password deleted (no paid service)', row.candidateId, at,
       { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })])];
   if (writes.length) await batch(db, writes);
+  const deleted = await dpNightly(db, at); // what somebody deleted on the Database page and nobody put back (data-page.mjs)
   // The jobs come last and alone: there are thousands of them, and a fault there stops nothing that has to go by law. Then this night counts as failed.
   const [jobsFound, scrapeRequests] = (await batch(db, jobsNightly(db, await srKept(db, Date.parse(at)), at))).map(retentionChanges);
-  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests,
+  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, deleted,
     proofs: removed.length, logins: oldLogins.length,
     opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks: connectLinks + connectStates, notices, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
 }

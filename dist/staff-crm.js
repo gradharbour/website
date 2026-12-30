@@ -192,7 +192,7 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
         : { question: 'Cancel this call? No email goes to the guest automatically, so tell them yourself.', done: 'Call cancelled. Email the guest to let them know.' }));
   }
   if (me.can.has('delete')) {
-    const remove = messageAction(actions, place, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Permanently delete this website message?', done: 'Message deleted.' });
+    const remove = messageAction(actions, place, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Delete this website message? It can be put back for 30 days, on the Database page.', done: 'Message deleted.' });
     remove.classList.add('ct-danger');
     rare.push(remove);
   }

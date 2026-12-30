@@ -226,6 +226,13 @@ async function serviceApproveDeletion(request,env,user) {
   const id = field(data.candidateId,'Account identifier',200,true);
   const requested = await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',id).first();
   if (!requested) fail(404,'Deletion request not found.');
+  return serviceDeleteAccount(env,user,id);
+}
+
+// A customer with everything of theirs, for a request of theirs (above) and for "Delete" on the Database page (dpLeave, data-page.mjs). Both stand in
+// service_deletion_requests first: from then on nothing is sent for them any more.
+async function serviceDeleteAccount(env,user,id) {
+  const db = env.DB;
   const inFlight = await stmt(db,"SELECT id FROM delegated_work WHERE candidate_id=? AND state='checking' LIMIT 1",id).first();
   const lease = await stmt(db,"SELECT key FROM service_control WHERE key='lease' AND substr(value,1,24)>?",now()).first();
   if (inFlight || lease) fail(409,'Wait for active work and uncertain submissions to finish before deleting.');

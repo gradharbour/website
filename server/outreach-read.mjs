@@ -4,7 +4,7 @@
 //   outreachDecide      a person says what an answer means, or answers it
 //   outreachLinkPage    /w/<token>, the link under every email: who holds the address, from where, and one button. Opening it changes nothing, because mail scanners open links
 const OUTREACH_ANSWERS = { stop: 'No more emails', notnow: 'Not now', somebody: 'Ask somebody else', interested: 'Interested', unclear: 'Unclear', away: 'Out of office', left: 'Has left', bounced: 'Did not arrive' };
-const OUTREACH_WAITS = "m.answer IN ('somebody', 'interested', 'unclear') AND m.answered_by IS NULL";
+const OUTREACH_WAITS = "m.shelf IS NULL AND m.answer IN ('somebody', 'interested', 'unclear') AND m.answered_by IS NULL";
 const OUTREACH_REST_DAYS = 180, OUTREACH_HEARD_DAYS = 90;
 
 const OUTREACH_AWAY = /^\s*(?:re:\s*)?(?:\[?auto(?:matic)?(?:[ -]?(?:reply|response|replied))?\]?\s*[:\-]|automatic reply|auto[- ]?reply|out[ -]of[ -](?:the )?office|ooo\b|away from (?:the )?office|(?:on|i am on) (?:annual |maternity |paternity |parental )?leave)/i;
@@ -157,7 +157,7 @@ const outreachTaskDone = (db, id, at) => stmt(db, "UPDATE staff_tasks SET status
 
 // ---------- The team ----------
 async function outreachAnswers(env, url) {
-  const db = env.DB, ask = url.searchParams, page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0)), { list, one } = readTogether(db), where = `m.answer IS NOT NULL AND (?1 IS NULL OR m.id = ?1) AND (?2 IS NULL OR m.answer = ?2)`;
+  const db = env.DB, ask = url.searchParams, page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0)), { list, one } = readTogether(db), where = `m.answer IS NOT NULL AND (m.shelf IS NULL OR m.id = ?1) AND (?1 IS NULL OR m.id = ?1) AND (?2 IS NULL OR m.answer = ?2)`;
   const values = [ask.get('answer') || null, OUTREACH_ANSWERS[ask.get('show')] ? ask.get('show') : null];
   const [rows, count, waiting] = await Promise.all([list(`SELECT ${OUTREACH_MAIL_VIEW} WHERE ${where} ORDER BY (${OUTREACH_WAITS}) DESC, m.answer_at DESC, m.id LIMIT 50 OFFSET ${page * 50}`, ...values), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${where}`, ...values), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${OUTREACH_WAITS}`)]);
   return json({ answers: rows.map((row) => ({ ...row, waits: ['somebody', 'interested', 'unclear'].includes(row.answer) && !row.answeredBy })), count: count.n, waiting: waiting.n, words: OUTREACH_ANSWERS });

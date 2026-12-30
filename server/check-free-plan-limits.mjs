@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { staffReads } from '../scripts/staff-reads.mjs';
 import { plainText } from '../dist/portal-shared.js';
 
 // The site runs on Cloudflare's Free plan: 50 database calls per request or scheduled run (a db.batch() counts as one), and D1 refuses a
@@ -90,17 +91,7 @@ sql.exec('COMMIT');
 // ---------- Every page's data answers inside the budget ----------
 const measured = [];
 const from = day(-30), to = day(14), today = day();
-const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1', '/api/changes', '/api/staff/candidates/c0/view/changes', '/api/staff/overview', '/api/staff/progress', '/api/staff/board', '/api/staff/board?customer=c0', '/api/staff/search?q=customer', '/api/staff/search?q=company&employer=1', '/api/staff/board?list=sent', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
-  '/api/staff/activity', '/api/staff/candidates', '/api/staff/candidates?q=customer', '/api/staff/candidates/c0', '/api/staff/candidates/c0/file', '/api/staff/candidates/c0/timeline', '/api/staff/candidates/c0/timeline?topic=jobs', '/api/staff/roles/c0-m0', '/api/staff/roles/c0-m0/timeline', '/api/staff/candidates/c0/progress',
-  '/api/staff/candidates/c0/services', '/api/staff/candidates/c0/application-service', '/api/staff/candidates/c0/autopilot', '/api/staff/candidates/c0/details-checklist', '/api/staff/candidates/c0/portal-accounts',
-  '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
-  '/api/staff/apply-queue?limit=10', '/api/staff/apply-queue?state=ready-to-decide&limit=200&sort=cv', '/api/staff/apply-queue?search=customer&sort=fit', '/api/staff/apply-queue/count', '/api/staff/apply-queue/c0-m0',
-  '/api/staff/apply-queue/results', '/api/staff/applydesk/settings', '/api/staff/hiring-contacts', '/api/staff/outreach', '/api/staff/outreach/numbers', '/api/staff/outreach/people', '/api/staff/outreach/mails?show=planned', '/api/staff/outreach/answers', '/api/staff/outreach/customers/c0', '/api/staff/crm/meta', '/api/staff/crm/people', '/api/staff/crm/companies',
-  '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
-  '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
-  '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/knowledge', '/api/staff/knowledge/export',
-  '/api/staff/jobs-found', '/api/staff/jobs-found?job=1&customer=c0', '/api/staff/jobs-found/list', '/api/staff/jobs-found/marks?ids=1&customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/scrapes/1', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/work', '/api/staff/work?person=shared', '/api/staff/work/team', '/api/staff/work/settings', '/api/staff/work/board', '/api/staff/work/board?person=all&done=30', '/api/staff/notices', '/api/staff/notices/news', '/api/staff/launch', '/api/staff/company',
-  '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
+const READS = staffReads({ customer: 'c0', role: 'c0-m0', run: 'r-limits-0000', job: 1, email: 'customer0@example.net', from, today, to });
 const heavy = [];
 for (const path of READS) {
   try { await call(path); } catch (error) { heavy.push(error.message); continue; }

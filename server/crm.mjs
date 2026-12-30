@@ -760,13 +760,13 @@ async function crmPersonData(env, user, email) {
   const [messages, calls, leads, tasks, contact] = await Promise.all([
     list(`SELECT e.id, e.created_at AS at, e.workflow_status AS status, e.spam_status AS spamStatus, e.customer_name AS name,
       e.source, e.replied_by AS repliedBy, e.gmail_thread AS gmailThread, ${CRM_FORM_KIND} AS form
-      FROM public_enquiries e WHERE e.reply_email = ? ORDER BY e.created_at DESC LIMIT 100`, email),
+      FROM public_enquiries e WHERE e.reply_email = ? AND e.shelf IS NOT 'deleted' ORDER BY e.created_at DESC LIMIT 100`, email),
     list(`SELECT id, kind, name, starts_at AS startsAt, duration_min AS minutes, status, phone, meet_url AS meetUrl, created_at AS at,
-      enquiry_id AS enquiryId FROM intro_calls WHERE email = ? ORDER BY starts_at DESC LIMIT 50`, email),
+      enquiry_id AS enquiryId FROM intro_calls WHERE email = ? AND shelf IS NOT 'deleted' ORDER BY starts_at DESC LIMIT 50`, email),
     can.includes('ops') ? list(`SELECT id, source, name, score, cv_score AS cvScore, status, target_role AS targetRole, phone, created_at AS at,
-      enquiry_id AS enquiryId FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 50`, email) : [],
+      enquiry_id AS enquiryId FROM funnel_leads WHERE email = ? AND shelf IS NOT 'deleted' ORDER BY created_at DESC LIMIT 50`, email) : [],
     can.includes('tasks') ? list(`SELECT id, title, status, priority, due_on AS dueOn, assignee_email AS assignee, ${crmTaskLead()} AS lead, created_at AS at
-      FROM staff_tasks WHERE contact_email = ? AND (? = 1 OR assignee_email = ?) ORDER BY created_at DESC LIMIT 50`,
+      FROM staff_tasks WHERE contact_email = ? AND (? = 1 OR assignee_email = ?) AND shelf IS NOT 'deleted' ORDER BY created_at DESC LIMIT 50`,
     email, can.includes('tasks-all') ? 1 : 0, user.email) : [],
     one(`SELECT t.do_not_contact AS dnc, t.dnc_reason AS reason FROM crm_people p JOIN crm_people t ON t.id = COALESCE(p.merged_into, p.id)
       WHERE p.email = ?`, email),
@@ -807,7 +807,7 @@ async function crmChannels(env, query) {
   const range = crmRange(query);
   const rows = await all(stmt(env.DB, `SELECT COALESCE(e.source, 'unknown') AS source, COUNT(*) AS total,
     SUM(${CRM_FORM_KIND} IN ('intro-call', 'session')) AS calls, SUM(${CRM_FORM_KIND} = 'fit-check') AS fitChecks
-    FROM public_enquiries e WHERE e.spam_status <> 'spam' AND (? IS NULL OR e.created_at >= ?) AND (? IS NULL OR e.created_at < ?)
+    FROM public_enquiries e WHERE e.spam_status <> 'spam' AND e.shelf IS NOT 'deleted' AND (? IS NULL OR e.created_at >= ?) AND (? IS NULL OR e.created_at < ?)
     GROUP BY 1 ORDER BY total DESC, source`, range.start, range.start, range.end, range.end));
   return json({ channels: rows.map((row) => ({ ...row, label: crmChannelLabel(row.source) })), from: range.from, to: range.to });
 }
@@ -917,7 +917,7 @@ async function crmBridgeClaim(env, data) {
   const sheet = await crmSetting(db, 'sheet');
   // Open website messages from the last 14 days: the bridge looks for the team's replies to these people in Gmail.
   const open = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
-    WHERE workflow_status = 'new' AND spam_status <> 'spam' AND reply_email IS NOT NULL AND created_at >= ?
+    WHERE workflow_status = 'new' AND spam_status <> 'spam' AND shelf IS NULL AND reply_email IS NOT NULL AND created_at >= ?
     GROUP BY reply_email ORDER BY since DESC, reply_email LIMIT 500`, new Date(Date.now() - 14 * 86400000).toISOString()));
   return json({ lease, jobs, sheet: sheet.enabled === true, watch: crmWatchList(open) });
 }
