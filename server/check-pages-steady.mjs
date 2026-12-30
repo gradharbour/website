@@ -97,6 +97,43 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   await view.close();
 }
 
+// The mouse rests on the name of a page: what the page asked the last time is asked before the press. Nothing opens by that, and nothing is asked twice.
+{
+  const view = await browser.open('owner', '/staff', { width: 1440, height: 900 }), name = '#staff-tabs a[href="#database"]';
+  await view.quiet();
+  await go(view, 'database');
+  const learnt = JSON.parse(await view.run("localStorage.getItem('gh-first-asks')")).database.map((path) => 'GET ' + path);
+  assert.ok(learnt.includes('GET /api/staff/data'), 'the browser wrote down what the page asked: ' + learnt);
+  const rest = async () => { // the page is loaded anew, and the mouse goes to the name
+    await view.goto('/staff');
+    await view.quiet();
+    const from = view.requests.length, { x, y } = await view.run(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('${name}').getBoundingClientRect())`);
+    await view.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 400 });
+    await view.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    return () => view.requests.slice(from).filter((one) => one.startsWith('GET /api/'));
+  };
+  const until = async (what, test) => { for (let i = 0; i < 250; i += 1) { if (test()) return; await new Promise((done) => setTimeout(done, 20)); } assert.fail(what); };
+  let asked = await rest();
+  await until('the questions go out before the press', () => learnt.every((one) => asked().includes(one)));
+  await view.quiet();
+  assert.equal(await view.run(names.active), 'my-work', 'resting on a name opens nothing');
+  browser.late('owner', 'GET /api/staff/data', 3000); // whoever asks now waits: the page has its answer already
+  await view.click(name);
+  await view.until(`${names.active} === 'database'`, 'the page');
+  assert.match(await view.text('#database'), /records/, 'the page is there with what it shows');
+  assert.deepEqual(asked().filter((one, at, all) => all.indexOf(one) !== at), [], 'no question goes out twice');
+  browser.late('owner', 'GET /api/staff/data');
+  // The early question failed: the page asks itself.
+  browser.answer('owner', 'GET /api/staff/data', 503, { error: 'A synthetic fault.' });
+  asked = await rest();
+  await until('the question that fails', () => asked().includes('GET /api/staff/data'));
+  await view.quiet();
+  browser.answer('owner', 'GET /api/staff/data');
+  await view.click(name);
+  await view.until("/records/.test(document.getElementById('database').innerText)", 'what the page asked itself');
+  await view.close();
+}
+
 // The log-in ended while the page was opening: what it says then has the whole width, without an empty place for a menu.
 {
   browser.answer('owner', 'GET /api/session', 200, { user: null });

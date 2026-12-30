@@ -11,7 +11,7 @@ try {
   if (place && !location.hash) history.replaceState(null, '', location.pathname + location.search + place);
 } catch { /* this browser keeps nothing: the first tab opens */ }
 
-import { answered } from '/portal-shared.js';
+import { answered, askEarly, listen } from '/portal-shared.js';
 
 const tabs = document.getElementById('staff-tabs');
 // Addresses from before a tab got its name, in emails and bookmarks.
@@ -27,12 +27,38 @@ const PATIENCE = 450, seen = new WeakSet();
 let change = null; // { from: the page that stays, to: the one that comes, held: what had the keyboard there, then: what waits until the new one is seen }
 export const whenShown = (run) => { if (change) change.then.push(run); else run(); };
 
+// The browser writes down what a page asked the server when it was opened from the menu. The next time these questions go out while the mouse rests on its name, or when a finger
+// touches it, so the answers are there when the page is. Only addresses are kept, none that names a person, and each question still goes out once.
+const ASKS = 'gh-first-asks', REST = 70;
+const asks = () => { try { return JSON.parse(localStorage.getItem(ASKS)) || {}; } catch { return {}; } };
+function learn(page, list) {
+  const paths = [...new Set(list)].filter((path) => path.startsWith('/api/staff/') && !/^\/api\/staff\/live|@|%40/.test(path)).slice(0, 12);
+  try { localStorage.setItem(ASKS, JSON.stringify({ ...asks(), [page]: paths })); } catch { /* this browser keeps nothing: the page asks when it opens */ }
+}
+function expect(link) {
+  const page = link.hash.slice(1), view = document.getElementById(page);
+  if (!ready || !view?.classList.contains('s-view') || seen.has(view)) return;
+  for (const path of [asks()[page]].flat()) if (typeof path === 'string' && path.startsWith('/api/staff/')) askEarly(path);
+}
+let rest = 0, under = null; // the link the mouse is on
+const linkOf = (event) => event.target.closest?.('a[href^="#"]') || null;
+document.addEventListener('pointerover', (event) => {
+  const link = event.pointerType === 'mouse' ? linkOf(event) : null;
+  if (link === under) return;
+  under = link;
+  clearTimeout(rest);
+  if (link) rest = setTimeout(expect, REST, link);
+});
+document.addEventListener('pointerdown', (event) => { const link = linkOf(event); if (link) expect(link); });
+
 export function showView(view) {
   if (!view || !usable(view)) return false;
   if (change?.to === view) return true; // It is coming already: a press on the menu is told twice (popstate and hashchange).
   const all = views(), before = change, from = before?.from || all.find((item) => item.classList.contains('is-active')), waits = Boolean(from) && from !== view && !seen.has(view);
   const held = from?.contains(document.activeElement) ? document.activeElement : before?.held;
+  const heard = waits && location.hash === '#' + view.id ? [] : null;
   change = waits ? { from, to: view, held, then: [] } : null;
+  listen(heard);
   seen.add(view);
   if (waits) view.style.setProperty('--coming', from.offsetWidth + 'px');
   const paint = () => { for (const item of all) {
@@ -44,7 +70,7 @@ export function showView(view) {
   // now and in the next picture: Chrome takes it away when the address names a part of the page.
   const back = () => { if (!change && document.activeElement === document.body) held?.focus({ preventScroll: true }); };
   if (waits) held?.blur(); else if (before && view === from) { back(); requestAnimationFrame(back); }
-  if (waits) { const mine = change; answered(PATIENCE, view).then(() => { if (change !== mine) return; change = null; paint(); for (const run of mine.then) run(); }); }
+  if (waits) { const mine = change; answered(PATIENCE, view).then(() => { if (change !== mine) return; change = null; listen(null); if (heard) learn(view.id, heard); paint(); for (const run of mine.then) run(); }); }
   for (const link of tabs?.querySelectorAll('a') || []) {
     if (link.getAttribute('href') === '#' + view.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');

@@ -40,7 +40,24 @@ export function addLink(parent, text, url, options) {
 // keepalive: the browser finishes this request even when the page is closing (small saves only). A refused request throws
 // the server's sentence; error.status is its HTTP status and error.answer the whole answer, for screens that treat one answer in a special way.
 // cache: 'default' lets the browser keep an answer as long as the server says (an address with a version in it). Everything else is asked for anew.
-export const api = (path, more) => (!more?.method || more.method === 'GET' ? underWay(ask(path, more)) : ask(path, more));
+export const api = (path, more) => {
+  if (more?.method && more.method !== 'GET') { early.clear(); return ask(path, more); }
+  hearing?.push(path);
+  const one = early.get(path);
+  early.delete(path);
+  return underWay(one && performance.now() - one.at < EARLY ? one.answer.catch(() => ask(path, more)) : ask(path, more));
+};
+// A question that goes out before a page needs it: api() takes the answer that is on its way or here, once, for a few seconds and until something is saved. When it failed, api() asks itself.
+const EARLY = 4000, early = new Map();
+export function askEarly(path) {
+  if (performance.now() - early.get(path)?.at < EARLY) return;
+  const answer = ask(path);
+  answer.catch(() => {});
+  early.set(path, { at: performance.now(), answer });
+}
+// What is asked from now on, until the next call: listen([]) writes the addresses down, listen(null) stops it.
+let hearing = null;
+export const listen = (list) => { hearing = list; };
 // How much a page still waits for: what it asked the server, and scripts it is fetching. answered(most, element) comes when all of that is here and nothing in the element has changed
 // for a moment, and at the latest after so many ms.
 let waiting = 0, asked = 0;
