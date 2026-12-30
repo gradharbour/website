@@ -40,7 +40,7 @@ const dpId = (k, id) => (!k.number ? field(id, 'Record', 200, true) : /^\d{1,15}
 const dpPoint = (typed) => { const cut = typed.indexOf(':'), kind = typed.slice(0, cut), k = dpKind(kind); return { kind, k, id: dpId(k, typed.slice(cut + 1)) }; };
 const dpFrom = (k) => `FROM ${k.table} r ${k.join || ''}${k.by ? ` LEFT JOIN candidates c ON ${k.by} ${CUSTOMER_NAME_JOINS}` : ''}`;
 const dpHead = (k) => `r.${k.id} AS id, ${k.at} AS at, substr(${k.title}, 1, 400) AS title, substr(${k.sub}, 1, 240) AS sub, ${k.state || 'NULL'} AS state, ${dpMark(k)} AS place, ${k.by ? `c.id AS customer, COALESCE(${CUSTOMER_NAME}, c.email) AS person` : 'NULL AS customer, NULL AS person'}`;
-const dpRow = (kind, { total: _total, title, id, ...row }) => ({ kind, id: String(id), ...row, title: (DP_KINDS[kind].titles ? DP_KINDS[kind].titles(String(title || '')) : title) || dpWords(DP_KINDS[kind].one), sub: row.sub || '' });
+const dpRow = (kind, { total: _total, title, id, ...row }) => ({ kind, id: String(id), ...row, title: (DP_KINDS[kind].titles ? DP_KINDS[kind].titles(String(title || '')) : title) || dpWords(DP_KINDS[kind].one), sub: String(row.sub ?? '').split(' · ').map((part) => part.trim()).filter(Boolean).join(' · ') }); // an empty column leaves no gap
 
 // Rows of one kind, the newest first. about: a condition from dpAbout; link: a condition with ?1 for the number of another record. The text search comes last (searchIn).
 function dpRows(k, { place, state, about, link, after, words, most, total }) {

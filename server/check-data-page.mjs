@@ -59,6 +59,11 @@ let after = '', pages = 0;
 do { const page = await list('signup', after && '&after=' + encodeURIComponent(after)); seen.push(...page.rows.map((item) => item.id)); after = page.next; pages += 1; assert.ok(page.rows.length <= 50); } while (after && pages < 9);
 assert.deepEqual([seen.length, new Set(seen).size, pages], [121, 121, 3]);
 put("DELETE FROM early_access_signups WHERE email LIKE 'many%'");
+// Somebody who left boxes of the form empty: their line has no gaps.
+put("UPDATE candidate_profiles SET target_roles = '' WHERE candidate_id = 'ben'");
+assert.match((await list('account')).rows.find((item) => item.id === 'ben').sub, /^ben@example\.com · [^·]+$/);
+put("UPDATE candidate_profiles SET location = '' WHERE candidate_id = 'ben'");
+assert.equal((await list('account')).rows.find((item) => item.id === 'ben').sub, 'ben@example.com');
 // All places in one list, as the search shows them: the numbers of the states say the same with a text.
 for (const [kind, k] of Object.entries(KINDS)) {
   const whole = await list(kind, '&place=all'), some = await list(kind, '&place=all&q=' + WORDS.arc), sum = (states) => Object.values(states).reduce((n, one) => n + one, 0), n = numbers[kind];
