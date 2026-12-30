@@ -6,6 +6,7 @@ import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerButtons, customerNames, forget, isOld, onNews, onTabOpen, panelCount, pause, redraw, time } from '/staff-desk.js';
 import { workBadge } from '/staff-give.js';
+import { whenShown } from '/staff-views.js';
 
 const drafts = {
   list: byId('mail-drafts-list'), decided: byId('drafts-decided'), done: byId('drafts-done'), refresh: byId('refresh-drafts'), feedback: byId('draft-feedback'),
@@ -148,7 +149,7 @@ whenStaffReady((session) => {
     const row = drafts.rows.get(detail.id)?.row;
     if (!row) { say(drafts.feedback, 'This email is not waiting any more.', true); return; }
     row.querySelector('details').open = true;
-    row.scrollIntoView({ block: 'start' });
+    whenShown(() => row.scrollIntoView({ block: 'start' }));
     row.querySelector('summary').focus({ preventScroll: true });
   });
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.

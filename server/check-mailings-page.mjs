@@ -108,6 +108,7 @@ try {
   lost = true;
   await page.click('[data-id=send]'); await page.click('[data-id=yes]');
   await said(page, 'The connection broke. Try again.');
+  await page.until("[...document.querySelectorAll('#mailings-list .dp-row')].some((one) => one.innerText.includes('Three tips'))", 'the list behind the sheet to show the email that did go');
   await page.click('[data-id=send]'); await page.click('[data-id=yes]');
   await toast(page, 'Sent to 20 of 23 people. The others get it by themselves.');
   await gone(page);
@@ -180,6 +181,20 @@ try {
   await toast(phone, 'Sent to 2 people.');
   await gone(phone);
   assert.deepEqual([to(), await phone.run('location.hash')], [['yes01@example.com', 'yes02@example.com'], '#database?kind=account'], 'only who agreed, and one is where one was');
+  // The answer got lost, and the words are changed before the next press. That is another email: it is not taken for the one that went.
+  for (const name of ['Yes03 Account', 'Yes04 Account']) await phone.click(`.dp-kind-list input[aria-label="Choose ${name}"]`);
+  await phone.click('.dp-bar button', 'Email');
+  await phone.type('.mg-form [name=subject]', 'First words');
+  await phone.type('.mg-form [name=body]', 'A free look at your CV.');
+  lost = true;
+  await phone.click('[data-id=send]'); await phone.click('[data-id=yes]');
+  await said(phone, 'The connection broke. Try again.');
+  await phone.type('.mg-form [name=subject]', 'Other words');
+  await phone.click('[data-id=send]'); await phone.click('[data-id=yes]');
+  await said(phone, 'Nobody');
+  assert.deepEqual([to(), last()[0].subject, row("SELECT COUNT(*) AS n FROM mailings WHERE subject = 'Other words'").n], [['yes03@example.com', 'yes04@example.com'], 'First words', 0], 'who had one a moment ago gets no second one');
+  await phone.press('Escape');
+  await gone(phone);
   await phone.goto('/staff#mailings');
   await phone.sees('#mailings-list', 'Only for you');
   await fits(phone, 'Growth');
@@ -187,7 +202,7 @@ try {
   await phone.sees('.mg-people', 'yes01@example.com');
   assert.equal((await facts(phone)).To, 'Chosen accounts');
   await fits(phone, 'one email');
-  assert.deepEqual(phone.problems, []);
+  assert.deepEqual(phone.problems.filter((one) => !/502|409/.test(one)), []);
   await phone.close();
   const desk = await browser.open('desk', '/staff#growth');
   await desk.quiet();
@@ -217,6 +232,15 @@ try {
   await ben.click('#tips-line');
   await ben.sees('#page-said', 'Thank you. You can stop at any time');
   assert.deepEqual(tips('ben'), { tips: 'yes', consent: 'opt_in' });
+  // The box shows how it is: after the page was opened anew, and when a change was not saved.
+  await ben.reload();
+  await ben.run("document.getElementById('your-emails').open = true");
+  await ben.until("document.getElementById('tips-on').checked", 'the box to be ticked');
+  browser.answer('ben', 'PUT /api/me/tips', 500, { error: 'Not saved. Try again.' });
+  await ben.click('#tips-line');
+  await ben.until("[...document.querySelectorAll('#your-emails .portal-feedback')].some((one) => one.textContent.includes('Not saved. Try again.'))", 'the box to say so');
+  assert.deepEqual([await ben.run("document.getElementById('tips-on').checked"), tips('ben').tips], [true, 'yes'], 'what was not saved is not shown as if it was');
+  browser.answer('ben', 'PUT /api/me/tips');
   // The email itself, and the link in it: a page with one button, for somebody who is not logged in.
   await world.call(ROUTE, { data: { id: crypto.randomUUID(), accounts: ['ben'], subject: 'For Ben', body: 'Hello again.' } }, 201);
   const link = new URL(/Unsubscribe: (\S+)/.exec(last()[0].text)[1]), guest = await browser.open('stranger', link.pathname + link.search, { width: 390, height: 844 });

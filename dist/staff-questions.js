@@ -6,6 +6,7 @@ import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { checkLine, chip, customerChanged, el, plural } from '/staff-customer-kit.js';
 import { pick } from '/staff-pick.js';
+import { whenShown } from '/staff-views.js';
 
 const BASE = '/api/staff/apply-queue/';
 const FEW = 8; // up to so many answers are buttons, a longer list is searched
@@ -148,7 +149,7 @@ export function questionsBox({ only = null } = {}) {
     const card = [...cards.children].find((one) => one.getAttribute('data-customer') === customer);
     if (!card) return;
     card.open = true;
-    card.scrollIntoView({ block: 'start' });
+    whenShown(() => card.scrollIntoView({ block: 'start' }));
     card.querySelector('input, textarea, .pick-open')?.focus({ preventScroll: true });
   };
   box.read = async () => {

@@ -4,6 +4,8 @@
 
 /* ---------- Views ---------- */
 body.staff-page .s-view:not(.is-active) { display: none; }
+/* A page that is opened for the first time is drawn unseen while the one before stays, until its parts are here (staff-views.js). */
+body.staff-page .s-view.is-active.is-coming { position: fixed; top: 0; width: var(--coming); height: 0; overflow: clip; opacity: 0; pointer-events: none; }
 body.staff-page .s-view.is-active {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 12px; align-items: start;
 }
@@ -34,14 +36,16 @@ body.staff-page .s-badge {
 body.staff-page .c-top-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "brand . actions"; }
 body.staff-page .s-side svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 body.staff-page .s-side .s-tabs > a { gap: 8px; -webkit-user-select: none; user-select: none; }
-body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { display: none; }
+/* The menu has its place from the start, so nothing moves aside when it comes. Who has to log in first, or may not come in, gets the whole width (is-shut, staff.js). */
+body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { visibility: hidden; }
+body.staff-page.is-shut .s-frame > .s-side { display: none; }
 @media (min-width: 721px) { body.staff-page .c-top-row { width: calc(100% - 32px); } }
 
 /* At the side. */
 html:not(.s-side-off) body.staff-page { --s-side-w: 236px; }
 html.s-side-min:not(.s-side-off) body.staff-page { --s-side-w: 76px; }
 html:not(.s-side-off) body.staff-page .s-frame { display: grid; grid-template-columns: var(--s-side-w) minmax(0, 1fr); align-items: start; }
-html:not(.s-side-off) body.staff-page .s-frame:has(.s-tabs[hidden]) { grid-template-columns: minmax(0, 1fr); }
+html:not(.s-side-off) body.staff-page.is-shut .s-frame { grid-template-columns: minmax(0, 1fr); }
 html:not(.s-side-off) body.staff-page .s-side {
   position: sticky; top: calc(var(--s-top-h, 56px) + 2px); z-index: 2; display: flex; flex-direction: column; gap: 10px;
   height: calc(100dvh - var(--s-top-h, 56px)); padding: 4px 8px 12px 16px;

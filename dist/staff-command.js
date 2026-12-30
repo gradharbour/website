@@ -10,7 +10,7 @@ import { customerChanged, customerDashboard, dayLabel, daysAhead, draggable, dro
 import { inUse, whenFree } from '/staff-desk.js';
 import { drop, meter, STAGE } from '/staff-customer-kit.js';
 import { workName } from '/staff-give.js';
-import { showViewFor } from '/staff-views.js';
+import { showViewFor, whenShown } from '/staff-views.js';
 import { chart } from '/staff-charts.js';
 import { helpButton } from '/staff-help.js';
 import { face, icon } from '/staff-icons.js';
@@ -327,7 +327,11 @@ const VIEWS = { today: root, pipeline: pipelineRoot, engine: engineRoot };
 const viewOf = (name) => VIEWS[name]?.closest('.s-view');
 // The cards of the older engine lie in a fold of Control, closed until somebody wants them.
 const olderFold = byId('older-engine-fold');
-const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active') && (name !== 'engine' || olderFold?.open !== false));
+// While one page stays until the next is drawn (staff-views.js), the next one is the open one: its answer must not be thrown away.
+const openView = () => {
+  const open = Object.keys(VIEWS).filter((name) => viewOf(name)?.classList.contains('is-active') && (name !== 'engine' || olderFold?.open !== false));
+  return open.find((name) => viewOf(name).classList.contains('is-coming')) || (document.querySelector('.s-view.is-coming') ? undefined : open[0]);
+};
 // Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh). quiet:
 // nobody asked for it, so what comes while somebody is at work is drawn afterwards.
 async function show(name = openView(), { again = false, quiet = false } = {}) {
@@ -1259,8 +1263,7 @@ function jump(target) {
   // A part that is folded opens when somebody asks for it.
   const fold = target.children[0]?.tagName === 'DETAILS' ? target.children[0] : null;
   if (fold) fold.open = true;
-  if (view === target) window.scrollTo({ top: 0 });
-  else target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
+  whenShown(() => { if (view === target) window.scrollTo({ top: 0 }); else target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); });
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
   const hash = '#' + (view?.id || target.id);

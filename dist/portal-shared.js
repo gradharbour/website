@@ -40,7 +40,30 @@ export function addLink(parent, text, url, options) {
 // keepalive: the browser finishes this request even when the page is closing (small saves only). A refused request throws
 // the server's sentence; error.status is its HTTP status and error.answer the whole answer, for screens that treat one answer in a special way.
 // cache: 'default' lets the browser keep an answer as long as the server says (an address with a version in it). Everything else is asked for anew.
-export async function api(path, { method = 'GET', data, body, headers = {}, timeout = 20000, keepalive = false, cache = 'no-store' } = {}) {
+export const api = (path, more) => (!more?.method || more.method === 'GET' ? underWay(ask(path, more)) : ask(path, more));
+// How much a page still waits for: what it asked the server, and scripts it is fetching. answered(most, element) comes when all of that is here and nothing in the element has changed
+// for a moment, and at the latest after so many ms.
+let waiting = 0, asked = 0;
+export async function underWay(promise) {
+  waiting += 1; asked += 1;
+  try { return await promise; } finally { waiting -= 1; }
+}
+export const answered = (most, element) => new Promise((resolve) => {
+  const end = performance.now() + most, before = asked;
+  let since = performance.now(); // nothing was under way and nothing changed since then
+  const drawing = new MutationObserver(() => { since = performance.now(); });
+  drawing.observe(element, { childList: true, subtree: true, attributes: true, characterData: true });
+  const done = () => { drawing.disconnect(); resolve(); };
+  const look = () => {
+    const time = performance.now();
+    if (waiting) since = time;
+    if (time - since > (asked > before ? 60 : 90) || time >= end) done(); else setTimeout(look, 16);
+  };
+  setTimeout(look, 16);
+  setTimeout(done, most + 50); // a window that nobody sees looks once a second
+});
+
+async function ask(path, { method = 'GET', data, body, headers = {}, timeout = 20000, keepalive = false, cache = 'no-store' } = {}) {
   if (viewing && method !== 'GET') throw new Error('You are only looking at this customer’s dashboard. Make the change in Operations.');
   const request = { method, headers, body, credentials: 'same-origin', cache, signal: AbortSignal.timeout(timeout), ...(keepalive ? { keepalive: true } : {}) };
   if (data !== undefined) {

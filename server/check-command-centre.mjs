@@ -677,17 +677,18 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.ok(!/call-late/.test(fold.textContent));
 
   // The address names the open tab, also after a key or a tile, so a reload and the Overview tab itself work (A10).
-  const openTab = (page) => page.all('.s-view').find((item) => item.classList.contains('is-active')).id;
+  // The page before stays until the new one is drawn: then there is one alone.
+  const openTab = async (page) => (await page.until(() => { const open = page.document.querySelectorAll('.s-view').filter((item) => item.classList.contains('is-active')); return open.length === 1 && open[0]; }, 'one page alone')).id;
   const keys = await command('today');
   await keys.until(() => keys.all('#cc-firm li').length, 'what belongs to the firm');
   press(keys.document, '/');
   await keys.settle();
-  assert.deepEqual([openTab(keys), keys.address.hash, keys.document.activeElement.id], ['pipeline', '#pipeline', 'cc-search']);
+  assert.deepEqual([await openTab(keys), keys.address.hash, keys.document.activeElement.id], ['pipeline', '#pipeline', 'cc-search']);
   const tiles = await command('today');
   await tiles.until(() => tiles.all('.s-band .d-kpi').length, 'the tiles');
   tiles.all('.s-band .d-kpi').find((item) => item.querySelector('dt').textContent === 'Interviews').click();
   await tiles.settle();
-  assert.deepEqual([openTab(tiles), tiles.address.search, tiles.address.hash, tiles.document.getElementById('cc-status').value], ['pipeline', '?status=interview', '#pipeline', 'interview']);
+  assert.deepEqual([await openTab(tiles), tiles.address.search, tiles.address.hash, tiles.document.getElementById('cc-status').value], ['pipeline', '?status=interview', '#pipeline', 'interview']);
 
   // Ctrl K, on a tab that loaded none of this: each customer with their jobs applied for, their services and their own dashboard.
   const search = async (options) => {
@@ -746,7 +747,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     // Back to an address with other filters as well: Chrome then sends popstate only, no hashchange.
     Object.assign(address, { search: '?status=submitted', hash: opened === 'tasks' ? '#today' : '#tasks' });
     win.dispatchEvent(new Event('popstate'));
-    assert.equal(page.document.querySelector('.is-active')?.id, address.hash.slice(1), 'Back opens the tab in the address');
+    assert.equal(await openTab(page), address.hash.slice(1), 'Back opens the tab in the address');
     return [opened, at, tab.size];
   };
   assert.deepEqual(await tabs('#%'), ['today', '#%', 0]);
@@ -985,12 +986,12 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await page.until(() => page.said() === '4 applications', "one customer's applications");
     const toBehind = () => { press(page.document, 'g'); press(page.document, 'c'); };
     toBehind();
-    assert.deepEqual([openTab(page), page.address.hash], ['today', '#today'], 'the address names the open tab, also while it loads');
+    assert.deepEqual([await openTab(page), page.address.hash], ['today', '#today'], 'the address names the open tab, also while it loads');
     page.show('pipeline'); // somebody goes on to another tab before the answer is here
     page.address.hash = '#pipeline';
     overview.go();
     await page.settle();
-    assert.deepEqual([openTab(page), page.address.hash], ['pipeline', '#pipeline'], 'nobody is pulled back');
+    assert.deepEqual([await openTab(page), page.address.hash], ['pipeline', '#pipeline'], 'nobody is pulled back');
     toBehind();
     overview.go();
     await page.until(() => /A synthetic fault/.test(page.document.getElementById('command-centre').textContent), 'the fault');

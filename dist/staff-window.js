@@ -9,6 +9,7 @@ import { workName } from '/staff-give.js';
 import { FORM_STATE } from '/staff-apply-queue-rules.js';
 import { openAlerts } from '/staff-phone.js';
 import { drafts, questionBox } from '/staff-questions.js';
+import { whenShown } from '/staff-views.js';
 
 const BASE = '/api/staff/window';
 const WAITS = ['ask', 'you', 'ready', 'stop'], TONE = { queue: 'wait', work: 'now', paused: 'wait', sent: 'good' };
@@ -82,7 +83,7 @@ export function windowBox() {
     const card = [...cards.children].find((one) => one.getAttribute('data-form') === id);
     if (!card) return false;
     for (const other of cards.children) other.open = other === card;
-    card.scrollIntoView({ block: 'start' });
+    whenShown(() => card.scrollIntoView({ block: 'start' }));
     card.querySelector('summary').focus({ preventScroll: true });
     return true;
   };

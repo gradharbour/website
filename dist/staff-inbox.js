@@ -8,6 +8,7 @@ import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
 import { chatRow, customerButtons, goOn, isOld, keepFocus, onNews, onScreen, onTabOpen, pause, shared, whenFree } from '/staff-desk.js';
 import { moveWork, whose } from '/staff-give.js';
 import { supportMessages, supportRow } from '/staff-support.js';
+import { whenShown } from '/staff-views.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
 // ---------- The switch ----------
@@ -38,7 +39,7 @@ function follow() {
   if (!panel) return;
   showPanel(panel.id);
   // From the top of the tab, so the switch is in sight.
-  if (target === panel) window.scrollTo({ top: 0 }); else target.scrollIntoView({ block: 'start' });
+  whenShown(() => { if (target === panel) window.scrollTo({ top: 0 }); else target.scrollIntoView({ block: 'start' }); });
 }
 
 function startSwitch() {

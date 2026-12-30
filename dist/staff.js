@@ -13,7 +13,7 @@ import '/staff-crm.js';
 import '/staff-support.js';
 import '/staff-tasks.js';
 import { seeButtons, seenBy } from '/staff-see-as.js';
-import { api, node, button, byId, tell, showList } from './portal-shared.js';
+import { api, node, button, byId, tell, showList, underWay } from './portal-shared.js';
 import { openAnimals, personFace, use as useAnimals } from '/staff-animals.js';
 import { mayHave, workName } from '/staff-give.js';
 import { askLeaving, openWorkSettings } from '/staff-work-settings.js';
@@ -214,7 +214,7 @@ async function openScreen(name, again = false) {
   // Said only when it takes a moment, so a quick answer does not flash.
   const slow = setTimeout(() => tell(said, 'Opening…'), 400);
   try {
-    await LATER[name]();
+    await underWay(LATER[name]());
     clearTimeout(slow);
     isRead.add(name);
     if (said.id) said.hidden = true; else said.remove();
@@ -241,6 +241,7 @@ async function tryAgain(name) {
 async function init() {
   const { user } = await api('/api/session');
   seenBy(user?.seeing);
+  document.body.classList.toggle('is-shut', !user?.isStaff);
   if (!user) {
     byId('staff-signin').hidden = false;
     byId('staff-loading').hidden = true;

@@ -142,6 +142,8 @@ function start(session) {
     if (studio.news?.length) status.append(el('span', { class: 'jf-news', text: 'New from Scrape Studio: ' + studio.news.slice(0, 6).join(', ') + (studio.news.length > 6 ? ' and ' + number(studio.news.length - 6) + ' more' : '') + '. The jobs are kept, nothing is lost.' }));
     if (studio.contract > studio.ours) status.append(' ', chip('Scrape Studio is newer', 'info', 'It speaks version ' + studio.contract + ' of the contract, we know version ' + studio.ours + '. What we know still works.'));
   }
+  // Whose jobs: it has its place before the long list is here, so nothing under it moves then.
+  function head({ customers }) { fits.head.hidden = shown !== 'jobs' || !customers.length; }
   // jobs: the list, when it is another one than the page has.
   function take(news, jobs) {
     if ((store.start?.keep.at || '') > (news.keep.at || '')) news.keep = store.start.keep; // a setting was saved while this answer was on its way
@@ -159,13 +161,14 @@ function start(session) {
     if (asks.paint(news.asks)) found();
     settings.fill();
     fits.fill(news);
-    fits.head.hidden = shown !== 'jobs' || !news.customers.length;
+    head(news);
     if (jobs) { board.fill(); people.fill(); }
   }
   // The list comes in parts. Its address names its version, so a browser that has it already asks for nothing.
   async function load() {
     const news = await api('/api/staff/jobs-found'), lists = [];
     [looked, old] = [Date.now(), false];
+    head(news);
     if (news.version !== store.version) {
       for (let after = ''; after !== null; after = lists.at(-1).next) lists.push(await api('/api/staff/jobs-found/list?v=' + encodeURIComponent(news.version) + (after ? '&after=' + encodeURIComponent(after) : ''), { cache: 'default', timeout: 30000 }));
     }
