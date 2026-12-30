@@ -69,6 +69,7 @@ function forgetElsewhere(db, { account, emails, outside }, user) {
     stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN ${list(3)} OR ref_id IN (SELECT id FROM intro_calls WHERE ${calls}
       UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${list(2)} UNION SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, account, any, away),
     stmt(db, `DELETE FROM pilot_notice_deliveries WHERE lower(recipient) IN ${list(1)}`, away),
+    stmt(db, `DELETE FROM mailing_sends WHERE email IN ${list(1)}`, away), // the numbers of the mailing stay
     stmt(db, `DELETE FROM inbound_mail WHERE (lower(from_address) IN ${list(3)} AND COALESCE(candidate_id, ?1) = ?1)
       OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, account, any, away),
     stmt(db, `DELETE FROM intro_calls WHERE ${calls}`, account, any),

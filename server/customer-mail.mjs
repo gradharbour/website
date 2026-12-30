@@ -24,6 +24,7 @@
 //   GET  /api/unsubscribe?lead=&t=      public: a page with one Unsubscribe button (t is signed, crmSign)
 //   POST /api/unsubscribe?lead=&t=      public: the button, or the mail app's one-click unsubscribe (RFC 8058): the
 //                                       lead's email address gets no more tips and offers
+//   the same with ?who=&from=&t=        in a marketing email (mailings.mjs): a contact, and the mailing the link stands in
 
 const MAIL_DRAFT_DAYS = 2;
 const MAIL_DRAFT_KEEP_DAYS = 90;
@@ -364,38 +365,44 @@ function mailLinkPage(request, status, title, lines) {
     + '<h1>' + title + '</h1>' + lines.join('') + '</body></html>\n', { status, headers });
 }
 
-// No more tips and offers to this address: the tick on every fit check made with it, the drafts that wait, and the consent on its Contacts record (QA 23 Dec 2026, C5), so nobody uses
-// it for another mailing. by and note: why, as the draft and Contacts say it. The first statement changes something only when a fit check had the tick.
+// Did the person of this address agree to tips and offers? Contacts knows it, and a form that came a moment ago (recSync).
+const mailTipsAgreed = (email) => `(EXISTS (SELECT 1 FROM crm_people o JOIN crm_people k ON k.id = COALESCE(o.merged_into, o.id) WHERE o.email = lower(${email}) AND k.consent = 'opt_in')
+  OR EXISTS (SELECT 1 FROM funnel_leads f WHERE lower(f.email) = lower(${email}) AND f.marketing_opt_in = 1))`;
+
+// No more tips and offers to this address: the tick on every fit check made with it, the drafts that wait, the consent on its Contacts record (QA 23 Dec 2026, C5) and what was answered in the
+// dashboard, so nobody uses it for another mailing. by and note: why, as the draft and Contacts say it.
 function mailTipsEnd(db, email, by, note, at) {
   const address = String(email || '').toLowerCase();
   return [stmt(db, 'UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ?2 WHERE marketing_opt_in = 1 AND lower(email) = ?1', address, at),
     stmt(db, "UPDATE mail_drafts SET state = 'discarded', decided_by = ?3, decided_at = ?2 WHERE marketing = 1 AND state IN ('draft', 'failed') AND (lower(to_email) = ?1 OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) = ?1))", address, at, by),
     stmt(db, `UPDATE crm_people SET consent = 'none', consent_at = NULL, consent_note = ?3, updated_at = ?2 WHERE consent = 'opt_in'
-      AND id IN (SELECT COALESCE(merged_into, id) FROM crm_people WHERE email = ?1)`, address, at, note)];
+      AND id IN (SELECT COALESCE(merged_into, id) FROM crm_people WHERE email = ?1)`, address, at, note),
+    stmt(db, "UPDATE candidates SET tips = 'no', tips_at = ?2 WHERE email = ?1 COLLATE NOCASE AND tips = 'yes'", address, at)];
 }
 
 // The unsubscribe link of a marketing email: no log-in, the signed link is the key. QA 17 Dec 2026 (H9): opening the link
 // (GET or HEAD) only shows a page with one button, because mail scanners open every link in an email. The button posts to
 // the same link, and so does a mail app's one-click unsubscribe (RFC 8058, no Origin). The post stops tips and offers for
-// the lead's email address (mailTipsEnd). A repeat changes nothing and logs nothing more. Emails about a booking or an account still come.
+// the email address of the lead or the contact (mailTipsEnd). A repeat changes nothing and logs nothing more. Emails about a booking or an account still come.
 async function mailUnsubscribe(request, env, url) {
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) fail(405, 'Use GET or POST.');
-  const lead = String(url.searchParams.get('lead') || '').slice(0, 80);
-  const token = String(url.searchParams.get('t') || '');
-  const expected = lead ? await crmSign(env, 'unsubscribe:' + lead) : null;
+  const [lead, who, from, token] = ['lead', 'who', 'from', 't'].map((name) => String(url.searchParams.get(name) || '').slice(0, 80));
+  const expected = who ? await crmSign(env, 'unsubscribe:person:' + who + ':' + from) : lead ? await crmSign(env, 'unsubscribe:' + lead) : null;
   const page = (status, title, ...lines) => mailLinkPage(request, status, title, lines);
   if (!expected || token !== expected) {
     return page(400, 'Link not valid', '<p>This unsubscribe link is not valid. Reply to any GradHarbour email and we will take you off the list.</p>');
   }
   if (request.method !== 'POST') {
-    const action = '/api/unsubscribe?lead=' + encodeURIComponent(lead) + '&amp;t=' + token;
+    const action = '/api/unsubscribe?' + (who ? 'who=' + encodeURIComponent(who) + '&amp;from=' + encodeURIComponent(from) : 'lead=' + encodeURIComponent(lead)) + '&amp;t=' + token;
     return page(200, 'Unsubscribe from tips and offers', '<p>Press the button to stop GradHarbour tips and offers to your email address.'
       + ' Emails about a booking or an account you have with us still come.</p>',
     '<form method="post" action="' + action + '"><button type="submit">Unsubscribe</button></form>');
   }
-  const at = now();
-  const known = await stmt(env.DB, 'SELECT email FROM funnel_leads WHERE id = ?', lead).first();
-  const [ticks, ...rest] = mailTipsEnd(env.DB, known?.email, 'unsubscribe link', 'Unsubscribed by link', at);
-  await batch(env.DB, [ticks, systemActivity(env.DB, ACTIVITY_MAILER, 'Unsubscribed from tips and offers', lead, null, at), ...rest]);
+  const db = env.DB, at = now();
+  const known = await stmt(db, `SELECT x.email, ${mailTipsAgreed('x.email')} AS agreed, (SELECT id FROM candidates WHERE email = x.email COLLATE NOCASE) AS account FROM ${who ? 'crm_people' : 'funnel_leads'} x WHERE x.id = ?`, who || lead).first();
+  if (known?.agreed) await batch(db, [...mailTipsEnd(db, known.email, 'unsubscribe link', 'Unsubscribed by link', at),
+    trackActivity(db, 'system', ACTIVITY_MAILER, 'Unsubscribed from tips and offers', who || lead, at, { candidateId: known.account }),
+    // Counted once for the mailing whose link it was (mailings.mjs).
+    stmt(db, 'UPDATE mailing_sends SET left_at = ?3 WHERE mailing_id = ?1 AND person_id = ?2 AND left_at IS NULL', from, who, at), stmt(db, 'UPDATE mailings SET unsubscribed = unsubscribed + 1 WHERE id = ? AND changes() > 0', from)]);
   return page(200, 'You are unsubscribed', '<p>GradHarbour will send you no more tips or offers. Emails about a booking or an account you have with us still come.</p>');
 }
