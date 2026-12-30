@@ -1,4 +1,4 @@
-// Scrape Studio inside GradHarbour, part 2 of 3: the public job lists of the systems employers use (docs/SCRAPE-STUDIO.md). No sign-in, one polite
+// Scrape Studio inside GradHarbour: the public job lists of the systems employers use (docs/SCRAPE-STUDIO.md). No sign-in, one polite
 // request at a time, and never a way around a refusal. A board is written "system:name": greenhouse:stripe, workday:mastercard/wd1/CorporateCareers.
 //   sbDetect(url)                which board an address belongs to: "greenhouse:stripe", or ''
 //   sbFind(html)                 the boards a page links to or shows inside itself, the most mentioned first
@@ -77,7 +77,7 @@ async function sbReadAshby(name, net) {
   return { jobs: data.jobs.filter((job) => job.isListed !== false).map((job) => {
     const way = String(job.workplaceType || (job.isRemote ? 'remote' : '')).toLowerCase();
     return { id: job.id, title: job.title, url: job.jobUrl, applyUrl: job.applyUrl, place: sbJoin([ssWithCountry(job.location, job.address?.postalAddress?.addressCountry), ...(job.secondaryLocations || []).map((one) => one?.location)], ' / '), posted: sbDay(job.publishedAt),
-      department: sbJoin([job.department, job.team], ' / '), type: String(job.employmentType || '').replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(), mode: way, pay: job.compensation?.scrapeableCompensationSalarySummary || job.compensation?.compensationTierSummary,
+      department: sbJoin([job.department, job.team], ' / '), type: String(job.employmentType || '').replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(), mode: way, pay: String(job.compensation?.scrapeableCompensationSalarySummary || job.compensation?.compensationTierSummary || '').replace(/(?<![A-Z])\$/g, 'US$'), // it writes CA$ and A$ itself
       text: () => ssLines(job.descriptionPlain).slice(0, SS_TEXT_MAX) || ssPlain(job.descriptionHtml) };
   }) };
 }

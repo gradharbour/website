@@ -23,7 +23,7 @@ const job = (extra = {}) => ({ change: 'new', id: 'greenhouse:acme:101', title: 
 const good = P.check(job(), today);
 assert.equal(good.ok, true, JSON.stringify(good));
 assert.deepEqual(good.row, { link: 'https://boards.greenhouse.io/acme/jobs/101', id: 'greenhouse:acme:101', title: 'Sales Development Representative', company: 'Acme',
-  site: 'acme.ie', place: 'Dublin, Ireland', mode: 'hybrid', country: 'IE', way: 'hybrid', terms: 'full', titleLevel: null, firstOn: day(3), repostedOn: null, type: 'full-time', pay: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
+  site: 'acme.ie', place: 'Dublin, Ireland', mode: 'hybrid', country: 'IE', way: 'hybrid', terms: 'full', titleLevel: null, titleSpeaks: null, firstOn: day(3), repostedOn: null, type: 'full-time', pay: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
   applyUrl: 'https://boards.greenhouse.io/acme/jobs/101', postedOn: day(3), validUntil: null, foundOn: 'Careers page', system: 'greenhouse', agency: 0,
   freshOn: day(3), checkedAt: '2026-12-23T10:00:00.000Z' });
 const why = (extra) => P.check(job(extra), today).reason;
@@ -231,7 +231,7 @@ assert.equal(page2.next, null);
 assert.equal(new Set([...page1.jobs, ...page2.jobs].map((j) => j.id)).size, 103, 'every open job once');
 const acme = [...page1.jobs, ...page2.jobs].find((j) => j.company === 'Acme' && j.title.startsWith('Sales'));
 assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'foundOn', 'freshOn', 'id', 'mode', 'pay', 'place',
-  'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil', 'country', 'way', 'terms', 'firstOn', 'repostedOn', 'level', 'needsLanguage', 'writtenIn', 'visa'].sort(), 'with what the advert says about itself');
+  'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil', 'country', 'way', 'terms', 'firstOn', 'repostedOn', 'level', 'speaks', 'speaksPlus', 'needsLanguage', 'writtenIn', 'visa'].sort(), 'with what the advert says about itself');
 const everything = await agent('/api/agent/jobs?status=all&limit=300', { auth: agentKey });
 const board = everything.jobs.find((j) => j.company === 'Initech');
 assert.equal(board.status, 'dropped');
@@ -326,7 +326,18 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   assert.equal((await post({ jobs: [known({ level: 'boss', needs_language: 'German', written_in: ['en'], visa: 'no' })] })).counts.rejected, 0, 'a value nobody knows is left out, the job is kept');
   assert.deepEqual({ ...facts('facts'), updated_at: 0 }, { level: null, needs_language: null, written_in: 'en', visa: null, updated_at: 0 });
   assert.deepEqual((({ level, needsLanguage, writtenIn, visa }) => [level, needsLanguage, writtenIn, visa])((await agent('/api/agent/jobs?status=all', { auth: agentKey })).jobs.find((j) => j.url === 'https://acme.ie/facts')), [null, null, 'en', null]);
-  sql.exec("DELETE FROM job_finds WHERE studio_id = 'facts'");
+  // The languages it needs, in groups: all of them, and of a group one is enough. The older field has no groups, so one of its languages is enough.
+  const tongues = () => { const { speaks, speaks_plus, needs_language, written_in } = stored("studio_id = 'facts'")[0]; return [speaks, speaks_plus, needs_language, written_in]; };
+  const now4 = async (extra) => { await post({ jobs: [known(extra)] }); return tongues(); };
+  assert.deepEqual(await now4({ needs_language: 'de nl', written_in: 'en' }), ['de/nl', null, 'de nl', 'en']);
+  assert.deepEqual(await now4({ speaks: 'de fr/nl', speaks_plus: 'es yue', written_in: 'en' }), ['de fr/nl', 'es yue', 'de fr nl', 'en']);
+  assert.deepEqual(await now4({}), ['de fr/nl', 'es yue', 'de fr nl', 'en'], 'who does not send them wipes nothing');
+  assert.deepEqual(await now4({ speaks: '', speaks_plus: '' }), ['', '', null, 'en'], 'read, and it needs none');
+  assert.deepEqual(await now4({ speaks: 'German!', speaks_plus: 'de gsw' }), [null, 'de xx', null, 'en'], 'what nobody can read is not known');
+  assert.deepEqual(await now4({ title: 'Representative (German and Italian speaking)' }), ['de it', 'de xx', null, 'en'], 'until the advert was read its title says it');
+  assert.deepEqual(await now4({ title: 'Representative (German and Italian speaking)', speaks: 'de', speaks_plus: 'it' }), ['de', 'it', 'de', 'en'], 'and then the advert does');
+  assert.deepEqual((({ speaks, speaksPlus }) => [speaks, speaksPlus])((await agent('/api/agent/jobs?status=all', { auth: agentKey })).jobs.find((j) => j.url === 'https://acme.ie/facts')), ['de', 'it']);
+  sql.exec("DELETE FROM job_finds WHERE studio_id = 'facts'; DELETE FROM automation_state WHERE key LIKE 'scrape-studio:new:%'");
 
   // A later Scrape Studio, made up: new fields, a board, a language and a level we do not know, and a higher number. Nothing is refused, the known part is
   // used, the unknown one is kept in short beside the job, and an owner reads one line. (The words of facts above are news as well, so begin again.)

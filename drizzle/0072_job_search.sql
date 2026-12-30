@@ -16,6 +16,13 @@ ALTER TABLE job_finds ADD COLUMN first_on TEXT;
 -- The day it was posted again: the same advert with a later day, or a new advert for the same job after the last one had closed. NULL: never.
 ALTER TABLE job_finds ADD COLUMN reposted_on TEXT;
 --> statement-breakpoint
+-- The languages it needs besides English, in groups with a space between them: every group is needed, and of a group, "fr/nl", one language is enough. "de fr/nl"
+-- is German, and French or Dutch. "xx" is one it does not name. '': the advert was read and needs none. NULL: not known, because it was not read.
+ALTER TABLE job_finds ADD COLUMN speaks TEXT CHECK (speaks IS NULL OR (length(speaks) <= 120 AND speaks NOT GLOB '*[^a-z /]*'));
+--> statement-breakpoint
+-- Those that are only a plus, "es it". '': none. NULL: the advert was not read.
+ALTER TABLE job_finds ADD COLUMN speaks_plus TEXT CHECK (speaks_plus IS NULL OR (length(speaks_plus) <= 120 AND speaks_plus NOT GLOB '*[^a-z ]*'));
+--> statement-breakpoint
 -- Searches the team keeps. query: the filters as they stand in the address, "q=sales&in=IE&way=remote". Never a customer.
 CREATE TABLE job_searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

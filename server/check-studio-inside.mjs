@@ -71,8 +71,8 @@ assert.equal(P.day('soon'), '');
 assert.equal(P.level('Senior Engineer', 'at least 1 year of experience'), 'senior', 'the title counts first');
 assert.equal(P.level('Product Manager', 'What we’re looking for\n4+ years of product management experience'), 'mid');
 assert.equal(P.level('Accountant', 'We have been in business for over 20 years.'), '', 'the age of the company is no experience');
-assert.equal(P.languages('German Speaking Support Agent', '').needs, 'de');
-assert.equal(P.languages('Account Executive', 'You are fluent in French and English.').needs.split(' ').includes('fr'), true);
+assert.equal(P.languages('German Speaking Support Agent', '').speaks, 'de'); // all about languages: check-studio-languages.mjs
+assert.equal(P.languages('Account Executive', 'You are fluent in French and English.').speaks, 'fr');
 assert.equal(P.visa('We are unable to sponsor visas for this role.'), 'refuses');
 assert.equal(P.visa('Visa sponsorship is available for this role.'), 'offers');
 assert.equal(P.visa('We sell sponsorship packages to brands.'), '');
@@ -239,7 +239,7 @@ assert.deepEqual([job.company, job.company_site, job.level, job.visa, job.sent_b
 assert.equal(row("SELECT level FROM job_finds WHERE studio_id = 'greenhouse:big:100'").level, 'graduate', 'many new adverts come with one request');
 assert.equal(asked.filter((one) => one.key.startsWith(gh('big'))).length, 2, 'the list, and the list with all texts');
 job = row("SELECT * FROM job_finds WHERE studio_id = 'ashby:Gamma Labs:g1'");
-assert.deepEqual([job.needs_language, job.type], ['de', 'full time']);
+assert.deepEqual([job.speaks, job.speaks_plus, job.needs_language, job.type], ['de', '', 'de', 'full time']);
 job = row("SELECT * FROM job_finds WHERE studio_id = 'workable:delta:D1'");
 assert.deepEqual([job.agency, job.place], [1, 'Naas, Ireland / Newbridge, Ireland'], 'an agency is marked, and a job in two towns is one job');
 assert.equal(row("SELECT COUNT(*) AS n FROM job_finds WHERE title = 'Barista'").n, 1, 'after "slow down" it came back later');

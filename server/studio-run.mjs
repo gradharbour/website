@@ -152,16 +152,18 @@ async function srSeed(db) {
 async function srRework(db) {
   const kept = jfState((await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', SR_RULES).first())?.value), same = kept.version === JP_VERSION;
   if (same && kept.done) return false;
-  const rows = await all(stmt(db, 'SELECT id, title, place, mode, type, way, level, country, terms, posted_on AS posted, first_on AS first FROM job_finds WHERE id > ?1 ORDER BY id LIMIT ?2', same ? kept.after : 0, SR_REWORK));
+  const rows = await all(stmt(db, 'SELECT id, title, place, mode, type, way, level, country, terms, posted_on AS posted, first_on AS first, speaks, needs_language AS needs, written_in AS written FROM job_finds WHERE id > ?1 ORDER BY id LIMIT ?2', same ? kept.after : 0, SR_REWORK));
   const news = rows.map((row) => {
     const way = jpWay(row) || row.way, cut = row.place?.length >= 155, lands = jpLands(row.place, way || ''); // what the advert said stays: its text is not here
     // A long place was cut when it was saved, so its country is not worked out from it again. Before there was a country (null), jobs were kept because they
     // are in Ireland or from home in Europe: what a cut or unclear place ("2 Locations") does not say any more, that says.
     const country = row.country !== null ? (cut ? row.country : lands) : (cut || !lands) && !/\b(?:IE|EU|WW)\b/.test(lands) ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands;
-    return { id: row.id, way, country, terms: jpTerms(row.type, row.title), level: row.level || fitLevelOf(row.title) || null, first: row.first || row.posted };
-  }).filter((one, i) => ['way', 'terms', 'level', 'first', 'country'].some((key) => one[key] !== rows[i][key]));
+    // Before there were groups, one of the languages was enough. An advert that was read (it says what it is written in) and named none needs none.
+    const speaks = row.speaks ?? (row.needs ? row.needs.replaceAll(' ', '/') : row.written ? '' : ssLanguages(row.title, '').speaks || null);
+    return { id: row.id, way, country, terms: jpTerms(row.type, row.title), level: row.level || fitLevelOf(row.title) || null, first: row.first || row.posted, speaks };
+  }).filter((one, i) => ['way', 'terms', 'level', 'first', 'country', 'speaks'].some((key) => one[key] !== rows[i][key]));
   await batch(db, [
-    stmt(db, `UPDATE job_finds SET ${[['country', 'country'], ['way', 'way'], ['terms', 'terms'], ['level', 'level'], ['first_on', 'first']].map(([column, key]) => `${column} = json_extract(v.value, '$.${key}')`).join(', ')}
+    stmt(db, `UPDATE job_finds SET ${[['country', 'country'], ['way', 'way'], ['terms', 'terms'], ['level', 'level'], ['first_on', 'first'], ['speaks', 'speaks']].map(([column, key]) => `${column} = json_extract(v.value, '$.${key}')`).join(', ')}
       FROM json_each(?1) v WHERE job_finds.id = json_extract(v.value, '$.id')`, JSON.stringify(news)),
     stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
       SR_RULES, rows.length < SR_REWORK ? srRulesDone : JSON.stringify({ version: JP_VERSION, after: rows.at(-1).id }), now()),
@@ -350,12 +352,12 @@ function srRecord(source, job, at) {
   return { id: source.board + ':' + job.id, title: ssOne(job.title), company, url: srSecure(job.url), domain: source.site || undefined, place: job.place, mode: job.mode, type: job.type, pay: ssOne(job.pay), department: job.department, apply_url: srSecure(job.applyUrl),
     found_on: SB_SYSTEMS[system].label, system: SB_SYSTEMS[system].label.toLowerCase(), agency: Boolean(source.agency) || SR_AGENCY.test(company), posted: job.posted, until: job.until, checked_at: at,
     ...(job.here ? { here: true } : {}), ...(again ? { reposted: again.day, first_posted: again.first || undefined } : {}),
-    ...(text ? { level: ssLevel(job.title, text), needs_language: said.needs, written_in: said.written, visa: ssVisa(text), way: jpWay({ ...job, text }) } : {}) };
+    ...(text ? { level: ssLevel(job.title, text), speaks: said.speaks, speaks_plus: said.plus, written_in: said.written, visa: ssVisa(text), way: jpWay({ ...job, text }) } : {}) };
 }
 const srSource = (db, board) => stmt(db, 'SELECT board, name, site, agency, blank FROM scrape_sources WHERE board = ?', board);
 // +status: found by the board. Without the plus SQLite goes through every open job of all employers instead, for each board again, and a reading of
 // everybody would use up what the plan allows a day.
-const srKnown = (db, board) => stmt(db, `SELECT studio_id AS id, substr(studio_id, ?3) AS number, url, title, place, status, country, way, posted_on AS posted, COALESCE(first_on, posted_on) AS first
+const srKnown = (db, board) => stmt(db, `SELECT studio_id AS id, substr(studio_id, ?3) AS number, url, title, place, status, country, speaks_plus IS NULL AS unread, posted_on AS posted, COALESCE(first_on, posted_on) AS first
   FROM job_finds WHERE studio_id > ?1 AND studio_id < ?2 ORDER BY closed_at DESC`, board + ':', board + ';', board.length + 2);
 // How many jobs came new today, counted here so that no reading writes more than the plan allows.
 const srUtcDay = () => now().slice(0, 10);
@@ -391,7 +393,7 @@ async function srBoard(work, board) {
     // the others stay as they are.
     let save = here;
     if (tool.fill) {
-      fill = here.filter((job) => { const old = known.get(String(job.id)); return !old || old.title !== ssOne(job.title) || old.way === null || srLater(job.posted, old.posted); });
+      fill = here.filter((job) => { const old = known.get(String(job.id)); return !old || old.title !== ssOne(job.title) || old.unread || srLater(job.posted, old.posted); });
       save = [];
       if (fill.length > SR_ALL_AT && tool.all) {
         const full = new Map((await tool.all(name, reader)).map((job) => [String(job.id), job]));
@@ -552,14 +554,14 @@ async function srPeople(work, site) {
 // The open jobs that fit a search, the newest first: { id, received_at }.
 async function srMatches(db, ask) {
   const since = ask.days ? new Date(Date.now() - ask.days * 86400000).toISOString().slice(0, 10) : '';
-  const rows = await all(stmt(db, "SELECT id, title, place, mode, way, level, needs_language AS needs, received_at AS at FROM job_finds WHERE status = 'open' AND fresh_on >= ?1 ORDER BY fresh_on DESC, id DESC LIMIT 20000", since));
+  const rows = await all(stmt(db, "SELECT id, title, place, mode, way, level, speaks, received_at AS at FROM job_finds WHERE status = 'open' AND fresh_on >= ?1 ORDER BY fresh_on DESC, id DESC LIMIT 20000", since));
   const speaks = new Set((ask.languages || []).map((name) => FIT_LANGUAGES.get(jfWords(name).trim().split(' ')[0])?.code).filter(Boolean)), skip = (ask.skip || []).map((words) => jfWords(words)), unsaid = ask.unsaid !== false;
   return rows.filter((job) => {
     const level = job.level || fitLevelOf(job.title), way = job.way ?? jpWay(job), words = jfWords(job.title);
     if (!srTitleFits(ask, job.title, level) || skip.some((one) => words.includes(one))) return false;
     if (ask.levels && !(level ? ask.levels.includes(level) : unsaid)) return false;
     if (ask.ways && !(way ? ask.ways.includes(way) : unsaid)) return false;
-    if (speaks.size && job.needs && !job.needs.split(' ').every((code) => code === 'en' || speaks.has(code))) return false;
+    if (speaks.size && job.speaks && !job.speaks.split(' ').every((group) => group.split('/').some((code) => speaks.has(code)))) return false;
     const fits = ask.places?.length ? ssFits(job.place, ask.places) : true;
     return fits === true || (fits === null && unsaid);
   });

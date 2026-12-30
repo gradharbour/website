@@ -80,13 +80,16 @@ function jfWords(...texts) {
   return words ? ' ' + words + ' ' : ' ';
 }
 
-// What an advert says about itself: its level, the languages it asks for and is written in (codes, "de nl"), and sponsorship of a work permit.
+// What an advert says about itself: its level, the languages it needs ("de fr/nl"), those that are a plus and those it is written in, and sponsorship of a work permit.
 // All of it may be missing. A field that is not in the record at all (an older Scrape Studio) leaves what is known as it is; an empty one says
 // that the advert does not tell. An empty "visa" is never shown as a no.
 const JF_LEVELS = ['intern', 'graduate', 'junior', 'mid', 'senior', 'lead', 'head'];
 // A code of three letters is a language we have no name for: "de gsw" is "de xx", German or another one.
 const jfCodes = (value) => { const text = String(value ?? '').slice(0, 60).trim().toLowerCase(); return /^[a-z]{2,3}(?: [a-z]{2,3}){0,9}$/.test(text) ? [...new Set(text.split(' ').map((code) => (code.length > 2 ? 'xx' : code)))].join(' ') : null; };
-const JF_FACTS = [['level', 'level', (value) => (JF_LEVELS.includes(value) ? value : null)], ['needs_language', 'needsLanguage', jfCodes], ['written_in', 'writtenIn', jfCodes],
+// The languages it needs in groups: every group is needed, and of a group, "fr/nl", one language is enough (studio-languages.mjs). '' says that it needs none.
+const jfSpeaks = (value) => { const text = String(value ?? '').trim().toLowerCase(); return !text ? '' : text.length <= 120 && /^[a-z]{2,3}(?:[ /][a-z]{2,3})*$/.test(text) ? text.split(' ').map((group) => [...new Set(group.split('/').map((code) => (FIT_LANGUAGES.has(code) ? code : 'xx')))].join('/')).join(' ') : null; };
+const JF_FACTS = [['level', 'level', (value) => (JF_LEVELS.includes(value) ? value : null)], ['speaks', 'speaks', jfSpeaks], ['speaks_plus', 'speaksPlus', (value) => jfSpeaks(value)?.replaceAll('/', ' ') ?? null],
+  ['needs_language', 'needsLanguage', jfCodes], ['written_in', 'writtenIn', jfCodes],
   ['visa', 'visa', (value) => (['offers', 'refuses'].includes(value) ? value : null)]];
 // What the search filters by, worked out here from the words of the employer (job-places.mjs). "way" can be in the record too: then its advert was read,
 // and '' says that the advert does not tell.
@@ -97,6 +100,7 @@ const JF_AGAIN_DAYS = 3, JF_AGAIN_YOUNG = 29; // posted again: a day this much l
 // The fields of a job in the contract, and those it has always sent that we do not need. Everything else is new.
 const JF_TOLD = new Set(['id', 'title', 'company', 'url', 'verdict', 'domain', 'place', 'mode', 'type', 'pay', 'department', 'apply_url', 'found_on', 'system', 'agency', 'posted', 'until', 'first_seen', 'checked_at',
   ...JF_FACTS.map(([name]) => name), 'way', 'here', 'first_posted', 'reposted', 'change', 'reason', 'job_id', 'last_seen', 'text', 'description']);
+const JF_CODES = ['speaks', 'speaks_plus', 'needs_language', 'written_in'];
 const JF_NEWS_KINDS = ['field', 'language', 'board', 'level', 'visa'];
 const JF_NEWS_DAYS = 14;
 const JF_NEWS_MOST = 200; // names that are remembered, so a sender gone wrong fills nothing
@@ -127,7 +131,7 @@ function jfUnknown(record, news) {
   for (const [name, , read] of JF_FACTS) {
     const said = typeof record[name] === 'string' ? record[name].trim() : '';
     if (!said) continue;
-    const codes = name === 'needs_language' || name === 'written_in', odd = codes ? said.slice(0, 60).toLowerCase().split(/[\s,;]+/).filter((code) => code && code !== 'xx' && !(code.length === 2 && FIT_LANGUAGES.has(code))) : read(said) ? [] : [said];
+    const codes = JF_CODES.includes(name), odd = codes ? said.slice(0, 60).toLowerCase().split(/[\s,;/]+/).filter((code) => code && code !== 'xx' && !FIT_TONGUES.some(([one]) => one === code)) : read(said) ? [] : [said];
     if (!odd.length) continue;
     const short = jfShortValue(said);
     if (short === null) continue;
@@ -172,12 +176,16 @@ function jfCheckJob(record, today) {
   const fresh = postedOn || repostedOn || jfDay(record.first_seen) || today;
   const mode = jfText(record.mode, 40), type = jfText(record.type, 40), way = JF_WAY.includes(record.way) ? record.way : jpWay({ mode, type, place: record.place, title }) || undefined;
   const lands = jpLands(record.place, way); // the whole place, before it is cut
+  const facts = Object.fromEntries(JF_FACTS.filter(([name]) => record[name] !== undefined).map(([name, key, read]) => [key, read(record[name])]));
+  // needs_language is the same without its groups, "de fr nl": the field of a Scrape Studio outside, for which one of them was enough.
+  if (facts.speaks !== undefined) facts.needsLanguage = [...new Set((facts.speaks || '').split(/[ /]/).filter(Boolean))].join(' ') || null;
+  else if (facts.needsLanguage !== undefined) facts.speaks = facts.needsLanguage?.replaceAll(' ', '/') ?? (String(record.needs_language || '').trim() ? null : '');
   return { ok: true, row: { link: agentUrlKey(url), id, title, company, site: site || null, place: jfText(record.place, 160), mode,
-    country: record.here === true && !lands.split(' ').includes('IE') ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands, way, terms: jpTerms(type, title), titleLevel: fitLevelOf(title) || null,
+    country: record.here === true && !lands.split(' ').includes('IE') ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands, way, terms: jpTerms(type, title), titleLevel: fitLevelOf(title) || null, titleSpeaks: facts.speaks == null ? ssLanguages(title, '').speaks || null : null,
     firstOn: jfDay(record.first_posted) || postedOn, repostedOn, type, pay: jfText(record.pay, 120), department: jfText(record.department, 120), url, applyUrl: jfLink(record.apply_url) || null,
     postedOn, validUntil: jfDay(record.until), foundOn: jfText(record.found_on, 60), system: jfText(record.system, 40), agency: record.agency === true ? 1 : 0,
     freshOn: fresh > today ? today : fresh, checkedAt: jfTime(record.checked_at),
-    ...Object.fromEntries(JF_FACTS.filter(([name]) => record[name] !== undefined).map(([name, key, read]) => [key, read(record[name])])) } };
+    ...facts } };
 }
 
 // ---------- Jobs in ----------
@@ -192,7 +200,8 @@ const JF_COLUMNS = [...JF_FIELDS, ...JF_MORE];
 const JF_SAID = (key) => `json_extract(v.value, '$.${key}')`;
 const JF_KEEPS = {
   ...Object.fromEntries([...JF_FACTS, ['way', 'way']].map(([column, key]) => [column, `CASE WHEN json_type(v.value, '$.${key}') IS NULL THEN o.${column} ELSE ${JF_SAID(key)} END`])),
-  level: `COALESCE(CASE WHEN json_type(v.value, '$.level') IS NULL THEN o.level ELSE ${JF_SAID('level')} END, ${JF_SAID('titleLevel')})`,
+  // Until the advert was read, the title says it.
+  ...Object.fromEntries([['level', 'titleLevel'], ['speaks', 'titleSpeaks']].map(([key, title]) => [key, `COALESCE(CASE WHEN json_type(v.value, '$.${key}') IS NULL THEN o.${key} ELSE ${JF_SAID(key)} END, ${JF_SAID(title)})`])),
   fresh_on: `CASE WHEN ${JF_SAID('postedOn')} IS NULL AND ${JF_SAID('repostedOn')} IS NULL THEN COALESCE(o.fresh_on, ${JF_SAID('freshOn')}) ELSE ${JF_SAID('freshOn')} END`,
   first_on: `min(COALESCE(o.first_on, o.posted_on, ${JF_SAID('firstOn')}), COALESCE(${JF_SAID('firstOn')}, o.first_on, o.posted_on))`,
   reposted_on: `CASE WHEN ${JF_SAID('postedOn')} >= date(o.posted_on, '+${JF_AGAIN_DAYS} days') AND ${JF_SAID('postedOn')} > date(?3, '-${JF_AGAIN_YOUNG} days') THEN ${JF_SAID('postedOn')} ELSE COALESCE(${JF_SAID('repostedOn')}, o.reposted_on) END`,
@@ -307,7 +316,7 @@ async function jfReceive(request, env, agent) {
 // ---------- Jobs out, for the agents that prepare applications ----------
 const JF_SELECT = `j.id, j.title, j.company, j.company_site AS companySite, j.place, j.mode, j.type, j.pay, j.department, j.url, j.apply_url AS applyUrl,
   j.posted_on AS postedOn, j.valid_until AS validUntil, j.found_on AS foundOn, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
-  j.country, j.way, j.terms, j.first_on AS firstOn, j.reposted_on AS repostedOn, j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
+  j.country, j.way, j.terms, j.first_on AS firstOn, j.reposted_on AS repostedOn, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
 const jfView = (row) => ({ ...row, agency: Boolean(row.agency), byHand: applydeskIsBoard(row.url, row.applyUrl) });
 
 async function jfAgentJobs(env, url) {

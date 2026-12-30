@@ -15,7 +15,7 @@ await rm(probeFile);
 // ---------- Part 1: does this job fit this customer? ----------
 const today = new Date().toISOString().slice(0, 10);
 const day = (back) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
-const advert = (title, extra = {}) => ({ title, company: 'Acme', place: 'Dublin, Ireland', mode: 'hybrid', level: null, needsLanguage: null, writtenIn: null, visa: null, department: null,
+const advert = (title, extra = {}) => ({ title, company: 'Acme', place: 'Dublin, Ireland', mode: 'hybrid', level: null, speaks: null, speaksPlus: null, writtenIn: null, visa: null, department: null,
   freshOn: day(2), validUntil: null, ...extra });
 const customer = (extra = {}, declined = []) => Object.assign(P.person({ roles: 'Data Analyst', locations: 'Dublin', city: 'Dublin', seniority: 'entry', workModes: '', languages: [], sponsorship: 'no', exclusions: '', skills: '', ...extra }, today), { declined: P.declined(declined) });
 // Does the database find it, and what does it score? The title must hold every word of one way to write a wanted title.
@@ -72,14 +72,30 @@ assert.ok(P.fit(advert('Software Engineer'), needs).why.includes('Sponsorship no
 assert.ok(P.fit(advert('Software Engineer', { visa: 'offers' }), needs).why.includes('Offers sponsorship'));
 // Languages.
 const german = customer({ languages: [{ language: 'German', level: 'C1' }, { language: 'French', level: 'A2' }] });
-is('Data Analyst', graduate, 'asks for German', { needsLanguage: 'de' });
-is('Data Analyst', german, 80, { needsLanguage: 'de nl' }, 'one of several is enough');
-is('Data Analyst', german, 'asks for French', { needsLanguage: 'fr' }, 'the first steps are not enough');
-is('Multilingual Data Analyst', german, 80, { needsLanguage: 'xx' });
-is('Multilingual Data Analyst', graduate, 'asks for another language', { needsLanguage: 'xx' });
+is('Data Analyst', graduate, 'asks for German', { speaks: 'de' });
+is('Data Analyst', german, 80, { speaks: 'de/nl' }, 'one of several is enough');
+is('Data Analyst', german, 'asks for French (theirs is A2)', { speaks: 'fr' }, 'the first steps are not enough');
+// An advert that needs several languages needs all of them: most people do not have both.
+is('Data Analyst', german, 'asks for Dutch', { speaks: 'de nl' });
+is('Data Analyst', german, 'asks for French (theirs is A2) or Dutch', { speaks: 'de fr/nl' });
+is('Data Analyst', graduate, 'asks for German, and French or Dutch', { speaks: 'de fr/nl' });
+const both = customer({ languages: [{ language: 'German', level: 'native' }, { language: 'Dutch', level: 'B2' }, { language: 'Spanish', level: 'B1' }, { language: 'Cantonese', level: 'C2' }] });
+is('Data Analyst', both, 80, { speaks: 'de nl' });
+is('Data Analyst', both, 80, { speaks: 'de fr/nl' });
+assert.ok(P.fit(advert('Data Analyst', { speaks: 'de nl' }), both).why.includes('German and Dutch listed'));
+is('Data Analyst', both, 'asks for Spanish (theirs is B1)', { speaks: 'es' }, 'it counts from B2 on');
+is('Data Analyst', both, 'asks for Chinese', { speaks: 'zh' }, 'Cantonese is another language than Mandarin');
+is('Data Analyst', both, 80, { speaks: 'yue/zh' });
+// Only a plus: it keeps nobody away, and whoever speaks it fits a little better.
+is('Data Analyst', graduate, 80, { speaks: '', speaksPlus: 'de' });
+const plain = P.fit(advert('Data Analyst', { speaks: '' }), german), better = P.fit(advert('Data Analyst', { speaks: '', speaksPlus: 'de es' }), german);
+assert.equal(better.score, Math.min(100, plain.score + 3));
+assert.ok(better.why.includes('German is a plus') && !plain.why.some((why) => why.includes('German')));
+is('Multilingual Data Analyst', german, 80, { speaks: 'xx' });
+is('Multilingual Data Analyst', graduate, 'asks for another language', { speaks: 'xx' });
 is('Data Analyst', graduate, 'written in German', { writtenIn: 'de' });
 is('Data Analyst', graduate, 80, { writtenIn: 'de en' });
-// An older Scrape Studio does not send the languages: the title says enough to be careful.
+// Its advert was not read yet: the title says enough to be careful.
 is('Data Analyst (German speaking)', graduate, 'asks for German');
 is('Data Analyst (m/w/d)', graduate, 'written in German');
 is('Data Analyst (m/w/d)', german, 80);
