@@ -356,7 +356,7 @@ body.staff-page .or-bar .os-begin { position: absolute; right: 0; bottom: calc(1
 @media (max-width: 480px) { body.staff-page .or-bar .os-begin { position: static; width: 100%; min-height: 44px; } }
 body.staff-page .ct-objects { margin-bottom: 12px; }
 @media (max-width: 760px) {
-  html:root[data-theme] body.customer-page.dash.staff-page :is(.lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; white-space: nowrap; }
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.f-cc-head h2, .cd-head h2, .wk-head h2, .s-view > .portal-panel > h2:first-child, .lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; }
   body.staff-page .ct-head { gap: 4px 8px; }
   body.staff-page .ct-head > .crm-counts { flex: 1 1 100%; order: 3; }
   body.staff-page .ct-head > .portal-actions { flex: none; width: auto; }

@@ -9,7 +9,7 @@ export const KINDS = { applied: 'About a sent application', role: 'About an open
 const STATES = { planned: ['Planned', 'info'], held: ['Not ticked', 'warn'], sending: ['On its way', 'info'], unsure: ['Not certain', 'warn'], sent: ['Sent', 'good'], bounced: ['Did not arrive', 'bad'], stopped: ['Not sent', 'muted'] };
 // replaceChildren writes the word "null" for a part that is not there.
 export const put_ = (box, ...parts) => box.replaceChildren(...parts.filter((part) => part !== null && part !== undefined && part !== false));
-export const many = (n, one, more = one + 's') => n.toLocaleString('en-IE') + ' ' + (n === 1 ? one : more);
+export const many = (n, one, more = one + 's') => Number(n || 0).toLocaleString('en-IE') + ' ' + (n === 1 ? one : more);
 export const press = (text, onclick, more = {}) => el('button', { type: 'button', class: 'button secondary compact', text, onclick, ...more });
 export const line = () => el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
 export const choice = (name, pairs, value) => { const select = el('select', { name }, pairs.map(([key, text]) => el('option', { value: key, text }))); select.value = String(value ?? pairs[0]?.[0] ?? ''); return select; };

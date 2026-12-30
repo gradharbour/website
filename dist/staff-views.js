@@ -11,6 +11,8 @@ try {
   if (place && !location.hash) history.replaceState(null, '', location.pathname + location.search + place);
 } catch { /* this browser keeps nothing: the first tab opens */ }
 
+import { answered } from '/portal-shared.js';
+
 const tabs = document.getElementById('staff-tabs');
 // Addresses from before a tab got its name, in emails and bookmarks.
 const MOVED = { engine: 'control' };
@@ -18,9 +20,24 @@ const views = () => [...document.querySelectorAll('.s-view')];
 const usable = (view) => !view.hidden;
 let ready = false;
 
+// The first time a page is opened, its parts ask the server for what they show. Until they are drawn the page before stays, at most PATIENCE ms, so nothing builds up piece by
+// piece before one's eyes. The new page is there all the while, unseen (is-coming, staff-premium.css), so its parts can load, measure and take the keyboard.
+const PATIENCE = 450, seen = new WeakSet();
+let change = null; // { from: the page that stays, to: the one that comes, then: what waits until that one is seen }
+export const whenShown = (run) => { if (change) change.then.push(run); else run(); };
+
 export function showView(view) {
   if (!view || !usable(view)) return false;
-  for (const item of views()) item.classList.toggle('is-active', item === view);
+  if (change?.to === view) return true; // It is coming already: a press on the menu is told twice (popstate and hashchange).
+  const all = views(), from = change?.from || all.find((item) => item.classList.contains('is-active')), waits = Boolean(from) && from !== view && !seen.has(view);
+  change = waits ? { from, to: view, then: [] } : null;
+  seen.add(view);
+  const paint = () => { for (const item of all) {
+    item.classList.toggle('is-active', item === view || Boolean(change) && item === from);
+    item.classList.toggle('is-coming', Boolean(change) && item === view);
+  } };
+  paint();
+  if (waits) { const mine = change; answered(PATIENCE, view).then(() => { if (change !== mine) return; change = null; paint(); for (const run of mine.then) run(); }); }
   for (const link of tabs?.querySelectorAll('a') || []) {
     if (link.getAttribute('href') === '#' + view.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -37,7 +54,7 @@ export function showViewFor(element) {
   const view = element?.closest?.('.s-view');
   // What stands in a closed fold is opened with it.
   for (let fold = element?.parentElement?.closest('details'); fold; fold = fold.parentElement.closest('details')) fold.open = true;
-  if (view && !view.classList.contains('is-active')) showView(view);
+  if (view && (!view.classList.contains('is-active') || view === change?.from)) showView(view);
   return view;
 }
 
@@ -49,8 +66,7 @@ function route() {
   const view = target?.classList.contains('s-view') ? target : target?.closest('.s-view');
   if (view && showView(view)) {
     showViewFor(target);
-    if (target === view) window.scrollTo({ top: 0 });
-    else target.scrollIntoView({ block: 'start' });
+    whenShown(() => { if (target === view) window.scrollTo({ top: 0 }); else target.scrollIntoView({ block: 'start' }); });
     return;
   }
   const first = [...(tabs?.querySelectorAll('a:not([hidden])') || [])].map((link) => document.getElementById(link.hash.slice(1))).find((page) => page && usable(page)) || views().find(usable);
