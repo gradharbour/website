@@ -82,6 +82,11 @@ async function hourly(at = clock) {
   assert.deepEqual(await tips('cara'), { on: true, ask: false });
   await says('cara', false);
   assert.deepEqual([row("SELECT marketing_opt_in AS yes FROM funnel_leads WHERE id = 'l-cara'").yes, await tips('cara')], [0, { on: false, ask: false }]);
+  // Whoever ticked it on a form and then made an account is not asked again.
+  account('dora');
+  add('funnel_leads', { ...row("SELECT * FROM funnel_leads WHERE id = 'l-cara'"), id: 'l-dora', name: 'Dora', email: 'dora@example.com', marketing_opt_in: 1 });
+  assert.deepEqual(await tips('dora'), { on: true, ask: false });
+  for (const [table, key, id] of [['funnel_leads', 'id', 'l-dora'], ['candidate_profiles', 'candidate_id', 'dora'], ['candidates', 'id', 'dora']]) put(`DELETE FROM ${table} WHERE ${key} = ?`, id);
   // A teammate who takes the consent off in Contacts takes it off here too.
   await says('cara', true);
   const person = (await call('/api/staff/crm/people?q=cara@example.com')).people[0];
@@ -118,7 +123,9 @@ async function hourly(at = clock) {
   const { mailings, groups: some, ...facts } = await call(ROUTE);
   assert.deepEqual([mailings, Object.keys(some)], [[], ['accounts', 'contacts', 'customers']]);
   assert.deepEqual(facts, { missing: [], foot: 'GradHarbour Limited, 1 Quay Street, Cork', limit: 40, lot: 20, rest: 7, keep: 90, links: { services: 'See our services', call: 'Book a call', check: 'Take the fit check', dashboard: 'Open my dashboard' } });
+  const lines = () => row('SELECT COUNT(*) AS n FROM staff_activity').n, written_ = lines();
   assert.deepEqual(await call(ROUTE + '/who', { data: { accounts: ['yes', 'silent', 'no', 'ada'] } }), { ...facts, groups: { chosen: { can: 2, lately: 0, ask: 1, no: 1, off: 0 } } }, 'accounts that were ticked: the same facts, and their own numbers');
+  assert.equal(lines(), written_, 'to ask is no act, so the log says nothing');
   for (const accounts of [undefined, [], 'yes', [1], Array.from({ length: 501 }, String)]) await call(ROUTE + '/who', { data: { accounts } }, 422);
   await call(ROUTE, { who: 'desk' }, 403);
   await call(ROUTE, { data: letter(), who: 'desk' }, 403);
@@ -147,11 +154,13 @@ let first;
 {
   calls.length = 0;
   put("UPDATE candidate_profiles SET name = '<Yes> Account' WHERE candidate_id = 'yes'");
+  put("UPDATE candidate_profiles SET name = 'away@example.com' WHERE candidate_id = 'away'"); // as an account that never got a name
   const mail = letter(), { mailing } = await call(ROUTE, { data: mail }, 201);
   first = mailing.id;
   assert.deepEqual([mailing.subject, mailing.to, mailing.state, mailing.people, mailing.sent, mailing.sender, mailing.note], ['Three CV mistakes', ['accounts'], 'done', 2, 2, 'owner@example.com', null]);
   assert.deepEqual([calls.length, calls[0].batch, mailed().sort()], [1, true, ['away@example.com', 'yes@example.com']], 'one call for all of them, and nobody who did not agree');
   const [away, yes] = ['away', 'yes'].map((id) => calls[0].letters.find(({ to }) => to[0] === id + '@example.com'));
+  assert.ok(away.text.startsWith('Hi there,') && away.html.includes('Hi there,'), 'an address is no name');
   assert.deepEqual([yes.from, yes.reply_to, yes.subject], ['GradHarbour <noreply@gradharbour.example>', 'gradharbour@example.com', 'Three CV mistakes']);
   const link = /Unsubscribe: (\S+)/.exec(yes.text)[1];
   assert.equal(yes.text, 'Hi <Yes>,\n\nHere are three of them.\nThe first one:\n\nA long summary & no numbers.\n\nTake the fit check: https://gradharbour.example/fit-check?utm_source=email&utm_medium=email&utm_campaign=three-cv-mistakes\n\nGradHarbour\n\n--\n'
@@ -163,7 +172,7 @@ let first;
   for (const other of [{ data: { ...mail, subject: 'Another one' } }, { data: mail, who: 'admin' }]) assert.match((await call(ROUTE, other, 409)).error, /sent already/);
   assert.equal(calls.length, 1, 'the same email twice is one');
   const opened = await call(ROUTE + '/' + first);
-  assert.deepEqual([opened.mailing.body, opened.more, opened.people.map(({ email, name, state: is }) => [email, name, is])], [mail.body, false, [['away@example.com', 'Away', 'sent'], ['yes@example.com', '<Yes>', 'sent']]]);
+  assert.deepEqual([opened.mailing.body, opened.more, opened.people.map(({ email, name, state: is }) => [email, name, is])], [mail.body, false, [['away@example.com', '', 'sent'], ['yes@example.com', '<Yes>', 'sent']]]);
   assert.deepEqual(rows("SELECT action FROM staff_activity WHERE action LIKE 'Marketing email%' AND action NOT LIKE '%test%' ORDER BY rowid").map((one) => one.action), ['Marketing email started', 'Marketing email went to everybody'], 'the log says it');
   await call(ROUTE + '/nothing', {}, 404);
 
@@ -189,8 +198,27 @@ let first;
   assert.deepEqual([contact('yes').consent, contact('yes').note, row("SELECT tips FROM candidates WHERE id = 'yes'").tips, state(first)], ['none', 'Unsubscribed by link', 'no', 'done 2 2 0 0 1']);
   await open(form, 'POST');
   assert.deepEqual([state(first), row("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Unsubscribed from tips and offers'").n], ['done 2 2 0 0 1', 1], 'a second press changes nothing');
+  await says('yes', true);
+  await open(form, 'POST');
+  assert.deepEqual([state(first), contact('yes').consent], ['done 2 2 0 0 1', 'none'], 'who agreed again and presses the old link once more leaves again, and counts once for that email');
   assert.deepEqual((await groups()).accounts, { can: 0, lately: 1, ask: 2, no: 3, off: 2 });
   assert.equal((await call(ROUTE + '/' + first)).people[0].email, 'yes@example.com', 'whoever left stands first');
+  // Somebody whom the team put away in Contacts says no, and later yes: they are back.
+  await says('shelved', false);
+  await says('shelved', true);
+  assert.deepEqual([row("SELECT shelf FROM crm_people WHERE email = 'shelved@example.com'").shelf, (await groups()).accounts], [null, { can: 1, lately: 1, ask: 2, no: 3, off: 1 }]);
+  await says('shelved', false);
+}
+
+// ---------- To the people in Contacts ----------
+{
+  // Two records of one person were put together: the email goes to the address that was kept, once.
+  const old = row("SELECT * FROM crm_people p WHERE p.consent = 'opt_in' AND p.merged_into IS NULL AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.email = p.email COLLATE NOCASE)");
+  add('crm_people', { ...old, id: 'p-kept', email: 'kept@example.com' });
+  put("UPDATE crm_people SET merged_into = 'p-kept' WHERE id = ?", old.id);
+  calls.length = 0;
+  assert.equal((await groups()).contacts.can, 1);
+  assert.deepEqual([(await send({ to: ['contacts'] })).people, mailed()], [1, ['kept@example.com']]);
 }
 
 // ---------- Forty a day, in the daytime ----------
@@ -210,16 +238,17 @@ clock = Math.floor(clock / DAY) * DAY + 10 * HOUR;
   assert.deepEqual([state(id), calls.length], ['going 46 40 0 0 0', 2], 'no more than 40 in 24 hours');
   await hourly(Math.floor(clock / DAY) * DAY + 32.25 * HOUR);
   assert.equal(calls.length, 2, 'not at a quarter past eight in the morning');
-  // Two of the last six take it back before their turn, and one asks us to delete the account.
+  // Two of the last six take it back before their turn, one asks us to delete the account, and one is put away in Contacts by the team.
   const rest = rows("SELECT email FROM mailing_sends WHERE mailing_id = ? AND state = 'waiting'", id).map(({ email }) => email.split('@')[0]);
   assert.equal(rest.length, 6);
-  fans = many.filter((id) => !rest.slice(0, 3).includes(id));
+  fans = many.filter((id) => !rest.slice(0, 4).includes(id));
   await says(rest[0], false);
   put('UPDATE crm_people SET do_not_contact = 1, dnc_at = ?2 WHERE email = ?1', rest[1] + '@example.com', iso());
   await call('/api/application-service/deletion', { data: { confirm: true }, who: rest[2] }, 202);
+  put("UPDATE crm_people SET shelf = 'archived', shelf_at = ?2 WHERE email = ?1", rest[3] + '@example.com', iso());
   await hourly(clock + 3 * HOUR);
-  assert.deepEqual([state(id), calls.at(-1).letters.length], ['done 46 43 0 3 0', 3], 'they are asked again at their turn');
-  assert.equal(new Set(mailed()).size, 43, 'nobody got two');
+  assert.deepEqual([state(id), calls.at(-1).letters.length], ['done 46 42 0 4 0', 2], 'they are asked again at their turn');
+  assert.equal(new Set(mailed()).size, 42, 'nobody got two');
   await hourly(clock + HOUR);
   assert.equal(calls.length, 3);
 }
@@ -283,6 +312,10 @@ clock = Math.floor(clock / DAY + 8) * DAY + 10 * HOUR;
   assert.match((await call(ROUTE + '/' + full.id)).mailing.note, /No email sender/);
   env.GRADHARBOUR_RESEND_KEY = 're_' + 'k'.repeat(24);
   answer = good;
+  // At a quarter past six in the evening and past eight in the morning there is room, and still nothing goes by itself.
+  const today = Math.floor(clock / DAY) * DAY, quiet = calls.length;
+  for (const hour of [18.25, 32.25]) await hourly(today + hour * HOUR);
+  assert.deepEqual([state(full.id), calls.length], ['going 3 0 0 0 0', quiet]);
 
   // Stop, and go on.
   const stopped = (await call(ROUTE + '/' + full.id, { data: { act: 'stop' }, who: 'admin' })).mailing;
@@ -298,10 +331,25 @@ clock = Math.floor(clock / DAY + 8) * DAY + 10 * HOUR;
   await call(ROUTE + '/nothing', { data: { act: 'stop' } }, 404);
 }
 
+// ---------- What is on its way counts for the day ----------
+clock = Math.floor(clock / DAY + 8) * DAY + 10 * HOUR;
+{
+  answer = () => { throw Object.assign(new Error('gone'), { name: 'TimeoutError' }); };
+  const lost = await send({ to: null, accounts: fans.slice(0, 20) });
+  answer = good;
+  const second = await send({ to: null, accounts: fans.slice(20, 40) }), third = await send({ to: null, accounts: fans.slice(40) });
+  assert.deepEqual([lost, second, third].map(({ id }) => state(id)), ['going 20 0 0 0 0', 'done 20 20 0 0 0', 'going 1 0 0 0 0'], 'twenty that may have arrived and twenty that did: the day is full');
+  await hourly(clock + HOUR);
+  assert.equal(state(lost.id), 'done 20 20 0 0 0');
+  await hourly(clock + 23 * HOUR + 60000);
+  await hourly(clock + HOUR);
+  assert.equal(state(third.id), 'done 1 1 0 0 0', 'the next day it goes');
+}
+
 // ---------- What is kept, and for whom ----------
 {
   const own = await call('/api/application-service/export', { who: fans[0] });
-  assert.deepEqual([own.tipsAndOffers.answer, own.marketingEmails.length, own.marketingEmails[0].subject], ['yes', 3, 'Three CV mistakes'], 'their own copy holds the emails and the answer');
+  assert.deepEqual([own.tipsAndOffers.answer, own.marketingEmails.length, own.marketingEmails[0].subject], ['yes', 4, 'Three CV mistakes'], 'their own copy holds the emails and the answer');
   const record = (await call('/api/staff/data/one?kind=account&id=' + fans[0])).record;
   assert.equal(record.fields.find(({ label }) => label === 'Tips and offers by email').value, 'Agreed');
   // Erased with the account, and the numbers of the mailing stay.
