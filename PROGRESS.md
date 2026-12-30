@@ -274,3 +274,4 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Only a line that names a job, in capitals as a title is, becomes the title. "Worked with the QA Lead" does not.
 - Left as it is: a role whose page has no sign that the job is still open goes to a person, also when its text can be read.
 - Akshay is an owner of Operations too since 29 December 2026, as they asked in writing: their address stands in `GRADHARBOUR_OWNER_EMAIL` after the two that were there.
+- `check-desk-screens` failed from 30 December on, also without this change: a call in two days is then in the next year, and the page rightly writes the year. The check allows it now.
