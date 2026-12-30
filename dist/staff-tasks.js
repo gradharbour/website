@@ -280,8 +280,13 @@ function daysInWords({ from, to }) {
 
 function calendarBar() {
   const step = (text, day) => el('button', { type: 'button', class: 'button secondary compact', text, onclick: () => { cal.day = day(calendarDays()); paintCalendar(); } });
-  // The first day of the days before or after, so changing from a month to a week shows the first week of that month.
-  const next = (day) => { cal.day = day; return calendarDays().from; };
+  // The first day of the days before or after, so changing from a month to a week shows the first week of that month. Back at the days
+  // with today in them it is today again: from the week of 28 December to 3 January, a month on 1 January is January.
+  const next = (day) => {
+    cal.day = day;
+    const { from, to } = calendarDays();
+    return from <= dublinDay() && dublinDay() <= to ? '' : from;
+  };
   const choice = (label, key, choices) => {
     const input = select(key, choices, cal[key]);
     input.addEventListener('change', () => { cal[key] = input.value; saveFilters(); paintCalendar(); });

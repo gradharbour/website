@@ -565,7 +565,8 @@ const chatOf = (id, number, name, state, owner, body, version = 1) => {
 };
 chatOf('wa-33333333-3333-4333-8333-333333333333', '353863333333', 'Grace Test', 'waiting', null, 'Do you help with CVs?');
 chatOf('wa-44444444-4444-4444-8444-444444444444', '353861111111', 'Riya Test', 'human', 'owner@example.com', 'Is Saturday possible?');
-run("UPDATE wa_messages SET created_at = ? WHERE body = 'Do you help with CVs?'", new Date().getFullYear() + '-12-08T10:00:00.000Z');
+const wroteAt = ago(9 * 24);
+run("UPDATE wa_messages SET created_at = ? WHERE body = 'Do you help with CVs?'", wroteAt);
 // Contacts knows Grace's number, written another way, next to the account of a customer.
 run(`INSERT INTO crm_people (id, email, first_name, phone, candidate_id, source, created_by, updated_by, created_at, updated_at)
   VALUES ('p-mei', 'mei@example.com', 'Mei', '086 333 3333', 'mei', 'account', 'owner@example.com', 'owner@example.com', ?1, ?1)
@@ -602,7 +603,8 @@ await section('A reply that is being typed on WhatsApp stays when the chat is ta
   assert.equal(one("SELECT COUNT(*) AS n FROM wa_messages WHERE direction = 'out'").n, 1);
   // Who wrote it and when: a message of today needs the time only, an older one its day too. Whoever writes is not always a customer.
   const lines = page.pane.querySelectorAll('.wa-msg-who').map((item) => item.textContent);
-  assert.match(lines[0], /^Grace Test · 8 Dec, \d\d:\d\d$/);
+  const wroteOn = new Date(wroteAt).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'Europe/Dublin' });
+  assert.match(lines[0], new RegExp(`^Grace Test · ${wroteOn}(?: \\d{4})?, \\d\\d:\\d\\d$`));
   assert.match(lines.at(-1), /^You · \d\d:\d\d$/);
   assert.equal(page.pane.querySelector('textarea').value, '');
   run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL WHERE name = 'Grace Test'");
