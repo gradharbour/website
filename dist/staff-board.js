@@ -85,7 +85,7 @@ export function boardNewest({ newest, totals }, how) {
 }
 const SAID = { received: ['Received', 'muted'], interview: ['Interview', 'good'], refusal: ['Refusal', 'bad'], offer: ['Offer', 'good'], unclear: ['Not clear', 'warn'], assessment: ['Assessment', 'info'], update: ['Update', 'info'] };
 export function boardReplies({ replies }, how) {
-  return listCard('Employers’ replies', replies.map((row) => {
+  return listCard('Inbox replies', replies.map((row) => {
     const who = row.company || 'An employer', print = about(row, how, row.title || row.subject || '');
     return opens(who, print, [el('time', { text: when(row.at).replace(/ \d{4},/, ',') }), chip(...SAID[row.kind])], () => (row.mail ? how.mail(row) : how.role(row)), SAID[row.kind][0] + ' from ' + who + (row.title ? ', ' + row.title : '') + (how.one ? '' : ', ' + row.name) + (row.mail ? '. Open the email' : ''));
   }), 'No message of an employer is here yet.', how.mailbox ? act('Open mailbox', how.mailbox, { class: 'button secondary compact cb-foot', 'data-leaves': '' }) : null);

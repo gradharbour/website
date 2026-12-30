@@ -303,3 +303,10 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Taken out: 168 old pictures and test notes in `docs/design` and `docs/qa` (41 MB), finished plans and progress notes, `ROADMAP.md`, three test scripts that no longer passed and that nothing ran, eight pictures of the site that no page shows, 726 style selectors without an element, and three values in the code that nothing read.
 - Everything stays in the history of the repository. No live data was deleted, no page, address or table changed.
 - Evidence: every page of the site, the customer dashboard and Operations was drawn with the old and with the new style sheets, light and dark, on a phone and on a computer, and each element was compared: no difference.
+
+## 30 December 2026: Inbox replies
+
+- Order by Deepak in writing: "add inbox replies to customer as well" and "at backend change name to inbox replies".
+- The customer's Overview has a card Inbox replies: what employers wrote about an application, the newest first, each with a sign (tick, cross, page or envelope), the company, the kind and the subject of the email. Four lines show, "Show all" opens the rest, and a line opens its role. Automatic receipts are left out, as in the number "Employer replies". Latest no longer says the same things a second time.
+- In Operations the panel "Employers' replies" is called "Inbox replies", in the customer's window and for all customers.
+- The customer's page had these messages already in the history of each role, so the server sends nothing new. No migration.
