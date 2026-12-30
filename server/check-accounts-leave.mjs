@@ -148,6 +148,7 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'),
 {
   person('eve', { signed: -3 });
   person('finn', { signed: -500 });
+  person('ella', { signed: -3 });
   mails.length = 0;
   let answer = await call(DATA + 'archive', { ...items('eve', 'finn', 'ada'), who: 'admin' });
   assert.deepEqual([answer.done, answer.left.map(({ id }) => id), answer.rows.map(({ id, state, place }) => [id, state, place]).sort()], [2, ['ada'], [['eve', 'churned', 'archived'], ['finn', 'churned', 'archived']]]);
@@ -159,11 +160,13 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'),
   assert.deepEqual(logged('eve'), ['Database: account churned']);
 
   // Nobody writes to them by a clock, and nothing of theirs is lost.
-  for (const id of ['eve', 'finn', 'cleo']) add('service_mail', { id: 'welcome-' + id, candidate_id: id, kind: 'welcome', next_at: iso(-1) });
+  for (const id of ['eve', 'finn', 'cleo', 'ella']) add('service_mail', { id: 'welcome-' + id, candidate_id: id, kind: 'welcome', next_at: iso(-1) });
   await run(11, 5);
+  await inside.reminders(env.DB); // the Monday run makes them
   await run(7, 0, '0 7 * * *');
   await run(12, 5);
   assert.deepEqual(['eve', 'finn', 'cleo'].map((id) => mailsTo(id).length > 0), [false, false, true], 'no welcome and no reminder');
+  assert.deepEqual(rows("SELECT candidate_id AS id FROM service_mail WHERE kind = 'onboarding' AND candidate_id IN ('eve', 'ella')"), [{ id: 'ella' }], 'and no reminder is made that would go when they are back');
   put("DELETE FROM service_mail WHERE id LIKE 'welcome-%' OR id LIKE 'onboarding-%'");
   assert.ok(site.files.has('candidate-cvs/cv-eve') && there('eve'));
 
@@ -204,6 +207,7 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'),
   assert.deepEqual([row("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'l-gail'").n, row("SELECT consent FROM crm_people WHERE id = 'p-gail'").consent, row("SELECT state FROM mail_drafts WHERE id = 'd-gail'").state], [0, 'none', 'discarded'], 'no more tips and offers either');
   await call(WISH, { data: { leave: true }, who: 'gail' });
   assert.deepEqual(logged('gail'), ['Account left for now'], 'pressed twice, it is one step');
+  assert.equal(row("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'gail' AND action = 'Data deletion requested'").n, 0, 'and the log does not call it a wish to be deleted');
 
   // The team sees it. It cannot bring them back, but an owner can delete the account, and take that back.
   assert.deepEqual((await accounts('&place=archived')).rows.map(({ id, state }) => [id, state]), [['gail', 'left']]);
@@ -328,11 +332,18 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'),
   assert.deepEqual(leaves('pia'), { how: 'self', goesOn: null, byEmail: null }, 'who asked to be deleted has still asked: an owner decides');
   assert.deepEqual((await call('/api/staff/application-service')).deletions.map(({ id }) => id), ['pia']);
   assert.deepEqual([stands('quin'), stands('rae')], [null, null], 'and no mark: a customer stands in every list');
+  // The service comes in the very moment somebody decides about the account, or while it has its day.
+  for (const act of ['archive', 'keep', 'delete']) assert.equal((await inside.decides(env.DB, JSON.stringify(['rae']), act, { email: 'owner@example.com' }, iso()).count.run()).meta.changes, 0, act);
+  assert.deepEqual([stands('rae'), leaves('rae')], [null, undefined]);
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at, how, goes_on, by_email) VALUES ('oli', ?, 'team', ?, 'owner@example.com')", iso(-30), dayOf());
+  add('service_mail', { id: 'going-oli', candidate_id: 'oli', kind: 'going', next_at: iso(-29), sent_at: iso(-29) });
+  await run(4, 15);
+  assert.ok(there('oli'), 'a customer never goes by the clock');
   // One that slipped through is found at night.
   put("UPDATE candidates SET standing = 'churned', standing_by = 'owner@example.com', standing_at = ? WHERE id = 'quin'", iso());
   later(1);
   await run(4, 5);
-  assert.equal(stands('quin'), null);
+  assert.deepEqual([stands('quin'), leaves('oli')], [null, undefined]);
   console.log('PASS a service makes a customer of an account that was churned or was to go');
 }
 

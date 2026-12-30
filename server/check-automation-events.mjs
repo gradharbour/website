@@ -235,6 +235,15 @@ assert.deepEqual(notes, {
   'c-shout': 'failed: The template breaks the email rules: Take out the exclamation mark',
 });
 assert.equal(one("SELECT COUNT(*) AS n FROM mail_drafts WHERE candidate_id IN ('c-gone', 'c-link', 'c-shout')").n, 0);
+// Somebody wrote to us and has left for now since: no draft for them either.
+let answers = (await call('/api/staff/automations', { method: 'POST', data: { ...draftRule, name: 'Answer draft', step: 'support', event: 'support.created' } }, 201)).rule;
+answers = (await call('/api/staff/automations/' + answers.id, { method: 'PUT', data: { ...draftRule, name: 'Answer draft', step: 'support', event: 'support.created', version: answers.version, enabled: true, test: false } })).rule;
+await new Promise((resolve) => setTimeout(resolve, 5));
+sql.prepare("INSERT INTO candidates (id, email, created_at, standing) VALUES ('c-left', 'c-left@example.com', '2026-01-02T10:00:00.000Z', 'churned')").run();
+sql.prepare("INSERT INTO support_messages (id, candidate_id, message, created_at) VALUES ('m-left', 'c-left', 'Thank you.', ?)").run(iso());
+await tick();
+assert.deepEqual([one('SELECT note FROM automation_runs WHERE rule_id = ?', answers.id)?.note, one("SELECT COUNT(*) AS n FROM mail_drafts WHERE candidate_id = 'c-left'").n], ['The account is churned or being deleted', 0]);
+await call('/api/staff/automations/' + answers.id, { method: 'PUT', data: { ...draftRule, name: 'Answer draft', step: 'support', event: 'support.created', version: answers.version, enabled: false, test: false } });
 
 // A burst of sign-ups: every tick stays within 50 calls, and each one gets its draft within a few ticks.
 rule = (await call('/api/staff/automations/' + rule.id, { method: 'PUT', data: { ...draftRule, version: rule.version, enabled: true, test: false } })).rule;
