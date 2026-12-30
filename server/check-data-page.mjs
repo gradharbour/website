@@ -222,7 +222,12 @@ assert.match((await send('leave', { id: 'ada', email: 'ada@example.com' }, 409))
 await send('leave', { id: 'nobody', email: 'x@example.com' }, 404);
 add('candidates', { id: 'desk', email: 'desk@example.com', created_at: iso(-5) });
 assert.match((await send('leave', { id: 'desk', email: 'desk@example.com' }, 409)).error, /teammate/);
+// Their call still stands in the calendar of the team: nothing happens, and they are as they were.
+add('public_enquiries', { id: 'e-ben', message: 'A call with Ben', reply_email: 'ben@example.com', created_at: iso(-1) });
+add('intro_calls', { id: 'i-ben', enquiry_id: 'e-ben', candidate_id: 'ben', name: 'Ben Customer', email: 'ben@example.com', starts_at: iso(2), status: 'booked', created_at: iso(-1) });
+assert.match((await send('leave', { id: 'ben', email: 'ben@example.com' }, 409)).error, /^Cancel their call/);
 assert.equal(rows('SELECT candidate_id FROM service_deletion_requests').length, 0, 'whoever stays does not stand as somebody who is being deleted');
+put("UPDATE intro_calls SET status = 'cancelled' WHERE id = 'i-ben'");
 await send('leave', { id: 'ben', email: ' Ben@Example.com ' });
 put("UPDATE customer_services SET removed_at = ?, removed_by = 'owner@example.com' WHERE candidate_id = 'ada'", iso(-1));
 await send('leave', { id: 'ada', email: 'ada@example.com' });

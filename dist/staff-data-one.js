@@ -75,12 +75,12 @@ export function openedRecord({ store, owner, read, put, opened, shut, edited, le
   }
 
   function draw(row) {
-    const kind = store.kinds.get(row.kind), state = kind.states.find(([code]) => code === row.state), mine = keyOf(row);
+    const kind = store.kinds.get(row.kind), state = kind.states.find(([code]) => code === row.state);
     const box = { row, kind, chips: el('span', { class: 'dp-chips' }), acts: el('div', { class: 'portal-actions dp-acts' }), line: el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), rest: el('div', { class: 'dp-rest' }) };
     const from = trail.at(-1);
     box.chips.append(...[state ? chip(state[1], state[2]) : null, MARKS[row.place] ? chip(...MARKS[row.place]) : null].filter(Boolean));
     inSheet = box.rest;
-    openSheet({ kicker: [kind.one[0].toUpperCase() + kind.one.slice(1), box.chips], title: row.title, opener: back, leave: () => !unsaved() || window.confirm('What you typed is not saved. Close anyway?'), closed: () => { if (now === mine) closed(); },
+    openSheet({ kicker: [kind.one[0].toUpperCase() + kind.one.slice(1), box.chips], title: row.title, opener: back, leave: () => !unsaved() || window.confirm('What you typed is not saved. Close anyway?'), closed,
       body: [from ? el('button', { type: 'button', class: 'd-link dp-from', text: '‹ ' + from.title, onclick: () => { trail.pop(); show(keyOf(from), { row: from }); } }) : null, box.acts, box.line, box.rest] });
     return box;
   }

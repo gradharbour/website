@@ -94,6 +94,18 @@ try {
   await page.run('history.back()');
   await closed(page);
   await page.until(`location.hash === '${PAGE}?kind=lead'`, 'Back to close the record only');
+  // Another page is opened over an open record, by a link in a message for example: the record goes away and changes no address any more. Back brings it again.
+  await page.click(...row_('Lead Usedword'));
+  await opened(page, 'Lead Usedword');
+  await page.run("location.hash = '#tasks'; 1");
+  await closed(page);
+  await page.run('new Promise((done) => { setTimeout(done, 800); })'); // longer than the page waits for the browser to go back
+  assert.equal(await here(page), '#tasks', 'the page that was opened stays open');
+  await page.run('history.back()');
+  await opened(page, 'Lead Usedword');
+  await page.press('Escape');
+  await closed(page);
+  await page.until(`location.hash === '${PAGE}?kind=lead'`, 'the list again');
 
   await page.click(...row_('Lead Usedword'));
   await opened(page, 'Lead Usedword');
