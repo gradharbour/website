@@ -114,12 +114,12 @@
 </div>
 <div class="s-view" id="customers" data-need="ops" hidden>
 <section class="portal-panel cd" id="customer-progress" data-need="ops" hidden aria-labelledby="customer-progress-title">
-  <div class="cd-head"><div><h2 id="customer-progress-title" data-help="customers">Customers</h2><p>Press a name to see their jobs, CVs, details, services and emails, and to work for them.</p></div>
+  <div class="cd-head"><h2 id="customer-progress-title" data-help="customers">Customers</h2>
+    <div class="cb-bar"><div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-dashboard" aria-pressed="true">Dashboard</button><button type="button" id="cd-view-cards" aria-pressed="false">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
+      <label id="cd-board-lead-box">Lead<select id="cd-board-lead"><option value="">Anybody</option></select></label></div>
     <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact lk-refresh" id="refresh-progress" type="button">Refresh</button></div></div>
   <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="cb-bar"><div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-dashboard" aria-pressed="true">Dashboard</button><button type="button" id="cd-view-cards" aria-pressed="false">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
-    <label id="cd-board-lead-box">Lead<select id="cd-board-lead"><option value="">Anybody</option></select></label></div>
   <div id="cd-board" hidden></div>
   <div id="cd-lists" hidden>
   <div class="cd-kpis" id="cd-kpis" role="group" aria-label="Customer totals"></div>
@@ -243,7 +243,7 @@
 </div>
 <div class="s-view" id="tasks" data-need="tasks" hidden>
 <section class="portal-panel" id="task-work">
-  <h2 data-help="tasks">Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
+  <h2 data-help="tasks">Tasks</h2><p id="task-counts" class="crm-counts"></p>
   <button class="button primary" id="new-task" type="button">New task</button>
   <button class="button secondary compact lk-refresh" id="refresh-tasks" type="button">Refresh</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
@@ -253,7 +253,6 @@
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
   </form>
-  <div class="crm-row"><p id="task-counts" class="crm-counts"></p></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
   <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>
@@ -265,12 +264,11 @@
 </div>
 <div class="s-view" id="workflow" data-need="workflow" hidden>
 <section class="portal-panel" id="workflow-steps">
-  <h2 data-help="workflow">Workflow</h2><p>Each step from first enquiry to interview, for the whole team or one customer.</p>
+  <h2 data-help="workflow">Workflow</h2><p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
   <button class="button secondary lk-refresh" id="refresh-workflow" type="button">Refresh steps</button>
   <div class="crm-row wf-head">
     <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
     <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
-  <p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
   <section class="wf-journey" id="wf-journey" aria-label="Where this customer is now" hidden></section>
   <p id="workflow-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="wf-canvas" id="workflow-canvas">
@@ -364,7 +362,7 @@
 </div>
 <div class="s-view" id="growth" data-need="ops" hidden>
 <section class="portal-panel" id="funnel" data-need="ops" hidden>
-  <h2 data-help="growth">Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
+  <h2 data-help="growth">Calls and follow-ups</h2>
   <button class="button secondary lk-refresh" id="refresh-funnel" type="button">Refresh</button>
   <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="growth-pair">
@@ -384,7 +382,7 @@
   </div>
 </section>
 <section class="portal-panel" id="leads" data-need="ops" hidden>
-  <h2>Leads pipeline</h2><p>Drag a card to its next stage, or open it. Every open lead needs a next step.</p>
+  <h2>Leads pipeline</h2>
   <div class="crm-toolbar"><span id="lead-dates"></span><p id="lead-summary" class="crm-counts"></p></div>
   <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
@@ -398,7 +396,7 @@
   <div class="dp-kind-list"><ul id="mailings-list" class="portal-list dp-list"></ul></div>
 </section>
 <section class="portal-panel" id="channels" data-need="ops" hidden>
-  <h2>Where leads come from</h2><p>Website forms by channel, read from tracked links and the page people came from.</p>
+  <h2>Where leads come from</h2>
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Forms by channel"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
@@ -428,9 +426,9 @@
 </section>
 </div>
 <div class="s-view" id="team" data-need="audit" hidden>
+<div class="s-stack">
 <section class="portal-panel" id="access" data-need="team" hidden>
   <h2 data-help="access">Team access</h2>
-  <p>Only owners give or take away access. It applies on the person’s next click.</p>
   <ul id="booking-members" class="portal-list" data-compact="6"></ul>
   <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
   <details class="s-fold"><summary>Give someone access</summary>
@@ -445,26 +443,26 @@
   </details>
   <div class="s-see-as" role="group" aria-labelledby="see-as-title"><p><strong id="see-as-title">See Operations as</strong> Look at the pages with a smaller access. Nothing can be changed while you look.</p><div class="portal-actions" id="see-as"></div></div>
 </section>
+</div>
+<div class="s-stack">
+<section class="portal-panel" id="computers" data-need="audit" hidden>
+  <h2 data-help="computers">Computers</h2>
+  <p id="computer-now" role="status">Loading…</p>
+  <p class="portal-feedback" id="computer-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="computer-list" class="portal-list" hidden></ul>
+  <button class="button primary compact" id="computer-add" type="button">Add a computer</button>
+</section>
 <section class="portal-panel" id="team-email" data-need="team" hidden>
   <h2 data-help="team-email">Email the team</h2>
-  <p>One update for your teammates, with pictures. It comes from the updates address of GradHarbour.</p>
   <button class="button primary compact" id="team-email-open" type="button" disabled>Write an email</button>
   <div class="te-box" id="team-email-box" hidden></div>
   <p class="portal-feedback" id="team-email-feedback" role="status" tabindex="-1" hidden></p>
   <h3 class="te-sent-title">Sent lately</h3>
   <ul class="te-sent" id="team-email-sent"></ul>
 </section>
-<section class="portal-panel" id="computers" data-need="audit" hidden>
-  <h2 data-help="computers">Computers</h2>
-  <p>A computer of the team finds roles and writes CVs by itself while it is on. Two computers never work for the same customer at once.</p>
-  <p id="computer-now" role="status">Loading…</p>
-  <p class="portal-feedback" id="computer-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="computer-list" class="portal-list" hidden></ul>
-  <button class="button primary compact" id="computer-add" type="button">Add a computer</button>
-</section>
 <section class="portal-panel" id="agents" data-need="audit" hidden>
   <h2>Keys for ApplyJet</h2>
-  <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
+  <p>One key for each agent. It is shown once.</p>
   <button class="button secondary lk-refresh" id="refresh-agents" type="button">Refresh agents</button>
   <div class="s-agent-key" id="agent-key" hidden>
     <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. It goes in the agent computer’s agent.env file.</p>
@@ -479,6 +477,7 @@
   </form>
   </details>
 </section>
+</div>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
   <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, by day. Each has a tracking ID.</p>
   <button class="button secondary lk-refresh" id="refresh-staff-activity" type="button">Refresh activity</button>
@@ -501,7 +500,7 @@
 
 <div class="s-view" id="settings" data-need="settings" hidden>
 <section class="portal-panel set-panel" aria-labelledby="settings-title">
-  <h2 id="settings-title" data-help="settings">Settings</h2><p>Each row says what is set now. Open a row to change it.</p>
+  <h2 id="settings-title" data-help="settings">Settings</h2>
   <button class="button secondary lk-refresh" id="refresh-settings" type="button">Refresh settings</button>
   <p id="settings-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="set-list">

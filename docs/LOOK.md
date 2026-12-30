@@ -35,6 +35,7 @@ A new colour every day is on from the start, on Operations and on the customer's
 - `check-staff-look`: every colour can be read, seven days, the switch on both dashboards, and nothing of it on the website.
 - `check-staff-menu`: the menu, the phone bar and "All pages".
 - `check-staff-scroll`: nothing is cut off or covered, on five screen sizes.
+- `check-pages-steady`: every page opens still, with one title size, no wider than the window.
 - `check-charts`: the graphs. `check-ops-look` and `check-staff-pages`: every page.
 - `check-customer-look`: the customer's dashboard keeps its own look.
 
@@ -49,8 +50,8 @@ They come from the design videos Akshay chose (December 2026). Keep them when a 
 5. **Inner corners fit the card**: the corner of the card minus the space between, never under half of it. Boxes to type in have 12 px.
 6. **Three dots alone** are a round button: `drop('…', …)` in `staff-customer-kit.js` does it.
 7. **Calm movement**: numbers roll in, a finished line folds away (`foldAway` in `staff-desk.js`), a dragged card lifts. All of it stops when the device asks for less motion.
-8. **Pages open at once**: the script of a page is fetched when the mouse or the keyboard reaches its name in the menu (`LATER` in `staff.js`).
-9. **Compact, without empty areas** (Deepak, 30 December 2026). Title, number, search, tabs and Refresh share one row where the window has room. A record is one line on a computer: its name, its state and what is said about it stand beside each other, in columns as wide as their longest entry, and two lines on a phone. Columns of a page end at about the same height. Rare forms stay folded behind one line. The model is Operations > Database (`staff-data.css`), and `server/check-data-screens.mjs` measures it there.
+8. **Pages open at once, and nothing jumps**: the script of a page is fetched when the mouse or the keyboard reaches its name in the menu (`LATER` in `staff.js`). On the first visit the page before stays until the new one has its answers and is drawn, half a second at most (`showView` in `staff-views.js`); a new page gets this by itself. What a page scrolls to by itself goes through `whenShown`, because nothing can be scrolled to before the page is seen. `server/check-pages-steady.mjs` opens every page of the menu and measures what moves.
+9. **Compact, without empty areas** (Deepak, 30 December 2026). Title, number, search, tabs and Refresh share one row where the window has room. What one does on a page is said by the "?" beside its name, not by a sentence under it. Panels of unequal height stand in two columns that each fill from the top (`s-stack`). A record is one line on a computer: its name, its state and what is said about it stand beside each other, in columns as wide as their longest entry, and two lines on a phone. Columns of a page end at about the same height. Rare forms stay folded behind one line. The model is Operations > Database (`staff-data.css`), and `server/check-data-screens.mjs` measures it there.
 
 ## The menu of a piece of work, and the pictures of the team
 

@@ -90,6 +90,19 @@ body.staff-page .customer-content .jf-job h3 { margin: 0; font-size: 15.5px; lin
 body.staff-page .jf-new { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; background: var(--d-accent); color: #fff; font: 650 11.5px/18px var(--font); vertical-align: 1px; }
 body.staff-page :is(.jf-main, .jf-one, .d-sheet-body) > .jf-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; margin: 7px 0 0; }
 body.staff-page :is(.jf-main, .jf-one, .d-sheet-body) > .jf-tags:empty { display: none; }
+body.staff-page .jf-left { container: jobs / inline-size; }
+@container jobs (min-width: 640px) {
+  body.staff-page .jf-list > .jf-job .jf-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 20px; }
+  body.staff-page .jf-list > .jf-job .jf-main > .jf-tags { grid-area: 1 / 2 / span 2; justify-content: flex-end; max-width: 48cqw; margin: 0; }
+  body.staff-page .jf-list > .jf-job .jf-main > .jf-why { grid-column: 1 / -1; }
+  /* How many, what is left out, and the order: one row. */
+  body.staff-page .jf-results:not([hidden]):has(> .jf-head) { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; }
+  body.staff-page .jf-results:has(> .jf-head) > * { grid-column: 1 / -1; }
+  body.staff-page .jf-results > .jf-head { display: contents; }
+  body.staff-page .jf-head > .jf-count-line { grid-column: 1; grid-row: 1; }
+  body.staff-page .jf-results:has(> .jf-head) > .jf-hints { grid-column: 2; grid-row: 1; }
+  body.staff-page .jf-head > .jf-head-side { grid-column: 3; grid-row: 1; }
+}
 body.staff-page .jf-tag { padding: 3px 9px; border-radius: 999px; background: var(--d-neutral-soft); color: var(--ink); font-size: 12.5px; font-weight: 550; line-height: 1.35; }
 body.staff-page .jf-tags > .d-chip { font-size: 12.5px; white-space: normal; }
 body.staff-page .jf-main > .jf-why, body.staff-page .jf-why { display: block; margin: 5px 0 0; color: var(--d-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
