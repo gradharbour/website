@@ -51,12 +51,17 @@ Something is missing? Build the CV from what is confirmed. Write under `## Key O
 - The names of the groups are the words of the advert and the field. Only skills that the facts prove (checked).
 
 ### Experience
-- **The official title and the real dates, word for word** (checked). A bracket behind the title only when the team allows it (setting: `gh.titles`), and never with a rank.
+- **The official title and the real dates, word for word** (checked), written as a job title is written: "Sales Assistant", not "sales assistant" (checked). Unclear, or more a task than a job? Keep it, and ask the customer for the exact title under `Missing from the customer:`. Never make a better one. A bracket behind the title only when the team allows it (setting: `gh.titles`), and never with a rank.
 - **Write the bullets anew for each job.** Do not only put them in another order. Take the facts that answer this advert, say them in its words where that stays true, and put the best answer first.
 - Each bullet: what they did, with what or for whom, and what it led to.
 - The job now 4 to 6 bullets, earlier ones 3 to 5, old or unrelated ones one line or none (setting: `gh.bullets`, full or short; the most is checked).
 - Begin with different plain verbs. Mix long and short sentences.
 - "A, B and C" in one line of the CV at most (checked): better a pair, or a list behind a colon. No em dash. No "not only this but that". No two endings with -ing in one sentence.
+
+### Projects and the last section
+- The section is called "Projects", never "Selected Projects".
+- "Additional Information" is always the last section. It has only the driving licence and the languages (checked), when they help for this advert. No interests, no references, no personal details (checked).
+- **No wishes and no plans anywhere** (checked): no "willing to", "looking for", start date, notice period or availability, and no qualification that is only planned. The form asks for those. An exam that has begun is a fact.
 
 ### Words that a machine writes
 Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, robust, cutting-edge, dynamic, synergy, passionate, results-driven, proven track record, meticulous, adept, pivotal, instrumental, holistic, streamlined, innovative, game-changer, delve, foster, empower, elevate, in today's fast-paced. The whole list is `gradharbour/ai_tells.txt`, and `tools/humanize_check.py` has one of its own. Write a new word into `ai_tells.txt`.
@@ -120,3 +125,4 @@ A founder or Akash says "change the CV rule about X". The rule is changed on a b
 
 - 2026-12-23: First version, after the founder's look at the first real CVs (60 to 74 points). Then: for every profession, numbers only when given.
 - 2026-12-25: Moved here from `apply-desk/CV-RULES.md`. The gates check the rules now, and the numbers are settings. A letter has 220 to 300 words (before: 150 to 300). Years of work only when the facts say them, because every number is checked. What the checks cannot see stands in part 5. Later that day, after a try with a nurse: the checks compare language levels, dates of certificates, unfinished degrees and ranks inside a sentence too.
+- 2026-12-30: Titles are written as titles. "Additional Information" is the last section, with the driving licence and the languages only. No wishes, plans or availability in a CV.

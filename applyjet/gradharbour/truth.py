@@ -512,6 +512,8 @@ def titles(sections, rec, mode="official", role=""):
             continue
         plain, bracket = (re.fullmatch(r"(.*?)\s*(?:\(([^()]*)\))?", heading) or re.match(r"(.*)()", heading)).group(1, 2)
         right = next((j["title"] for j in jobs if normal(j["title"]) == normal(heading)), None)
+        if plain == plain.lower() != plain.upper() or re.search(r"[^\W\d_]{5}", plain) and plain.isupper():
+            out.append(f"\"{heading}\" at {company}: write it as a job title, \"Sales Assistant\" and not \"sales assistant\" or \"SALES ASSISTANT\"")
         if right:
             continue
         right = next((j["title"] for j in jobs if normal(j["title"]) == normal(plain)), None)
@@ -617,7 +619,31 @@ def headline(sections, rec=None):
         return ""
     now = max(jobs, key=lambda j: ((9999, 0) if j["end"] == "now" else j["end"] or (0, 0), j["start"] or (0, 0)))
     first = next((h for h, company, _, _ in job_blocks(sections) if guard._names(company) & guard._names(now["company"])), "")
-    return first if mode == "official-fit" and normal(first).startswith(normal(now["title"]) + " (") else now["title"]
+    same = normal(first) == normal(now["title"])                    # as the CV writes it: "Sales Assistant" for "sales assistant" in the facts
+    return first if same or mode == "official-fit" and normal(first).startswith(normal(now["title"]) + " (") else now["title"]
+
+
+# ------------------------------------------------------- what stays out of a CV -------
+SMALL_FACTS = re.compile(r"^\W*(?:additional|other|further|personal|miscellaneous)(?: (?:information|details|info|facts))?\W*$", re.I)
+NO_SECTION = re.compile(r"^\W*(?:(?:personal |other )?(?:interests|hobbies)(?: (?:and|&) (?:interests|hobbies|activities))?|references?|referees|availability|(?:career )?objectives?)\W*$", re.I)
+SMALL_FACT = re.compile(r"^\W*(?:(?:full|clean|irish|eu|category \w+),? )*(?:driv\w+(?:'s)? licen[cs]e|licen[cs]e|languages?)\b", re.I)
+WISH = re.compile(r"\b(?:willing|happy|eager|keen|open|ready) to (?:work|relocate|travel|commute|start|learn|train|study|obtain|gain|get|take|move|join|develop|grow)\b"
+                  r"|\bavailable (?:immediately|to start|for (?:work|interviews?|weekends?|(?:\w+ )?shifts?))\b|^\W*(?:availability|notice period|start date)\b"
+                  r"|(?:^\W*|[.!?]\s+)(?:(?:now|currently) )?(?:looking for|seeking|hoping)\b|\b(?:hopes?|aims?|plans?|wants?|would like) to (?:gain|obtain|become|study|earn|join|move into|work (?:in|as|towards?))\b"
+                  r"|\breferences (?:are )?available\b", re.I)
+
+
+def outside(sections):
+    """A wish, a plan or a small fact that does not belong in a CV. The last section has only the driving licence and the languages. The contact line is the builder's and is not read here."""
+    out = []
+    for title, lines in sections:
+        if NO_SECTION.match(title):
+            out.append(f"no section \"{title}\" in a CV")
+        elif SMALL_FACTS.match(title):
+            if normal(title) != "additional information":
+                out.append(f"\"{title}\": the last section is called \"Additional Information\"")
+            out += [f"only the driving licence and the languages stand under \"{title}\": {t.replace('**', '')[:50]}" for _, t in lines if t.strip() and not SMALL_FACT.match(t)]
+    return out + [f"a wish or a plan, which belongs in the form: {m.group().strip(' .!?')} ({x[:50]})" for x in prose(sections) for m in [WISH.search(x)] if m]
 
 
 # ------------------------------------------------------------------ wording -------
@@ -907,7 +933,7 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     bad["read_back"] = read_back(docx, printed)
     same = twins(sections)
     bad["wording"] = wording(prose(sections), allowed) + ([f"{same} lines stand in the CV of another customer too: write them anew"] if same else [])
-    bad["format"] = form(printed, rec, setting("gh.summary"), setting("gh.skills"), setting("gh.bullets"))
+    bad["format"] = form(printed, rec, setting("gh.summary"), setting("gh.skills"), setting("gh.bullets")) + outside(printed)
     bad["details"], bad["length"] = details(docx), ["LibreOffice made no PDF, so the pages can't be read"]
     with contextlib.suppress(Exception, SystemExit):
         pdf, pages = make_pdf(docx)

@@ -4,6 +4,7 @@ Before you write
 - Look through all the facts once more for proof that is easy to miss: a system used in an older job, a result, an award, training of others, a larger customer. One fact stands in one bullet only.
 Jobs and length
 - The heading of a job is its official title, word for word. {title_rule} Its dates are the official ones.
+- Write it as a job title is written: "Sales Assistant", not "sales assistant" and not "SALES ASSISTANT". An employer must know at once which job it was. When the official title is unclear, or sounds like a task and not like a job, keep it and ask for the exact title in the line "Missing from the customer". Never make a better one.
 - Length: {length}. A page two never has only education and certificates.
 - The space follows the proof. The job that proves the most of this advert gets the most bullets, inside these limits: the job now {bullets_now}, {bullets_before}.
 Summary and skills
@@ -16,9 +17,11 @@ Bullets
 - Every verb is a claim. "Led", "built", "won" and "grew" stand only where the facts say that this person did it, and "by" only where the facts say that one thing caused the other. An award says what it was for, or it stays out.
 - Real names of products, systems, places and teams, and one real example for each job. What a team did stays the work of the team.
 - The job now is in the present tense and earlier ones in the past. A result that is finished is in the past everywhere.
-Projects and certificates
-- A project stands in the CV when it proves something that this advert asks for. The ones that the project check calls Direct or Strong go in, three at most, the closest first, each with what was built, with what, and the result in the facts. None fits: no projects. Never a weak one to fill the page.
+Projects, certificates and the last section
+- The section is called "Projects", never "Selected Projects". A project stands in the CV when it proves something that this advert asks for. The ones that the project check calls Direct or Strong go in, three at most, the closest first, each with what was built, with what, and the result in the facts. None fits: no projects. Never a weak one to fill the page.
 - Education: the degree, the school and the dates as the facts have them, and the grade when it is good. Certificates: the ones this field or advert asks for come first.
+- "Additional Information" is always the last section and has two lines at most: **Driving licence:** and **Languages:**, as the facts have them, when they help for this advert. A licence or a language that the job depends on stands higher up, where the field wants it. No interests, no references, no other section of small facts.
+- Never a wish or a plan: no "willing to", no "looking for", no qualification that is only planned, no hours, start date, notice period or availability. The form asks for those. An exam that has begun is a fact and may stand with its state.
 Build
 - The order of the sections, the contact line and the line under the name are set by the builder. Do not write a headline. No table, no icon.
 - The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones. A word once in a true line is enough. Never repeat it for a score.
