@@ -60,7 +60,7 @@ After a change, run the check of that line. It names every place that still says
 | What a role may do (`ROLE_CAN`, `staffNeed` in `server/staff.mjs`) | "What each access opens" in Team | | `check-staff-roles.mjs`, `check-staff-pages.mjs` |
 | What stands in the activity log | The activity log and Live | The words in `server/live.mjs` | `check-live.mjs` |
 | A page or a button of Operations | | The help text, the tour of the page | `check-help.mjs`, `check-staff-menu.mjs` |
-| A table or column of the database, or a kind of stored file | | Its line in `docs/data-map.json`, then `node scripts/data-map.mjs` | `check-data-map.mjs` |
+| A table or column of the database, a setting, or a kind of stored file | | Its line in `docs/data-map.json`, then `node scripts/data-map.mjs` | `check-data-map.mjs` |
 | A table with something about a customer | | What deleting removes: `server/forget.mjs`, `application-admin.mjs` | `check-application-service.mjs`, `check-funnel-growth.mjs` |
 | A table people should find on the Database page | Its number, its list, the search, archive and delete | Its entry in `server/data-kinds.mjs`, and `shelf` in every reader of the table | `check-data-page.mjs`, `check-data-shelf.mjs` |
 

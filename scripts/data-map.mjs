@@ -51,11 +51,14 @@ export function readKinds() {
   return kinds;
 }
 
-// ---------- The names of stored files ----------
+// ---------- What the code of the server names ----------
+// Its files without the checks: [{ name, text }].
+const serverFiles = () => readdirSync(new URL('server/', root)).filter((name) => name.endsWith('.mjs') && !/^(?:check|eval)-/.test(name)).map((name) => ({ name, text: read('server/' + name) }));
+const placeOf = (name, text, index) => `server/${name}:${text.slice(0, index).split('\n').length}`;
 // Every file the code writes: [{ where, store, start }]. start is the fixed text its name begins with, such as candidate-cvs/, or null when it cannot be told.
 // stores: BUCKET holds the files of the site, BACKUPS their copies, STUDIO is the notebook of the scrape studio (studio-run.mjs), which holds no files but keys.
 export function readFileNames() {
-  const texts = readdirSync(new URL('server/', root)).filter((name) => name.endsWith('.mjs') && !/^(?:check|eval)-/.test(name)).map((name) => ({ name, text: read('server/' + name) }));
+  const texts = serverFiles();
   const startOf = (value, own, before, depth = 0) => {
     const fixed = /^['"`]([^'"`$]*)/.exec(value.trim())?.[1], called = /^\w+/.exec(value.trim())?.[0];
     if (fixed !== undefined || !called || depth > 4) return fixed || null;
@@ -64,10 +67,15 @@ export function readFileNames() {
     const near = [...own.slice(0, before).matchAll(line)].at(-1)?.[1] ?? texts.map(({ text }) => made.exec(text)?.[1] ?? [...text.matchAll(line)][0]?.[1]).find(Boolean);
     return near ? startOf(near, own, before, depth + 1) : null;
   };
-  return texts.flatMap(({ name, text }) => [...text.matchAll(/\b(env\.BUCKET|env\.BACKUPS|store)\.put\((.+)/g)].map((found) => ({
-    where: `server/${name}:${text.slice(0, found.index).split('\n').length}`, store: found[1] === 'store' ? 'STUDIO' : found[1].slice(4), start: startOf(found[2], text, found.index) })));
+  return texts.flatMap(({ name, text }) => [...text.matchAll(/\b(env\.BUCKET|env\.BACKUPS|store)\.put\(\s*(.+)/g)].map((found) => ({
+    where: placeOf(name, text, found.index), store: found[1] === 'store' ? 'STUDIO' : found[1].slice(4), start: startOf(found[2], text, found.index) })));
 }
 export const fixedStart = (name) => name.split('<')[0];
+// Every line that reads or saves a setting of crm_settings by its name: [{ where, setting }].
+export function readSettings() {
+  const named = /(?:\bcrmSetting\([^,'"`]+, ?|\bcrm_settings(?: \w+)? WHERE (?:\w+\.)?key ?= ?|\bINTO crm_settings \(key[^)]*\)\s*(?:VALUES \(|SELECT ))'([\w-]+)'/g;
+  return serverFiles().flatMap(({ name, text }) => [...text.matchAll(named)].map((found) => ({ where: placeOf(name, text, found.index), setting: found[1] })));
+}
 
 // ---------- The page ----------
 // The way of a role, from the customer to the answer of the employer. Every arrow is a column of the table it points to.

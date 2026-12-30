@@ -118,7 +118,7 @@ Search `server/*.mjs` for `INTO <table>`, `UPDATE <table>` and `FROM <table>`. S
 6. Should the team find it under Operations > Database? Add a kind to `server/data-kinds.mjs`. A table that can be archived or deleted there has the columns `shelf`, `shelf_at` and `shelf_by`. Every query that lists, counts or acts on its rows then says `shelf IS NULL`, and what a customer sees of their own says `shelf IS NOT 'deleted'`. `server/check-data-shelf.mjs` looks at both.
 7. Add a line to section 4.
 
-A marker in `automation_state` needs no migration. Its key is a name, a colon, and the number it is about: `<name>:<number of the customer, role, application, purchase or application session>`. More may follow after another colon. A key that is built like this goes by itself when the customer is deleted. Add it to `keys` in `docs/data-map.json`.
+A marker in `automation_state` needs no migration. Its key is a name, a colon, and the number it is about: `<name>:<number of the customer, role, application, purchase or application session>`. More may follow after another colon. A key that is built like this goes by itself when the customer is deleted. A new marker and a new setting in `crm_settings` get their line under `keys` in `docs/data-map.json`. The check finds a setting that was forgotten there, but not a marker.
 
 ## 3. Export and deletion
 

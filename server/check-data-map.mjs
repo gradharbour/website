@@ -1,16 +1,16 @@
 // The data map (docs/data-map.json, docs/DATA-MAP.md) against the database, the Database page and the file store. A migration that adds a table or a column fails
 // here until its meaning is written down. Every line of a failure says what to do.
 import assert from 'node:assert/strict';
-import { PAGE, SOURCE, CHAIN, fixedStart, read, readFileNames, readKinds, readMap, readSchema, writePage } from '../scripts/data-map.mjs';
+import { PAGE, SOURCE, CHAIN, fixedStart, read, readFileNames, readKinds, readMap, readSchema, readSettings, writePage } from '../scripts/data-map.mjs';
 
-const map = readMap(), schema = readSchema(), kinds = readKinds(), written = readFileNames();
+const map = readMap(), schema = readSchema(), kinds = readKinds(), written = readFileNames(), settings = readSettings();
 const { tables } = schema, columnOf = (link) => { const [table, column] = String(link).split('.'); return tables[table]?.columns[column]; };
 const parts = [];
 // problems: sentences that say what to do. done: the line when there are none.
 const part = (problems, done) => { if (problems.length) parts.push(...problems); else console.log('PASS ' + done); };
 const entry = (table, column) => { const said = map.tables[table]?.columns?.[column]; return typeof said === 'string' ? { about: said } : said; };
 const columns = Object.entries(tables).flatMap(([table, { columns: all }]) => Object.entries(all).map(([column, one]) => ({ table, column, name: `${table}.${column}`, one, said: entry(table, column) })));
-assert(Object.keys(tables).length > 100 && columns.length > 1000 && Object.keys(kinds).length > 20 && written.length > 10, 'the script reads the tables, the kinds of the Database page and the names of stored files');
+assert(Object.keys(tables).length > 100 && columns.length > 1000 && Object.keys(kinds).length > 20 && written.length > 10 && settings.length > 20, 'the script reads the tables, the kinds of the Database page, the names of stored files and the settings');
 
 // ---------- Every table and column, and none that is not there ----------
 {
@@ -75,6 +75,13 @@ assert(Object.keys(tables).length > 100 && columns.length > 1000 && Object.keys(
     for (const key of ['about', 'type', 'kept']) if (!said[key]?.trim()) problems.push(`${name}: "${key}" is empty. Write it.`);
   }
   part(problems, `every file the code stores is on the map: ${files.length} names in ${new Set(files.map(([, { store }]) => store)).size} stores`);
+}
+
+// ---------- Settings ----------
+{
+  const names = new Map(settings.map(({ where, setting }) => [setting, where])), known = map.keys.crm_settings ?? {};
+  part([...names].filter(([setting]) => !known[setting]).map(([setting, where]) => `${where}: this line uses the setting "${setting}", and ${SOURCE} does not say what it holds. Add it to "keys", under crm_settings.`),
+    `the ${names.size} settings that the code reads by name are on the map`);
 }
 
 // ---------- Keys, and how the texts are written ----------

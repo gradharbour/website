@@ -57,7 +57,7 @@ Akshay, 27 Dec 2026: when a service is added, renamed, reworded or taken off sal
 ## Customer data stays safe
 
 1. Never delete, overwrite, reset or bulk-edit live records. Never run SQL by hand on the live database without a founder's written OK (Akshay or Deepak).
-2. Migrations in `drizzle/` only add tables, columns or indexes. Never drop or rewrite existing tables or columns. Every new table and column needs its line in `docs/data-map.json`, and so does a new kind of stored file. Then run `node scripts/data-map.mjs`. `server/check-data-map.mjs` fails until both are done. All steps: [docs/DATA-MODEL.md](docs/DATA-MODEL.md), section 2.
+2. Migrations in `drizzle/` only add tables, columns or indexes. Never drop or rewrite existing tables or columns. Every new table and column needs its line in `docs/data-map.json`, and so does a new setting or a new kind of stored file. Then run `node scripts/data-map.mjs`. `server/check-data-map.mjs` fails until both are done. All steps: [docs/DATA-MODEL.md](docs/DATA-MODEL.md), section 2.
 3. Export the live database before publishing a release that adds a migration.
 4. Never put keys, passwords, tokens or customer files in the repository. Secrets stay in the host's secret settings.
 5. Keep `GRADHARBOUR_SUBMISSIONS_ENABLED=false` unless a founder (Akshay or Deepak) approves real employer submissions in writing.
