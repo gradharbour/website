@@ -14,6 +14,12 @@ HEADS = (("experience", r"(?:professional |work(?:ing)? |relevant |other |career
 MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{4}|\d{1,2}[/.]\d{4}|\d{4}"
 DATES = re.compile(rf"[\s,(|:–—-]*\b((?:{MONTH})\s*(?:-|–|—|\bto\b|\buntil\b)\s*(?:{MONTH}|present|now|today|current|ongoing))\)?\.?\s*$", re.I)
 STUDY = re.compile(r"\b(?:b\.?sc|b\.?a|b\.?eng|m\.?sc|m\.?a|mba|ph\.?d|bachelor|master|diploma|certificate|degree|leaving cert\w*|university|college|school|erasmus)\b", re.I)
+ROLE = re.compile(r"\b(?:engineer|developer|programmer|architect|tester|analyst|scientist|researcher|designer|technician|electrician|mechanic|operator|driver|picker|packer|worker|"
+                  r"manager|supervisor|director|lead|head|chief|president|founder|owner|partner|officer|administrator|coordinator|co-ordinator|executive|representative|specialist|"
+                  r"consultant|adviser|advisor|agent|associate|assistant|clerk|secretary|receptionist|cashier|accountant|auditor|bookkeeper|buyer|planner|strategist|marketer|recruiter|"
+                  r"nurse|midwife|doctor|pharmacist|therapist|carer|caregiver|teacher|tutor|lecturer|trainer|instructor|chef|cook|barista|bartender|waiter|waitress|cleaner|"
+                  r"intern|trainee|apprentice|graduate|volunteer|freelancer|contractor|sdet)\b", re.I)
+SMALL = {"of", "and", "in", "for"}
 BULLET = re.compile(r"^\s*(?:[-*•▪●◦–—]|o(?= ))\s+")
 
 
@@ -47,6 +53,24 @@ def job_line(line):
     if len(parts) < 2 or len(parts[0].split()) > 9:
         return None
     return f"### {parts[0]} | {', '.join(parts[1:])} | {m[1]}"
+
+
+def titles_first(text):
+    """The facts, with every job as "### Title | Company, City | dates". Many CVs have the title on a line of its own and under it "Company | City | dates", and
+    read as it stands the company would be the title and the city the employer. Only such a pair becomes one line: no word is added or left out."""
+    out = []
+    for line in text.splitlines():
+        cells = [x.strip() for x in line.lstrip("# ").split("|")]
+        n = next((n for n in range(len(out) - 1, -1, -1) if out[n].strip()), None)
+        above = BULLET.sub("", out[n]).strip() if n is not None and not out[n].startswith("#") else ""
+        name = [x for x in re.findall(r"[^\W_][\w.+#'-]*", above) if x.lower() not in SMALL]
+        if (line.startswith("### ") and len(cells) > 2 and DATES.search(cells[-1]) and not ROLE.search(cells[0]) and ROLE.search(above)
+                and len(name) < 9 and all(x[0].isupper() or x[0].isdigit() for x in name) and not re.search(r"^\w+ed\b|[.:;|]$", above)):
+            del out[n:]
+            line = f"### {above} | {', '.join(cells[:-1])} | {cells[-1]}"
+            out += [""] * bool(out and out[-1].strip())
+        out.append(line)
+    return "\n".join(out) + "\n" * text.endswith("\n")
 
 
 def sort_out(lines):
