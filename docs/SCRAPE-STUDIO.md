@@ -118,12 +118,14 @@ stands how many jobs it would leave. A choice that leaves nothing stays visible 
 | Date posted | The day the employer posted the job, or posted it again. Without a day: the day it was found here, and the row says "Found". **Only reposted** is in it |
 | Country | `country`. A job from home for all of Europe, or for the whole world, is a choice of its own. A country that is not read yet is offered to be added |
 | Languages | [Languages](#languages). To start with only the jobs for which English is enough. A line says how many more there are |
-| Level, job type, pay, employer | As the employer says it. "Not said" is a choice of its own |
+| Level, job type, employer | As the employer says it. "Not said" is a choice of its own |
+| Pay | At least so many euro a year. Hours, days, weeks and months count as a full year, and other money by the European Central Bank's rates (`EURO` in `dist/staff-jobs-search.js`, about, never shown as a sum) |
 | More | Sponsorship offered or not refused, no agencies, pay given, HR emails there, new since yesterday |
 
 - **What counts as a match.** All words of the title, or the skill, wherever they stand. Several are separated by commas. "Remote sales jobs in Ireland" is understood as typed. Best match puts the title before the
   employer and the department.
-- **Its address holds the search,** so it can be sent to a colleague. It never names a customer.
+- **Its address holds the search** with its order, the part that is open and the request it shows, so it can be sent to a colleague. It never names a customer. Back closes a job, then goes to the search before.
+- **When there is a newer list** while somebody searches, the page offers it above the list and does not move what is on screen.
 - **Saved searches** are for the whole team, at most 40. A name or an email address of a customer in one is refused.
 - **One job** opens beside the list, on a phone from below: place, days, pay, contract, languages, what else the advert says, who hires at this employer, whose list it is on, and when it will be deleted.
 
