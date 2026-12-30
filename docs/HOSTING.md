@@ -14,7 +14,7 @@ Account: gradharbour@gmail.com. Worker `www`, with database `gradharbour` and bu
 
 The site's address is https://gradharbour.com. The domain is registered with Cloudflare in the same account, and `wrangler deploy` connects `gradharbour.com` and `www.gradharbour.com` to the worker (`routes` in `wrangler.jsonc`). Pages opened on www.gradharbour.com or on the old address https://www.gradharbour.workers.dev get a permanent redirect to https://gradharbour.com. `/api/` calls on the old address still work, so scripts and agents can move to the new address when convenient.
 
-The Free plan takes a worker of at most 3 MiB compressed. `wrangler deploy` therefore runs a split build (`--external-assets`): pages and code stay in the worker, and images, video and files of 100 KB or more go to Cloudflare's file store. The worker still answers every request first and reads only files that its build lists. `server/check-static-assets.mjs` fails when the split worker reaches 3 MiB. The Free plan also allows 100,000 requests a day and 10 ms of CPU per request.
+The Free plan takes a worker of at most 3 MiB compressed. `wrangler deploy` therefore runs a split build (`--external-assets`): pages and code stay in the worker, and images, video and files of 100 KB or more go to Cloudflare's file store. The worker still answers every request first and reads only files that its build lists. `server/check-static-assets.mjs` fails when the split worker reaches 3 MiB. The Free plan also allows 100,000 requests a day and 10 ms of CPU per request. Reading employers' job lists takes longer than that, so Scrape Studio works in a Durable Object (`STUDIO` in `wrangler.jsonc`): 30 seconds of CPU per step, free as well (`docs/SCRAPE-STUDIO.md`).
 
 Publish an approved `main` commit:
 

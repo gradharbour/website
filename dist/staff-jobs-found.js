@@ -1,13 +1,14 @@
 // Operations > Jobs found (server/scrape-studio.mjs, server/job-fits.mjs, docs/SCRAPE-STUDIO.md). Team only. What Scrape Studio brought in:
 // open jobs from employers' own sites and the hiring contacts of those employers; what the team asks it for is in staff-jobs-ask.js,
-// and the score of a pasted link in staff-jobs-score.js.
+// the employers it reads in staff-jobs-employers.js, and the score of a pasted link in staff-jobs-score.js.
 // For one customer it shows the jobs that suit them, with the reasons in short words. The team ticks what goes on their list; from there a job
 // is a normal role in the Apply queue. The notes of that role stay empty, because the customer can read them.
 // Nothing is asked for before the tab opens, and an employer's contacts only when their job is opened.
 import { api, byId } from '/portal-shared.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
-import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
+import { LEVELS, askName, jobRequests } from '/staff-jobs-ask.js';
+import { employerList } from '/staff-jobs-employers.js';
 import { linkScores } from '/staff-jobs-score.js';
 import { foldFilters, onNews } from '/staff-desk.js';
 import { helpButton } from '/staff-help.js';
@@ -63,7 +64,15 @@ function start(session) {
     };
   };
 
-  const asks = jobRequests({ onDone: () => loadJobs() });
+  let only = null; // the request whose jobs are shown, or null for all
+  const asks = jobRequests({ onDone: () => loadJobs(), onShow: (ask) => {
+    for (const box of [search, employer, level, place]) box.fill ? box.fill('') : (box.value = '');
+    show.value = 'open';
+    forWhom.fill('');
+    only = ask;
+    open('jobs');
+    turn('all').then(() => { found.tabIndex = -1; found.focus(); });
+  } });
 
   // ---------- Hiring contacts ----------
   function personRow(person) {
@@ -177,7 +186,7 @@ function start(session) {
         ask.disabled = true;
         try {
           await asks.send({ kind: 'contacts', value: job.companySite });
-          say(line, 'Asked. Scrape Studio takes it along when it next runs.');
+          say(line, 'Asked. The addresses come here when it is done.');
         } catch (error) {
           say(line, error.message, true);
           ask.disabled = false;
@@ -220,6 +229,10 @@ function start(session) {
   // The words over the list: how many, for whom, and what to do when nothing fits.
   function paintFound(total, customer) {
     const lines = [];
+    if (only) {
+      found.replaceChildren(el('p', { text: words(total, 'open job', 'open jobs') + ' from “' + askName(only) + '”, ' + when(only.doneAt || only.askedAt) + '.' }), el('div', { class: 'portal-actions' }, action('Show all jobs', () => { only = null; loadJobs(); })));
+      return;
+    }
     const kindOf = show.value === 'open' ? ['job', 'jobs'] : show.value === 'closed' ? ['closed job', 'closed jobs'] : ['job taken out', 'jobs taken out'];
     if (customer && !customer.roles.length) {
       lines.push(el('p', { text: customer.name + ' has no target role yet, so nothing can be compared. Add one in their details first.' }));
@@ -239,18 +252,12 @@ function start(session) {
   }
 
   function paintStatus({ counts, studio }) {
-    const parts = [studio.at ? 'Scrape Studio was here ' + when(studio.at) : 'Scrape Studio has not been here yet', number(counts.open) + ' open',
-      counts.newToday ? number(counts.newToday) + ' new today' : '', counts.closedWeek ? number(counts.closedWeek) + ' closed this week' : ''];
+    const parts = [studio.at ? 'Last read ' + when(studio.at) : 'No employer was read yet', number(counts.open) + ' open',
+      counts.newToday ? number(counts.newToday) + ' new today' : '', counts.closedWeek ? number(counts.closedWeek) + ' closed this week' : '', studio.employers ? words(studio.employers, 'employer', 'employers') : ''];
     status.replaceChildren(parts.filter(Boolean).join(' · '));
     // For owners: what Scrape Studio sends that we do not know yet (docs/NEW-VERSIONS.md). The jobs are here all the same.
     if (studio.news?.length) status.append(el('span', { class: 'jf-news', text: 'New from Scrape Studio: ' + studio.news.slice(0, 6).join(', ') + (studio.news.length > 6 ? ' and ' + number(studio.news.length - 6) + ' more' : '') + '. The jobs are kept, nothing is lost.' }));
     if (studio.contract > studio.ours) status.append(' ', chip('Scrape Studio is newer', 'info', 'It speaks version ' + studio.contract + ' of the contract, we know version ' + studio.ours + '. What we know still works.'));
-    if (!studio.key) status.append(' ', chip('No key', 'warn', 'Without a key nothing can come. An owner makes one in Team, Agents: “Scrape Studio only”.'));
-    // Fewer or more jobs here than Scrape Studio says: something was lost on the way. A few are always refused, so small differences are normal.
-    const gap = studio.open == null ? 0 : Math.abs(studio.open - counts.open);
-    if (studio.key && gap > Math.max(5, studio.open * 0.02)) {
-      status.append(' ', chip('Scrape Studio has ' + number(studio.open), 'warn', 'The two lists differ. Ask for “Read every employer again” under Requests.'));
-    }
   }
 
   function loadJobs(next = false) {
@@ -259,6 +266,7 @@ function start(session) {
     const asked = { q: search.value.trim(), employer: employer.field.value.trim(), level: level.value, place: place.field.value.trim(), customer: forWhom.field.value };
     for (const [name, text] of Object.entries(asked)) if (text) params.set(name, text);
     if (show.value !== 'open') params.set('status', show.value);
+    if (only) params.set('ask', String(only.id));
     if (next) params.set('offset', String(jobsShown));
     return askJobs('/api/staff/jobs-found' + (params.size ? '?' + params : ''), jobs, (answer) => {
       if (answer.customers) paintCustomers(answer.customers);
@@ -270,12 +278,13 @@ function start(session) {
       jobs.append(...answer.jobs.map((job) => jobRow(job, answer.customer)));
       jobsShown += answer.jobs.length;
       paintFound(answer.total, answer.customer);
-      if (!answer.total) jobs.replaceChildren(el('li', { class: 'empty', text: params.size ? 'No job matches this.' : 'No jobs yet. Scrape Studio brings them when it runs.' }));
+      if (!answer.total) jobs.replaceChildren(el('li', { class: 'empty', text: params.size ? 'No job matches this.' : 'No jobs yet. Ask for “Read every employer again” under Requests.' }));
       showMore(more, answer.total - jobsShown);
     });
   }
-  jobForm.addEventListener('submit', (event) => { event.preventDefault(); loadJobs(); });
-  for (const select of [level, show, employer.field, place.field]) select.addEventListener('change', () => loadJobs());
+  // A filter is about all jobs, not about those of one request.
+  jobForm.addEventListener('submit', (event) => { event.preventDefault(); only = null; loadJobs(); });
+  for (const select of [level, show, employer.field, place.field]) select.addEventListener('change', () => { only = null; loadJobs(); });
 
   // ---------- The jobs of one customer: suggested, added and skipped ----------
   let part = 'all';         // what is shown of the customer
@@ -433,7 +442,7 @@ function start(session) {
     if (!customer || part === 'all') return loadJobs();
     return loadFits();
   }
-  forWhom.field.addEventListener('change', () => { looked = null; for (const button of seg.children) button.querySelector('.jf-count').hidden = true; turn(forWhom.field.value ? 'suggested' : 'all'); });
+  forWhom.field.addEventListener('change', () => { looked = only = null; for (const button of seg.children) button.querySelector('.jf-count').hidden = true; turn(forWhom.field.value ? 'suggested' : 'all'); });
 
   // ---------- Roles that closed with their advert ----------
   const closedList = el('ul', { class: 'portal-list jf-list' });
@@ -461,19 +470,28 @@ function start(session) {
     }));
   }
 
-  // ---------- The four parts ----------
+  // ---------- The five parts ----------
+  const readers = employerList({ onAdd: () => { open('requests'); asks.begin({ employer: true }); }, onJobs: (name) => {
+    only = null;
+    forWhom.fill('');
+    employer.fill(name);
+    open('jobs');
+    turn('all');
+  } });
   const links = linkScores({ customers: () => customers.map((customer) => ({ value: customer.id, label: customer.name })) });
-  let peopleAsked = false, linksAsked = false;
+  let peopleAsked = false, linksAsked = false, readersAsked = false;
   const parts = {
     jobs: ['Jobs', el('div', { id: 'jf-jobs' }, el('div', { class: 'crm-toolbar jf-who' }, forWhom, seg), jobForm, found, lastAdded, jobs, more, bar, closedBox)],
     people: ['HR emails', el('div', { id: 'jf-people', hidden: true }, peopleForm, peopleFound, people, peopleMore)],
     requests: [['Requests', asks.count], asks.box],
+    employers: ['Employers', readers.box],
     links: [['Score', el('span', { class: 'jf-long', text: ' a link' })], links.box],
   };
   function open(name) {
     for (const button of tabs.children) button.setAttribute('aria-pressed', String(button.id === 'jf-tab-' + name));
     for (const [other, [, box]] of Object.entries(parts)) box.hidden = other !== name;
     if (name === 'people' && !peopleAsked) { peopleAsked = true; loadPeople(); }
+    if (name === 'employers' && !readersAsked) { readersAsked = true; readers.read(); }
     if (name === 'links' && !linksAsked) { linksAsked = true; if (forWhom.field.value) links.choose(forWhom.field.value); links.read(); }
   }
   const tabs = el('div', { class: 'cd-seg', role: 'group', 'aria-label': 'What to look at' });
@@ -482,7 +500,7 @@ function start(session) {
     box.className = 'jf-part';
   }
   more.hidden = peopleMore.hidden = true;
-  const refresh = action('Refresh', () => (!links.box.hidden ? links.read() : parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
+  const refresh = action('Refresh', () => (!links.box.hidden ? links.read() : !readers.box.hidden ? readers.read() : parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
   refresh.classList.add('lk-refresh');
   root.replaceChildren(el('h2', { text: 'Jobs found' }, helpButton('jobs-found')), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.

@@ -1,6 +1,6 @@
-// Operations > Jobs found > Requests: what the team asks Scrape Studio for (server/scrape-studio.mjs, docs/SCRAPE-STUDIO.md). What is filled
-// in here leaves GradHarbour, so the server says first what would leave, word for word, and a person sends it. A request never says for whom
-// it is. While one runs, how far it is comes with every sign of life of the page (gh:live, live.js), only as long as somebody looks at it.
+// Operations > Jobs found > Requests: what the team asks Scrape Studio for (server/scrape-studio.mjs, docs/SCRAPE-STUDIO.md). It runs inside
+// GradHarbour and begins at once. A request never says for whom it is. While one runs, how far it is comes with every sign of life of the page
+// (gh:live, live.js), only as long as somebody looks at it.
 import { api } from '/portal-shared.js';
 import { LANGUAGES, PLACES, ROLES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
@@ -9,7 +9,6 @@ import { inUse, onNews, onScreen, whenFree } from '/staff-desk.js';
 
 export const LEVELS = { intern: 'Internship', graduate: 'Graduate', junior: 'Junior', mid: 'Mid level', senior: 'Senior', lead: 'Lead', head: 'Head or director' };
 const WAYS = { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' };
-const LOOK = { sources: 'Employers it knows', companies: 'All company job boards', sites: 'Job sites' };
 const REPEATS = { '': 'Once', morning: 'Weekdays at 06:30', twice: 'Weekdays at 06:30 and 13:00' };
 export const STATE = { waiting: ['Waiting', 'info'], taken: ['Being done', 'info'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], cancelled: ['Cancelled', 'muted'] };
 // kind: [the choice, the label of its box or none, the words before what was asked]
@@ -19,10 +18,8 @@ const KINDS = { search: ['Search for jobs', '', 'Job search: '], employer: ['Rea
 // What a search says, in the order it is shown: [field, words, how to write its value]
 const named = (names) => (list) => list.map((one) => names[one] || one).join(', ');
 const plain = (list) => list.join(', ');
-const yes = (on) => (on ? 'Yes' : 'No');
-const PARTS = [['titles', 'Job titles', plain], ['roles', 'Job titles', plain], ['companies', 'Websites', plain], ['similar', 'Also similar titles', yes], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAYS)],
-  ['days', 'Posted', (days) => (days ? 'in the last ' + (days === 1 ? 'day' : days + ' days') : 'any time')], ['languages', 'Languages', plain], ['skills', 'Skills', plain], ['skip', 'Never titles with', plain], ['employers', 'Also these employers', plain],
-  ['look', 'Where to look', named(LOOK)], ['most', 'At most', (most, ask) => (most ? most + (ask.titles ? ' jobs' : ' people') : 'all of them')]];
+const PARTS = [['titles', 'Job titles', plain], ['roles', 'Job titles', plain], ['companies', 'Websites', plain], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAYS)],
+  ['days', 'Posted', (days) => (days ? 'in the last ' + (days === 1 ? 'day' : days + ' days') : 'any time')], ['languages', 'Languages', plain], ['skip', 'Never titles with', plain], ['employers', 'Also these employers', plain]];
 const number = (value) => Number(value || 0).toLocaleString('en-IE');
 const splitList = (text) => String(text || '').split(',').map((one) => one.trim()).filter(Boolean);
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }));
@@ -33,9 +30,10 @@ export const askName = (ask) => {
   const titles = ask.ask?.titles || (ask.kind === 'people' ? ask.ask.roles || ask.ask.companies || [] : [ask.value]), places = ask.ask?.places || [ask.place].filter(Boolean), some = (list) => list.slice(0, 2).join(', ') + (list.length > 2 ? ' and ' + (list.length - 2) + ' more' : '');
   return KINDS[ask.kind][2] + (ask.kind === 'project' ? '' : some(titles)) + (places.length ? ' in ' + some(places) : '');
 };
-export const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key], ask) })]));
+const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key], ask) })]));
 
-export function jobRequests({ onDone = () => {} } = {}) {
+// onDone: something that ran is over. onShow(ask): the jobs it found are wanted.
+export function jobRequests({ onDone = () => {}, onShow = () => {} } = {}) {
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-ask-feedback', role: 'status', tabindex: '-1', hidden: true });
   const list = el('ul', { class: 'portal-list jf-list' });
   const count = el('span', { class: 'jf-count', hidden: true });
@@ -59,11 +57,13 @@ export function jobRequests({ onDone = () => {} } = {}) {
       }
     }) : null;
     cancel?.setAttribute('aria-label', cancel.textContent + ': ' + name);
+    const open = ask.listed && !runs(ask) ? action('Show ' + (ask.listed === 1 ? '1 job' : number(ask.listed) + ' jobs'), () => onShow(ask)) : null;
+    open?.setAttribute('aria-label', open.textContent + ' of ' + name);
     const far = ask.state === 'taken' && ask.total ? el('div', { class: 'jf-far' }, el('progress', { max: ask.total, value: Math.min(ask.done || 0, ask.total), 'aria-label': 'How far it is' }), el('span', { text: number(ask.done) + ' of ' + number(ask.total) })) : null;
     return el('li', { class: 'jf-request' }, el('div', { class: 'jf-main' }, el('p', { class: 'crm-msg-head' }, el('strong', { text: name }),
       el('span', { class: 'crm-chips' }, chip(label, tone), ask.repeat ? chip(REPEATS[ask.repeat], 'muted', 'Irish time') : null)), far,
-    el('p', { class: 'crm-meta', text: [when(ask.askedAt), 'by ' + ask.askedBy, ask.found != null ? number(ask.found) + ' found' : '', ask.message || '', ask.nextAt && !runs(ask) ? 'next ' + when(ask.nextAt) : ''].filter(Boolean).join(' · ') }),
-    ask.ask ? el('details', { class: 'jf-asked' }, el('summary', { text: 'What was asked' }), factList(ask.ask)) : null), cancel);
+    el('p', { class: 'crm-meta', text: [when(ask.askedAt), 'by ' + ask.askedBy, ask.found != null ? number(ask.found) + (ask.kind === 'project' ? ' new' : ' found') : '', ask.message || '', ask.nextAt && !runs(ask) ? 'next ' + when(ask.nextAt) : ''].filter(Boolean).join(' · ') }),
+    ask.ask ? el('details', { class: 'jf-asked' }, el('summary', { text: 'What was asked' }), factList(ask.ask)) : null), open || cancel ? el('div', { class: 'jf-aside' }, open, cancel) : null);
   }
   function paint(next) {
     // Something that ran is over now: what it found is there.
@@ -103,24 +103,18 @@ export function jobRequests({ onDone = () => {} } = {}) {
     places: pick('Places', 'places', { choices: PLACES, ...many, wide: true, maxlength: '2000' }),
     levels: pick('Level', 'levels', { choices: choices(LEVELS), many: true }),
     ways: pick('Way of working', 'ways', { choices: choices(WAYS), many: true }),
-    look: pick('Where to look', 'look', { choices: choices(LOOK), many: true, value: 'sources, companies' }),
     languages: pick('Only jobs in these languages', 'languages', { choices: LANGUAGES, ...many, maxlength: '800' }),
-    skills: pick('Skills a job may name', 'skills', { ...many, choices: [], maxlength: '2000' }),
     skip: pick('Never titles with', 'skip', { ...many, choices: ['Senior', 'Lead', 'Manager', 'Director', 'Intern', 'Contract', 'Part time'], maxlength: '2000' }),
     employers: pick('Also these employers’ websites', 'employers', { ...many, choices: [], maxlength: '3000' }),
   };
   const days = el('select', { name: 'days' }, options({ 0: 'Any time', 1: 'Last day', 3: 'Last 3 days', 7: 'Last 7 days', 14: 'Last 14 days', 30: 'Last 30 days', 90: 'Last 90 days' }, '30'));
-  const most = el('select', { name: 'most' }, options({ 50: '50 jobs', 100: '100 jobs', 200: '200 jobs', 500: '500 jobs', 1000: '1,000 jobs' }, '200'));
-  const similar = el('input', { type: 'checkbox', name: 'similar' });
   const repeat = el('select', { name: 'repeat' }, options(REPEATS));
   const repeatLabel = el('label', {}, 'Repeat', repeat);
   const daysLabel = el('label', {}, 'Posted', days);
-  const more = el('details', { class: 'jf-options' }, el('summary', { text: 'More choices' }), el('div', { class: 'jf-grid' }, boxes.languages, boxes.skills, boxes.skip, boxes.employers, el('label', {}, 'At most', most),
-    el('label', { class: 'crm-check' }, similar, el('span', { text: 'Also similar job titles' }))));
-  const searchPart = [boxes.titles, boxes.places, boxes.levels, boxes.ways, daysLabel, boxes.look];
-  const check = el('button', { type: 'submit', class: 'button primary', text: 'Check what is sent' });
-  const form = el('form', { class: 'jf-ask', id: 'jf-ask' }, el('div', { class: 'jf-grid' }, el('label', {}, 'What', kind), valueLabel, searchPart, repeatLabel), more, el('div', { class: 'portal-actions' }, check));
-  const leaves = el('section', { class: 'jf-leaves', id: 'jf-leaves', 'aria-label': 'What is sent', tabindex: '-1', hidden: true });
+  const more = el('details', { class: 'jf-options' }, el('summary', { text: 'More choices' }), el('div', { class: 'jf-grid' }, boxes.languages, boxes.skip, boxes.employers));
+  const searchPart = [boxes.titles, boxes.places, boxes.levels, boxes.ways, daysLabel];
+  const go = el('button', { type: 'submit', class: 'button primary', text: 'Ask Scrape Studio' });
+  const form = el('form', { class: 'jf-ask', id: 'jf-ask' }, el('div', { class: 'jf-grid' }, el('label', {}, 'What', kind), valueLabel, searchPart, repeatLabel), more, el('div', { class: 'portal-actions' }, go));
 
   const shape = () => {
     const search = kind.value === 'search', [, label] = KINDS[kind.value];
@@ -129,12 +123,7 @@ export function jobRequests({ onDone = () => {} } = {}) {
     value.required = Boolean(label);
     for (const part of [...searchPart, more]) part.hidden = !search;
     repeatLabel.hidden = !['search', 'project'].includes(kind.value);
-    away();
   };
-  // Another answer in the form: what was looked at is not what would be sent any more.
-  function away() { leaves.hidden = true; check.hidden = false; }
-  form.addEventListener('input', away);
-  form.addEventListener('change', away);
   kind.addEventListener('change', shape);
   // Only what was filled in is said. An empty box is no wish.
   function wanted() {
@@ -142,60 +131,35 @@ export function jobRequests({ onDone = () => {} } = {}) {
     if (kind.value !== 'search') return { kind: kind.value, value: valueLabel.hidden ? '' : value.value, ...again };
     const ask = {};
     for (const [key, one] of Object.entries(boxes)) { const said = splitList(one.field.value); if (said.length) ask[key] = said; }
-    return { kind: 'search', ask: { ...ask, titles: ask.titles || [], days: Number(days.value), most: Number(most.value), similar: similar.checked }, ...again };
-  }
-  function show(data, sent) {
-    const ask = sent.ask || {};
-    const go = action('Ask Scrape Studio', async () => {
-      go.disabled = true;
-      try {
-        const made = await send(data);
-        away();
-        value.value = '';
-        for (const [key, one] of Object.entries(boxes)) one.fill(key === 'look' ? 'sources, companies' : '');
-        [repeat.value, days.value, most.value, similar.checked] = ['', '30', '200', false];
-        say(feedback, made.state === 'taken' ? 'Scrape Studio is working on this already.' : 'Asked. Scrape Studio takes it along when it next runs.');
-      } catch (error) {
-        say(feedback, error.message, true);
-        go.disabled = false;
-      }
-      feedback.focus();
-    }, true);
-    leaves.replaceChildren(...[el('h3', { text: 'This is sent to Scrape Studio' }), sent.ask ? factList(ask) : el('p', { text: askName(sent) }),
-      data.repeat ? el('p', { class: 'crm-meta', text: 'Asked again on ' + REPEATS[data.repeat].toLowerCase() + ', Irish time, until somebody stops it. This stays here and is not sent.' }) : null,
-      el('p', { class: 'crm-meta', text: 'Nothing about a customer, and nothing about who asked.' }),
-      el('details', { class: 'jf-asked' }, el('summary', { text: 'Word for word' }), el('pre', { class: 'jf-exact', tabindex: '0', text: JSON.stringify(sent, null, 1) })),
-      el('div', { class: 'portal-actions' }, go, action('Change', () => { away(); (kind.value === 'search' ? boxes.titles.opener : kind).focus(); }))].filter(Boolean));
-    leaves.hidden = false;
-    check.hidden = true;
-    leaves.focus();
+    return { kind: 'search', ask: { ...ask, titles: ask.titles || [], days: Number(days.value), most: 1000 }, ...again };
   }
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const data = wanted();
-    check.disabled = true;
+    go.disabled = true;
     try {
-      const { leaves: sent } = await api('/api/staff/scrapes', { method: 'POST', data: { ...data, preview: true } });
-      say(feedback, '');
-      show(data, sent);
+      const waits = asks.filter(runs).length, made = await send(wanted());
+      value.value = '';
+      for (const one of Object.values(boxes)) one.fill('');
+      [repeat.value, days.value] = ['', '30'];
+      say(feedback, made.state === 'taken' ? 'Scrape Studio is working on this already.' : waits ? 'Asked. Its turn comes after the others.' : 'Asked. It begins now.');
     } catch (error) {
       say(feedback, error.message, true);
-      feedback.focus();
-    } finally {
-      check.disabled = false;
     }
+    go.disabled = false;
+    feedback.focus();
   });
 
-  const box = el('div', { id: 'jf-requests', hidden: true }, el('p', { class: 'crm-meta', text: 'Scrape Studio looks for requests when it runs. An empty box means any. Never write a customer’s name or email address here.' }), form, leaves, feedback, list);
+  const box = el('div', { id: 'jf-requests', hidden: true }, el('p', { class: 'crm-meta', text: 'It begins at once and reads only employers’ own job lists. An empty box means any. Never write a customer’s name or email address here.' }), form, feedback, list);
   shape();
   onNews(box, { key: 'jobs-asked', about: ({ area, own }) => area === 'jobs' && !own, read: follow, drawn: list });
   window.addEventListener('gh:live', () => { if (onScreen(box) && !box.hidden && asks.some(runs)) whenFree('jobs-asked', () => follow(() => !inUse(list)), list); });
   return {
     box, count, paint, send,
-    // Opens the form with a search filled in, from another part of the page.
-    begin({ titles = [], places = [] }) {
-      kind.value = 'search';
+    // Opens the form with a search filled in, or for one employer, from another part of the page.
+    begin({ titles = [], places = [], employer = false }) {
+      kind.value = employer ? 'employer' : 'search';
       shape();
+      if (employer) { value.focus(); return; }
       boxes.titles.fill(titles.join(', '));
       boxes.places.fill(places.join(', '));
       boxes.titles.opener.focus();

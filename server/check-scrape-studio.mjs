@@ -377,21 +377,25 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   forget();
   await post({ jobs: [] });
 
-  // A search in full. What goes out is exactly what the page showed before it was sent.
+  // A search in full. A Scrape Studio outside gets what was asked and nothing about the team.
   const wanted = { titles: ['Data Analyst', ' Business  Analyst ', 'Data Analyst'], places: ['Ireland'], levels: ['graduate', 'junior'], ways: ['hybrid', 'remote'], days: 14, skills: ['SQL'], languages: ['English'] };
-  const shown = await ask({ kind: 'search', ask: wanted, repeat: 'twice', preview: true }, 200);
-  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM scrape_requests WHERE ask_json IS NOT NULL").get().n, 0, 'a look before sending asks for nothing');
   const full = (await ask({ kind: 'search', ask: wanted, repeat: 'twice' })).ask;
   const out = (await agent('/api/agent/scrapes')).asks.find((a) => a.id === full.id);
-  assert.deepEqual(shown.leaves, { kind: 'search', value: 'Data Analyst, Business Analyst', place: 'Ireland', ask: { look: ['sources', 'companies'], most: 200, titles: ['Data Analyst', 'Business Analyst'], places: ['Ireland'], levels: ['graduate', 'junior'],
-    ways: ['hybrid', 'remote'], skills: ['SQL'], languages: ['English'], days: 14 } });
   const { id: askId, askedAt, ...rest } = out;
-  assert.deepEqual(rest, shown.leaves, 'and nobody is told that it repeats, who asked or for whom');
+  assert.deepEqual(rest, { kind: 'search', value: 'Data Analyst, Business Analyst', place: 'Ireland', ask: { look: ['sources', 'companies'], most: 200, titles: ['Data Analyst', 'Business Analyst'], places: ['Ireland'], levels: ['graduate', 'junior'],
+    ways: ['hybrid', 'remote'], skills: ['SQL'], languages: ['English'], days: 14 } }, 'nobody is told that it repeats, who asked or for whom');
   assert.equal((await ask({ kind: 'search', ask: wanted }, 200)).ask.id, full.id, 'the same search is not made twice');
   // Today's Scrape Studio reads value and place, and splits both at the commas.
   assert.deepEqual([out.value.split(', '), out.place.split(', ')], [['Data Analyst', 'Business Analyst'], ['Ireland']]);
-  const many = await ask({ kind: 'search', ask: { titles: Array.from({ length: 60 }, (_, i) => 'Role number ' + i) }, preview: true }, 200);
-  assert.ok(many.leaves.value.length <= 200 && many.leaves.ask.titles.length === 60 && many.leaves.ask.titles.slice(0, 3).every((title) => many.leaves.value.includes(title)) && !/,$/.test(many.leaves.value), 'a long list is cut between two titles for the older one');
+  // Asked, looked at as one outside sees it, and taken away again.
+  const looked = async (data) => {
+    const { ask: made } = await ask(data);
+    const seen = (await agent('/api/agent/scrapes')).asks.find((a) => a.id === made.id);
+    sql.prepare('DELETE FROM scrape_requests WHERE id = ?').run(made.id);
+    return seen;
+  };
+  const many = await looked({ kind: 'search', ask: { titles: Array.from({ length: 60 }, (_, i) => 'Role number ' + i) } });
+  assert.ok(many.value.length <= 200 && many.ask.titles.length === 60 && many.ask.titles.slice(0, 3).every((title) => many.value.includes(title)) && !/,$/.test(many.value), 'a long list is cut between two titles for the older one');
   for (const [bad, words] of [[{ titles: [] }, /job title/], [{ titles: 'Data' }, /list/], [{ titles: ['a'] }, /2 letters/], [{ titles: ['x'.repeat(121)] }, /at most 60/], [{ titles: Array.from({ length: 61 }, (_, i) => 'Role ' + i) }, /at most 60/],
     [{ titles: ['Nurse'], levels: ['boss'] }, /list/], [{ titles: ['Nurse'], days: 366 }, /0 to 365/], [{ titles: ['Nurse'], most: 1001 }, /0 to 1000/], [{ titles: ['Nurse'], fresh: 1.5 }, /0 to 168/], [{ titles: ['Nurse'], customer: 'eva' }, /no field/],
     [{ titles: ['Nurse'], employers: ['https://www.linkedin.com/company/x'] }, /not read/], [{ titles: ['Nurse'], skills: ['eva@example.com'] }, /Never a customer/], [{ titles: ['Nurse'], skip: ['Eva Example'] }, /name of a customer/],
@@ -401,16 +405,16 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   const hers = sql.prepare("SELECT name FROM candidate_profiles WHERE candidate_id = 'eva'").get().name;
   for (const [name, typed] of [['Zoë O’Brien', "zoe o'brien"], ['José García', 'José García'], ['Mary-Ann  Walsh', 'Mary Ann Walsh'], ['Seán Ó Súilleabháin', 'SEÁN Ó SÚILLEABHÁIN'], ['王 小明', '王 小明']]) {
     sql.prepare("UPDATE candidate_profiles SET name = ? WHERE candidate_id = 'eva'").run(name);
-    assert.match((await ask({ kind: 'search', value: 'CV for ' + typed, preview: true }, 422)).error, /name of a customer/, name);
-    await ask({ kind: 'search', value: 'Brien Analyst', preview: true }, 200);
+    assert.match((await ask({ kind: 'search', value: 'CV for ' + typed }, 422)).error, /name of a customer/, name);
+    assert.ok(await looked({ kind: 'search', value: 'Brien Analyst' }), 'one name alone is no customer');
   }
   sql.prepare("UPDATE candidate_profiles SET name = ? WHERE candidate_id = 'eva'").run(hers);
   put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('liam', 'active', 1, 'cv', '{\"name\":\"Benjamin Okafor\"}', ?)", today);
-  assert.match((await ask({ kind: 'search', ask: { titles: ['Analyst Benjamin Okafor'] }, preview: true }, 422)).error, /name of a customer/);
+  assert.match((await ask({ kind: 'search', ask: { titles: ['Analyst Benjamin Okafor'] } }, 422)).error, /name of a customer/);
   sql.exec("DELETE FROM application_permissions WHERE candidate_id = 'liam'");
   assert.match((await ask({ kind: 'employer', value: 'acme.ie', repeat: 'twice' }, 422)).error, /repeat/);
   assert.match((await ask({ kind: 'search', value: 'Nurse', repeat: 'hourly' }, 422)).error, /weekday/);
-  assert.equal((await ask({ kind: 'search', value: 'Nurse', preview: true }, 200)).leaves.ask, undefined, 'the short form stays as it was');
+  assert.equal((await looked({ kind: 'search', value: 'Nurse' })).ask, undefined, 'the short form stays as it was');
 
   // Progress, said by "taken" again.
   const row = () => sql.prepare('SELECT * FROM scrape_requests WHERE id = ?').get(full.id);
@@ -494,10 +498,7 @@ assert.deepEqual(list.jobs.slice(0, 2).map((j) => j.company), ['Globex Teoranta'
 assert.equal(list.counts.open, 103);
 assert.equal(list.counts.newToday, 103);
 assert.equal(list.counts.closedWeek, 0, 'dropped jobs were never real openings');
-assert.equal(list.studio.open, 3, 'what Scrape Studio says it has');
-assert.ok(list.studio.at);
-assert.equal(list.studio.readSince, '2026-12-23T13:00:00.000Z');
-assert.equal(list.studio.key, true);
+assert.deepEqual([Object.keys(list.studio).sort(), Boolean(list.studio.at)], [['at', 'employers'], true], 'when it read last and how many employers it reads; the contract is for owners');
 assert.deepEqual(list.asks.map((a) => [a.kind, a.state]), [['contacts', 'waiting'], ['search', 'cancelled'], ['employer', 'failed'], ['project', 'done']], 'the last requests, newest first');
 assert.equal((await call('/api/staff/jobs-found?offset=100')).jobs.length, 3);
 const search1 = await call('/api/staff/jobs-found?q=' + encodeURIComponent('acme sales'));
@@ -580,7 +581,6 @@ setSeen(new Date(Date.now() - 4 * 86400000).toISOString());
 assert.ok((await keysOf()).includes('scrape-studio:late'));
 await call('/api/staff/agents/scrape-studio', { method: 'DELETE' });
 assert.ok(!(await keysOf()).includes('scrape-studio:late'), 'without a key it is switched off, not late');
-assert.equal((await call('/api/staff/jobs-found')).studio.key, false);
 const old = (back) => new Date(Date.now() - back * 86400000).toISOString();
 sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:1'").run(old(61), old(61));
 sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:2'").run(old(59), old(59));
@@ -611,8 +611,7 @@ const rows = () => root.querySelectorAll('.jf-job');
 await page.until(() => rows().length, 'the first jobs');
 assert.deepEqual(page.requests, ['GET /api/staff/jobs-found']);
 assert.equal(rows().length, 25);
-assert.match(at$('jf-status').textContent, /Scrape Studio was here .* 99 open/);
-assert.match(at$('jf-status').textContent, /No key/, 'without a key it says that nothing can come');
+assert.match(at$('jf-status').textContent, /Last read .* 99 open/);
 assert.doesNotMatch(at$('jf-status').textContent, /New from Scrape Studio/);
 assert.match(rows()[0].textContent, /Account Executive, SMB.*Globex Teoranta.*Cork/s);
 // More, and a search.
@@ -661,22 +660,57 @@ assert.equal(page.field('Job titles', form).value, 'jobs for eva@example.com');
 page.field('Job titles', form).write('Data Analyst');
 page.field('Places', form).write('Galway');
 page.field('Level', form).write('junior, mid');
-// First what leaves is shown, word for word, and nothing is asked yet. A change in the form takes it away again.
-const askedBefore = sql.prepare('SELECT COUNT(*) AS n FROM scrape_requests').get().n;
+// One press asks. What was asked stands under the request, and the form is empty for the next one.
 form.submit();
-await page.until(() => !at$('jf-leaves').hidden, 'what is sent');
-assert.match(at$('jf-leaves').textContent, /Job titlesData AnalystPlacesGalwayLevelJunior, Mid level.*"titles": \[\s*"Data Analyst"/s);
-assert.doesNotMatch(at$('jf-leaves').textContent, /eva|admin@example|null/i);
-assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM scrape_requests').get().n, askedBefore, 'looking at it asks for nothing');
-form.dispatchEvent(new Event('change'));
-assert.ok(at$('jf-leaves').hidden && !page.button('Check what is sent', form).hidden);
-form.submit();
-await page.until(() => !at$('jf-leaves').hidden, 'what is sent, again');
-page.button('Ask Scrape Studio', at$('jf-leaves')).click();
 await page.until(() => root.querySelectorAll('.jf-request').some((item) => /Data Analyst.*Galway.*Waiting/s.test(item.textContent)), 'the request');
+assert.match(root.querySelectorAll('.jf-request')[0].querySelector('dl').textContent, /Job titlesData AnalystPlacesGalwayLevelJunior, Mid level/);
+assert.doesNotMatch(root.querySelectorAll('.jf-request')[0].textContent, /eva|null/i);
+assert.equal(page.field('Job titles', form).value, '');
 page.button('Cancel', root.querySelectorAll('.jf-request')[0]).click();
 await page.until(() => /Cancelled/.test(root.querySelectorAll('.jf-request')[0].textContent), 'the cancelled request');
 assert.ok(!page.button('Cancel', root.querySelectorAll('.jf-request')[0]));
+// What a finished request found opens as a list of exactly these jobs, and every other filter brings all jobs back.
+{
+  const nurseId = sql.prepare("SELECT id FROM job_finds WHERE title = 'Staff Nurse' AND status = 'open'").get().id;
+  sql.prepare("UPDATE scrape_requests SET state = 'done', done_at = ?, found = 1, jobs_json = ?, message = '1 employer read.' WHERE id = (SELECT MAX(id) FROM scrape_requests)").run(new Date().toISOString(), JSON.stringify([nurseId]));
+  at$('jf-tab-jobs').click();
+  page.button('Refresh', root).click();
+  await page.until(() => page.button('Show 1 job', root), 'the finished request');
+  at$('jf-tab-requests').click();
+  assert.ok(root.querySelectorAll('.jf-request').some((item) => /Data Analyst.*Done.*1 found.*1 employer read/s.test(item.textContent)));
+  page.button('Show 1 job', root).click();
+  await page.until(() => !at$('jf-jobs').hidden && rows().length === 1 && /Staff Nurse/.test(rows()[0].textContent), 'the jobs of the request');
+  assert.match(at$('jf-found').textContent, /^1 open job from “Job search: Data Analyst in Galway”/);
+  page.button('Show all jobs', root).click();
+  await page.until(() => rows().length === 25, 'all jobs again');
+}
+// The employers it reads: found by name, stopped and read again, and their jobs one press away.
+{
+  assert.ok(!page.requests.some((line) => line.includes('/scrape-sources')), 'not asked for before the part is opened');
+  at$('jf-tab-employers').click();
+  const box = at$('jf-employers'), employers = () => box.querySelectorAll('.jf-employer');
+  await page.until(() => employers().length === 25, 'the first employers');
+  assert.match(box.textContent, /Scrape Studio reads \d{3} employers/);
+  put("UPDATE scrape_sources SET name = 'Acme', jobs = 2, read_at = ? WHERE board = 'greenhouse:stripe'", new Date().toISOString());
+  page.field('Search', box).write('greenhouse stripe');
+  at$('jf-employers-search').submit();
+  await page.until(() => employers().length === 1, 'one employer');
+  assert.match(employers()[0].textContent, /Acme.*Greenhouse.*read /s);
+  assert.equal(page.link('Greenhouse', employers()[0]).href, 'https://job-boards.greenhouse.io/stripe');
+  page.button('Stop', employers()[0]).click();
+  await page.until(() => /is not read any more/.test(at$('jf-employers-feedback').textContent), 'stopped');
+  assert.equal(sql.prepare("SELECT state FROM scrape_sources WHERE board = 'greenhouse:stripe'").get().state, 'off');
+  page.button('Read again', employers()[0]).click();
+  await page.until(() => /is read again/.test(at$('jf-employers-feedback').textContent), 'read again');
+  assert.equal(sql.prepare("SELECT state FROM scrape_sources WHERE board = 'greenhouse:stripe'").get().state, 'on');
+  page.button('2 jobs', employers()[0]).click();
+  await page.until(() => !at$('jf-jobs').hidden && rows().length > 0 && rows().every((one) => /Acme/.test(one.textContent)), 'the jobs of this employer');
+  at$('jf-tab-employers').click();
+  page.button('Add an employer', box).click();
+  assert.ok(!at$('jf-requests').hidden && page.field('What', form).value === 'employer', 'the form for one employer');
+  page.field('Employer', root).write('');
+  at$('jf-tab-jobs').click();
+}
 // When the server does not answer, the page says so, keeps what it shows and can be tried again.
 at$('jf-tab-jobs').click();
 broken = true;
@@ -707,17 +741,16 @@ team.document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: 
 team.show('team');
 await team.until(() => /desk-agent/.test(team$('agent-list').textContent), 'the list of keys');
 const keyRow = (name) => team$('agent-list').children.find((item) => item.textContent.includes(name));
-assert.match(keyRow('scrape-studio').textContent, /Scrape Studio only · revoked/, 'the list says what a key opens');
-assert.doesNotMatch(keyRow('desk-agent').textContent, /Scrape Studio only/);
+assert.match(keyRow('scrape-studio').textContent, /jobs and HR emails only · revoked/, 'the list says what a key opens');
+assert.doesNotMatch(keyRow('desk-agent').textContent, /HR emails only/);
 const keyForm = team$('agent-form');
 team.field('Agent name', keyForm).write('jobs-computer');
-team.field('What it opens', keyForm).choose('scraper');
 keyForm.submit();
 await team.until(() => !team$('agent-key').hidden, 'the new key');
 assert.match(team$('agent-key-value').value, /^gha_/);
-assert.equal(sql.prepare("SELECT scope FROM agent_keys WHERE name = 'jobs-computer'").get().scope, 'scraper');
-assert.match(team$('agent-key-where').textContent, /Scrape Studio.*Connections/s, 'it says where this key goes');
+assert.equal(sql.prepare("SELECT scope FROM agent_keys WHERE name = 'jobs-computer'").get().scope, 'all');
+assert.match(team$('agent-key').textContent, /agent\.env/, 'it says where this key goes');
 await team.until(() => keyRow('jobs-computer'), 'the new key in the list');
-assert.doesNotMatch(keyRow('jobs-computer').textContent, /people in progress/, 'it never works for a person');
+assert.doesNotMatch(keyRow('scrape-studio').textContent, /people in progress/, 'one for jobs only never works for a person');
 
 console.log('Scrape Studio: keys, jobs, requests, the staff list, hiring contacts, alert and clean-up are right.');

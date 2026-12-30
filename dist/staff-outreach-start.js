@@ -1,11 +1,11 @@
 // Operations > Start outreach: one sheet with four short steps, opened at the top of Hiring contacts, from the card "HR emails" of a customer and from ticked rows on Customers and in Control. Team only.
-// 1 For whom, 2 People, 3 Emails, 4 Start. It uses what is there: the upload (staff-outreach-upload.js), the wishes to Scrape Studio (server/scrape-studio.mjs) and the rounds (server/outreach.mjs).
+// 1 For whom, 2 People, 3 Emails, 4 Start. It uses what is there: the upload (staff-outreach-upload.js), the searches of Scrape Studio (server/scrape-studio.mjs) and the rounds (server/outreach.mjs).
 // What was chosen stays in this browser tab when the sheet is closed, and the emails are a draft on the server. Nothing leaves before somebody presses Start, and then only inside the rules of the server.
 import { api } from '/portal-shared.js';
 import { chip, dayLabel, el, openCustomer, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { customerButtons, keepFocus, shortList } from '/staff-desk.js';
-import { askName, factList, STATE } from '/staff-jobs-ask.js';
+import { askName, STATE } from '/staff-jobs-ask.js';
 import { PLACES } from '/staff-lists.js';
 import { pick, splitList } from '/staff-pick.js';
 import { uploadBox } from '/staff-outreach-upload.js';
@@ -112,45 +112,31 @@ export async function startSheet({ opener, load, started, customers = [], old = 
     numbers_();
   }
   function tagOf(ask) { return people.tags.find((one) => one.id === 'Search ' + ask.id); }
-  // Asking for people on employers' own pages. As for jobs, what leaves is shown word for word before it goes.
+  // Asking for people on employers' own pages. Nothing about a customer goes with it.
   function studioPart(box, changed) {
-    const told = line(), list = el('ul', { class: 'portal-list os-wishes' }), leaves = el('div', { class: 'jf-leaves', tabindex: '-1', 'aria-label': 'What is sent', hidden: true }), often = { many: true, own: true };
+    const told = line(), list = el('ul', { class: 'portal-list os-wishes' }), often = { many: true, own: true };
     const boxes = { companies: pick('Websites of employers', 'companies', { ...often, maxlength: '3000', wide: true, value: kept.wish.companies || '' }), roles: pick('Their job titles', 'roles', { ...often, choices: HIRERS, maxlength: '1500', wide: true, value: kept.wish.roles || '' }), places: pick('Places', 'places', { ...often, choices: PLACES, maxlength: '2000', value: kept.wish.places ?? 'Ireland' }) };
-    const most = choice('most', [50, 100, 200, 500].map((n) => [String(n), n + ' people']), 100), check = press('Check what is sent', async () => {
+    const most = choice('most', [50, 100, 200, 500].map((n) => [String(n), n + ' people']), 100), go = el('button', { type: 'button', class: 'button secondary', text: 'Ask Scrape Studio', onclick: async () => {
       const ask = { most: Number(most.value) };
       for (const [key, one] of Object.entries(boxes)) { const all = splitList(one.field.value); if (all.length) ask[key] = all; }
-      const answer = await once(check, told, () => api('/api/staff/scrapes', { method: 'POST', data: { kind: 'people', ask, preview: true } }));
-      if (answer) show(ask, answer.leaves);
-    });
-    const form = el('div', { class: 'jf-grid' }, boxes.companies, boxes.roles, boxes.places, labelled('At most', most)), hide = () => { leaves.hidden = true; check.hidden = false; };
-    for (const [key, one] of Object.entries(boxes)) one.field.addEventListener('change', () => { kept.wish[key] = one.field.value; hide(); });
-    most.addEventListener('change', hide);
-    function show(ask, sent) {
-      const send = async (button, wants, words) => {
-        if (!await once(button, told, async () => { for (const data of wants) await api('/api/staff/scrapes', { method: 'POST', data }); })) return;
-        hide(); await again(); say(told, words); told.focus();
-      };
-      const go = el('button', { type: 'button', class: 'button secondary', text: 'Ask Scrape Studio', onclick: () => send(go, [{ kind: 'people', ask }], 'Asked. You can close this: the wish goes on.') });
-      // The Scrape Studio of today reads one website for each wish, and takes everybody who hires there.
-      const sites = sent.ask.companies || [], now = !wishes.studio.people && sites.length && sites.length <= 10 ? el('button', { type: 'button', class: 'button secondary', text: 'Ask now for ' + many(sites.length, 'website'), onclick: () => send(now, sites.map((value) => ({ kind: 'contacts', value })), 'Asked, one wish for each website. The people come to "People we have".') }) : null;
-      put_(leaves, el('h4', { text: 'This is sent to Scrape Studio' }), factList(sent.ask), el('p', { class: 'crm-meta', text: 'Nothing about a customer, and nothing about who asked.' }),
-        now ? el('p', { class: 'crm-meta', text: 'The Scrape Studio of today can read these websites one by one, without the job titles.' }) : null, el('div', { class: 'portal-actions' }, now, go, press('Change', () => { hide(); check.focus(); })));
-      leaves.hidden = false; check.hidden = true; leaves.focus();
-    }
+      if (!await once(go, told, () => api('/api/staff/scrapes', { method: 'POST', data: { kind: 'people', ask } }))) return;
+      await again(); say(told, 'Asked. You can close this: the search goes on.'); told.focus();
+    } });
+    const form = el('div', { class: 'jf-grid' }, boxes.companies, boxes.roles, boxes.places, labelled('At most', most));
+    for (const [key, one] of Object.entries(boxes)) one.field.addEventListener('change', () => { kept.wish[key] = one.field.value; });
     function draw() {
       keepFocus(list, () => list.replaceChildren(...wishes.asks.map((ask) => {
-        const [word, tone] = STATE[ask.state], here = ask.kind === 'people' ? tagOf(ask) : null, unknown = ask.state === 'failed' && /not known/i.test(ask.message || ''), ready = here?.ready || 0;
+        const [word, tone] = STATE[ask.state], here = ask.kind === 'people' ? tagOf(ask) : null, ready = here?.ready || 0;
         const use = ready ? press(kept.search === here.id ? 'These are taken' : 'Take these ' + ready, () => { kept.search = here.id; draw(); changed(); }, { 'data-id': 'use:' + ask.id, 'aria-pressed': String(kept.search === here.id) }) : null;
-        return el('li', { 'data-id': ask.id }, el('div', { class: 'crm-msg-head' }, el('strong', { text: askName(ask) }), chip(unknown ? 'Needs the next Scrape Studio' : word, unknown ? 'warn' : tone)),
-          el('p', { class: 'crm-meta', text: [when(ask.askedAt), ask.state === 'taken' && ask.total ? ask.done + ' of ' + ask.total : '', ask.found != null ? ask.found + ' found' : '', here && here.n > ready ? (here.n - ready) + ' of them may not be written to yet' : '', unknown ? '' : ask.message || ''].filter(Boolean).join(' · ') }), use);
+        return el('li', { 'data-id': ask.id }, el('div', { class: 'crm-msg-head' }, el('strong', { text: askName(ask) }), chip(word, tone)),
+          el('p', { class: 'crm-meta', text: [when(ask.askedAt), ask.state === 'taken' && ask.total ? ask.done + ' of ' + ask.total : '', ask.found != null ? ask.found + ' found' : '', here && here.n > ready ? (here.n - ready) + ' of them may not be written to yet' : '', ask.message || ''].filter(Boolean).join(' · ') }), use);
       })));
     }
     const again = async () => { [wishes, people] = await Promise.all([api('/api/staff/scrapes?people=1'), api(BASE + '/people?show=ready')]); draw(); changed(); };
     // While a wish runs, its state comes with every sign of life of the page.
     follow = () => { if (!box.hidden && box.isConnected && wishes.asks.some((ask) => ['waiting', 'taken'].includes(ask.state))) again().catch(() => {}); };
     draw();
-    put_(box, !wishes.studio.key ? el('p', { class: 'crm-why', text: 'Scrape Studio is not connected. An owner connects it under Team, Keys.' }) : !wishes.studio.people ? el('p', { class: 'crm-why', text: 'This search needs the next Scrape Studio. You can ask already: the wish waits, or comes back as not known.' }) : null,
-      el('p', { class: 'crm-meta', text: 'Work addresses that stand on an employer’s own page, with the page and the day. Fill in websites, a place, or both.' }), form, el('div', { class: 'portal-actions' }, check), leaves, told, list);
+    put_(box, el('p', { class: 'crm-meta', text: 'Work addresses that stand on an employer’s own page, with the page and the day. Fill in websites, a place, or both.' }), form, el('div', { class: 'portal-actions' }, go), told, list);
   }
 
   // ---------- 3 The emails, and 4 Start ----------

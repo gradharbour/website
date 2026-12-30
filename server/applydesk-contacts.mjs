@@ -150,13 +150,16 @@ function hcCheckContact(record) {
 
 // ---------- Agent routes ----------
 async function hcAgentPush(request, env, agent) {
-  const db = env.DB;
   const data = await readJson(request, 262144);
   if (!Array.isArray(data.contacts)) fail(422, 'Send { contacts: [...] }.');
   if (data.contacts.length > HC_BATCH_MAX) fail(413, `Send at most ${HC_BATCH_MAX} contacts at a time.`);
+  return json(await hcTake(env.DB, data.contacts, agent));
+}
+// The same for the Scrape Studio inside (studio-run.mjs): the do-not-contact list and people who were erased count there too.
+async function hcTake(db, contacts, agent) {
   const at = now();
   const actor = 'agent:' + agent.name;
-  const checked = data.contacts.map(hcCheckContact);
+  const checked = contacts.map(hcCheckContact);
   const emails = [...new Set(checked.map((c) => c.email || c.contact?.email).filter(Boolean))];
   const existing = new Map();
   const optedOut = new Set();
@@ -228,7 +231,7 @@ async function hcAgentPush(request, env, agent) {
   // Every write is audited: one entry a batch, with counts only (no address or name in the log).
   writes.push(trackActivity(db, 'agent', agent, 'Hiring contacts synced', agent.name, at, { details: counts }));
   await batch(db, writes);
-  return json({ results, counts });
+  return { results, counts };
 }
 
 async function hcAgentOptouts(env, url) {

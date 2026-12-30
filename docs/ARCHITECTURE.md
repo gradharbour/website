@@ -337,6 +337,7 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | `ASSETS` | Static assets | Large files in the split build |
 | `MAIL` | `send_email`, optional | Cloudflare outbound mail |
 | `BROWSER` | Browser Run | Cloud apply browser |
+| `STUDIO` | Durable Object `ScrapeStudio` (one object, with its own storage) | Reads employers' job lists for Scrape Studio, in steps ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)) |
 | `APPLYDESK_BROWSER` | Provider object, optional | Another cloud apply browser in place of `BROWSER` |
 | `RATE_LIMIT_SIGN_IN`, `RATE_LIMIT_FORMS`, `RATE_LIMIT_API` | Rate limit | See 5.4 |
 
@@ -453,6 +454,7 @@ Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the
 | Meta WhatsApp Cloud API | Outside | Signed webhook `/api/whatsapp/webhook`; Worker sends replies |
 | ApplyJet | Team computer, or a Claude Code cloud routine every hour (`applyjet/gradharbour/rules/RUN.md`) | `/api/agent/*` with a `gha_` key |
 | Cloudflare Browser Run | Outside | Through the `BROWSER` binding |
+| Employers' public job lists and websites | Outside | `studio-net.mjs`, only from the object behind `STUDIO`, only when the team asked |
 
 ## 10. What is live and what is only on the branch
 

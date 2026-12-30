@@ -4,7 +4,7 @@ Five steps, for a person and for an agent. Nothing here changes the live website
 everything else (`RELEASE.md`).
 
 GitHub looks once a day whether ApplyJet has a newer version, and keeps **one** issue about it: "ApplyJet has a newer version"
-(`.github/workflows/applyjet-news.yml`). Scrape Studio needs no look: what it sends that we do not know stands in one line on **Operations >
+(`.github/workflows/applyjet-news.yml`). Scrape Studio is part of this repository and needs no look. What a tool outside sends that we do not know stands in one line on **Operations >
 Jobs found**, for owners.
 
 ## ApplyJet
@@ -59,6 +59,9 @@ the computers bring the new version in by themselves with `git pull` (`COMPUTERS
 folder is then what it was, and no data of a customer changed.
 
 ## Scrape Studio
+
+It lives in this repository since 30 December 2026 (`server/studio-*.mjs`): a change to it is a normal pull request, checked by `node server/check-studio-inside.mjs`. How to add a
+job system or an employer stands in `SCRAPE-STUDIO.md`, under "How it runs". The five steps here are for a tool outside that sends jobs with a key.
 
 1. **Look at the line** "New from Scrape Studio" on Jobs found. It names fields, languages and boards that we did not know. The jobs are in
    the list already, with everything that we do know. Nothing was lost and nothing has to be done today.

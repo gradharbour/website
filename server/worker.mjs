@@ -405,7 +405,8 @@ export function createWorker(assets) {
     // opsJob records each run (the automations tick only when it fails), so a failed or missing run becomes an alert.
     async scheduled(controller, env, ctx) {
       if (controller?.cron === '*/5 * * * *') {
-        ctx.waitUntil(opsJob(env, 'automations', () => automationTick(env), { recordOk: false, detail: false, label: 'Automation tick' }));
+        ctx.waitUntil(Promise.all([opsJob(env, 'automations', () => automationTick(env), { recordOk: false, detail: false, label: 'Automation tick' }),
+          opsJob(env, 'studio', () => studioTick(env), { recordOk: false, detail: false, label: 'Scrape Studio tick' })]));
         return;
       }
       if (controller?.cron === OPS_CRON) {

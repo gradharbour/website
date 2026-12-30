@@ -1,5 +1,5 @@
-// Operations > Team > Keys for ApplyJet and Scrape Studio. The owner creates one key per agent (shown once) and revokes keys; admins see
-// the list. Presentation only: the server checks the role on every request (server/agents.mjs).
+// Operations > Team > Keys for ApplyJet. The owner creates one key per agent (shown once) and revokes keys; admins see the list. A key that
+// opens jobs and hiring contacts only (scope 'scraper', docs/SCRAPE-STUDIO.md) is made through the server and shown here all the same. Presentation only: the server checks the role on every request (server/agents.mjs).
 import { api, node, button, byId, tell, showList, refocus } from '/portal-shared.js';
 import { whenViewOpens } from '/staff-crm-kit.js';
 
@@ -13,15 +13,13 @@ const time = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 
 const when = (value) => (value ? time.format(new Date(value)) : 'never');
 const day = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeZone: 'Europe/Dublin' });
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-// Where a new key goes, by what it opens (AGENT_SCOPES in server/agents.mjs).
-const WHERE = { all: 'It goes in the agent computer’s agent.env file.', scraper: 'Paste it in Scrape Studio, under Connections, GradHarbour, Agent key.' };
 let owner = false;
 
 async function loadAgents() {
   const { agents } = await api('/api/staff/agents');
   showList(list, agents.map((agent) => {
     const row = node('li', '', 's-member');
-    row.append(node('h3', agent.name + (agent.scope === 'scraper' ? ' · Scrape Studio only' : '') + (agent.revokedAt ? ' · revoked' : agent.expired ? ' · key ended' : '')), node('p', agent.revokedAt ? 'Revoked ' + when(agent.revokedAt)
+    row.append(node('h3', agent.name + (agent.scope === 'scraper' ? ' · jobs and HR emails only' : '') + (agent.revokedAt ? ' · revoked' : agent.expired ? ' · key ended' : '')), node('p', agent.revokedAt ? 'Revoked ' + when(agent.revokedAt)
       : 'Last seen ' + when(agent.lastSeenAt) + (agent.scope === 'scraper' ? '' : ' · ' + count(agent.recordsThisWeek, 'record', 'records') + ' this week · ' + count(agent.activeLeases, 'person', 'people') + ' in progress')
         + ' · ' + (agent.expired ? 'Key ended ' : 'Key ends ') + day.format(new Date(agent.expiresAt))));
     if (owner && !agent.revokedAt) {
@@ -51,13 +49,6 @@ function refreshAgents() {
   return loadAgents().catch((error) => tell(feedback, error.message, true));
 }
 
-// Only Scrape Studio makes its own key. A hidden box is empty, or a wrong code in it would block the form without a word.
-const showCode = () => {
-  byId('agent-code').hidden = form.elements.scope.value !== 'scraper';
-  if (byId('agent-code').hidden) form.elements.code.value = '';
-};
-form.elements.scope.addEventListener('change', showCode);
-
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const submit = form.querySelector('button[type="submit"]');
@@ -65,18 +56,9 @@ form.addEventListener('submit', async (event) => {
   submit.disabled = true;
   feedback.hidden = true;
   try {
-    const code = form.elements.code.value.trim();
-    const { key, agent } = await api('/api/staff/agents', { method: 'POST', data: { name, scope: form.elements.scope.value, ...(code ? { code } : {}) } });
+    const { key } = await api('/api/staff/agents', { method: 'POST', data: { name, scope: 'all' } });
     form.reset();
-    showCode();
-    if (!key) { // Scrape Studio has its key already, so there is nothing to copy
-      reveal.hidden = true;
-      await loadAgents();
-      tell(feedback, name + ' is added. It connects by itself within a few minutes.');
-      return;
-    }
     byId('agent-key-name').textContent = name;
-    byId('agent-key-where').textContent = WHERE[agent.scope];
     keyField.value = key;
     reveal.hidden = false;
     keyField.focus();
@@ -93,7 +75,7 @@ form.addEventListener('submit', async (event) => {
 byId('agent-key-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(keyField.value);
-    tell(feedback, 'Key copied. ' + byId('agent-key-where').textContent);
+    tell(feedback, 'Key copied. It goes in the agent computer’s agent.env file.');
   } catch {
     keyField.select();
     tell(feedback, 'Select the key and copy it.', true);

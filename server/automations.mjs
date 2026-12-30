@@ -670,7 +670,7 @@ async function automationTick(env) {
   const step = async (name, room, label, work) => {
     if (!room) {
       waiting[name] = at.slice(0, 16);
-      console.error(label + ' skipped: no room left in this tick (' + meter.used + ' calls used)');
+      console.warn(label + ' skipped: no room left in this tick (' + meter.used + ' calls used)');
       return;
     }
     ran[name] = null;

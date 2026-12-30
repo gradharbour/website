@@ -225,7 +225,7 @@ async function opsProblems(env, at) {
     if (ends > opsHoursAgo(at, -AGENT_KEY_WARN_DAYS * 24)) continue;
     if (key.holder) continue; // a teammate's computer renews its key by itself in the last 30 days (computers.mjs). One that was off all that time is added again
     add('agent-key:' + key.name, 'amber', 'Agent key "' + key.name + '" ' + (ends <= at ? 'has ended' : 'ends on ' + day(ends)),
-      'Make a new key in Operations > Team > Keys for ApplyJet and Scrape Studio (revoke, then create) and give it to the agent.');
+      'Make a new key in Operations > Team > Keys for ApplyJet (revoke, then create) and give it to the agent.');
   }
   if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in ' + DELETION_PLACE + ' (' + automationOrigin(env) + '/staff#service-operations).');
   if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email(s) through the Gmail bridge failed in 24 hours', 'Operations > Settings > Gmail bridge lists them.');

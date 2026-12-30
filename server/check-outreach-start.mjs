@@ -63,7 +63,6 @@ await call('/api/staff/outreach/rounds', { data: { customers: ['eva'], people: [
 const wish = (ask, status = 201, more = {}) => call('/api/staff/scrapes', { data: { kind: 'people', ask, ...more }, headers: admin }, status);
 for (const [ask, why] of [[{ roles: ['HR Manager'] }, 'no place and no website'], [{ companies: ['gmail.com'] }, 'a private provider'], [{ companies: ['linkedin.com'] }, 'a job site'], [{ places: ['Dublin'], roles: ['nora@acme.ie'] }, 'an address'], [{ places: ['Dublin'], customer: 'eva' }, 'a field nobody knows'], [{ places: ['Dublin'], roles: ['Eva Walsh'] }, 'the name of a customer'], [{ places: 'Dublin' }, 'no list']]) assert.ok((await wish(ask, 422)).error, why);
 const ask = { roles: ['HR Manager'], companies: ['https://www.acme.ie/team', 'acme.ie'], places: ['Dublin'], most: 50 };
-assert.deepEqual((await wish(ask, 200, { preview: true })).leaves, { kind: 'people', value: '', place: '', ask: { roles: ['HR Manager'], companies: ['acme.ie'], places: ['Dublin'], most: 50 } });
 const { ask: made } = await wish(ask), { ask: twice } = await wish(ask, 200);
 assert.equal(made.id, twice.id, 'the same wish is made once');
 assert.equal(made.kind, 'people');
@@ -71,9 +70,6 @@ const studio = { Authorization: 'Bearer ' + (await call('/api/staff/agents', { d
 const given = (await call('/api/agent/scrapes', { headers: studio })).asks;
 assert.deepEqual(given.map(({ askedAt, ...rest }) => rest), [{ id: made.id, kind: 'people', value: '', place: '', ask: { roles: ['HR Manager'], companies: ['acme.ie'], places: ['Dublin'], most: 50 } }], 'never who asked, or for whom');
 const asked = () => call('/api/staff/scrapes?people=1', { headers: admin });
-assert.deepEqual((await asked()).studio, { key: true, people: false }, 'the Scrape Studio of today does not know it');
-await call('/api/agent/jobs', { data: { event: 'jobs', contract: 3, jobs: [] }, headers: studio });
-assert.deepEqual((await asked()).studio, { key: true, people: true });
 const nora = { email: 'mary@acme.ie', full_name: 'Mary Ward', title: 'Talent Lead', company: 'Acme', company_domain: 'acme.ie', kind: 'talent', verification: 'printed', source: 'Scrape Studio', country: 'IE', source_url: 'https://acme.ie/team', source_on: day(0), ask: made.id };
 await call('/api/agent/contacts', { data: { contacts: [nora] }, headers: studio });
 write("UPDATE hiring_contacts SET tag = 'our own' WHERE email = 'jobs@harbouracme.ie'");
@@ -180,18 +176,16 @@ try {
 
     // ---------- Scrape Studio ----------
     await page.click(S + ' label', 'Find with Scrape Studio');
-    await page.sees(S + ' .crm-why', 'Scrape Studio');
+    await page.sees(S + ' button', 'Ask Scrape Studio');
     await fill(page, 'input[name=companies]', 'acme.ie, beta.ie');
     await fill(page, 'input[name=roles]', 'HR Manager');
-    await page.click(S + ' button', 'Check what is sent');
-    await page.sees(S + ' .jf-leaves', 'acme.ie, beta.ie');
-    assert.doesNotMatch(await page.text(S + ' .jf-leaves dl'), /Eva|Walsh|evadesk|evaphone/);
-    assert.equal(one('SELECT COUNT(*) AS n FROM scrape_requests').n, 0, 'a look sends nothing');
     await fits(page, S, phone);
     await picture(page, 'studio-' + size);
-    await page.click(S + ' .jf-leaves button', 'Ask Scrape Studio');
+    await page.click(S + ' button', 'Ask Scrape Studio');
     await page.sees(S + ' .os-wishes li', 'Waiting');
-    const wished = one('SELECT id, state FROM scrape_requests');
+    const wished = one('SELECT id, state, ask_json FROM scrape_requests');
+    assert.deepEqual(JSON.parse(wished.ask_json).companies, ['acme.ie', 'beta.ie']);
+    assert.doesNotMatch(wished.ask_json, /Eva|Walsh|evadesk|evaphone/, 'nothing about the customer goes with it');
     const key = { Authorization: 'Bearer ' + (await call('/api/staff/agents', { data: { name: 'studio-' + size, scope: 'scraper' } }, 201)).key };
     assert.equal((await call('/api/agent/scrapes', { headers: key })).asks[0].id, wished.id);
     await call('/api/agent/scrapes/' + wished.id, { data: { state: 'taken' }, headers: key });

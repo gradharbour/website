@@ -190,7 +190,7 @@ Start works only when the customer has a CV, Application Support turned on, a li
 
 ### Jobs found
 
-Operations > Jobs found (owners and admins) has what Scrape Studio, the team's own scraper, brings: open jobs from employers' own sites, their hiring contacts, and the team's requests to it. Jobs that suit a customer are suggested by the 5-minute check. Choose the customer under **Jobs for**, tick the ones you want and press **Add 4 roles**: they become normal roles in the Apply queue, where somebody decides them. **Skip** takes the ticked ones away, **Undo** takes the last ones off again. Nothing is added by itself unless a person sets "Jobs found" to **Add** in Settings. Under **Requests** ask for a search in full, an employer, the hiring contacts of an employer, or a full read, once or on weekdays; you read what is sent before it goes. Set-up, contract and what to do when it stops: [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md).
+Operations > Jobs found (owners and admins) has what Scrape Studio finds: open jobs from employers' own sites, their hiring contacts, and the team's requests to it. Scrape Studio runs inside GradHarbour: no key, no other server, and no computer that has to be on. Jobs that suit a customer are suggested by the 5-minute check. Choose the customer under **Jobs for**, tick the ones you want and press **Add 4 roles**: they become normal roles in the Apply queue, where somebody decides them. **Skip** takes the ticked ones away, **Undo** takes the last ones off again. Nothing is added by itself unless a person sets "Jobs found" to **Add** in Settings. Under **Requests** ask for a search in full, an employer, the hiring contacts of an employer, or a full read, once or on weekdays: it begins at once, and **Show 12 jobs** opens exactly what it found. **Employers** lists whose jobs are read, with **Stop**, **Read again** and **Add an employer**. How it works and what to do when something is wrong: [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md).
 
 ### HR emails
 
@@ -319,7 +319,7 @@ No binding or secret is needed to receive mail.
 - 5 or more server errors in 24 hours (counted per route in `ops_error_counts`);
 - a deletion request 28 or more days old (red; GDPR gives one month);
 - an agent key that ends within 14 days, or has ended;
-- Scrape Studio has sent nothing for 3 days (only while it has a key);
+- a Scrape Studio outside has sent nothing for 3 days (only while there is a live key for one; the one inside needs none);
 - deleted CV files still in storage after a day, failed Gmail bridge emails, no way to email alerts;
 - the application service health issues (`pilotHealth`), when `GRADHARBOUR_SERVICE_RUN_KEY` is set.
 
@@ -334,7 +334,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 1. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
 2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
 3. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
-   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states, rate-limit rows and the jobs of Scrape Studio (it can send them again) are left out.
+   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states, rate-limit rows and the jobs of Scrape Studio (they are read again) are left out.
    - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
    - Database exports are kept 30 days. A file deleted from the uploads bucket (a CV replaced, a customer deleted) has its copy deleted 30 days later, so a backup never keeps erased data longer than 30 days.
    - Without the binding the run is recorded as skipped and the owners get a red alert.
@@ -359,7 +359,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
 - Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
 - HR emails (`OUTREACH_KEEP`, `server/outreach-keep.mjs`): sent ones and their answers 365 days, ones that never left 30 days after the round, rounds 365 days. A first email that still waits 45 days after Start, and a second one 10 days after its day, is stopped. A named person from an upload to whom nobody wrote: 30 days, also when an email still waits for them. A person who got an email: 365 days after the last one.
-- Jobs from Scrape Studio: closed ones 60 days, open ones 180 days after the last change or whole list. Finished requests to it: 90 days.
+- Jobs from Scrape Studio: closed ones 60 days, open ones 180 days after the last change or reading. Finished requests to it: 90 days. The employers it reads stay; one is only switched off.
 - The lines of the bell, and the news for the team: 60 days.
 - Job runs, error counts and resolved alerts: 90 days.
 - What the team asked the tool that finds roles, and its runs: 90 days after they ended (one that never ended: after its last sign of life). The report of a run stays with the customer.
@@ -404,7 +404,7 @@ Cloudflare D1 Time Travel also keeps 7 days of database history (`npx wrangler d
 | `WHATSAPP_APP_SECRET` | Checks WhatsApp webhooks |
 | `GRADHARBOUR_CONTACT_KEY` | Two jobs today: the per-network form rate limit and the signed links to move or cancel a booked call (`crm.mjs`). Rotating it ends every open move/cancel link. Splitting it needs a new secret for the links, read first with this one as fallback; not done yet. |
 
-Agent keys (Operations > Team > Keys for ApplyJet and Scrape Studio) work for 90 days from when they are made (a key made before 17 Dec 2026 counts from that day, so it works until 17 Mar 2027). The owners get an alert 14 days before one ends; revoke it and make a new one, then give the new key to the agent. Automation keys (Zapier, Make) do not expire yet; revoke them when a tool stops being used.
+Agent keys (Operations > Team > Keys for ApplyJet) work for 90 days from when they are made (a key made before 17 Dec 2026 counts from that day, so it works until 17 Mar 2027). The owners get an alert 14 days before one ends; revoke it and make a new one, then give the new key to the agent. Automation keys (Zapier, Make) do not expire yet; revoke them when a tool stops being used.
 
 **Password hashing.** Email-account passwords use PBKDF2-SHA256 with 20,000 rounds (`ACCOUNT_PASSWORD_ROUNDS`, `server/account-email.mjs`). Each sign-in already re-seals a password stored with fewer rounds. Raising the number is safe once the site is on Workers Paid; on the Free plan each sign-in has 10 ms of CPU and more rounds would fail sign-ins. Cloudflare allows at most 100,000 rounds.
 
