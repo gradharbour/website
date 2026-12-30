@@ -1,7 +1,8 @@
 // A row of filters as on a job portal: one button for each, which says what is chosen and opens a box with its choices and how many each of them has.
 // The row is one line that slides on a narrow screen. For the job search and the HR emails of Operations > Jobs found.
 //   filterRow([{ name, press, on, count } or { name, says, clear, parts, find, more }], { label, show, any, reset }) -> { node, paint }
-// press: a filter without a box, on and off with one press. says(): what is chosen in words, '' for nothing. clear(): takes it off.
+// press: a filter without a box, on and off with one press; count(): how many it leaves, null while nobody knows. says(): what is chosen in words, '' for
+// nothing. clear(): takes it off.
 // parts: the groups of the box, each { label, one, lines, has, set }. one: only one of its lines can be on. lines(): [[value, words, how many]].
 // find: the name of a search over the lines, for a list that can be long. more: a line under them, [words, what a press does].
 // show(): the words of the button that closes a box, "Show 1,234 jobs". any(): something is chosen, so "Clear all" is there. reset(): takes everything off.
@@ -96,7 +97,8 @@ function pressOf(one) {
   return { nodes: [button], paint() {
     button.setAttribute('aria-pressed', String(one.on()));
     button.toggleAttribute('data-on', one.on());
-    small.textContent = number(one.count());
+    const n = one.count();
+    small.textContent = n == null ? '' : number(n);
   } };
 }
 

@@ -7,7 +7,7 @@ import { chip, copy, dublinDay, el, say, when } from '/staff-crm-kit.js';
 import { drop } from '/staff-customer-kit.js';
 import { filterRow, shortly, switched } from '/staff-filter-row.js';
 import { askName } from '/staff-jobs-ask.js';
-import { DAYS, EXTRAS, PAYS, SORTS, blank, landName, look, readAddress, tidy, tongueName, townsOf, wordsOf, writeAddress } from '/staff-jobs-search.js';
+import { DAYS, EXTRAS, PAYS, SORTS, allOf, blank, inTowns, landName, look, placesOf, readAddress, readWhere, tidy, tongueName, townsOf, writeAddress } from '/staff-jobs-search.js';
 import { LEVELS, PAGE, TERMS, WAYS, action, addedWords, jobRow, listOf, listed, number, tickBar, words } from '/staff-jobs-rows.js';
 
 const SAID = { none: 'Not said' };
@@ -17,7 +17,7 @@ const inFull = (names, unsaid) => (one) => (one === 'none' ? unsaid : names[one]
 const wayWords = inFull(WAY, 'Way of working not said'), levelWords = inFull(LEVEL, 'Level not said'), termWords = inFull(TERM, 'Job type not said');
 const DAY = { 1: 'Since yesterday', 3: 'Last 3 days', 7: 'Last 7 days', 14: 'Last 14 days', 30: 'Last 30 days' };
 const AGAIN = { new: 'Posted for the first time', again: 'Posted again' };
-const PAY = Object.fromEntries(PAYS.map((pay) => [pay, pay === 'given' ? 'Pay is given' : 'From ' + number(pay) + ' a year']));
+const PAY = Object.fromEntries(PAYS.map((pay) => [pay, pay === 'given' ? 'Pay is given' : 'From €' + number(pay) + ' a year']));
 const EXTRA = { new: 'New since your last visit', emails: 'With HR emails', direct: 'No agencies', visa: 'Sponsorship offered', visaok: 'Without those that refuse sponsorship' };
 const SORT = { best: 'Best match', new: 'Newest', employer: 'Employer, A to Z', pay: 'Highest pay' };
 // Each filter when it is taken off: the words, and what it becomes.
@@ -25,6 +25,11 @@ const OFF = { q: ['Any job', { q: '' }], where: ['Any place', { where: '' }], la
   level: ['Any level', { level: [] }], terms: ['Any job type', { terms: [] }], pay: ['Any pay', { pay: '' }], employer: ['Any employer', { employer: [] }] };
 const MARKS = 50, SOON = 300; // the jobs of one question about marks, and the milliseconds after the last change before it is asked
 const link = (text, onclick) => el('button', { type: 'button', class: 'crm-link', text, onclick });
+const asText = (state) => writeAddress(state).toString();
+// A button of the mouse is down: a row that is drawn anew now would lose the press.
+let held = false;
+addEventListener('mousedown', () => { held = true; }, true);
+for (const type of ['mouseup', 'dragend', 'keydown']) addEventListener(type, () => { held = false; }, true);
 const roleWords = (role) => role.replace(/\s*\(.*?\)/g, '').trim();
 
 // A search in one line: "sales in Dublin · Remote jobs · Ireland · Last 7 days".
@@ -35,36 +40,59 @@ export function inWords(state) {
 }
 
 // store: { start, jobs, byId, since, open }. open(id, more): shows one job. address(): the address of the page follows. change(customer, data): what is on a
-// customer's list. ask({ titles, places }): the form of a request. send(data): a request at once. countries(): where it is chosen which countries are read.
+// customer's list. ask({ titles, places, ways, levels }): the form of a request. send(data): a request at once. countries(): where it is chosen which countries
+// are read, and keep(codes) adds some.
 export function jobBoard({ store, open, address, change, ask, send, countries, keep }) {
   let state = blank(), base = state;  // base: as it was before the letters that are being typed
   let sort = '', shown = PAGE, customer = null, only = null, before = null, result = null, news = null;
+  let drawn = null; // the search that the list on screen answers
   const marks = new Map(); // "customer job" -> what the server said
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-board-feedback', role: 'status', tabindex: '-1', hidden: true });
   const pool = () => (only ? store.jobs.filter((job) => only.ids.has(job.id)) : store.jobs);
-  const options = () => ({ today: dublinDay(), emails: store.start?.emails, since: store.since, same: store.start?.words.same });
-  const n = (key, value) => result?.counts[key]?.get(value) || 0, every = (key) => (result ? result.found.length + result.without[key] : 0);
+  let places = placesOf([]), towns = [];
+  const options = () => ({ today: dublinDay(), emails: store.start?.emails, since: store.since, same: store.start?.words.same, places });
+  const n = (key, value) => (result ? result.counts[key].get(value) || 0 : null), every = (key) => (result ? result.found.length + result.without[key] : 0);
 
   // ---------- What and where ----------
   const what = el('input', { type: 'search', name: 'q', maxlength: '300', autocomplete: 'off', enterkeyhint: 'search' });
-  let towns = [], known = () => false;
   const jobsOf = (count) => words(count, 'job', 'jobs');
-  const where = pick('Town, country or remote', 'where', { many: true, own: true, maxlength: '100', choices: () => [{ value: 'remote', label: 'Remote', more: jobsOf(store.jobs.filter((job) => job.way === 'remote').length) }, ...towns.map(([town, count]) => ({ value: town, label: town, more: jobsOf(count) }))] });
+  // What "Where" offers: remote jobs, whole countries and towns. While it is open, how many jobs each has for everything else that is looked for.
+  let where = null, counted = { key: null, lines: [] };
+  const spots = () => [{ value: 'remote', label: 'Remote jobs' }, ...[...new Set(store.jobs.flatMap((job) => job.lands))].map((code) => ({ value: allOf(code), label: allOf(code).replace('a', 'A'), code })), ...towns.map((town) => ({ value: town, label: town, town }))];
+  function placeLines() {
+    if (!result || where?.opener.getAttribute('aria-expanded') !== 'true') return spots();
+    const key = [store.version, only?.ask.id, asText({ ...state, where: '' })].join(' ');
+    if (counted.key !== key) {
+      const { found } = look(pool(), { ...state, where: '' }, options()), inTown = inTowns(found, towns), inLand = new Map();
+      for (const job of found) for (const code of job.lands) inLand.set(code, (inLand.get(code) || 0) + 1);
+      const lines = spots().map((one) => ({ ...one, n: one.code ? inLand.get(one.code) || 0 : one.town ? inTown.get(one.town) : found.filter((job) => job.way === 'remote').length }));
+      counted = { key, lines: [lines[0], ...lines.slice(1).filter((one) => one.n).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label))].map((one) => ({ ...one, more: jobsOf(one.n) })) };
+    }
+    return counted.lines;
+  }
+  where = pick('Town, country or remote', 'where', { many: true, own: true, maxlength: '100', choices: placeLines });
   const form = el('form', { class: 'jf-search', id: 'jf-search', role: 'search', 'aria-label': 'Find a job' }, el('label', { class: 'jf-what' }, 'Job title, skill or employer', what), where, el('button', { type: 'submit', class: 'button primary', text: 'Find jobs' }));
   // While somebody types the list follows. When they are done, a country, "remote" or "part time" among the words becomes the filter it is.
   let typing = 0;
-  what.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { state = tidy({ ...base, q: what.value }, known); begin(); }, 200); });
+  what.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { state = tidy({ ...base, q: what.value }, places.known); begin(); }, 200); });
+  const settled = () => asText(state) === drawn;
   function settle() {
     clearTimeout(typing);
-    state = base = tidy({ ...base, q: what.value, where: where.field.value }, known);
+    state = base = tidy({ ...base, q: what.value, where: where.field.value }, places.known);
     fillBoxes();
-    begin();
+    if (settled()) return;
+    // The press that ended the typing may be on a row of the list: it gets there first.
+    if (held) addEventListener('mouseup', () => setTimeout(() => { if (!settled()) begin(); }), { once: true, capture: true }); else begin();
   }
   function fillBoxes() {
     what.value = state.q;
     if (where.field.value !== state.where) { where.fill(state.where); where.again(); }
   }
-  form.addEventListener('submit', (event) => { event.preventDefault(); settle(); });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (matchMedia('(pointer: coarse)').matches) what.blur(); // the keyboard of a phone covers the jobs
+    settle();
+  });
   what.addEventListener('change', settle);
   where.field.addEventListener('change', () => { if (where.field.value !== state.where) settle(); });
 
@@ -100,12 +128,13 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
       several('more', () => EXTRAS.filter((one) => one !== 'new' || store.since).map((one) => [one, EXTRA[one], n('more.' + one, one)]), 'Only'),
       several('way', () => named('way', WAY)().filter(([one]) => one !== 'remote'), 'Way of working')] },
   ], { label: 'Filters', show: () => 'Show ' + jobsOf(result?.found.length || 0), any: () => [...writeAddress({ ...state, q: '', where: '' })].length > 0, reset: () => set({ ...blank(), q: state.q, where: state.where }) });
+  filters.paint(); // its names, while the jobs are on their way
 
   // ---------- Searches the team keeps ----------
   const kept = () => store.start?.searches || [];
   async function keepSearch(line) {
     try {
-      const { search } = await api('/api/staff/jobs-found/searches', { method: 'POST', data: { query: writeAddress(state).toString() } });
+      const { search } = await api('/api/staff/jobs-found/searches', { method: 'POST', data: { query: asText(state) } });
       store.start.searches = [search, ...kept().filter((one) => one.id !== search.id)];
       say(line, 'Saved. The whole team sees it under Saved searches.');
     } catch (error) { say(line, error.message, true); }
@@ -122,10 +151,10 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   const searches = drop('Saved searches', () => {
     const lines = kept().map((one) => {
       const its = readAddress(new URLSearchParams(one.query)), found = look(store.jobs, its, options()).found, fresh = store.since ? found.filter((job) => job.came > store.since).length : 0, name = inWords(its);
-      return el('li', { class: 'jf-kept' }, el('button', { type: 'button', class: 'cd-pop-item', onclick: () => { only = null; sort = ''; set({ ...blank(), ...its }); } }, el('span', {}, name, el('small', { text: jobsOf(found.length) + (fresh ? ', ' + number(fresh) + ' new' : '') }))),
+      return el('li', { class: 'jf-kept' }, el('button', { type: 'button', class: 'cd-pop-item', onclick: () => { [only, sort] = [null, '']; set({ ...blank(), ...its }); } }, el('span', {}, name, el('small', { text: jobsOf(found.length) + (fresh ? ', ' + number(fresh) + ' new' : '') }))),
         el('button', { type: 'button', class: 'jf-off', 'aria-label': 'Take off: ' + name, text: '×', onclick: () => forget(one, feedback) }));
     });
-    const now = writeAddress(state).toString();
+    const now = asText(state);
     return [lines.length ? el('ul', { class: 'jf-kepts' }, lines) : el('p', { class: 'jf-pop-note', text: 'None yet. Search for something, then save it here for the whole team.' }),
       now && !kept().some((one) => one.query === now) ? el('button', { type: 'button', class: 'button primary compact', text: 'Save this search', onclick: () => keepSearch(feedback) }) : null];
   });
@@ -153,7 +182,12 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
     } catch (error) { say(feedback, error.message, true); }
     feedback.focus();
   }
-  function askMore() { ask({ titles: state.q.split(',').map((one) => one.replace(/["“”]/g, '').trim()).filter((one) => one && !one.startsWith('-')), places: state.where.split(',').map((one) => one.trim()).filter((one) => one && one !== 'remote') }); }
+  // The form of a request, with what is looked for here. A country has its plain name there.
+  function askMore() {
+    const spots = readWhere(state.where, places.belongs), titles = state.q.split(',').map((one) => one.replace(/["“”]/g, '').trim()).filter((one) => one && !one.startsWith('-'));
+    ask({ titles, places: [...new Set([...state.where.split(',').map((one) => one.trim().replace(/^all of (?:the )?/i, '')).filter((one) => one && !/^remote$/i.test(one)), ...state.land.filter((code) => !['EU', 'WW'].includes(code)).map(landName)])],
+      ways: [...new Set([...state.way.filter((one) => one !== 'none'), ...(spots.length === 1 && spots[0].remote ? ['remote'] : [])])], levels: state.level.filter((one) => one !== 'none') });
+  }
 
   function rowOf(job) {
     const mark = marks.get(key(job.id)), row = jobRow(job, { open: (one, title, keyboard) => open(one.id, { customer, opener: title, keyboard }), isNew: Boolean(store.since) && job.came > store.since, isOpen: store.open === job.id, emails: store.start.emails[job.site] || 0, speaks: customer?.speaks,
@@ -163,18 +197,21 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   }
   const theirs = (mark) => (mark.role ? [chip('On ' + listOf(customer.name), 'good')] : mark.skipped ? [chip('Skipped', 'muted', 'The team took it off for them')] : []);
 
+  function focus() { count.tabIndex = -1; count.focus(); }
+  // A press that changes the search and is gone afterwards: the keyboard goes on at the number of jobs.
+  const turnTo = (text, part) => link(text, () => { set(part()); focus(); });
   // What stands over the list: why some are missing, and what one press changes.
   function hintsNow() {
     const lines = [], { found, without, also } = result, line = (...parts) => lines.push(el('p', { class: 'jf-hint' }, parts.flat()));
-    if (news) line('The list has changed since you opened it. ', link('Show the new one', () => { const run = news; news = null; run(); }));
-    if (only) line('These are from “' + askName(only.ask) + '”, ' + when(only.ask.doneAt || only.ask.askedAt) + '. ', link('Show all jobs', () => { only = null; set(blank()); }));
-    if (customer) line(customer.roles.length ? customer.name + ' looks for ' + customer.roles.join(', ') + '.' : customer.name + ' has no target role yet, so no job can be compared.', customer.roles.length && state.q !== rolesOf(customer) ? [' ', link('Look for their roles', () => set(startOf(customer)))] : null,
-      customer.town && !plainText(state.where).includes(plainText(customer.town)) ? [' ', link('Only ' + customer.town + ' and remote', () => set({ where: customer.town + ', remote' }))] : null);
+    if (news) line('The list has changed since you opened it. ', link('Show the new one', () => { news?.(); focus(); }));
+    if (only) line('These are from “' + askName(only.ask) + '”, ' + when(only.ask.doneAt || only.ask.askedAt) + '. ', turnTo('Show all jobs', () => { only = null; return blank(); }));
+    if (customer) line(customer.roles.length ? customer.name + ' looks for ' + customer.roles.join(', ') + '.' : customer.name + ' has no target role yet, so no job can be compared.', customer.roles.length && state.q !== rolesOf(customer) ? [' ', turnTo('Look for their roles', () => startOf(customer))] : null,
+      customer.town && !plainText(state.where).includes(plainText(customer.town)) ? [' ', turnTo('Only ' + customer.town + ' and remote', () => ({ where: customer.town + ', remote' }))] : null);
     if (also.length) line('Also found by: ' + also.join(', ') + '.');
-    const extra = [without.speak && !state.speak.includes('any') ? [words(without.speak, 'more needs', 'more need') + ' another language. ', link('Show them', () => set({ speak: ['any'] }))] : null,
-      state.where && !/\bremote\b/i.test(state.where) && !state.way.includes('remote') ? [link('Also remote jobs', () => set({ where: state.where + ', remote' }))] : null].filter(Boolean);
+    const extra = [without.speak && !state.speak.includes('any') ? [words(without.speak, 'more needs', 'more need') + ' another language. ', turnTo('Show them', () => ({ speak: ['any'] }))] : null,
+      state.where && !/\bremote\b/i.test(state.where) && !state.way.includes('remote') ? [turnTo('Also remote jobs', () => ({ where: state.where + ', remote' }))] : null].filter(Boolean);
     if (extra.length && found.length) line(...extra.flatMap((one, index) => (index ? [' ', ...one] : one)));
-    const missing = state.land.filter((code) => !['EU', 'WW'].includes(code) && !store.start.keep.countries.includes(code));
+    const missing = [...new Set([...state.land, ...readWhere(state.where, places.belongs).map((one) => one.land)])].filter((code) => code && !['EU', 'WW'].includes(code) && !store.start.keep.countries.includes(code));
     if (missing.length) line(listed(missing.map(landName)) + (missing.length === 1 ? ' is' : ' are') + ' not read. Only jobs that are also in ' + listed(store.start.keep.countries.map(landName), ' or ') + ' are here. ', link('Read ' + listed(missing.map(landName)) + ' too', () => keep(missing)));
     hints.replaceChildren(...lines);
   }
@@ -182,7 +219,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   function nothing() {
     const ways = Object.entries(result.without).filter(([, count]) => count).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, count]) => {
       const [text, part] = OFF[name] || ['Not only “' + EXTRA[name.slice(5)] + '”', { more: state.more.filter((one) => one !== name.slice(5)) }];
-      return action(text + ': ' + jobsOf(count), () => set(part));
+      return action(text + ': ' + jobsOf(count), () => { set(part); focus(); });
     });
     return el('li', { class: 'empty jf-nothing' }, el('p', { text: !store.jobs.length ? 'No jobs are here yet.' : only && !pool().length ? 'None of these jobs is open any more.' : ways.length ? 'No job fits all of this. Without one of these there are some:' : 'No job here is like this.' }), el('div', { class: 'portal-actions' }, ways, action('Ask Scrape Studio', askMore)));
   }
@@ -204,18 +241,24 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
     }, SOON);
   }
   function paintMark(row) {
-    const mark = marks.get(key(Number(row.dataset.id)));
+    const id = Number(row.dataset.id), mark = marks.get(key(id)), box = row.querySelector?.('.jf-tick-box');
     if (!mark || !row.mark) return;
     row.mark(mark, theirs(mark));
-    if (!mark.role) return;
-    row.querySelector('.jf-tick-box')?.replaceChildren();
-    if (bar.ticked.delete(Number(row.dataset.id))) bar.paint();
+    if (!box) return;
+    // What is on their list has no box to tick. It has one again when somebody took it off.
+    if (!mark.role) { if (!box.firstChild) { box.replaceWith(bar.tick(store.byId.get(id))); bar.paint(); } return; }
+    box.replaceChildren();
+    bar.ticked.delete(id);
+    bar.paint();
   }
 
-  function begin() {
-    shown = PAGE;
+  // Another search begins with its first page and nothing ticked. same: it is the same search over a newer list, and what somebody works with stays.
+  function begin(same = false) {
+    if (!same) { shown = PAGE; bar.ticked.clear(); }
     if (!store.start) return;
     result = look(pool(), state, { ...options(), sort });
+    drawn = asText(state);
+    if (same) { const here = new Set(result.found.slice(0, shown).map((job) => job.id)); for (const id of [...bar.ticked]) if (!here.has(id)) bar.ticked.delete(id); }
     paint();
     address();
   }
@@ -224,7 +267,6 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
     count.textContent = jobsOf(found.length) + (customer ? ' for ' + customer.name : '');
     order.value = result.sort;
     hintsNow();
-    bar.ticked.clear();
     list.replaceChildren(...(found.length ? found.slice(0, shown).map(rowOf) : [nothing()]));
     after();
     filters.paint();
@@ -251,31 +293,34 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   const rolesOf = (one) => one.roles.map(roleWords).join(', ').slice(0, 300);
   const startOf = (one) => ({ ...blank(), q: rolesOf(one), speak: one.speaks.filter((code) => code !== 'en') });
   return {
-    form, filters: filters.node, box, list,
-    get query() { return writeAddress(state); },
-    // The jobs came, or came anew. What is looked for stays.
+    form, filters: filters.node, box, list, focus, count,
+    // What the address says besides the customer and the opened job: the search, the order when somebody chose one, and the request whose jobs these are.
+    get query() {
+      const said = writeAddress(state);
+      if (sort) said.set('sort', sort);
+      if (only) said.set('ask', only.ask.id);
+      return said;
+    },
+    // The jobs came, or came anew. What is looked for stays, and as many are shown as before.
     fill() {
-      towns = townsOf(store.jobs);
-      const places = new Set(store.jobs.flatMap((job) => job.at.trim().split(' ')));
-      known = (place) => wordsOf(place).trim().split(' ').every((word) => places.has(word));
+      [places, towns, news] = [placesOf(store.jobs), townsOf(store.jobs).map(([town]) => town), null];
       side.hidden = false;
       where.again();
-      news = null;
-      begin();
+      marks.clear();
+      begin(true);
     },
-    focus() { count.tabIndex = -1; count.focus(); },
-    paint: () => { if (result) { result = look(pool(), state, { ...options(), sort }); paint(); } },
+    // The same jobs once more: what is on whose list may be different now.
+    again() { marks.clear(); if (result) begin(true); },
     news(run) { news = run; if (result) hintsNow(); },
     // From an address, or from another part of the page.
-    set: (part) => { only = null; set({ ...blank(), ...part }); },
+    set: (part, order = '') => { [only, sort] = [null, SORTS.includes(order) ? order : '']; set({ ...blank(), ...part }); },
     // The jobs a request found, whatever they ask for.
-    from(ask, ids) { only = { ask, ids: new Set(ids) }; set({ ...blank(), speak: ['any'] }); },
+    from(ask, ids, part = {}, order = '') { [only, sort] = [{ ask, ids: new Set(ids) }, SORTS.includes(order) ? order : '']; set({ ...blank(), speak: ['any'], ...part }); },
     // For whom it is. Their roles and languages fill the search, and it is as before when they are gone.
     forCustomer(next) {
       if (next?.id === customer?.id) { customer = next; return; }
       if (next && !customer) before = state;
-      customer = next;
-      only = null;
+      [customer, only, sort] = [next, null, ''];
       say(feedback, '');
       set(next ? startOf(next) : before || blank());
       if (!next) before = null;
@@ -285,5 +330,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
       for (const name of [...marks.keys()]) if ((!jobs && name.startsWith(id + ' ')) || jobs?.some((job) => name.endsWith(' ' + job))) marks.delete(name);
       if (result) askMarks();
     },
+    // A colleague changed something: the same for all of them.
+    forget() { marks.clear(); if (result) askMarks(); },
   };
 }

@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit (coderabbit.ai) reads a pull request and writes on the line what is wrong with it. This file tells it our rules. It works from
+# the moment the owner of this repository has installed the app, and does nothing before. What it says is advice: read it, check it, and
+# repair what is true. docs/ARCHITECTURE.md, section 4, says how to ask for a review.
+language: en-GB
+tone_instructions: 'Short and plain. Say what goes wrong, for whom, and with which input. No praise. Leave out matters of taste.'
+early_access: true # its check for careless AI code is still in early access
+reviews:
+  profile: chill
+  high_level_summary: false # the text of the pull request stays as we wrote it
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  slop_detection:
+    enabled: true
+    include_all_authors: true # our own changes too: most of them are written with AI
+  path_filters:
+    - '!dist/jszip-*'
+    - '!dist/pdf-reader-*'
+    - '!dist/pdf-worker-*'
+  path_instructions:
+    - path: '**'
+      instructions: |
+        Name code that nothing uses, that repeats what another function of this repository does, that handles a case that cannot happen, or a
+        comment that only repeats the line below it. Name a test that would still pass without the change it comes with.
+        Strangers can read this repository: name every key, password, customer's name, address, CV or email, also in tests and comments.
+    - path: 'server/**/*.mjs'
+      instructions: |
+        server/build.mjs joins all modules into one file with one scope, in the order of its list: a name at the top level exists once in the
+        whole project, and a constant must not use one of a later module. There are no packages from npm.
+        It runs on Cloudflare's free plan: 10 ms of processor time, 50 requests to other sites and 50 database calls for one request (a batch
+        is one call). Name a loop that asks the database once per row, and a query that reads a whole table to show a few rows.
+        A value that somebody typed goes into SQL as a bound parameter. A route of the team asks who is signed in, and what they may do,
+        before it reads or writes. A customer gets only their own data.
+    - path: 'dist/**/*.js'
+      instructions: |
+        Text from a person, an employer or a customer goes into a page as text and never as HTML. An answer that comes late must not overwrite
+        a newer one, or what somebody is typing. Every button has a name, works with the keyboard, and says what went wrong when it fails.
+        Nothing that a visitor or a customer can read names our tools or says that software applies for them.
+    - path: 'drizzle/*.sql'
+      instructions: 'Only adds tables, columns or indexes. Nothing is renamed, dropped, rewritten or deleted.'
+    - path: 'server/check-*.mjs'
+      instructions: 'Made-up people only, and no request leaves the computer. A check says what went wrong when it fails.'
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns: ['AGENTS.md', 'docs/LOOK.md', 'docs/ARCHITECTURE.md', 'docs/DATA-MODEL.md']

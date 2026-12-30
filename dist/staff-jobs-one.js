@@ -22,41 +22,54 @@ export function copyEmail(email, who) {
 const fact = (name, value) => (value ? [el('dt', { text: name }), el('dd', {}, value)] : []);
 const part = (title, ...kids) => el('section', { class: 'jf-one-part' }, el('h4', { text: title }), kids);
 
-// store: { byId, start }. change(customer, data): changes what is on a customer's list. ask(data): asks Scrape Studio. showPeople(company): the part HR emails.
-// opened(id, beside): which job is open now, 0 for none, and whether it stands beside the list.
-export function openedJob({ store, change, ask, showPeople, opened }) {
+// store: { byId, start }. change(customer, data): changes what is on a customer's list. ask(data): asks Scrape Studio. showPeople(text): the part HR emails,
+// with this in its search. opened(id): which job is open now, 0 for none. homeOf(id): what gets the keyboard when the row that was pressed is gone.
+export function openedJob({ store, change, ask, showPeople, opened, homeOf }) {
   const pane = el('section', { class: 'jf-one', 'aria-label': 'The opened job', tabindex: '-1', hidden: true });
-  let turn = 0, now = 0, back = null, inSheet = false;
+  let turn = 0, now = 0, back = null, inSheet = null; // inSheet: what of ours stands in the sheet
   const beside = () => (pane.parentElement?.clientWidth || 0) >= BESIDE;
 
   function over() {
     turn++;
-    now = 0;
-    inSheet = false;
+    [now, inSheet] = [0, null];
     pane.hidden = true;
     pane.replaceChildren();
     opened(0);
   }
   function close() {
     if (!now) return;
-    const sheet = inSheet;
+    const id = now, sheet = inSheet;
     if (sheet) closeSheet(); else over(); // a sheet tells that it closed
-    if (!back?.isConnected) return;
-    back.focus({ preventScroll: true });
-    if (sheet) back.scrollIntoView({ block: 'nearest' }); // closed with the way back of the browser, which goes to the top of the page
+    if (now) over(); // another part of Operations had put something of its own into the sheet
+    const home = back?.isConnected ? back : homeOf(id);
+    if (!home) return;
+    if (home.tabIndex < 0) home.tabIndex = -1; // the line with the number of jobs
+    home.focus({ preventScroll: true });
+    if (sheet) home.scrollIntoView({ block: 'nearest' }); // closed with the way back of the browser, which goes to the top of the page
   }
-  pane.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); } });
+  // Another page of Operations is on screen: our sheet does not stay over it. What stands beside the list stays there.
+  function leave() {
+    if (!inSheet) return;
+    if (inSheet.isConnected) closeSheet();
+    if (now) over();
+  }
 
-  // Puts the job on the list of a customer. It waits for the team's decision like every other role.
-  async function add(job, customer, button, line) {
+  const read = (id, customer) => api('/api/staff/jobs-found?job=' + id + (customer ? '&customer=' + encodeURIComponent(customer.id) : ''));
+  // Puts the job on the list of a customer. It waits for the team's decision like every other role. The job is read once more then: it says on whose list it
+  // is, and it can go to the next customer.
+  async function add(job, customer, button, boxes) {
+    const { line } = boxes, mine = turn;
     button.disabled = true;
     say(line, '');
     try {
       const { added, left } = await change(customer, { action: 'add', jobs: [job.id] });
       if (!added.length) throw new Error(left[0]?.why || 'It was not added.');
-      button.replaceWith(chip('On ' + listOf(customer.name), added[0].note ? 'warn' : 'good'));
-      say(line, added[0].note ? 'Added. ' + added[0].note.replace('Added by hand. ', '') : 'Added. ApplyJet writes the CV next, then the team decides in the Apply queue.');
+      const answer = await read(job.id, boxes.customer).catch(() => null);
+      if (mine !== turn) return;
+      if (answer) fill(boxes, answer); else button.replaceWith(chip('On ' + listOf(customer.name), 'good'));
+      say(line, 'Added for ' + customer.name + '. ' + (added[0].note ? added[0].note.replace('Added by hand. ', '') : 'ApplyJet writes the CV next, then the team decides in the Apply queue.'));
     } catch (error) {
+      if (mine !== turn) return;
       say(line, error.message, true);
       button.disabled = false;
     }
@@ -69,7 +82,7 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
     const meta = [job.place || (job.way === 'remote' ? '' : 'Place not stated'), postedWords(job)].filter(Boolean).join(' · ');
     boxes.tags.append(...jobTags(job, { speaks: customer?.speaks }));
     const body = [el('p', { class: 'jf-one-meta', text: meta }), boxes.tags, boxes.acts, line, boxes.fit, boxes.facts, boxes.people, boxes.lists, boxes.end];
-    inSheet = !beside();
+    inSheet = beside() ? null : boxes.tags;
     if (!inSheet) {
       const title = el('h3', { class: 'jf-one-title', tabindex: '-1', text: job.title });
       pane.replaceChildren(el('div', { class: 'jf-one-head' }, el('div', {}, title, el('p', { class: 'jf-one-company', text: job.company })), el('button', { type: 'button', class: 'button secondary compact', text: 'Close', onclick: close })), ...body);
@@ -90,7 +103,7 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
     if (customer) {
       const at = mark?.role ? ROLE_AT[mark.queue] || ['On the list', 'muted'] : null;
       if (at) acts.push(chip('On ' + listOf(customer.name) + ': ' + at[0], at[1]), el('a', { class: 'd-link', href: roleAddress(customer.id, mark.role), text: 'Open the role' }));
-      else if (job.status === 'open') { const button = action('Add to ' + listOf(customer.name), () => add(job, customer, button, line), true); acts.unshift(button); }
+      else if (job.status === 'open') { const button = action('Add to ' + listOf(customer.name), () => add(job, customer, button, boxes), true); acts.unshift(button); }
       boxes.fit.replaceChildren(...[fitChip(mark), mark?.why?.length ? ' ' + mark.why.join(' · ') : ''].filter(Boolean));
       boxes.fit.hidden = !boxes.fit.textContent;
     } else if (job.status === 'open' && store.start?.customers.length) {
@@ -98,7 +111,7 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
       const give = action('Add to their list', () => {
         const chosen = store.start.customers.find((one) => one.id === who.field.value);
         if (!chosen) { say(line, 'Choose the customer first.', true); who.opener.focus(); return; }
-        add(job, chosen, give, line);
+        add(job, chosen, give, boxes);
       });
       who.field.addEventListener('change', () => say(line, ''));
       acts.push(el('div', { class: 'jf-give' }, who, give));
@@ -128,7 +141,7 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
       line.focus();
     }) : null;
     boxes.people.replaceChildren(part('HR emails', hiring.length ? el('ul', { class: 'portal-list jf-list' }, hiring) : el('p', { class: 'crm-meta', text: job.companySite ? 'None are known for ' + job.company + ' yet.' : 'The website of ' + job.company + ' is not known yet, so nobody can be looked for there.' }),
-      wanted, people.total > hiring.length ? action('All ' + words(people.total, 'HR email', 'HR emails'), () => { closeSheet(); showPeople(job.company); }) : null));
+      wanted, people.total > hiring.length ? action('All ' + words(people.total, 'HR email', 'HR emails'), () => { if (inSheet) close(); showPeople(job.companySite || job.company); }) : null));
     boxes.lists.replaceChildren(...(on.length ? [part('On the list of', el('ul', { class: 'jf-ons' }, on.map((one) => el('li', {}, el('a', { class: 'd-link', href: roleAddress(one.customer, one.role), text: one.name }), ' ', chip(...ROLE_AT[one.queue] || ['On the list', 'muted'])))))] : []));
     boxes.end.textContent = 'Read from ' + (job.foundOn || 'the employer') + ', last seen there ' + when(job.seen) + '.' + (job.goes ? ' It is deleted on ' + onDay(job.goes.slice(0, 10)) + ', unless a reading shows it again.' : '');
   }
@@ -138,18 +151,18 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
     const mine = ++turn, known = store.byId.get(id);
     now = id;
     back = opener;
-    opened(id, beside());
+    opened(id);
     let boxes = known ? draw(known, { customer, keyboard }) : null;
     try {
-      const answer = await api('/api/staff/jobs-found?job=' + id + (customer ? '&customer=' + encodeURIComponent(customer.id) : ''));
+      const answer = await read(id, customer);
       if (mine !== turn) return;
       boxes ??= draw(asListed(answer.job), { customer, keyboard });
       fill(boxes, answer);
     } catch (error) {
       if (mine !== turn) return;
-      if (!boxes) { now = 0; opened(0); throw error; }
+      if (!boxes) { if (inSheet) closeSheet(); if (now) over(); throw error; }
       say(boxes.line, error.message, true);
     }
   }
-  return { pane, show, close };
+  return { pane, show, close, leave };
 }

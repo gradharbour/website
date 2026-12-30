@@ -56,7 +56,7 @@ function kpDoubles(jobs, text = (job) => job.text) {
 }
 
 // ---------- One field, one thing ----------
-const KP_SIGNS = /[\p{Extended_Pictographic}\u{1f1e6}-\u{1f1ff}\u{fe0f}\u{200b}-\u{200f}\u{2060}\u{feff}\u{20e3}]/gu; // pictures, flags and signs nobody sees. ™, © and ® are pictures too
+const KP_SIGNS = /[\u{fe0f}\u{20e3}\p{Extended_Pictographic}\u{1f1e6}-\u{1f1ff}\u{200b}-\u{200f}\u{2060}\u{feff}]/gu; // pictures, flags and signs nobody sees. ™, © and ® are pictures too
 const kpTitle = (title) => ssOne(title).replace(KP_SIGNS, (sign) => ('™©®'.includes(sign) ? sign : ' ')).replace(/\s+/g, ' ').replace(/ (?=[)\]])|(?<=[([]) |[([]\s*[)\]]/g, '').replace(/^[\s,;:|•·*–—-]+(?=\S)|(?<=\S)[\s,;:|•·–—]+$/g, '').trim();
 // Every place once and each of its parts once. A country that stands first goes last, as in most lists. What we do not know stays as it is written.
 function kpPlace(place) {

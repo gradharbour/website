@@ -685,7 +685,7 @@ const srMany = (n, one, more) => n.toLocaleString('en-IE') + ' ' + (n === 1 ? on
 // { found, message, jobs: the numbers of the jobs it found or null, failed }
 const srPlaces = (codes) => codes.slice(0, 3).map(jpNameOf).join(', ') + (codes.length > 3 ? ` and ${codes.length - 3} more` : '');
 async function srFinish(db, run) {
-  const { id, kind, at, ask, sum, notes, board, name, all: many, total } = run;
+  const { kind, at, ask, sum, notes, board, name, all: many, total } = run;
   const later = [sum.later ? `${srMany(sum.later, 'new job waits', 'new jobs wait')} for tomorrow: the database takes ${SR_NEW_DAY.toLocaleString('en-IE')} new ones a day.` : '',
     sum.full ? `${srMany(sum.full, 'new job has', 'new jobs have')} no room: ${SR_MOST.toLocaleString('en-IE')} are the most. Take a country off, or keep newer adverts only.` : ''].filter(Boolean).join(' ');
   // What was on the lists and is not kept.
@@ -721,12 +721,13 @@ async function srProof(db, run) {
 }
 
 // ---------- The list of employers, for the team ----------
-// GET  /api/staff/scrape-sources ?q= &show=read|trouble|off &offset=  -> { sources, total, counts }
+// GET  /api/staff/scrape-sources ?q= &show=read|trouble|off &offset=  -> { sources, total, counts }. companies of a source: the names its open jobs have.
 // POST /api/staff/scrape-sources { board, state: 'on' | 'off' }       -> { source }: read it or not. A new one comes in with the request "Read one employer".
 const SR_PAGE = 25;
 const SR_SHOW = { read: "s.state = 'on'", trouble: "s.state = 'on' AND s.misses > 0", off: "s.state = 'off'" };
-const SR_SELECT = 's.board, s.name, s.site, s.agency, s.chosen, s.state, s.read_at AS readAt, s.tried_at AS triedAt, s.jobs, s.problem, s.misses';
-const srView = (row) => { const [system, name] = sbCut(row.board), tool = SB_SYSTEMS[system]; return { ...row, agency: Boolean(row.agency), chosen: Boolean(row.chosen), system: tool?.label || system, url: tool ? tool.home(name) : null }; };
+const SR_SELECT = `s.board, s.name, s.site, s.agency, s.chosen, s.state, s.read_at AS readAt, s.tried_at AS triedAt, s.jobs, s.problem, s.misses,
+  (SELECT json_group_array(DISTINCT j.company) FROM job_finds j WHERE j.studio_id > s.board || ':' AND j.studio_id < s.board || ';' AND +j.status = 'open') AS companies`;
+const srView = (row) => { const [system, name] = sbCut(row.board), tool = SB_SYSTEMS[system]; return { ...row, agency: Boolean(row.agency), chosen: Boolean(row.chosen), system: tool?.label || system, url: tool ? tool.home(name) : null, companies: JSON.parse(row.companies) }; };
 async function srStaffSources(env, url) {
   await srSeed(env.DB);
   const ask = url.searchParams, show = ask.get('show') || 'read', offset = jfOffset(ask), params = [];

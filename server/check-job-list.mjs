@@ -175,6 +175,20 @@ assert.deepEqual(marks, { [id(1)]: { lists: 1 }, [id(2)]: { lists: 0 }, [id(3)]:
 assert.deepEqual([marks[id(1)].queue, marks[id(1)].score > 40, marks[id(2)].against, marks[id(3)].against], ['ready-to-decide', true, 'asks for French (theirs is A2)', 'another job'], 'Eva speaks German, and the job needs French too');
 ({ marks } = await call('jobs-found/marks?customer=liam&ids=' + id(1)));
 assert.deepEqual(marks[id(1)], { lists: 1 }, 'nothing is compared without a target role');
+// Put on the list of a customer and taken off again: it stands on no list any more, and the page says that it was skipped for them.
+const put2 = (action) => call('job-fits', { method: 'POST', data: { customer: 'eva', action, jobs: [id(2)] } }), eva2 = async () => (await call('jobs-found/marks?customer=eva&ids=' + id(2))).marks[id(2)], on2 = async () => (await call('jobs-found?customer=eva&job=' + id(2))).on.length;
+await put2('add');
+let mark2 = await eva2();
+assert.deepEqual([mark2.lists, mark2.queue, typeof mark2.role, mark2.skipped, await on2()], [1, 'ready-to-decide', 'string', undefined, 1]);
+await put2('undo');
+mark2 = await eva2();
+assert.deepEqual([mark2.lists, mark2.queue, mark2.role, mark2.skipped, await on2()], [0, undefined, undefined, true, 0], 'taken off again');
+await put2('back');
+assert.equal((await eva2()).skipped, undefined, 'and suggested again');
+await put2('add');
+mark2 = await eva2();
+assert.deepEqual([mark2.lists, mark2.queue, typeof mark2.role, await on2()], [1, 'ready-to-decide', 'string', 1], 'and on the list again');
+await put2('undo');
 await refused('jobs-found/marks?ids=', {}, /numbers/);
 await refused('jobs-found/marks?ids=' + Array(51).fill(1), {}, /at most 50/);
 await refused('jobs-found/marks?customer=nobody&ids=1', {}, /not found/, 404);

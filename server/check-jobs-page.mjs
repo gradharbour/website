@@ -50,14 +50,14 @@ await call('owner', 'PUT', '/api/staff/access', { email: 'admin@example.com', ro
 // ---------- The jobs, as the reader stores them ----------
 const now = new Date().toISOString(), day = (back) => new Date(Date.now() - back * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 const agent = { id: 'agent:scrape-studio', email: 'agent:scrape-studio', name: 'Scrape Studio', sentBy: 'Scrape Studio inside', isAgent: true };
-const job = (id, title, more = {}) => ({ id: 'lever:acme:' + id, title, company: 'Acme', url: 'https://jobs.lever.co/acme/' + id, domain: 'acme.ie', place: 'Dublin, Ireland', found_on: 'Lever', system: 'lever', posted: day(3), checked_at: now, speaks: '', speaks_plus: '', written_in: 'en', ...more });
+const job = (id, title, more = {}) => ({ id: 'lever:' + (more.company || 'Acme').split(' ')[0].toLowerCase() + ':' + id, title, company: 'Acme', url: 'https://jobs.lever.co/acme/' + id, domain: 'acme.ie', place: 'Dublin, Ireland', found_on: 'Lever', system: 'lever', posted: day(3), checked_at: now, speaks: '', speaks_plus: '', written_in: 'en', ...more });
 const save = (jobs, gone = []) => P.save(DB, { agent, jobs, gone });
 const brook = { company: 'Brook Health', domain: 'brook.example', url: 'https://jobs.lever.co/brook/4' };
 await save([job('1', 'Sales Development Representative', { mode: 'remote', type: 'Full-time', department: 'Sales', pay: '€40,000 - €50,000 a year', level: 'junior', speaks_plus: 'fr', visa: 'offers' }),
   job('2', 'Account Manager (German and French speaking)', { place: 'London, UK', posted: day(9), reposted: day(1), speaks: 'de fr' }), job('3', 'Account Manager, DACH', { posted: day(2), speaks: 'de', mode: 'hybrid' }),
   job('4', 'Staff Nurse', { ...brook, posted: day(2), until: day(-5) }), job('5', 'Office Manager', { place: 'Cork, Ireland', posted: undefined }), job('6', 'Sales Manager', { place: 'Galway, Ireland', posted: day(20) }),
   ...Array.from({ length: 30 }, (_, n) => job('b' + n, 'Baker, Shift ' + (n + 1), { company: 'Bread Ltd', domain: undefined, url: 'https://jobs.lever.co/bread/' + n, posted: day(25) }))]);
-const idOf = (number) => row('SELECT id FROM job_finds WHERE studio_id = ?', 'lever:acme:' + number).id;
+const idOf = (number) => row("SELECT id FROM job_finds WHERE studio_id LIKE '%:' || ?", String(number)).id;
 for (const [who, name, roles, more] of [['eva', 'Eva Example', 'Sales Development Representative, Account Manager', { city: 'Dublin', languages: [{ language: 'German', level: 'C1' }, { language: 'French', level: 'A2' }] }], ['liam', 'Liam Test', 'Sales Development Representative, Account Manager', { city: 'Dublin' }]]) {
   await call(who, 'PUT', '/api/me/details', { values: { name, locations: 'Dublin, Ireland', educationLevel: 'bachelor', roles, skills: 'Sales' } });
   put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', ?, ?)", who, JSON.stringify({ name, roles, locations: 'Dublin, Ireland', ...more }), now);
@@ -66,6 +66,8 @@ for (const [who, name, roles, more] of [['eva', 'Eva Example', 'Sales Developmen
 const person = (email, company, domain, more = {}) => put(`INSERT INTO hiring_contacts (id, email, full_name, title, company, company_domain, kind, verification, source, synced_by, created_at, updated_at, source_url, source_on, country) VALUES (?, ?, ?, ?, ?, ?, ?, 'printed', 'Scrape Studio', 'x', ?, ?, ?, ?, 'IE')`,
   'p-' + email, email, more.name ?? null, more.title ?? null, company, domain, more.kind ?? 'inbox', now, now, 'https://' + domain + '/team', day(2));
 person('jobs@acme.ie', 'Acme', 'acme.ie'); person('nora@acme.ie', 'Acme', 'acme.ie', { name: 'Nora Byrne', title: 'Talent Partner', kind: 'talent' }); person('hr@brook.example', 'Brook Health', 'brook.example'); person('jobs@quiet.example', 'Quiet Ltd', 'quiet.example');
+
+const setting = () => JSON.parse(row("SELECT value FROM automation_state WHERE key = 'scrape-studio:keep'").value);
 
 const browser = await openBrowser('jobs page', { worker, env, people: { admin: as('admin'), owner: as('owner') } });
 if (!browser) { console.log('jobs page: no local Chrome, skipped.'); process.exit(0); }
@@ -83,6 +85,13 @@ try {
   const tick = (line) => page.click('.ff-box:popover-open .ff-line', line);
   const done = async () => { await page.click('.ff-box:popover-open .ff-foot .primary'); await page.gone('.ff-box:popover-open'); };
   const many = async (n) => found(n + (n === 1 ? ' job' : ' jobs'));
+  const address = (words) => page.until(`decodeURIComponent(location.hash.replaceAll('+', ' ')) === ${JSON.stringify(words)}`, 'the address ' + words);
+  const saved = async (is, what) => { for (let n = 0; n < 200 && !is(); n += 1) await page.run('new Promise((done) => { setTimeout(done, 50); })'); assert.ok(is(), what); };
+  const at = (css) => page.run(`document.activeElement.matches(${JSON.stringify(css)})`);
+  // What a colleague changes. The page asks at most once a minute whether there is a newer list, so its clock goes on.
+  const news = async () => {
+    await page.run("(() => { const real = Date.now; Date.now = () => real() + 61000; dispatchEvent(new CustomEvent('gh:changed', { detail: { all: false, changes: [{ area: 'jobs' }], leads: [] } })); })()");
+  };
   await many(34);
   await page.quiet();
   assert.deepEqual(asked(), ['GET /api/staff/jobs-found', 'GET /api/staff/jobs-found/list?v=…'], 'the jobs come once, and nothing else is asked for before it is opened');
@@ -145,9 +154,11 @@ try {
   await page.click('.jf-search .button', 'Find jobs');
   await many(1);
   assert.equal(await page.run("document.querySelector('.jf-what input').value"), 'sales');
-  assert.match(await hash(), /q=sales&land=IE&way=remote/);
+  assert.match(await hash(), /q=sales&where=Ireland&way=remote/);
   await page.click('.ff-clear');
   await page.type('.jf-what input', '');
+  await page.click('.jf-search .pick-chip button');
+  await many(34);
   await page.click('.jf-search .pick-open');
   await page.type('.pick-pop:popover-open .pick-find', 'gal');
   await page.click('.pick-pop:popover-open .pick-line', 'Galway');
@@ -156,12 +167,120 @@ try {
   assert.deepEqual(await titles(), ['Sales Manager']);
   // Nothing fits: the page says which filter is in the way.
   await open('Pay');
-  await tick('From 40,000 a year');
+  await tick('From €40,000 a year');
   await page.press('Escape');
   await page.sees('.jf-nothing', 'No job fits all of this');
   await page.click('.jf-nothing .button', 'Any place: 1 job');
   await many(1);
   assert.deepEqual(await titles(), ['Sales Development Representative']);
+
+  // ---------- The press that ends the typing counts ----------
+  await page.click('.ff-clear');
+  await many(34);
+  const row1 = await page.run("(() => { const box = sight('.jf-title', 'Staff Nurse').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()");
+  await page.run("document.querySelector('.jf-what input').focus()");
+  await page.ask('Input.insertText', { text: 'nurse' });
+  for (const type of ['mousePressed', 'mouseReleased']) await page.ask('Input.dispatchMouseEvent', { type, ...row1, button: 'left', clickCount: 1 });
+  await page.sees('.jf-one', 'Staff Nurse');
+  await many(1);
+
+  // ---------- An opened job is a step of the browser: Back closes it, and Close and Escape take the step away ----------
+  await page.click('.jf-one .button', 'Close');
+  await page.gone('.jf-one');
+  await address('#jobs-found?q=nurse');
+  await page.click('.jf-title', 'Staff Nurse');
+  await address('#jobs-found?q=nurse&job=' + idOf(4));
+  await page.run('history.back()');
+  await page.gone('.jf-one');
+  await address('#jobs-found?q=nurse');
+  await many(1);
+  // What was looked for beside the opened job stays when Back closes it.
+  await page.click('.jf-title', 'Staff Nurse');
+  await page.sees('.jf-one', 'Read from');
+  await page.type('.jf-what input', 'sales');
+  await many(2);
+  await page.run('history.back()');
+  await page.gone('.jf-one');
+  await address('#jobs-found?q=sales');
+  assert.equal((await titles()).length, 2);
+  // Escape closes it from the list too, and the row has the keyboard.
+  await page.click('.jf-title', 'Sales Manager');
+  await page.sees('.jf-one', 'Read from');
+  await page.press('Escape');
+  await page.gone('.jf-one');
+  assert.equal(await page.run('document.activeElement.textContent'), 'Sales Manager');
+  // The same on the plain page, whose address is the name of a part of it: with Close and with Back.
+  await page.type('.jf-what input', '');
+  await many(34);
+  for (const away of [() => page.click('.jf-one .button', 'Close'), () => page.run('history.back()')]) {
+    await page.click('.jf-title', 'Sales Manager');
+    await page.sees('.jf-one', 'Read from');
+    await away();
+    await page.gone('.jf-one');
+    await address('#jobs-found');
+    await page.run('new Promise((done) => { setTimeout(done, 100); })');
+    assert.equal(await page.run('document.activeElement.textContent'), 'Sales Manager');
+  }
+  await page.type('.jf-what input', 'sales');
+  await many(2);
+  // A job that is not there any more: the one that was open goes, and the page says why.
+  await page.click('.jf-title', 'Sales Manager');
+  await page.sees('.jf-one', 'Read from');
+  await page.run("location.hash = '#jobs-found?q=sales&job=999999'");
+  await page.until("!document.getElementById('jf-feedback').hidden", 'what went wrong');
+  await page.gone('.jf-one');
+  await address('#jobs-found?q=sales');
+  await page.type('.jf-what input', '');
+  await many(34);
+
+  // ---------- The order and the jobs of a request stand in the address ----------
+  await page.pick('.jf-head-side select', 'employer');
+  await address('#jobs-found?sort=employer');
+  await page.reload();
+  await many(34);
+  assert.equal(await page.run("document.querySelector('.jf-head-side select').value"), 'employer');
+  await page.pick('.jf-head-side select', 'new');
+  put("INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, done_at, found, jobs_json) VALUES (77, 'employer', 'acme.ie', 'done', 'admin@example.com', ?1, ?1, 2, ?2)", now, JSON.stringify([idOf(2), idOf(5)]));
+  await page.click('.lk-refresh');
+  await page.click('#jf-tab-requests');
+  await page.click('.jf-request .button', 'Show 2 jobs');
+  await many(2);
+  await address('#jobs-found?speak=any&ask=77');
+  await page.reload();
+  await many(2);
+  await page.sees('.jf-hint', 'These are from “One employer: acme.ie”');
+  await page.click('.jf-hint .crm-link', 'Show all jobs');
+  await many(34);
+  assert.equal(await at('#jf-found'), true, 'the keyboard goes on at the number of jobs');
+  sql.exec('DELETE FROM scrape_requests');
+
+  // ---------- "Where": the numbers are those of this search, and a press gives as many ----------
+  await page.type('.jf-what input', 'manager');
+  await many(2);
+  await page.click('.jf-search .pick-open');
+  await page.sees('.pick-pop:popover-open .pick-line', 'Galway');
+  assert.deepEqual(await page.run("[...document.querySelectorAll('.pick-pop:popover-open .pick-line')].map((one) => one.innerText.replace(/\\s+/g, ' ').trim())"), ['Remote jobs 0 jobs', 'All of Ireland 2 jobs', 'Cork 1 job', 'Galway 1 job']);
+  await page.click('.pick-pop:popover-open .pick-line', 'Cork');
+  await many(1);
+  await page.click('.pick-pop:popover-open .pick-line', 'Galway');
+  await many(2);
+  await page.press('Escape');
+  await address('#jobs-found?q=manager&where=Cork, Galway');
+  await page.click('.jf-search .pick-chip button');
+  await page.click('.jf-search .pick-chip button');
+  // A country that is not read: the page says so, and one press has it read.
+  await page.type('.jf-what input', 'baker in Germany');
+  await page.press('Enter');
+  await page.sees('.jf-hint', 'Germany is not read. Only jobs that are also in Ireland or United Kingdom are here.');
+  await page.click('.jf-hint .crm-link', 'Read Germany too');
+  await said('jf-keep-feedback', 'Germany comes with the next reading.');
+  assert.equal(await at('#jf-keep-feedback'), true);
+  assert.deepEqual(setting().keep, ['IE', 'GB', 'DE']);
+  await call('owner', 'POST', '/api/staff/scrape-keep', { countries: ['IE', 'GB'] });
+  await page.click('.lk-refresh');
+  await page.until("document.querySelectorAll('#jf-keep .pick-chip').length === 2", 'the countries as they were');
+  await page.goto('/staff?again#jobs-found?pay=40000');
+  await many(1);
 
   // ---------- A search the team keeps ----------
   await page.click('.jf-head-side .cd-drop', 'Saved searches');
@@ -171,7 +290,7 @@ try {
   await page.click('.ff-clear');
   const other = await browser.open('owner', '/staff#jobs-found', { width: 1360, height: 900 });
   await other.click('.jf-head-side .cd-drop', 'Saved searches');
-  await other.click('.jf-kept .cd-pop-item', 'From 40,000 a year');
+  await other.click('.jf-kept .cd-pop-item', 'From €40,000 a year');
   await other.until("document.getElementById('jf-found').textContent === '1 job'", 'the search of a colleague');
   await other.close();
 
@@ -187,8 +306,14 @@ try {
   await page.click('.jf-give .pick-open');
   await page.click('.pick-pop:popover-open .pick-line', 'Eva Example');
   await page.click('.jf-give .button', 'Add to their list');
-  await page.sees('.jf-one .d-chip', 'On Eva’s list');
+  await page.sees('.jf-one .jf-ons', 'Eva Example');
   assert.deepEqual(rows("SELECT m.candidate_id, m.company, m.role, m.url, m.notes, q.state FROM matches m JOIN applydesk_queue q ON q.match_id = m.id"), [{ candidate_id: 'eva', company: 'Acme', role: 'Sales Development Representative', url: 'https://jobs.lever.co/acme/1', notes: '', state: 'ready-to-decide' }]);
+  // The same job can go to the next customer at once.
+  await page.click('.jf-give .pick-open');
+  await page.click('.pick-pop:popover-open .pick-line', 'Liam Test');
+  await page.click('.jf-give .button', 'Add to their list');
+  await page.sees('.jf-one .jf-ons', 'Liam Test');
+  assert.equal(await page.run("document.querySelectorAll('.jf-one .jf-ons li').length"), 2);
   // With the keyboard: Enter opens, the next one takes its place, Escape closes and the row has the keyboard again.
   await page.run("sight('.jf-title', 'Staff Nurse').focus()");
   await page.press('Enter');
@@ -215,13 +340,41 @@ try {
   await page.click('#jf-fits button', 'All jobs');
   await found('1 job for Liam Test');
   await page.sees('.jf-hint', '2 more need another language');
+  await page.sees('#jf-list .jf-job', 'On Liam’s list');
+  assert.equal(await page.run("Boolean(document.querySelector('#jf-list .jf-tick'))"), false, 'what is on the list has no box to tick');
+  // Which part of a customer is open stands in the address. What is taken off can be ticked again.
+  await page.click('#jf-fits button', 'Added');
+  await address('#jobs-found?customer=liam&show=added');
+  await page.reload();
+  await page.sees('#jf-fits button[aria-pressed="true"]', 'Added');
+  await page.click('#jf-fit-list .button', 'Take off');
+  await said('jf-fits-feedback', '1 taken off.');
+  await page.click('#jf-fits button', 'All jobs');
+  await address('#jobs-found?q=Sales Development Representative, Account Manager&customer=liam&show=all');
+  await page.sees('#jf-list .jf-job', 'Skipped');
+  await page.sees('#jf-list .jf-tick');
+  await page.quiet();
+  // A newer list while somebody works in the search: it is offered, and what was ticked and what is shown stay.
+  await page.click('#jf-list .jf-tick');
+  await save([job('9', 'Sales Development Representative, Evening')]);
+  await news();
+  await page.sees('.jf-hint', 'The list has changed since you opened it.');
+  await found('1 job for Liam Test');
+  await page.click('.jf-hint .crm-link', 'Show the new one');
+  await found('2 jobs for Liam Test');
+  await page.sees('.jf-bar .button', 'Add 1 role');
+  await page.gone('.jf-hint', 'The list has changed');
+  await save([], [{ id: 'lever:acme:9', url: 'https://jobs.lever.co/acme/9', status: 'closed' }]);
   await page.click('.jf-who .pick-open');
   await page.click('.pick-pop:popover-open .pick-line', 'Everybody');
+  await many(35);
+  await page.click('.lk-refresh');
   await many(34);
 
   // ---------- Something changes while somebody looks ----------
   await save([job('7', 'Welder')]);
-  await page.run("dispatchEvent(new CustomEvent('gh:changed', { detail: { all: false, changes: [{ area: 'jobs' }], leads: [] } }))");
+  await news();
+  await page.sees('.jf-hint', 'The list has changed since you opened it.');
   assert.equal((await titles()).includes('Welder'), false, 'nothing moves under the hand of somebody');
   browser.answer('admin', 'GET /api/staff/jobs-found', 503, { error: 'Try again later.' });
   await page.click('.lk-refresh');
@@ -230,6 +383,13 @@ try {
   browser.answer('admin', 'GET /api/staff/jobs-found');
   await page.click('.lk-refresh');
   await many(35);
+  // While another page of Operations is open the news waits, and the list is the new one when somebody comes back.
+  await page.run("location.hash = '#customers'");
+  await page.gone('#jf-root');
+  await save([job('8', 'Lab Technician', { company: 'Acme Labs' })]);
+  await news();
+  await page.run("location.hash = '#jobs-found'");
+  await many(36);
 
   // ---------- HR emails, tied to the jobs ----------
   await page.click('#jf-tab-people');
@@ -238,9 +398,23 @@ try {
   await said('jf-people-found', '3 HR emails at 2 employers');
   await page.type('#jf-people .jf-what input', 'nora');
   await said('jf-people-found', '1 HR email at 1 employer');
-  await page.click('#jf-people .jf-firm .button', '6 open jobs');
-  await many(6);
-  assert.match(await hash(), /speak=any&employer=Acme/, 'the open jobs of that employer, in every language');
+  await page.click('#jf-people .jf-firm .button', '7 open jobs');
+  await many(7);
+  await page.until("location.hash.includes('speak=any') && location.hash.includes('Labs')", 'the open jobs of that employer, under both of its names and in every language');
+  // Somebody new hires there: it is known the next time this part is opened.
+  person('finn@acme.ie', 'Acme', 'acme.ie', { name: 'Finn Daly', title: 'Recruiter', kind: 'talent' });
+  await news();
+  await page.click('#jf-tab-people');
+  await page.sees('#jf-people-found', '1 HR email at 1 employer');
+  await page.type('#jf-people .jf-what input', 'daly');
+  await page.sees('.jf-person', 'finn@acme.ie');
+  // An employer whose list has another name than its jobs.
+  put("INSERT INTO scrape_sources (board, name, site, agency, chosen, added_at) VALUES ('lever:acme', 'Acme (Ireland)', 'acme.ie', 0, 1, ?)", now);
+  await page.click('#jf-tab-employers');
+  await page.type('#jf-employers-search input', 'acme');
+  await page.click('#jf-employers-search .button', 'Search');
+  await page.click('.jf-employer .button', '7 jobs');
+  await many(7);
 
   // ---------- What is read, and how long it is kept ----------
   await page.click('#jf-tab-requests');
@@ -249,14 +423,13 @@ try {
   assert.equal(await page.run("document.querySelector('#jf-keep [name=store]').value"), '7', 'seven days, until somebody changes it');
   // The bakers were shown four days ago for the last time.
   put("UPDATE job_finds SET listed_at = ?1, received_at = ?1, checked_at = ?1 WHERE company = 'Bread Ltd'", new Date(Date.now() - 4 * 86400000).toISOString());
-  const setting = () => JSON.parse(row("SELECT value FROM automation_state WHERE key = 'scrape-studio:keep'").value);
-  await page.pick('#jf-keep [name=store]', '3');
+  await page.pick('#jf-keep [name=store]', '5');
   await said('jf-keep-feedback', 'deletes 30 jobs. Until then you can change it back.');
-  assert.equal(setting().store, 3);
+  assert.equal(setting().store, 5);
   await page.pick('#jf-keep [name=store]', '30');
   await page.until("!document.getElementById('jf-keep-feedback').textContent.includes('deletes')", 'taken back');
   assert.equal(setting().store, 30);
-  await page.pick('#jf-keep [name=store]', '3');
+  await page.pick('#jf-keep [name=store]', '5');
   await said('jf-keep-feedback', 'deletes 30 jobs');
   // Another country, from the list.
   await page.click('#jf-keep .pick-open');
@@ -265,10 +438,23 @@ try {
   await page.press('Escape');
   await said('jf-keep-feedback', 'Germany comes with the next reading.');
   assert.deepEqual(setting().keep, ['IE', 'GB', 'DE']);
+  // Two settings one after the other, and a third while the first two are on their way: none is lost and none jumps back.
+  browser.late('admin', 'POST /api/staff/scrape-keep', 700);
+  await page.pick('#jf-keep [name=days]', '30');
+  await page.pick('#jf-keep [name=store]', '14');
+  await saved(() => setting().days === 30 && setting().store === 14, 'two at once');
+  await page.pick('#jf-keep [name=store]', '5');
+  await saved(() => setting().store === 5, 'the one that was chosen while the answer was on its way');
+  await page.quiet();
+  assert.deepEqual([setting().days, setting().store], [30, 5]);
+  assert.deepEqual(await page.run("[...document.querySelectorAll('#jf-keep select')].map((one) => one.value)"), ['30', '5', '']);
+  browser.late('admin', 'POST /api/staff/scrape-keep');
+  await page.pick('#jf-keep [name=days]', '60');
+  await saved(() => setting().days === 60, 'the age of the adverts');
   // The clearing of the night does what the page said.
   const night = new Date(); night.setUTCHours(3, 15, 0, 0); if (night < new Date()) night.setUTCDate(night.getUTCDate() + 1);
   await P.retention(env, night.toISOString());
-  assert.deepEqual([row("SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open'").n, row('SELECT COUNT(*) AS n FROM matches').n], [7, 2], 'the bakers are gone, and the roles of the customer stay');
+  assert.deepEqual([row("SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open'").n, row('SELECT COUNT(*) AS n FROM matches').n], [8, 3], 'the bakers are gone, and the roles of the customers stay');
   // A request says what is wanted and never for whom. What was typed stays when it is refused.
   await page.click('#jf-ask .pick.is-wide .pick-open');
   await page.type('.pick-pop:popover-open .pick-find', 'jobs for eva@example.com');
@@ -278,6 +464,22 @@ try {
   await said('jf-ask-feedback', 'Never a customer');
   assert.equal(await page.run("document.querySelector('#jf-ask [name=titles]').value"), 'jobs for eva@example.com');
   assert.equal(row('SELECT COUNT(*) AS n FROM scrape_requests').n, 0);
+  // Reading every employer again and again begins with "Start", not with the choice. It ends with the choice.
+  await page.pick('#jf-keep [name=repeat]', 'twice');
+  await page.sees('#jf-keep-start', 'Every employer is read now, and then on weekdays at 06:30 and 13:00, Irish time.');
+  assert.equal(row('SELECT COUNT(*) AS n FROM scrape_requests').n, 0);
+  await page.click('#jf-keep-start .button', 'Start');
+  await said('jf-keep-feedback', 'Saved. Every employer is being read.');
+  await page.gone('#jf-keep-start');
+  assert.deepEqual(rows('SELECT kind, repeat, state FROM scrape_requests'), [{ kind: 'project', repeat: 'twice', state: 'waiting' }]);
+  await page.pick('#jf-keep [name=repeat]', '');
+  await said('jf-keep-feedback', 'Saved. Every employer is read only when somebody asks.');
+  assert.deepEqual(rows('SELECT repeat, state FROM scrape_requests'), [{ repeat: null, state: 'cancelled' }]);
+  // What was looked for goes into the form of a request.
+  await page.goto('/staff?once#jobs-found?q=nurse&where=Cork&way=remote&level=junior');
+  await page.click('.jf-nothing .button', 'Ask Scrape Studio');
+  assert.deepEqual(await page.run("['titles', 'places', 'levels', 'ways'].map((name) => document.querySelector('#jf-ask [name=' + name + ']').value)"), ['nurse', 'Cork', 'junior', 'remote']);
+  await page.sees('#jf-ask .pick-chip', 'Remote jobs');
 
   // ---------- The other parts open, and nothing went wrong ----------
   await page.click('#jf-tab-employers');
@@ -285,7 +487,17 @@ try {
   await page.click('#jf-tab-links');
   await page.sees('#jf-tab-links[aria-pressed="true"]');
   await page.click('#jf-tab-jobs');
-  assert.deepEqual(page.problems.filter((line) => !/status of (503|422)/.test(line)), [], 'the two answers that were meant to refuse, and nothing else');
+  // The page cannot load: nothing can be pressed that would fail, and "Try again" brings all of it.
+  browser.answer('admin', 'GET /api/staff/jobs-found', 503, { error: 'Try again later.' });
+  await page.goto('/staff?twice#jobs-found');
+  await said('jf-feedback', 'Try again later.');
+  assert.equal(await page.run("[...document.querySelectorAll('.jf-top .cd-seg button[id]')].every((one) => one.disabled)"), true);
+  browser.answer('admin', 'GET /api/staff/jobs-found');
+  await page.click('#jf-feedback .button', 'Try again');
+  await page.sees('#jf-list .jf-title');
+  await page.click('#jf-tab-people');
+  await page.sees('#jf-people', 'HR emails at');
+  assert.deepEqual(page.problems.filter((line) => !/status of (503|422|404)/.test(line)), [], 'the three answers that were meant to refuse, and nothing else');
   await page.close();
 
   // ---------- On a phone: a job is a sheet, and Back closes it ----------
@@ -302,6 +514,26 @@ try {
   await phone.run('history.back()');
   await phone.gone('.d-sheet');
   assert.equal(await phone.run('location.hash'), '#jobs-found?q=sales', 'the search is as it was');
+  // Far down in the list the page stays where it is when the job is closed. Another page of Operations closes it too.
+  await phone.click('.jf-search .button', 'Find jobs');
+  await phone.type('.jf-what input', '');
+  await phone.press('Enter');
+  await phone.until("document.querySelectorAll('#jf-list .jf-title').length > 5", 'the jobs');
+  await phone.run("document.querySelectorAll('#jf-list .jf-title')[5].scrollIntoView({ block: 'center' })");
+  const y = await phone.run('scrollY');
+  assert.ok(y > 300, 'far down: ' + y);
+  await phone.click('#jf-list .jf-job:nth-child(6) .jf-title');
+  await phone.sees('.d-sheet', 'Read from');
+  await phone.press('Escape');
+  await phone.gone('.d-sheet');
+  await phone.run('new Promise((done) => { setTimeout(done, 150); })');
+  assert.equal(await phone.run('scrollY'), y);
+  await phone.click('#jf-list .jf-job:nth-child(6) .jf-title');
+  await phone.sees('.d-sheet', 'Read from');
+  await phone.run("location.hash = '#customers'");
+  await phone.gone('.d-sheet');
+  await phone.gone('#jf-root');
+  await phone.run("location.hash = '#jobs-found'");
   await phone.click('.ff-button', 'Country');
   await phone.sees('.ff-box:popover-open', 'Ireland');
   const box = await phone.run("(() => { const at = document.querySelector('.ff-box:popover-open').getBoundingClientRect(); return [at.left >= 0, at.right <= innerWidth, at.bottom <= innerHeight]; })()");
