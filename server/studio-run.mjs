@@ -232,6 +232,15 @@ function srWanted(run, job) {
   if (job.here || ssFits(job.place, SR_HOME) === true || srEurope(job)) return true;
   return run.want.length > SR_HOME.length && ssFits(job.place, run.want.slice(SR_HOME.length)) === true && srTitleFits(run.ask, job.title);
 }
+// Adverts with an address that opens, each address once. A few employers still print theirs with http, and their sites answer on https.
+const srSecure = (link) => (typeof link === 'string' ? link.replace(/^http:\/\//i, 'https://') : link);
+function srOpenable(jobs) {
+  const seen = new Set();
+  return jobs.filter((job) => {
+    const link = agentUrlKey(jfLink(srSecure(job.url)));
+    return link && !seen.has(link) && seen.add(link);
+  });
+}
 // A title that was asked for, compared as for a customer (job-fits.mjs). One that is too general for that ("Analyst") fits by its own words.
 const srRoles = new WeakMap();
 function srTitleFits(ask, title, level = fitLevelOf(title)) {
@@ -243,7 +252,7 @@ function srTitleFits(ask, title, level = fitLevelOf(title)) {
 function srRecord(source, job, at) {
   const text = typeof job.text === 'function' ? job.text() : job.text, [system] = sbCut(source.board), company = ssOne(job.company) || source.name;
   const said = text ? ssLanguages(job.title, text) : null;
-  return { id: source.board + ':' + job.id, title: ssOne(job.title), company, url: job.url, domain: source.site || undefined, place: job.place, mode: job.mode, type: job.type, pay: ssOne(job.pay), department: job.department, apply_url: job.applyUrl,
+  return { id: source.board + ':' + job.id, title: ssOne(job.title), company, url: srSecure(job.url), domain: source.site || undefined, place: job.place, mode: job.mode, type: job.type, pay: ssOne(job.pay), department: job.department, apply_url: srSecure(job.applyUrl),
     found_on: SB_SYSTEMS[system].label, system: SB_SYSTEMS[system].label.toLowerCase(), agency: Boolean(source.agency) || SR_AGENCY.test(company), posted: job.posted, until: job.until, checked_at: at,
     ...(text ? { level: ssLevel(job.title, text), needs_language: said.needs, written_in: said.written, visa: ssVisa(text) } : {}) };
 }
@@ -265,7 +274,7 @@ async function srBoard(work, board) {
   const { db, reader, run, store } = work, [system, name] = sbCut(board), tool = SB_SYSTEMS[system], at = now();
   const [about, had] = await batch(db, [srSource(db, board), srKnown(db, board)]), source = about.results[0], known = new Map(had.results.map((job) => [job.id.slice(board.length + 1), job]));
   if (!source || !tool) return;
-  const read = await tool.read(name, reader, run.want), here = read.jobs.filter((job) => srWanted(run, job)), ids = new Set(read.jobs.map((job) => String(job.id)));
+  const read = await tool.read(name, reader, run.want), wanted = read.jobs.filter((job) => srWanted(run, job)), here = srOpenable(wanted), ids = new Set(read.jobs.map((job) => String(job.id)));
   work.step.did = true;
   // Its whole list was empty the last time too, or it never had a job here: then it is true.
   const empty = !read.jobs.length && known.size > 0 && !source.misses;
@@ -281,11 +290,12 @@ async function srBoard(work, board) {
       fill = [];
     }
   }
-  const problem = empty ? 'Its list was empty. It is looked at once more before its jobs are closed.' : read.note || null;
+  const shut = wanted.length - here.length;
+  const problem = empty ? 'Its list was empty. It is looked at once more before its jobs are closed.' : read.note || (shut ? srMany(shut, 'job', 'jobs') + ' left out: no address of their own.' : null);
   await srSave(work, source, save.map((job) => srRecord(source, job, at)), { gone, extra: [
     stmt(db, 'UPDATE scrape_sources SET read_at = ?2, tried_at = ?2, jobs = ?3, problem = ?4, misses = ?5 WHERE board = ?1', board, at, empty ? known.size : here.length, problem, empty ? 1 : 0),
     stmt(db, "UPDATE job_finds SET listed_at = ?3 WHERE studio_id > ?1 AND studio_id < ?2 AND status = 'open' AND max(COALESCE(listed_at, ''), updated_at) < ?4", board + ':', board + ';', at, new Date(Date.parse(at) - SR_SEEN_DAYS * 86400000).toISOString()),
-    ...(here.length ? [jfSeenStatement(db, here.slice(0, JF_SEEN).map((job) => job.url), at)] : [])] });
+    ...(here.length ? [jfSeenStatement(db, here.slice(0, JF_SEEN).map((job) => srSecure(job.url)), at)] : [])] });
   run.sum.read += 1;
   run.sum.jobs += here.length;
   if (run.kind === 'employer') Object.assign(run, { board, name: source.name, all: read.jobs.length });

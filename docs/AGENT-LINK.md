@@ -66,12 +66,12 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
 
 ## Keys
 
-The owner creates a key in **Operations > Team > Keys for ApplyJet and Scrape Studio** (name: 2 to 40 of `a-z 0-9 -`, starting with a
+The owner creates a key in **Operations > Team > Keys for ApplyJet** (name: 2 to 40 of `a-z 0-9 -`, starting with a
 letter). The key (`gha_` + 43 characters) is shown once; only its SHA-256 is stored. Revoking stops it at once and
 frees its leases. Admins can see the list; only the owner creates or revokes.
 
-**What it opens** is chosen when the key is made. *Customers' job work* opens every route below. *Scrape Studio only* opens jobs, scrape
-requests and hiring contacts; every route about a customer answers it with `403` ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)).
+**What it opens:** a key made there opens every route below. One for jobs only (scope `scraper`, made with `POST /api/staff/agents`) opens jobs, scrape
+requests and hiring contacts; every route about a customer answers it with `403` ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md), A Scrape Studio outside).
 
 A teammate's own computer does not need this: it makes its key itself and the key belongs to that person. See [COMPUTERS.md](COMPUTERS.md).
 
@@ -118,7 +118,7 @@ access gate (they check their own key).
 | `POST /api/agent/contacts` | `{contacts:[{email,full_name,title,company,company_domain,kind,verification,source,do_not_contact,opted_out_at,company_size?,country?,source_url?,source_on?,ask?}]}`, at most 200 | `{results:[{email,state,reason?,removed?}],counts}`. Hiring contacts from the DSM Ops Console or Scrape Studio, only one of them at a time (server/applydesk-contacts.mjs). `kind`: hr, talent, hiring-manager, inbox, other; `verification`: printed, vendor, pattern, unknown. Refused, never stored: personal webmail, an address not at the company's own domain, a one-person firm, an address on the do-not-contact list, the address of anybody who was deleted here or erased in Contacts, unless `kind` is inbox: that is the company's, so it is stored without `full_name` and `title` (the last two answer `opted-out`, with `removed` when an older copy was stored). A record with `do_not_contact` true or an `opted_out_at` puts the address on the do-not-contact list for good and removes any copy. `country` (two letters), `source_url` (the page the address stands on, `https`) and `source_on` (the day it was read there, `2027-01-05`) are optional, and without all three nobody writes to that person until a teammate fills them in. What the team uploaded itself is never written over. One audit entry a batch, counts only. |
 | `GET /api/agent/contacts/optouts?since=<ISO time>` | | `{optouts:[{email,opted_out_at,source}],next}`, 500 a page, oldest first: the do-not-contact list, for the sender to honour. |
 | `GET /api/agent/jobs?status=&since=&after=&limit=` | | `{jobs:[...],next}`: the jobs Scrape Studio found, oldest change first ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)). No customer data. For Scrape Studio's own look at what arrived: ApplyJet does not ask it. GradHarbour compares each job with each customer and puts it on their list itself, or a teammate does. |
-| `POST /api/agent/jobs`, `GET /api/agent/scrapes`, `POST /api/agent/scrapes/:id` | | For Scrape Studio: jobs in (also what the advert says of level, languages and sponsorship), the addresses it saw open (`event: "seen"`), the team's requests out (`ask` has a search in full), how far each is and how it went ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)). |
+| `POST /api/agent/jobs`, `GET /api/agent/scrapes`, `POST /api/agent/scrapes/:id` | | For a Scrape Studio outside: jobs in (also what the advert says of level, languages and sponsorship), the addresses it saw open (`event: "seen"`), the team's requests out (`ask` has a search in full), how far each is and how it went ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)). |
 
 `state` is `created`, `updated` (status), `duplicate` (already there: same key, or same job for that person) or
 `rejected` (with `status` and `error`; nothing was written). A rejected record can be sent again with the same key

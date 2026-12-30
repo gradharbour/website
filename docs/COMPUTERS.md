@@ -89,7 +89,7 @@ checks (`run.py check`) and sends the CV.
 The computer makes its key itself. The website keeps only the SHA-256, with the person it belongs to. The key ends after 90 days and gets a new
 one by itself 30 days before. A computer that was off for longer than that is added again. It stops at once when the computer is removed, when the person is no owner or admin any more, or when `remove` runs.
 A computer whose key is gone deletes what it has of customers at once, and everything else ten minutes later when the answer is still no.
-Keys without a person (Scrape Studio, a routine) stay in **Keys for ApplyJet and Scrape Studio** ([AGENT-LINK.md](AGENT-LINK.md)).
+Keys without a person (a routine) stay in **Keys for ApplyJet** ([AGENT-LINK.md](AGENT-LINK.md)).
 
 ## When something is wrong
 

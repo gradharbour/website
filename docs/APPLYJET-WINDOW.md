@@ -152,7 +152,7 @@ where the ApplyJet window is closed. We build nothing for it.
 | The window, the form filler, the job search and the CV work on the computers | With every release of the website, by itself. The program tries the new version before it uses it, and stays with the old one when it does not work. The window starts again by itself when no form is under way, else it shows **Start it now** |
 | Chrome | Updates itself. Each start of a customer's browser is the newest one |
 | The form filler in the cloud and in the window | One and the same code (`server/applydesk-browser.mjs`, `applydesk-forms.mjs`), so a correction reaches both |
-| Scrape Studio | A project of its own on its own server (`deepakshebani/scrape-studio`, Railway). Nothing here can update it: [NEW-VERSIONS.md](NEW-VERSIONS.md) |
+| Scrape Studio | Part of this repository (`server/studio-*.mjs`, [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)): it comes with every release |
 
 ## Security
 

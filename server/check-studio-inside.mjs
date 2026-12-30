@@ -334,6 +334,17 @@ made = await ask({ kind: 'employer', value: 'https://boards.greenhouse.io/lambda
 await works();
 assert.equal((await askState(made.id)).state, 'done');
 assert.equal(about('greenhouse:lambda').name, 'Lambda');
+// Addresses as employers print them: http is taken as https, two adverts with one address are one, and one without an address is left out and said.
+site(gh('nu'), { jobs: [ghJob(20, 'Risk Analyst', 'Dublin', { absolute_url: 'http://www.nu.ie/careers?gh_jid=20' }), ghJob(21, 'Risk Analyst', 'Dublin', { absolute_url: 'https://nu.ie/careers/?gh_jid=20' }), ghJob(22, 'Data Analyst', 'Dublin', { absolute_url: 'jobs at nu' })] });
+site(gh('nu') + '/20', { ...ghJob(20, 'Risk Analyst', 'Dublin', { absolute_url: 'http://www.nu.ie/careers?gh_jid=20' }), content: 'Sums.' });
+made = await ask({ kind: 'employer', value: 'https://boards.greenhouse.io/nu' });
+await works();
+done = await askState(made.id);
+assert.deepEqual([done.state, done.found, done.listed], ['done', 1, 1], done.message);
+assert.deepEqual(rows("SELECT url FROM job_finds WHERE studio_id LIKE 'greenhouse:nu:%'"), [{ url: 'https://www.nu.ie/careers?gh_jid=20' }]);
+assert.deepEqual([about('greenhouse:nu').jobs, about('greenhouse:nu').problem], [1, '2 jobs left out: no address of their own.']);
+sql.exec("DELETE FROM job_finds WHERE studio_id LIKE 'greenhouse:nu:%'");
+sql.exec("DELETE FROM scrape_sources WHERE board = 'greenhouse:nu'");
 // Nothing to be found.
 site('mu.ie/', '<html><body><a href="/contact">Contact</a></body></html>');
 made = await ask({ kind: 'employer', value: 'mu.ie' });
