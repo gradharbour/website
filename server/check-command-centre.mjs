@@ -92,6 +92,11 @@ assert.ok(overview.pipeline.every((row) => row.cvFilename === null && row.atsSco
 assert.ok(overview.pipeline.every((row) => Array.isArray(row.atsMissing) && row.atsMissing.length === 0 && row.url === 'https://example.com/job'));
 assert.deepEqual(overview.bookings, []);
 assert.deepEqual(overview.weekly, { lastSent: null, pending: 0 });
+// A weekly report that was closed ("Not sent: too late.") waits for nothing.
+insert("INSERT INTO service_mail (id, candidate_id, kind, next_at, bridge_error) SELECT 'weekly-closed', id, 'weekly', ?, 'Not sent: too late.' FROM candidates LIMIT 1", at);
+insert("INSERT INTO service_mail (id, candidate_id, kind, next_at) SELECT 'weekly-open', id, 'weekly', ? FROM candidates LIMIT 1", at);
+assert.deepEqual((await call('/api/staff/overview', { headers: owner })).weekly, { lastSent: null, pending: 1 });
+insert("DELETE FROM service_mail WHERE id IN ('weekly-closed', 'weekly-open')");
 // New leads · 7 days counts what the leads board lists for those days: spam and older leads stay out.
 const lead = (id, created, enquiry = null) => insert(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker,
   recommended_service, score, consent_version, created_at, updated_at) VALUES (?, ?, 'Lead', 'lead@example.com', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 50, 'v1', ?, ?)`,
@@ -617,6 +622,11 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES ('call-late', 'enquiry-late', 'Liam Synthetic', 'liam@example.com', ?, 30, ?, 'intro')`, ago(1), ago(2));
   insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES ('svc-cian', 'cian', 'linkedin', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`, inDays(-28), inDays(2), at, at);
+  // The older engine is off on the live site: it has no run to miss, so nothing about it stands here (QA 30 Dec 2026).
+  const quiet = await command('today');
+  await quiet.until(() => quiet.all('#cc-firm li').length, 'what belongs to the firm');
+  assert.equal(quiet.all('#cc-firm li').filter((item) => item.querySelector('.d-chip').textContent === 'Engine').length, 0, 'an engine that is switched off raises no alarm');
+  env.GRADHARBOUR_SERVICE_RUN_KEY = 'r'.repeat(40); // switched on, and it never ran
   const today = await command('today');
   const lines = () => today.all('#cc-firm li');
   await today.until(() => lines().length, 'what belongs to the firm');

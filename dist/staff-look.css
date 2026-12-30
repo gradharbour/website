@@ -173,6 +173,11 @@ html:root[data-theme] body.staff-page .s-band .d-kpi .d-num { font: 700 1.7rem/1
 html:root[data-theme] body.staff-page .s-band .d-kpi .d-base { font-size: 12.5px; }
 body.staff-page :is(.s-band .d-kpi, .cb-tile) > .cp-ico { position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 10px; }
 body.staff-page :is(.s-band .d-kpi, .cb-tile) > .cp-ico svg { width: 17px; height: 17px; }
+/* Between a tablet and a wide screen a long name and its picture do not fit on one line: the picture stands beside the number, as on a phone. */
+@media (min-width: 961px) and (max-width: 1500px) {
+  html:root[data-theme] body.staff-page .s-band .d-kpi dt { padding-right: 0; }
+  body.staff-page .s-band .d-kpi > .cp-ico { top: 36px; }
+}
 body.staff-page .cb-tile .cb-tile-name { padding-right: 36px; color: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
   html:root[data-theme] body.customer-page.dash.staff-page :is(.customer-content .s-band .d-kpi.d-hit, button.cb-tile):hover { border-color: color-mix(in srgb, var(--k) 45%, var(--cg-rim)); background: var(--cg-sheen), var(--cg-card); }
@@ -207,7 +212,7 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
 @media (max-width: 1240px) { body.staff-page .lk-over { grid-template-columns: minmax(0, 1.4fr) minmax(270px, 1fr); } }
 @media (max-width: 960px) {
   body.staff-page .lk-over { grid-template-columns: minmax(0, 1fr); }
-  html:root[data-theme] body.staff-page .f-cc .s-band { grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+  html:root[data-theme] body.staff-page .f-cc .s-band { grid-template-columns: repeat(3, minmax(min-content, 1fr)); overflow: visible; }
 }
 @container s-lines (max-width: 470px) {
   body.staff-page .s-lines.is-face > li { grid-template-columns: 36px minmax(0, 1fr) auto 7px; }
@@ -217,9 +222,9 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
   body.staff-page .lk-goal i { display: none; }
 }
 @media (max-width: 720px) {
-  /* The six numbers are one card. */
+  /* The six numbers are one card. With a wide letter the column of the longest name takes the room it needs. */
   html:root[data-theme] body.customer-page.dash.staff-page .customer-content .f-cc .s-band {
-    grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; padding: 3px 0; overflow: hidden; border: 1px solid var(--cg-rim); border-radius: var(--lk-radius); background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
+    grid-template-columns: repeat(3, minmax(min-content, 1fr)); gap: 0; margin: 0; padding: 3px 0; overflow: hidden; border: 1px solid var(--cg-rim); border-radius: var(--lk-radius); background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
   }
   html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi { padding: 10px 6px 10px 13px; border: 0; border-radius: 0; background: none; box-shadow: none; }
   html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi:not(:nth-child(3n + 1)) { border-left: 1px solid var(--cg-hair); }
@@ -230,6 +235,11 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
   body.staff-page .s-band .d-kpi > .cp-ico { top: 30px; right: 10px; width: 24px; height: 24px; border-radius: 8px; }
   body.staff-page .s-band .d-kpi > .cp-ico svg { width: 14px; height: 14px; }
   body.staff-page .s-band .d-kpi:focus-visible { outline-offset: -3px; }
+  @media (max-width: 389px) { /* a very small phone: a name that has no room takes a second line */
+    html:root[data-theme] body.customer-page.dash.staff-page .customer-content .f-cc .s-band { grid-template-columns: repeat(3, auto); }
+    html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi { padding-inline: 10px 4px; }
+    html:root[data-theme] body.customer-page.dash.staff-page .s-band .d-kpi dt { white-space: normal; }
+  }
   /* Who is behind and the next calls come before the graph. */
   body.staff-page .lk-over > :nth-child(1) { order: 1; }
   body.staff-page .lk-over > :nth-child(4) { order: 2; }
@@ -340,9 +350,10 @@ body.staff-page .cd-drop.is-dots[popovertarget]::after, body.staff-page .cd-drop
   body.staff-page .s-view.is-active :is(.d-kpi .d-num, .cb-kpi b) { display: inline-block; animation: lk-roll .5s cubic-bezier(.2, .8, .2, 1) backwards; }
 }
 @keyframes lk-roll { from { opacity: 0; transform: translateY(.55em); } }
-/* The main button stands at the right of the title, on every screen. */
+/* The main button stands at the right of the title. On a narrow phone it would cover the help beside the title, so there it has its own row. */
 body.staff-page .or-bar { position: relative; }
 body.staff-page .or-bar .os-begin { position: absolute; right: 0; bottom: calc(100% + 8px); width: auto; min-height: 40px; margin: 0; }
+@media (max-width: 480px) { body.staff-page .or-bar .os-begin { position: static; width: 100%; min-height: 44px; } }
 body.staff-page .ct-objects { margin-bottom: 12px; }
 @media (max-width: 760px) {
   html:root[data-theme] body.customer-page.dash.staff-page :is(.lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; white-space: nowrap; }
@@ -364,13 +375,14 @@ body.staff-page .customer-content #task-work.portal-panel > #refresh-tasks { gri
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.lk-title, .s-view > .portal-panel:not([hidden], .is-off)) ~ .portal-panel > h2:first-child { font-size: 21px; }
 /* "All pages" on a phone: the tiles stand in the panel itself, without a frame around them. */
 @media (max-width: 720px) { html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs { align-items: end; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; } }
-/* Customers on a phone: the two buttons beside the title, the sentence under them. */
+/* Customers on a phone: the two buttons beside the title, the sentence under them. With a wide letter there is no room beside the title and its help, so the
+   buttons go under it: they lay over the help on the computers of GitHub, which have no other letter (30 Dec 2026). */
 @media (max-width: 760px) {
-  body.staff-page #customers .cd-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+  body.staff-page #customers .cd-head { align-items: center; gap: 4px 8px; }
   body.staff-page #customers .cd-head > div:first-child { display: contents; }
-  body.staff-page #customers .cd-head h2 { margin: 0; font-size: 24px; white-space: nowrap; }
-  body.staff-page #customers .cd-head p { grid-area: 2 / 1 / auto / -1; }
-  body.staff-page #customers .cd-head-side { grid-area: 1 / 2; flex-wrap: nowrap; }
+  body.staff-page #customers .cd-head h2 { flex: 1 0 auto; margin: 0; font-size: 24px; white-space: nowrap; }
+  body.staff-page #customers .cd-head p { order: 1; flex: 1 0 100%; }
+  body.staff-page #customers .cd-head-side { flex: none; flex-wrap: nowrap; }
 }
 
 /* ---------- The menu of a piece of work (staff-line-menu.js) ----------

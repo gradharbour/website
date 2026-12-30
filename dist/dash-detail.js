@@ -93,7 +93,8 @@ export function bindTips() {
   document.addEventListener('focusout', (event) => { if (owner(event) === tipOwner) hideTip(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && tipOwner && sheet.hidden) hideTip(); });
   addEventListener('scroll', () => { if (tipOwner) place(tipOwner); }, { passive: true, capture: true });
-  addEventListener('resize', hideTip);
+  // A phone changes the height of the page when its address bar comes or goes: the text goes along with what it belongs to.
+  addEventListener('resize', () => { if (tipOwner) tipOwner.getClientRects().length ? place(tipOwner) : hideTip(); });
 }
 
 // Make any element act as a button: focusable, Enter or Space runs it, with a hover state from CSS.

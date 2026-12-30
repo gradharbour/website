@@ -239,7 +239,9 @@ class Chrome:
                         os.set_handle_inheritable(x, True)
                     child = subprocess.Popen([*words, f"--remote-debugging-io-pipes={ends[0]},{ends[1]}", "about:blank"], startupinfo=subprocess.STARTUPINFO(lpAttributeList={"handle_list": ends}), close_fds=True, **quiet)
                 else:                                            # Chrome reads from number 3 and writes to number 4
-                    child = subprocess.Popen(["/bin/sh", "-c", f'exec "$0" "$@" 3<&{into} 4>&{out}', *words, "about:blank"], pass_fds=(into, out), **quiet)
+                    # Not by /bin/sh: the one of Debian and Ubuntu takes only numbers of one digit there, and a busy program has higher ones.
+                    swap = "import fcntl, os, sys; a, b = (fcntl.fcntl(int(x), fcntl.F_DUPFD, 10) for x in sys.argv[1:3]); os.dup2(a, 3); os.dup2(b, 4); os.closerange(5, 64); os.execv(sys.argv[3], sys.argv[3:])"
+                    child = subprocess.Popen([sys.executable, "-c", swap, str(into), str(out), *words, "about:blank"], pass_fds=(into, out), **quiet)
             except OSError:
                 os.close(back)
                 self.hang_up()
@@ -501,6 +503,8 @@ class Quiet(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         for k, v in {"Content-Type": kind, "Content-Length": str(len(data)), "Cache-Control": "no-store", **(more or {})}.items():
             self.send_header(k, v)
+        if self.close_connection:                                # say so, or the other side asks again on a line that is gone
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
 

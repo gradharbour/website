@@ -151,7 +151,7 @@ async function serviceOperations(env,user,role) {
   const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files,integrations,unfinished,health,sources,connected,ours] = await Promise.all([
     stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
     all(stmt(db,'SELECT state, COUNT(*) AS total FROM delegated_work GROUP BY state')),
-    stmt(db,'SELECT COUNT(sent_at) AS accepted, COUNT(*)-COUNT(sent_at) AS pending, COALESCE(SUM(CASE WHEN attempts>0 AND sent_at IS NULL THEN 1 ELSE 0 END),0) AS retrying FROM service_mail').first(),
+    stmt(db,`SELECT COUNT(sent_at) AS accepted, COALESCE(SUM(${SERVICE_MAIL_OPEN}),0) AS pending, COALESCE(SUM(attempts>0 AND ${SERVICE_MAIL_OPEN}),0) AS retrying FROM service_mail`).first(),
     stmt(db,"SELECT value FROM service_control WHERE key='last_run'").first(),
     canReview ? all(stmt(db,`SELECT d.id,d.vacancy_json,d.state,c.email,d.delivery_method,d.attempts,
       CASE WHEN EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=d.id AND e.category='review')

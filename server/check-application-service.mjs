@@ -345,6 +345,30 @@ assert.equal((await request('/api/application-service/'+successful.id+'/cover'))
 assert.equal((await request('/api/application-service/'+successful.id+'/cover',{headers:owner})).status,404);
 // Four emails. None says that Application Support is on: this customer has no such service yet (it is given further down).
 assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,4);
+// An email that was closed ("Not sent: too late.") waits for nothing. And an engine that is switched off has no run to miss: Overview said "The older engine
+// needs attention" for weeks, about 16 closed emails and an engine nobody runs (QA 30 Dec 2026).
+{
+  const read=async key=>{ const kept=env.GRADHARBOUR_SERVICE_RUN_KEY; if (key) env.GRADHARBOUR_SERVICE_RUN_KEY=key; else delete env.GRADHARBOUR_SERVICE_RUN_KEY;
+    try { return await jsonCall('/api/staff/application-service',{headers:owner}); } finally { env.GRADHARBOUR_SERVICE_RUN_KEY=kept; } };
+  const now0=await read(env.GRADHARBOUR_SERVICE_RUN_KEY), old=new Date(Date.now()-20*86400000).toISOString();
+  const letter=(id,kind,error,attempts)=>sql.prepare('INSERT INTO service_mail (id,candidate_id,kind,next_at,attempts,bridge_error) VALUES (?,?,?,?,?,?)').run(id,'candidate',kind,old,attempts,error);
+  letter('qa-closed','access','Not sent: too late. This email goes within 8 days or not at all.',0);
+  letter('qa-ended','connect','Not sent: its link has ended.',5);
+  const closed=await read(env.GRADHARBOUR_SERVICE_RUN_KEY);
+  assert.deepEqual([closed.email,closed.health.failedEmail,closed.health.issues],[now0.email,now0.health.failedEmail,now0.health.issues],'closed emails are counted nowhere');
+  letter('qa-late','application',null,0);
+  const late=await read(env.GRADHARBOUR_SERVICE_RUN_KEY);
+  assert.equal(late.health.failedEmail,now0.health.failedEmail+1);
+  assert.equal(late.health.on,true);
+  assert(late.health.issues.some(issue=>/message\(s\) overdue/.test(issue)));
+  const runs0=sql.prepare("SELECT key,value FROM service_control WHERE key IN ('last_run','previous_run')").all();
+  sql.prepare("DELETE FROM service_control WHERE key IN ('last_run','previous_run')").run();
+  const off=await read('');
+  assert.deepEqual([off.health.on,off.health.issues,off.connected],[false,[],false],'switched off: nothing to alarm about');
+  assert.match((await read(env.GRADHARBOUR_SERVICE_RUN_KEY)).health.issues[0],/^The job that runs every 5 minutes/,'switched on and it does not run: that is an alarm');
+  for (const {key,value} of runs0) sql.prepare('INSERT INTO service_control(key,value) VALUES (?,?)').run(key,value);
+  sql.prepare("DELETE FROM service_mail WHERE id LIKE 'qa-%'").run();
+}
 assert.equal([...mail.values()].filter(entry=>entry.subject==='Welcome to GradHarbour').length,1);
 assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour Application Support is on').length,0);
 assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId) && entry.body.includes('View your application: '+origin+'/dashboard#applications?job='+successful.id)));

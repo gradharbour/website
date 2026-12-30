@@ -237,6 +237,14 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - The new look was opened in Microsoft Word 16 on this computer, once as ApplyJet makes it and once as the window Layout does: one page each, the same lines and the right fonts.
 - Not tried: inspiration CVs of real people made with Canva or LaTeX, a Mac.
 
+## 29 December 2026: every check passes on Linux too
+
+- Asked for by Akshay: finish what is open. Branch `akshay/checks-on-linux`. No migration, no new setting. Not live yet.
+- Why: GitHub has started no check since 27 December (the billing of the account), so all checks were run on a Linux computer with Chrome, as GitHub does. Five of 125 failed. One of them was only a slow computer.
+- **ApplyJet window on Linux** (`applyjet/gradharbour/desk.py`): Chrome did not start when the program had ten or more files open, because `/bin/sh` of Debian and Ubuntu takes only numbers of one digit there. And an answer that ends the connection now says so, so the next question is not lost. Windows was not affected by the first.
+- **Operations** (`dist/staff-look.css`): with a wide letter "Active customers" ran out of its tile between 961 and 1500 px, so the picture now stands beside the number there, as on a phone. On a narrow phone (up to 480 px) "Start outreach" covered the "?" beside "Hiring contacts" and now has its own row.
+- **The check of the live view** waited 10 seconds for a picture that can take 10.4. It now waits 30 (`server/check-window-live.mjs`). The live view itself is unchanged.
+
 ## 29 December 2026: real forms in the ApplyJet window, for one customer at a time
 
 - Founder's OK, Akshay, 29 December 2026, in writing: real forms in the ApplyJet window **for Akshay's own profile only**, and Akshay presses Submit on every form. Branch `akshay/window-one-customer`. No migration and no new setting in the host. The program on the computers gets a new version by itself.
@@ -266,6 +274,19 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - `server/check-window-real.mjs` now presses each of these buttons and looks whether the next button is really on the screen: a laptop, a phone and a tablet held sideways, as an admin and as an owner, with facts as long as a real person's.
 - A press with the mouse could get lost: the window draws itself again with every bit of news, and a button that was replaced between press and release did nothing. It happened most while forms were being filled in. Now nothing is drawn while a button is held down (`draw` in `window.js`). Seen first as a test that failed only when the computer was busy.
 - Not done for Akshay: confirming the facts, approving and the switch stay a person's press.
+
+## 30 December 2026: a full test of the live site and what it found
+
+- Asked for by Deepak: test the front end, the back end and the automations. Branch `deepak/qa-30-dec`. No migration, no new setting.
+- Looked at on the live site, without changing anything there: every public page and link, every page and tab of Operations, the customer window, the customer dashboard, about 130 addresses with and without a log-in, and the log of the scheduled runs. No server error.
+- Repaired, each with a test that failed first:
+  - Overview said "The older engine needs attention" although that engine is switched off. It now raises an alarm only when it is switched on. Emails that were closed as "Not sent" no longer count as waiting, there and in the weekly report card.
+  - A customer whose job mailbox stopped got a "Reconnect" email every day without an end. Now it goes at once, after 3 days and after 10 days. The task of the team stays.
+  - Boxes such as "I accept ...", "I understand that my data ..." or "I authorise ..." did not count as consent, so an answer to one form was used again on the next. Now a person answers them on every form.
+  - With a wide letter the buttons on Customers covered the help on a phone, and the buttons of the customer window took two lines on a tablet. On Overview the tile "Active customers" stood out of its column on a phone.
+  - The small card of a graph vanished when a phone's address bar came or went. It stays now.
+  - Paging the calendar of the tasks back to the week of today and then choosing a month showed the month of that week's Monday: on 1 January 2027 it said December 2026.
+- Checks that failed on GitHub for a reason of their own: a date that names its year around New Year (also a fixed 8 December, which would fail from 1 January), the new day at midnight, and ApplyJet's `test_facts`, which still expected the marks that the page takes out of a draft. `check-job-fits` failed only between 00:47 and 00:51, because its made-up clock came into the next day. The two window checks need the packages of `applyjet/requirements.txt`, which GitHub's website job installs now. The Linux repairs of Akshay (`akshay/checks-on-linux`) are in this branch; the new look of the home page in that branch is not.
 
 ## 29 December 2026: a CV with the job title above the company
 

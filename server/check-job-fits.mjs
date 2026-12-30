@@ -446,6 +446,7 @@ await call('/api/staff/access', { method: 'PUT', headers: as('owner'), data: { e
 await call('/api/staff/access', { method: 'PUT', headers: as('owner'), data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
 sql.exec("UPDATE application_permissions SET mode = 'paused'"); // everybody of part 2 rests
 clock = Date.now() - 3600000;
+while (irish(clock) !== irish()) clock += 60000; // in the first hour of a day: from midnight on, because a new day has a new limit of rows
 const wishes = { roles: 'Chemist', locations: 'Cork', city: 'Cork' };
 person('vera', wishes);
 person('will', wishes);

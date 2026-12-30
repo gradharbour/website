@@ -513,9 +513,11 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   assert.deepEqual([sent.at(-1).to, sent.at(-1).subject], ['ines@example.com', 'Reconnect your job email']);
   assert.ok(!sent.at(-1).text.includes('/dashboard'));
   const again = LINK.exec(sent.at(-1).text)[1].split('/').at(-1);
-  // While the tool runs, an email a day: the same link, so the one of yesterday still opens.
+  // While the tool runs, it asks again after 3 days, not before: the same link, so the one of the first email still opens.
   write("INSERT INTO applydesk_autopilot (candidate_id, running, updated_by, updated_at) VALUES ('ines', 1, 'x', ?)", iso(0));
   await inside.health(env, iso(0.01)); await inside.health(env, iso(1.1));
+  assert.equal(sent.length, before + 1);
+  await inside.health(env, iso(3.1));
   assert.deepEqual([sent.length, LINK.exec(sent.at(-1).text)[1]], [before + 2, place(again)]);
   assert.equal(tasks().length, 1);
   google.is.ines = { name: 'ines2', address: 'ines.jobs@gmail.com' };

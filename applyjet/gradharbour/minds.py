@@ -1,4 +1,4 @@
-"""minds.py: which AI answers what an employer's form asks, in the ApplyJet window (docs/APPLYJET-WINDOW.md of the website).
+"""minds.py: which AI answers what an employer's form asks, in the ApplyJet window (../docs/APPLYJET-WINDOW.md of the website).
 
 Claude goes through Claude Code, with the person's own log-in (Talk in pc.py). Every other one is asked with "chat completions", which GPT, Grok, Gemini and
 the programs for a model on this computer (Ollama, LM Studio, llama.cpp) all understand. It gets text and gives text: no tool is sent along, so it has none.

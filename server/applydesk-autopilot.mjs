@@ -1873,12 +1873,14 @@ async function applydeskCodeView(env, user, matchId) {
 // All of it rides on the 5-minute automations tick (automations.mjs) and keeps its state in automation_state:
 //   watchdog       no sign of the tool while a customer is running (engineLife, engine-link.mjs): one owner task, one open at a time.
 //   mailbox health a disconnected job mailbox (an auth error on read marks it): the control shows "Reconnect job email", the customer
-//                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
+//                  gets an email at once, after 3 days and after 10 days, and then no more (applydesk-mbox:<customer> is the time of the last one,
+//                  never two in 24 hours), the owner one task for each disconnect. It was one every day without an end (QA 30 Dec 2026).
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
 //                  a code item says "Live: open it now", because a code runs out in minutes.
 //   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applications/stop).
 const APPLYDESK_WATCH_TITLE = 'ApplyJet cloud run has stopped';
 const APPLYDESK_MBOX_HOURS = 24;
+const APPLYDESK_MBOX_REMIND = [3, 10]; // days after the disconnect
 const APPLYDESK_DIGEST_HOURS = 1;
 const APPLYDESK_DIGEST_ITEMS = 25;
 const APPLYDESK_RECONNECT = 'Reconnect job email';
@@ -1919,8 +1921,9 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
     ${CUSTOMER_NAME_JOINS} LEFT JOIN automation_state s ON s.key = 'applydesk-mbox:' || b.candidate_id
     WHERE b.disconnected_at IS NOT NULL AND (s.value IS NULL OR s.value <= ?1) AND NOT ${CONNECT_TEAM_ENDED('b')}
       AND NOT (COALESCE(s.value, '') >= b.disconnected_at AND ${CONNECT_OWN_ENDED('b')})
+      AND (s.value IS NULL OR s.value < b.disconnected_at OR ${APPLYDESK_MBOX_REMIND.map((days) => { const due = `strftime('%Y-%m-%dT%H:%M:%fZ', b.disconnected_at, '+${days} days')`; return `(s.value < ${due} AND ${due} <= ?3)`; }).join(' OR ')})
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
-    ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit));
+    ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit, at));
   for (const row of rows) {
     try {
       await applydeskReconnectTask(env, db, at, row);

@@ -21,6 +21,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # The two checks of the ApplyJet window start its real program, which needs these packages (a team computer gets them when it installs).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet -r applyjet/requirements.txt
       # The same file as on a local computer: the syntax of every script, the build, and every server/check-*.mjs by its name, so a new
       # check runs without a line here. Two at a time, with the slowest browser check beside them: one at a time took ten minutes.
       - name: Build and verify the Worker

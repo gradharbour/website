@@ -294,6 +294,14 @@ body.staff-page .cd-steps p:last-child { margin: 0; }
 }
 body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-seg button, .cd-path button, .cd-ws-tabs button, .cd-fold > summary, .cd-role > summary):focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -2px; }
 
+/* A tablet held upright: the buttons of the head stay in one line, also with a wide letter. */
+@media (min-width: 601px) and (max-width: 860px) {
+  body.staff-page .cd-ws-head { gap: 10px 8px; }
+  body.staff-page .cd-ws-who { flex-basis: 110px; }
+  body.staff-page .cd-ws-side { flex: none; flex-wrap: nowrap; gap: 6px; }
+  body.staff-page .cd-ws-head :is(.button.compact, .cd-drop) { padding-inline: 10px; }
+}
+
 @media (max-width: 600px) {
   /* A phone zooms in on a box with smaller words. */
   body.staff-page :is(.cd-form, .cd-tools, .cd-pop, .cd-ws-tools, .gh-li-form) :is(input:not([type="checkbox"]), select, textarea) { font-size: 16px; }

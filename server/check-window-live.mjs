@@ -53,8 +53,11 @@ globalThis.fetch = async (url) => { // nothing leaves the check
 };
 const olga = { 'oai-authenticated-user-id': 'olga', 'oai-authenticated-user-email': 'olga@example.com' };
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't', BUCKET: { put() {}, get() { return null; }, delete() {} } };
-const phone = await openBrowser('live view', { worker, env, people: { olga, computer: {} } });
+// Windows shows a notification itself and Chrome then waits for it, so a test on Windows takes the ones that Chrome draws.
+const phone = await openBrowser('live view', { worker, env, people: { olga, computer: {} }, flags: ['--disable-features=NativeNotifications,SystemNotifications'] });
 if (!phone) { console.log('Live view: skipped, there is no Chrome on this computer.'); process.exit(0); }
+// Until a live picture is there: both sides collect their addresses (2.5 s each) and the window asks Operations every 4 seconds, so 10 seconds can be too short.
+const LINE = 30000;
 const desk = await openBrowser('window of the computer', { worker, env, people: { computer: {} }, flags: ['--disable-features=WebRtcHideLocalIpsWithMdns'] }); // as the program opens it (desk.py, window)
 const site = (base, path, data) => {
   const address = base + path;
@@ -129,7 +132,7 @@ try {
   if (!await page.run(`document.querySelector('${kestrel}').open`)) await page.click(kestrel + ' summary');
   await picture(page, 'human-check-phone');
   await page.click(kestrel + ' button', 'See it live');
-  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the live picture');
+  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the live picture', LINE);
   assert.deepEqual((await job('kestrel-bay')).watch, ['olga'], 'the computer says who looks');
   await there.sees('.seen', 'olga looks at the form of Kestrel Bay live');
   step('live');
@@ -194,7 +197,7 @@ try {
   await page.click(juniper + ' summary').catch(() => {});
   if (!await page.run(`document.querySelector('${juniper}').open`)) await page.click(juniper + ' summary');
   await page.click(juniper + ' button', 'See it live');
-  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the second live picture');
+  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the second live picture', LINE);
   await there.click('.seen button', 'End it');
   await page.until("/has ended/.test(document.querySelector('.ll-over').textContent)", 'the end, on the phone');
   await page.click('.ll-top button', 'Close');
