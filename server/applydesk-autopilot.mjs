@@ -166,14 +166,13 @@ function runProblems(saved) {
 // state: ready | missing-cv | service-off | no-facts | running | paused | service-ended. missing lists, in plain words,
 // what stops it from starting.
 async function autopilotState(db, env, candidateId) {
-  const [row, cv, permission, services, deletion, mailbox, settings, lastRun] = await Promise.all([
+  const [row, cv, permission, services, deletion, mailbox, lastRun] = await Promise.all([
     stmt(db, 'SELECT * FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
     getCv(db, candidateId),
     stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     agentLiveServices(db, candidateId),
     stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
     jobAddressRow(db, candidateId),
-    applydeskSettings(db),
     stmt(db, 'SELECT finished_at AS finishedAt, found, built, avg_ats AS avgAts, errors_json AS problems FROM applydesk_runs WHERE candidate_id = ? ORDER BY finished_at DESC LIMIT 1', candidateId).first(),
   ]);
   const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });

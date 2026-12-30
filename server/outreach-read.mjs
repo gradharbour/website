@@ -99,7 +99,7 @@ async function outreachArrived(env, box, mail, { at, seen }) {
     by = 'site';
   }
   if (!hit) return false;
-  const state = {}, { body } = mailOpen({ payload: mailboxPart(headers, mail.rest, state, !mail.whole) }), root = hit.step === 2 || hit.step > 2 ? wrote.find((one) => one.id === hit.parent) || hit : hit;
+  const state = {}, { body } = mailOpen({ payload: mailboxPart(headers, mail.rest, state, !mail.whole) }), root = hit.step >= 2 ? wrote.find((one) => one.id === hit.parent) || hit : hit;
   // The texts themselves only of this person: a mailbox has up to 300 emails, and every mail that arrives comes through here.
   const ours = await all(stmt(db, 'SELECT body FROM outreach_mails WHERE candidate_id = ?1 AND email = ?2 AND taken_at IS NOT NULL ORDER BY taken_at DESC LIMIT 10', box.id, hit.email));
   read = outreachRead({ subject, body, ours: ours.map((one) => one.body).join('\n'), ourSubject: hit.subject, auto: machine, sender: mail.author });

@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # Finds a name that does not exist, a value nobody uses and the like in seconds, so a careless line is refused before the long part.
+      - name: Read the code for mistakes
+        run: sh scripts/check-code.sh .
       # The two checks of the ApplyJet window start its real program, which needs these packages (a team computer gets them when it installs).
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

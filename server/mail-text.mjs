@@ -85,7 +85,7 @@ function mailOpen(message, { links = false } = {}) {
   const calendar = parts.find((part) => isCalendar(part) && has(part));
   const file = !calendar && parts.find((part) => isCalendar(part) && /^[\w-]{3,2000}$/.test(part.body?.attachmentId || '') && Number(part.body.size) < 100000);
   // Long runs of spaces and empty lines, as the HTML of newsletters has them, say nothing and take the rules a hundred times as long.
-  body = body.replace(/[ \t\u00a0\u200b-\u200d\u2007\u034f\u00ad]{3,}/g, '  ').replace(/\n[ \t]*\n\s+/g, '\n\n');
+  body = body.replace(/[\u034f \t\u00a0\u200b-\u200d\u2007\u00ad]{3,}/g, '  ').replace(/\n[ \t]*\n\s+/g, '\n\n');
   return { body: body.slice(0, 2 * MAIL_LETTERS), calendar: calendar ? mailDecoded(calendar, 60000) : '', calendarFile: file ? file.body.attachmentId : null };
 }
 

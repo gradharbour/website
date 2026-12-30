@@ -16,7 +16,7 @@ const PATH = '/api/staff/employer-emails';
 const ANSWERS = { no: ['No', 'No', 'bad'], interview: ['Interview', 'Interview', 'good'], test: ['Test', 'Test', 'info'], offer: ['Offer', 'Offer', 'good'], needs: ['They need something', 'They need something', 'warn'],
   receipt: ['Application received', 'Received', 'muted'], nothing: ['Nothing', 'Nothing', 'muted'] };
 const READS_LIKE = { rejection: 'a no', interview: 'an interview', assessment: 'a test', offer: 'an offer', action: 'a request for something', acknowledgement: 'a confirmation that the application arrived' };
-// Why a person reads it: the words of EMPLOYER_MAIL_WHY on the server.
+// Why a person reads it: the reasons of server/employer-mail.mjs.
 const WHY = {
   unclear: ['Not clear', 'The words can mean more than one thing.'], which: ['Which job?', 'More than one application fits. Choose the one it is about.'],
   address: ['Another address', 'It does not come from the employer’s own address.'], sender: ['Sender not proven', 'Gmail could not prove who sent it.'], spam: ['In spam', 'It was in the spam folder.'],

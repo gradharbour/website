@@ -149,7 +149,7 @@ async function inboundRead(stream, limit) {
   return bytes;
 }
 
-const inboundAddress = (value) => cleanEmail((/<([^<>]+)>/.exec(String(value || '')) || [, String(value || '')])[1].trim().replace(/^"|"$/g, ''));
+const inboundAddress = (value) => cleanEmail((/<([^<>]+)>/.exec(String(value || '')) || ['', String(value || '')])[1].trim().replace(/^"|"$/g, ''));
 const inboundOwnDomain = (address) => Boolean(address) && (address.endsWith('@' + INBOUND_DOMAIN) || address.endsWith('.' + INBOUND_DOMAIN));
 
 // Only our own receiver's result counts: the topmost Authentication-Results header, and only when its authserv-id is
