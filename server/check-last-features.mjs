@@ -97,8 +97,7 @@ const HTML = '<img src=x onerror=alert(1)>', FORMULA = '=HYPERLINK("https://bad.
   const works = [];
   await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (work) => works.push(work) });
   await Promise.all(works);
-  const drafts = sql.prepare("SELECT candidate_id AS customer, subject FROM mail_drafts WHERE kind = 'application-sent'").all().map((row) => row.customer + ' ' + row.subject);
-  assert.deepEqual(drafts, ['ben Application sent: Clerk at By hand'], 'an application recorded by hand is written about, the list is not');
+  assert.equal(count('mail_drafts'), 0, 'an application that was sent makes no email to approve');
   sql.exec("DELETE FROM applications WHERE id = 'hand'; DELETE FROM matches WHERE id = 'hand'");
 }
 // The customer sees what they see of every application, and nothing of where it came from.

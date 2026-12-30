@@ -130,7 +130,7 @@ const add = {
   task: (id, more = {}) => put('staff_tasks', { id, title: 'Task ' + id, status: 'todo', priority: 'normal', created_by: 'olga@example.com', created_at: iso(9), updated_at: iso(9), ...more }),
   followUp: (id, who, day, more = {}) => { put('matches', { id: 'm-' + id, candidate_id: who, company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: 'https://jobs.example/' + id, notes: '', decision: 'approved', created_at: iso(900) });
     put('applications', { id, match_id: 'm-' + id, status: 'submitted', notes: '', evidence_url: '', created_at: iso(800), updated_at: iso(800), follow_up_on: day, ...more }); },
-  draft: (id, who, more = {}) => put('mail_drafts', { id, source_key: 'key-' + id, kind: 'app-sent', candidate_id: who, to_email: 'x@example.com', subject: 'Draft ' + id, body: 'Text', created_at: iso(1), ...more }),
+  draft: (id, who, more = {}) => put('mail_drafts', { id, source_key: 'key-' + id, kind: 'employer-update', candidate_id: who, to_email: 'x@example.com', subject: 'Draft ' + id, body: 'Text', created_at: iso(1), ...more }),
   service: (who, service) => put('service_deliverables', { candidate_id: who, service, status: 'in_progress', updated_by: 'olga@example.com', updated_at: iso(9) }),
 };
 function work() {

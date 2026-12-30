@@ -163,12 +163,11 @@ await tick();
 assert.equal(take().length, 0, 'drafts are never sent on their own');
 const drafts = () => sql.prepare('SELECT * FROM mail_drafts ORDER BY kind, subject').all();
 assert.deepEqual(drafts().map((row) => [row.kind, row.subject, row.state]), [
-  ['application-sent', 'Application sent: Data Analyst at Acme', 'draft'],
   ['employer-update', 'Interview invitation: Data Analyst at Acme', 'draft'],
   ['employer-update', 'Job offer: Data Analyst at Acme', 'draft'],
   ['employer-update', 'Update on your Data Analyst application', 'draft'],
   ['ending-soon', 'Your Application Support ends on ' + new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(day(5) + 'T00:00:00Z')), 'draft'],
-], 'one draft per event, old events and plain receipts make none');
+], 'one draft per event; old events, plain receipts and an application that was sent make none');
 const draftOf = (kind, start = '') => drafts().find((row) => row.kind === kind && row.subject.startsWith(start));
 assert.match(draftOf('employer-update', 'Update on').body, /^Hi Aoife,\n\nAcme has told us they are not moving forward/);
 assert.match(draftOf('employer-update', 'Update on').body, /We are sorry\./);
@@ -177,7 +176,7 @@ assert.match(draftOf('employer-update', 'Job offer').body, /Congratulations\./);
 assert.match(draftOf('employer-update', 'Interview invitation').body, /\n\nOur team will help you prepare\. Book a 1-on-1 in your dashboard\.\n\n/);
 // Each of them opens the application it speaks about, not only the page.
 const applicationPlace = (row) => row.body.match(/https:\/\/gradharbour\.example\/dashboard#applications\?job=(\S+)\n/)?.[1];
-for (const row of drafts().filter((one) => ['application-sent', 'employer-update'].includes(one.kind))) {
+for (const row of drafts().filter((one) => one.kind === 'employer-update')) {
   const role = sql.prepare('SELECT role, company FROM matches WHERE id = ?').get(decodeURIComponent(applicationPlace(row)));
   assert.ok(row.subject.includes(role.role), row.subject + ' leads to ' + role.role);
 }
@@ -192,11 +191,16 @@ for (const row of drafts()) {
 // The team list; a customer cannot see it.
 await call('/api/staff/mail-drafts', { headers: person('aoife') }, 403);
 let list = await call('/api/staff/mail-drafts', { headers: owner });
-assert.equal(list.drafts.length, 5);
+assert.equal(list.drafts.length, 4);
 assert.equal(list.funnel, false);
 assert.equal(list.senderReady, true);
-const sentDraft = list.drafts.find((row) => row.kind === 'application-sent');
-assert.equal(sentDraft.label, 'Application sent');
+const sentDraft = list.drafts.find((row) => row.subject.startsWith('Update on'));
+assert.equal(sentDraft.label, 'Employer update');
+// A draft of before for an application that was sent stays in the table and is in no list.
+sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at) VALUES ('before', 'app-sent:a-1', 'application-sent', 'aoife', 'aoife@example.com', 'S', 'B', 'draft', ?)").run(iso(1));
+assert.equal((await call('/api/staff/mail-drafts', { headers: owner })).drafts.length, 4);
+assert.equal((await call('/api/staff/work?person=shared', { headers: owner })).items.filter((item) => item.kind === 'draft' && item.id === 'before').length, 0);
+sql.exec("DELETE FROM mail_drafts WHERE id = 'before'");
 
 // E4 (QA 23 Dec 2026): a draft that is no longer true is marked in the list and cannot be sent; Discard still works.
 {
@@ -212,10 +216,7 @@ assert.equal(sentDraft.label, 'Application sent');
     sql.exec(restore);
     assert.equal(await marked(draft), null, name + ' again');
   };
-  const sentKey = find('app-sent:a-1');
   const endKey = find('ending:svc-1:');
-  await outdated(sentKey, "UPDATE applications SET status = 'withdrawn' WHERE id = 'a-1'", "UPDATE applications SET status = 'submitted' WHERE id = 'a-1'", 'withdrawn');
-  await outdated(sentKey, "INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-self-applied:m-1', 'customer', '2026')", "DELETE FROM automation_state WHERE key = 'applydesk-self-applied:m-1'", 'applied by the customer');
   await outdated(find('update:u-1'), "UPDATE application_updates SET id = 'u-gone' WHERE id = 'u-1'", "UPDATE application_updates SET id = 'u-1' WHERE id = 'u-gone'", 'update removed');
   await outdated(endKey, "UPDATE customer_services SET expires_on = '" + day(95) + "' WHERE id = 'svc-1'", "UPDATE customer_services SET expires_on = '" + day(5) + "' WHERE id = 'svc-1'", 'end date moved');
   const endsOn = (date) => `UPDATE customer_services SET expires_on = '${date}' WHERE id = 'svc-1'; UPDATE mail_drafts SET source_key = 'ending:svc-1:${date}' WHERE id = '${endKey.id}'`;
@@ -223,7 +224,7 @@ assert.equal(sentDraft.label, 'Application sent');
   await outdated(endKey, "UPDATE customer_services SET removed_at = '" + iso(0) + "', removed_by = 'x' WHERE id = 'svc-1'", "UPDATE customer_services SET removed_at = NULL, removed_by = NULL WHERE id = 'svc-1'", 'service removed');
   await outdated(endKey, `INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES ('svc-2', 'aoife', 'application-support', '${day(0)}', '${day(60)}', 'o', '${iso(0)}', 'o', '${iso(0)}')`, "DELETE FROM customer_services WHERE id = 'svc-2'", 'bought again');
-  for (const draft of [sentKey, endKey, find('update:u-1')]) {
+  for (const draft of [endKey, find('update:u-1')]) {
     await outdated(draft, "INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', '" + iso(0) + "')", 'DELETE FROM service_deletion_requests', 'account being deleted');
   }
   // An answer to their own message may still go while the account is being deleted, and an old one can always be discarded.
@@ -232,13 +233,13 @@ assert.equal(sentDraft.label, 'Application sent');
   assert.equal(await marked({ id: 'ans-1' }), null);
   await post({ id: 'ans-1' }, 'send', 200);
   assert.equal(take().length, 1);
-  const spare = sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at, decided_at) VALUES (?, ?, 'application-sent', 'aoife', 'aoife@example.com', 'S', 'B', ?, ?, ?)");
-  spare.run('old-1', 'app-sent:gone', 'draft', iso(0), null);
+  const spare = sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at, decided_at) VALUES (?, ?, 'employer-update', 'aoife', 'aoife@example.com', 'S', 'B', ?, ?, ?)");
+  spare.run('old-1', 'update:gone', 'draft', iso(0), null);
   await post({ id: 'old-1' }, 'send', 409);
   await post({ id: 'old-1' }, 'discard', 200);
   sql.exec('DELETE FROM service_deletion_requests');
   // E14: a send that stopped half way (the worker died) can be tried again or discarded after 10 minutes, not before.
-  spare.run('half-1', 'app-sent:a-1 ', 'sending', iso(1), iso(5 / 60));
+  spare.run('half-1', 'half:1', 'sending', iso(1), iso(5 / 60));
   spare.run('half-2', 'half:2', 'sending', iso(1), iso(1));
   sql.exec("UPDATE mail_drafts SET kind = 'automation' WHERE id IN ('half-1', 'half-2')");
   const half = async (id) => (await call('/api/staff/mail-drafts', { headers: owner })).drafts.find((row) => row.id === id).stopped;
@@ -256,13 +257,13 @@ assert.equal(sentDraft.label, 'Application sent');
 // Send, with a corrected subject; a second click sends nothing more. The copy rules hold for edits.
 await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send', subject: 'Sent today!' } }, 422);
 assert.equal(resent.length, 0);
-const sentNow = await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send', subject: 'Application sent: Data Analyst at Acme today' } });
+const sentNow = await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send', subject: 'Update on your Data Analyst application today' } });
 assert.equal(sentNow.state, 'sent');
 mail = take();
-assert.deepEqual(mail.map((item) => [item.to[0], item.subject, item.key]), [['aoife@example.com', 'Application sent: Data Analyst at Acme today', 'draft-' + sentDraft.id]]);
+assert.deepEqual(mail.map((item) => [item.to[0], item.subject, item.key]), [['aoife@example.com', 'Update on your Data Analyst application today', 'draft-' + sentDraft.id]]);
 await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 409);
 assert.equal(take().length, 0);
-assert.equal(activity('Email draft approved and sent: application-sent'), 1);
+assert.equal(activity('Email draft approved and sent: employer-update'), 1);
 
 // Discard; a refused send stays as failed with the reason, and can be sent again.
 const offer = list.drafts.find((row) => row.subject.startsWith('Job offer'));

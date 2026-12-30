@@ -156,7 +156,7 @@ const WORK_KINDS = {
     from: (rows) => (rows ? 'matches m CROSS JOIN applications a ON a.match_id = m.id' : 'applications a CROSS JOIN matches m ON m.id = a.match_id') + ' CROSS JOIN candidates c ON c.id = m.candidate_id',
     where: `a.follow_up_on <= :today AND a.follow_up_on <> '' AND +a.status IN ('submitted', 'interview') AND ${workNotLeaving('m.candidate_id')}` },
   draft: { own: 'NULL', of: 'd.candidate_id', most: 50, what: () => `d.id, d.subject AS title, d.kind AS step, d.created_at AS since, ${workHot('d.created_at')} AS hot`,
-    from: () => 'mail_drafts d LEFT JOIN candidates c ON c.id = d.candidate_id', where: `d.state = 'draft' AND ${workNotLeaving('d.candidate_id')}` },
+    from: () => 'mail_drafts d LEFT JOIN candidates c ON c.id = d.candidate_id', where: `d.state = 'draft' AND ${mailDraftShown} AND ${workNotLeaving('d.candidate_id')}` },
   service: { own: 'NULL', most: 50, what: () => "x.candidate_id || ':' || x.service AS id, x.service AS step, x.updated_at AS since, 0 AS hot",
     from: () => 'candidates c CROSS JOIN service_deliverables x ON x.candidate_id = c.id', where: `x.status = 'in_progress' AND ${workNotLeaving('c.id')}` },
 };

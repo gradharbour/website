@@ -68,9 +68,8 @@ function beforeKnown(rows, known) {
   }
 }
 // The time of these rows is the first moment of the day they were sent, so nothing of the past counts as done today. A record that a person makes
-// never has it, and by it the email "Application sent" passes them over (customer-mail.mjs).
+// never has it.
 const BEFORE_TIME = 'T00:00:00.000Z';
-const beforeListed = (a) => `${a}.created_at = COALESCE(${a}.submitted_on, '') || '${BEFORE_TIME}'`;
 
 async function applicationsBefore(request, env, user) {
   const { DB } = env, data = await readJson(request, 640 * 1024);

@@ -81,7 +81,7 @@ run(`INSERT INTO crm_people (id, email, first_name, do_not_contact, dnc_reason, 
   VALUES ('p-stop', 'stop@example.com', 'Stop', 1, 'Asked by phone', ?1, 'manual', 'owner@example.com', 'owner@example.com', ?1, ?1)`, ago(90));
 const draft = (id, kind, tips, who, email, subject) => run(`INSERT INTO mail_drafts (id, source_key, kind, marketing, candidate_id, to_email, subject, body, state, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, 'Hello,\n\nThe text of the email.\n\nKind regards,\nGradHarbour', 'draft', ?)`, id, 'desk:' + id, kind, tips, who, email, subject, ago(3));
-draft('draft-ready', 'application-sent', 0, 'aoife', 'aoife@example.com', 'We sent your application');
+draft('draft-ready', 'employer-update', 0, 'aoife', 'aoife@example.com', 'We sent your application');
 draft('draft-stop', 'fit-nurture-2-week', 1, null, 'stop@example.com', 'Your job search this week');
 
 const OWNER = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks', 'tasks-all', 'audit', 'settings'] };
@@ -820,8 +820,8 @@ await section('Sending an email sends the text on screen once, and says to whom.
 });
 
 await section('Whoever types in one email while another one is sent stays in that box.', async () => {
-  draft('draft-one', 'application-sent', 0, 'aoife', 'aoife@example.com', 'First email');
-  draft('draft-two', 'application-sent', 0, 'mei', 'mei@example.com', 'Second email');
+  draft('draft-one', 'employer-update', 0, 'aoife', 'aoife@example.com', 'First email');
+  draft('draft-two', 'employer-update', 0, 'mei', 'mei@example.com', 'Second email');
   const page = await deskPage();
   page.go('#mail-drafts');
   await page.until(() => draftRow(page, 'First email'), 'the emails');
