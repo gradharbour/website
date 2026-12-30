@@ -188,7 +188,7 @@ try {
   await page.click(up('Tasks'));
   await page.until(`document.querySelectorAll('${ROW}')[2].dataset.page === 'tasks'`, 'one place up');
   await page.until("document.activeElement.closest('li')?.dataset.page === 'tasks'", 'the keyboard stays with the page that moves');
-  assert.match(await page.text('.d-sheet [role="status"]'), /^Tasks is now number 3 of 16\.$/);
+  assert.equal(await page.text('.d-sheet [role="status"]'), `Tasks is now number 3 of ${STANDARD.length}.`);
   await page.press('Enter');
   await saved(page, 'olga', moved('tasks', 1), 'two places up');
   assert.equal(await page.run(`document.querySelector('${ROW} [data-by="-1"]').disabled`), true, 'the first page cannot go up');

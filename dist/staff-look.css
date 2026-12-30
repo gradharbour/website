@@ -586,3 +586,4 @@ html body.customer-page.dash.staff-page .ll-words { flex: 1 1 220px; width: auto
   html body.customer-page.dash.staff-page .ll-words { flex-basis: 120px; min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { body.staff-page .ll-dot { animation: none; } }
+body.staff-page .gh-link-button { color: var(--g-accent-text); } /* --action is too dark for words at night */

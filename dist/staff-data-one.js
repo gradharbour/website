@@ -191,6 +191,7 @@ export function openedRecord({ store, owner, read, put, opened, shut, edited, le
       if (mine !== turn) return;
       box ??= draw(record);
       if (row && record.title !== row.title) document.getElementById('d-sheet-title').textContent = record.title;
+      if (row && ['title', 'sub', 'state', 'place'].some((name) => record[name] !== row[name])) edited(record); // it changed since its line was read
       fill(box, record);
     } catch (error) {
       if (mine !== turn) return;

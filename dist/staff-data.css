@@ -80,6 +80,7 @@ body.staff-page .dp-acts[hidden], body.staff-page .dp-acts:empty { display: none
 body.staff-page .dp-rest { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; min-width: 0; }
 body.staff-page .dp-rest:empty { display: none; }
 body.staff-page .dp-rest > .button { justify-self: start; }
+body.staff-page .dp-rest .cd-facts > div { align-items: baseline; }
 body.staff-page .dp-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 body.staff-page .dp-part > h3 { margin: 0; }
 body.staff-page .dp-part > .button { justify-self: start; }
