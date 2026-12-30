@@ -81,7 +81,7 @@ const start = async (who, path, shape) => {
 const fits = async (page, css, phone) => {
   assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, css + ' scrolls sideways');
   assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(p, li, code, input, button, h3)')].filter((node) => node.checkVisibility() && !node.closest('.ctl-strip')).flatMap((node) => { const at = node.getBoundingClientRect(); return at.right > innerWidth + 1 || at.left < -1 ? [node.textContent.slice(0, 40)] : []; })`), [], css);
-  if (phone) assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(input, .button, .cd-seg button)')].filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 36).map((node) => node.textContent || node.name)`), [], css);
+  if (phone) assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(input, .button, .cd-seg button)')].filter((node) => node.checkVisibility() && (node.type === 'checkbox' ? node.closest('label') : node).getBoundingClientRect().height < 36).map((node) => node.textContent || node.name || node.id)`), [], css);
 };
 try {
   for (const [size, shape] of Object.entries({ desk: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {

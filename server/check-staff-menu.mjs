@@ -125,11 +125,16 @@ try {
   assert.equal(await open(page), 'tasks');
   // The window gets narrow while a page is held, or the button of the mouse is let go where the page does not hear it: nothing has happened.
   const size = (width, height, mobile = false) => page.ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
-  await page.drag(LINK, 'Growth', 0, -4 * step, async () => { await size(640, 900); await page.sees(MORE); });
-  await size(1280, 900);
-  await page.gone(MORE);
-  await page.sees(LINK, 'Growth');
-  assert.deepEqual(await order(page), moved('customers', 1), 'a window that changes its shape');
+  // Also when it is let go before the page hears of the new shape, as on a computer that has much to do.
+  for (const late of [false, true]) {
+    if (late) await page.run("globalThis.deaf = (event) => event.stopImmediatePropagation(); addEventListener('resize', deaf, true); 1");
+    await page.drag(LINK, 'Growth', 0, -4 * step, async () => { await size(640, 900); await page.sees(MORE); });
+    if (late) await page.run("removeEventListener('resize', deaf, true); dispatchEvent(new Event('resize')); 1");
+    await size(1280, 900);
+    await page.gone(MORE);
+    await page.sees(LINK, 'Growth');
+    assert.deepEqual(await order(page), moved('customers', 1), 'a window that changes its shape' + (late ? ', heard late' : ''));
+  }
   const growth = await box(page, LINK + '[href="#growth"]'), [gx, gy] = [growth.left + 40, growth.top + 10], mouse = (type, y, buttons) => page.ask('Input.dispatchMouseEvent', { type, x: gx, y, button: 'left', buttons, clickCount: 1 });
   await mouse('mousePressed', gy, 1);
   for (const by of [20, 40, 60, 80]) await page.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: gx, y: gy - by, buttons: 0 });
