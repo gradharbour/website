@@ -3,7 +3,7 @@
 // open alert), then the lines, the newest first, 20 at a time. A line opens its record and is read by that. Owners and admins write news here.
 // The number comes with the question of live.js that is asked anyway, so a page that only stands open costs nothing more.
 import { api } from '/portal-shared.js';
-import { closeSheet, openSheet } from '/dash-detail.js';
+import { openSheet } from '/dash-detail.js';
 import { el, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { act, drop, labelled, miniForm, note, when } from '/staff-customer-kit.js';
 import { shortWhen, timeOf } from '/staff-desk.js';

@@ -858,24 +858,17 @@ await call('/api/staff/contact/missing-message/spam', { method: 'PATCH', data: {
 assert.equal((await call('/api/staff/contact/' + spamRow.id + '/spam', { method: 'PATCH', data: { spam: true }, headers: mate })).spamStatus, 'spam');
 console.log('Passed the Messages date filter, spam view, form filter, search, counts, paging and Not spam.');
 
-// 11. Tasks and projects: owners and admins manage everything, bookings teammates their own tasks, only owners delete.
+// 11. Tasks: owners and admins manage everything, bookings teammates their own tasks, only owners delete.
 const tasks = (query = '', headers = owner, status = 200) => call('/api/staff/tasks' + query, { headers }, status);
-const project = await call('/api/staff/projects', { method: 'POST', data: { name: 'January intake', description: 'Graduates starting in January.',
-  owner: 'akshay@example.com', dueOn: dublinDay(30) }, headers: owner }, 201);
-await call('/api/staff/projects', { method: 'POST', data: { name: 'Mine' }, headers: bookingStaff }, 403);
-for (const [data, pattern] of [[{ name: '' }, /Project name is required/], [{ name: 'X', status: 'later' }, /Active, Paused or Done/],
-  [{ name: 'X', owner: 'stranger@example.com' }, /lead from the team/], [{ name: 'X', dueOn: '2027-02-30' }, /real date/]]) {
-  await refusedWith('/api/staff/projects', { method: 'POST', data, headers: owner }, 422, pattern);
-}
 clearJobs();
 await put('tasks', { assignMail: true }); // off as standard: what is due comes in the morning email
 const guestMessage = message('guest@example.com').id;
-const task = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Call Guest back', projectId: project.id, assignee: 'mate@example.com',
+const task = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Call Guest back', assignee: 'mate@example.com',
   dueOn: yesterday, priority: 'high', checklist: [{ text: 'Read the fit check' }, { text: 'Book a call', done: true }], enquiryId: guestMessage,
   notes: 'Ask about the data roles.' }, headers: owner }, 201);
-assert.deepEqual({ assignee: task.assignee, contactEmail: task.contactEmail, projectName: task.projectName, status: task.status, priority: task.priority,
+assert.deepEqual({ assignee: task.assignee, contactEmail: task.contactEmail, status: task.status, priority: task.priority,
   createdBy: task.createdBy, commentCount: task.commentCount },
-{ assignee: 'mate@example.com', contactEmail: 'guest@example.com', projectName: 'January intake', status: 'todo', priority: 'high',
+{ assignee: 'mate@example.com', contactEmail: 'guest@example.com', status: 'todo', priority: 'high',
   createdBy: 'owner@example.com', commentCount: 0 });
 assert.deepEqual(task.checklist, [{ text: 'Read the fit check', done: false }, { text: 'Book a call', done: true }]);
 // A task that was saved when the tool had its old name is read with today's, and stays as it was saved.
@@ -894,7 +887,7 @@ assert.deepEqual(jobs().map((job) => [job.topic, job.refId, job.recipient]),
 claim = await bridge('claim', { quota: 100, calendar: true });
 const taskMail = claim.jobs.find((job) => job.to[0] === 'mate@example.com');
 assert.equal(taskMail.subject, 'New task: Call Guest back');
-for (const line of ['Project: January intake', 'Priority: High', 'Person: guest@example.com', 'Ask about the data roles.',
+for (const line of ['Priority: High', 'Person: guest@example.com', 'Ask about the data roles.',
   'Open your tasks: https://gradharbour.com/staff#tasks']) assert(taskMail.text.includes(line), line);
 for (const job of claim.jobs) await bridge('done', { id: job.id, lease: claim.lease, ok: true });
 for (const [data, pattern] of [
@@ -902,17 +895,16 @@ for (const [data, pattern] of [
   [{ title: 'x', priority: 'meh' }, /Low, Normal, High or Urgent/], [{ title: 'x', dueOn: '2026-13-01' }, /Due date must be a real date/],
   // QA 17 Dec H14: a real date outside the allowed years names the range, not "must be a real date".
   [{ title: 'x', dueOn: '1999-01-01' }, /^Due date must be between 2020 and 2100\.$/], [{ title: 'x', dueOn: '2101-01-01' }, /between 2020 and 2100/],
-  [{ title: 'x', assignee: 'stranger@example.com' }, /owner or a team member/], [{ title: 'x', projectId: 'missing' }, /listed project/],
+  [{ title: 'x', assignee: 'stranger@example.com' }, /owner or a team member/],
   [{ title: 'x', enquiryId: 'missing' }, /website message was removed/], [{ title: 'x', checklist: Array(31).fill({ text: 'a' }) }, /up to 30 items/],
   [{ title: 'x', checklist: [{ text: 'a', done: 'yes' }] }, /Tick or untick/], [{ title: 'x', position: 'top' }, /place on the board/],
   [{ title: 'x', contactEmail: 'not-an-email' }, /valid email address/], [{ title: 'x'.repeat(161) }, /at most 160 characters/],
 ]) {
   await refusedWith('/api/staff/tasks', { method: 'POST', data, headers: owner }, 422, pattern);
 }
-// QA 23 Dec 2026 G8: a blank project or message id means none. It answered 503.
-const blankIds = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Blank ids', projectId: ' ', enquiryId: '  ' }, headers: owner }, 201);
-assert.deepEqual([blankIds.projectId, blankIds.enquiryId], [null, null]);
-assert.equal((await call('/api/staff/tasks/' + blankIds.id, { method: 'PATCH', data: { projectId: ' ' }, headers: owner })).projectId, null);
+// QA 23 Dec 2026 G8: a blank message id means none. It answered 503.
+const blankIds = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Blank ids', enquiryId: '  ' }, headers: owner }, 201);
+assert.equal(blankIds.enquiryId, null);
 await call('/api/staff/tasks/' + blankIds.id, { method: 'DELETE', headers: owner }, 204);
 sql.exec("DELETE FROM staff_activity WHERE action = 'Deleted task'");
 // A bookings teammate sees and changes only their own tasks.
@@ -937,7 +929,7 @@ await call('/api/staff/tasks/' + task.id + '/comments', { method: 'POST', data: 
 const thread = await call('/api/staff/tasks/' + own.id, { headers: bookingStaff });
 assert.deepEqual(thread.comments.map((item) => item.body), ['Checked: two real people were in there.']);
 assert.equal(thread.task.commentCount, 1);
-// Filters: my tasks, overdue, due today, the next 7 days, this month, no due date, search, project and custom dates.
+// Filters: my tasks, overdue, due today, the next 7 days, this month, no due date, search and custom dates.
 const mateBoard = await tasks('?assignee=me', mate);
 assert.deepEqual(mateBoard.tasks.map((item) => item.id), [task.id]);
 assert.deepEqual(mateBoard.counts, { mine: 1, overdue: 1 });
@@ -952,7 +944,6 @@ assert.deepEqual((await tasks('?due=none')).tasks.map((item) => item.id), [own.i
   assert.deepEqual((await tasks('?due=month')).tasks.map((item) => item.id).sort(), expected.sort());
 }
 assert.deepEqual((await tasks('?q=SPAM')).tasks.map((item) => item.id), [own.id]);
-assert.deepEqual((await tasks('?project=' + project.id)).tasks.map((item) => item.id), [task.id]);
 assert.deepEqual((await tasks(`?due=custom&from=${yesterday}&to=${yesterday}`)).tasks.map((item) => item.id), [task.id]);
 assert.deepEqual((await tasks(`?from=${yesterday}&to=${yesterday}`)).tasks.map((item) => item.id), [task.id], 'dates alone are custom dates');
 assert.equal((await tasks(`?due=overdue&from=${dublinDay(3)}`)).tasks.length, 1, 'dates only count with Custom dates');
@@ -960,7 +951,6 @@ await tasks('?due=later', owner, 422);
 await tasks('?due=custom&from=2027-02-30', owner, 422);
 const ownerBoard = await tasks();
 assert.deepEqual([ownerBoard.canManage, ownerBoard.canDelete], [true, true]);
-assert.deepEqual((({ total, done }) => ({ total, done }))(ownerBoard.projects.find((item) => item.id === project.id)), { total: 1, done: 0 });
 assert.deepEqual([(await tasks('', mate)).canManage, (await tasks('', mate)).canDelete], [true, false]);
 // Reassigning emails the new assignee; the old email is dropped; task emails can be turned off.
 await call('/api/staff/tasks/' + forStaff.id, { method: 'PATCH', data: { assignee: 'akshay@example.com' }, headers: owner });
@@ -982,36 +972,15 @@ assert.equal(activity('Task moved to Done').at(-1).subject, task.id);
 assert((await tasks()).tasks.some((item) => item.id === task.id));
 sql.prepare("UPDATE staff_tasks SET done_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(task.id);
 assert(!(await tasks()).tasks.some((item) => item.id === task.id));
-// Only owners delete. A deleted project's tasks stay, without a project.
+// Only owners delete.
 await call('/api/staff/tasks/' + own.id, { method: 'DELETE', headers: mate }, 403);
 await call('/api/staff/tasks/' + own.id, { method: 'DELETE', headers: bookingStaff }, 403);
 await call('/api/staff/tasks/' + own.id, { method: 'DELETE', headers: owner }, 204);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM staff_task_comments WHERE task_id = ?').get(own.id).n, 0);
 await call('/api/staff/tasks/' + own.id, { method: 'DELETE', headers: owner }, 404);
 assert.deepEqual(activity('Deleted task').map((row) => row.subject), [own.id]);
-assert.equal((await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { status: 'paused' }, headers: mate })).status, 'paused');
-await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: {}, headers: mate }, 422);
-await call('/api/staff/projects/missing', { method: 'PATCH', data: { status: 'done' }, headers: mate }, 404);
-// QA 23 Dec 2026 G7: a project saved from an old copy is refused, as tasks are. Without a version it still saves.
-const projectVersion = async () => (await tasks()).projects.find((item) => item.id === project.id).updatedAt;
-const seenProject = await projectVersion();
-await refusedWith('/api/staff/projects/' + project.id, { method: 'PATCH', data: { name: 'Old copy', updatedAt: '2020-01-01T00:00:00.000Z' }, headers: mate },
-  409, /Someone else changed this project/);
-await call('/api/staff/projects/missing', { method: 'PATCH', data: { status: 'done', updatedAt: seenProject }, headers: mate }, 404);
-await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { name: 'x', updatedAt: 7 }, headers: mate }, 422);
-assert.equal((await tasks()).projects.find((item) => item.id === project.id).name, 'January intake');
-await pause();
-await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { description: 'First cohort', updatedAt: seenProject }, headers: mate });
-assert.notEqual(await projectVersion(), seenProject);
-const projectSaves = activity('Updated project').length;
-await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { description: 'Second copy', updatedAt: seenProject }, headers: owner }, 409);
-assert.equal(activity('Updated project').length, projectSaves, 'a refused save is not logged');
-await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { status: 'done' }, headers: bookingStaff }, 403);
-await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: mate }, 403);
-await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: owner }, 204);
-assert.equal(sql.prepare('SELECT project_id AS projectId FROM staff_tasks WHERE id = ?').get(task.id).projectId, null);
-await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: owner }, 404);
-console.log('Passed projects, tasks, roles, assignment emails, comments, filters, stale edits and owner-only deletes.');
+await call('/api/staff/projects', { method: 'POST', data: { name: 'No projects any more' }, headers: owner }, 404);
+console.log('Passed tasks, roles, assignment emails, comments, filters, stale edits and owner-only deletes.');
 
 // Support hours and the reply promise: one row per open day, Monday first, owners only.
 const openOn = (day, start = '10:00', end = '18:00') => ({ day, start, end });
@@ -1154,7 +1123,7 @@ const exported = await call('/api/staff/crm/export', { headers: owner });
 assert.equal(exported.timeZone, 'Europe/Dublin');
 assert.deepEqual(exported.sheets.map((sheet) => sheet.name), ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls',
   '1-on-1 sessions', 'Tasks', 'Applications', 'Service deliverables', 'CV templates',
-  'People', 'Companies', 'Deals']);
+  'People', 'Companies']);
 for (const sheet of exported.sheets) assert(sheet.rows.every((row) => row.length === sheet.columns.length), sheet.name);
 const contactSheet = exported.sheets[0];
 assert.deepEqual(contactSheet.columns[0], { label: 'Received', type: 'datetime' });
@@ -1165,7 +1134,7 @@ assert(withSpam.sheets[0].rows.some((row) => row[10] === 'Spam'));
 const guestCall = exported.sheets[4].rows.find((row) => row[5] === 'guest@example.com');
 assert.deepEqual([guestCall[3], guestCall[6], guestCall[7], guestCall[11]], ['Cancelled', '+353 87 765 4321', 'https://meet.google.com/abc-defg-hij', slotA]);
 assert(exported.sheets[2].rows.some((row) => row[2] === 'fit.source@example.com' && row[19] === 'Facebook'));
-assert(exported.sheets[6].rows.some((row) => row[1] === 'Call Guest back' && row[3] === 'Done' && row[4] === 'High'));
+assert(exported.sheets[6].rows.some((row) => row[1] === 'Call Guest back' && row[2] === 'Done' && row[3] === 'High'));
 assert(exported.sheets.every((sheet) => sheet.rows.every((row) => row.every((cell) => typeof cell === 'string' || typeof cell === 'number'))));
 const nothing = await call('/api/staff/crm/export?from=2021-01-01&to=2021-01-02', { headers: owner });
 assert(nothing.sheets.every((sheet) => sheet.rows.length === 0));

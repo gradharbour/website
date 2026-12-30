@@ -10,7 +10,7 @@ import { act, facts, plural } from '/staff-customer-kit.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { personFace } from '/staff-animals.js';
 import { dayAndTime, inUse, isOld, keepPlace, onScreen, onTabOpen, pause, shortList, shortWhen, timeOf, whenFree } from '/staff-desk.js';
-import { canGive, dismissTasks, giveItems, givesWork, hasDue, moveTasks, openDue, openGive, openStatus, paintWorkBar, whose, workLater, workName, workToast, you } from '/staff-give.js';
+import { canGive, dismissTasks, givesWork, hasDue, moveTasks, openDue, openGive, openStatus, paintWorkBar, whose, workLater, workName, workToast, you } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
 import { lineMenu } from '/staff-line-menu.js';
 import { callName, openWork, showWork, workSwitch } from '/staff-my-work.js';

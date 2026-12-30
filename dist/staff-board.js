@@ -10,7 +10,7 @@ import { chart, plotOf } from '/staff-charts.js';
 import { icon } from '/staff-icons.js';
 import { largeButton } from '/staff-large.js';
 import { chip, dayLabel, dublinDay, el } from '/staff-crm-kit.js';
-import { act, facts, line, meter, note, part, plural, stageChip, when } from '/staff-customer-kit.js';
+import { act, facts, line, meter, note, part, stageChip, when } from '/staff-customer-kit.js';
 
 const shortDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fullDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });

@@ -252,22 +252,15 @@
     <label data-need="tasks-all" hidden>Assigned to<select id="task-who"></select></label>
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
-    <label>Project<select id="task-project"></select></label>
   </form>
   <div class="crm-row"><p id="task-counts" class="crm-counts"></p></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
   <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>
   <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
-    <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
+    <thead><tr><th scope="col">Task</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
   <div class="wk-bar g-float" id="task-bar" role="group" aria-label="The chosen tasks" hidden></div>
-</section>
-<section class="portal-panel" id="projects">
-  <h2>Projects</h2><p>Tasks that belong together.</p>
-  <button class="button secondary" id="new-project" type="button" data-need="tasks-all" hidden>New project</button>
-  <p id="project-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="task-projects" class="crm-projects"></ul>
 </section>
 </div>
 <div class="s-view" id="workflow" data-need="workflow" hidden>
@@ -372,7 +365,7 @@
 <div class="s-view" id="growth" data-need="ops" hidden>
 <section class="portal-panel" id="funnel" data-need="ops" hidden>
   <h2 data-help="growth">Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
-  <button class="button secondary lk-refresh" id="refresh-funnel" type="button">Refresh calls</button>
+  <button class="button secondary lk-refresh" id="refresh-funnel" type="button">Refresh</button>
   <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="growth-pair">
     <div><h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul></div>
@@ -392,7 +385,6 @@
 </section>
 <section class="portal-panel" id="leads" data-need="ops" hidden>
   <h2>Leads pipeline</h2><p>Drag a card to its next stage, or open it. Every open lead needs a next step.</p>
-  <button class="button secondary lk-refresh" id="refresh-leads" type="button">Refresh leads</button>
   <div class="crm-toolbar"><span id="lead-dates"></span><p id="lead-summary" class="crm-counts"></p></div>
   <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
@@ -400,7 +392,6 @@
 </section>
 <section class="portal-panel" id="channels" data-need="ops" hidden>
   <h2>Where leads come from</h2><p>Website forms by channel, read from tracked links and the page people came from.</p>
-  <button class="button secondary lk-refresh" id="refresh-channels" type="button">Refresh channels</button>
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Forms by channel"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>

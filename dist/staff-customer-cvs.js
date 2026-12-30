@@ -4,7 +4,7 @@
 import { api, plainText } from '/portal-shared.js';
 import { cvPanel, templateOf } from '/staff-cv-panel.js';
 import { cvView } from '/staff-cv-view.js';
-import { act, average, chip, customerChanged, el, fold, later, line, note, part, person, plural, reached, scoreChip, shortList, stageChip, when } from '/staff-customer-kit.js';
+import { act, average, chip, customerChanged, el, fold, later, line, note, part, person, plural, reached, shortList, stageChip, when } from '/staff-customer-kit.js';
 import { points, scorer, scoreTone, scoreWord } from '/staff-scores.js';
 
 const FIRST = 30; // CVs in the list before "Show all N"

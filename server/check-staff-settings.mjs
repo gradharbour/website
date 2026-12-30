@@ -430,17 +430,17 @@ try {
   sent.length = 0;
   button(section('export'), 'Download Excel file').click();
   await until(() => downloads.length === 1 && /^Downloaded/.test(feedback(section('export')).textContent), 'the workbook');
-  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows in 13 sheets.');
+  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows in 12 sheets.');
   const asked = sent.map((item) => new URLSearchParams(item.path.split('?')[1]));
   assert(asked.every((query) => query.get('sheet')), 'never the whole export at once');
-  assert.equal(new Set(asked.map((query) => query.get('sheet'))).size, 13);
+  assert.equal(new Set(asked.map((query) => query.get('sheet'))).size, 12);
   assert.equal(asked.filter((query) => query.get('sheet') === 'People').length, 3, '1,100 people come in 3 parts');
   assert.match(downloads[0].name, /^gradharbour-crm-all-.*\.xlsx$/);
   const book = Buffer.from(downloads[0].data).toString('latin1');
   assert(book.includes('p0@many.example<') && book.includes('p1099@many.example<'), 'the first and the last person are in the file');
   assert.equal(exports().length, 1);
   assert.equal(exports()[0].rows, 1100);
-  assert.equal(exports()[0].sheets.length, 13);
+  assert.equal(exports()[0].sheets.length, 12);
   assert.equal(section('export').querySelectorAll('button').length, 1, 'one button, one file');
   // The button is off while the file is made. After it the keyboard is at the button, or at what went wrong.
   const excel = button(section('export'), 'Download Excel file');

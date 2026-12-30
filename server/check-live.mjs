@@ -549,7 +549,7 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
 {
   const { openPage } = await import('../scripts/page-probe.mjs');
   const win = Object.assign(new EventTarget(), { scrollTo() {} });
-  const task = (id) => ({ id, title: 'Task ' + id, status: 'todo', priority: 'normal', checklist: [], commentCount: 0, assignee: 'owner@example.com', dueOn: null, projectName: '' });
+  const task = (id) => ({ id, title: 'Task ' + id, status: 'todo', priority: 'normal', checklist: [], commentCount: 0, assignee: 'owner@example.com', dueOn: null });
   let [tasks, broken] = [[task('one')], false];
   const page = await openPage({ html: ['tasks'], modules: ['staff-tasks.js'], extra: { window: win, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }) },
     fetch: async () => (broken ? Response.json({ error: 'no' }, { status: 500 }) : Response.json({ tasks, projects: [], team: [], me: 'owner@example.com', canManage: true, counts: { mine: tasks.length, overdue: 0 } })) });

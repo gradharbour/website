@@ -4,7 +4,7 @@
 //   const box = questionsBox({ only: () => new Set(matchIds) }); await box.read();     only: the roles to show, or nothing for all of them
 import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
-import { act, checkLine, chip, customerChanged, el, plural } from '/staff-customer-kit.js';
+import { checkLine, chip, customerChanged, el, plural } from '/staff-customer-kit.js';
 import { pick } from '/staff-pick.js';
 
 const BASE = '/api/staff/apply-queue/';

@@ -1,4 +1,4 @@
-// Contacts database (drizzle/0026_crm_records.sql; docs/CRM.md, "Contacts"): people, companies, deals and one timeline,
+// Contacts database (drizzle/0026_crm_records.sql; docs/CRM.md, "Contacts"): people, companies and one timeline,
 // kept the way a clean CRM keeps them.
 //   * One person per lower-case email. A merge keeps the losing row (merged_into), so its email still finds the winner.
 //   * Every person sits in exactly one segment (REC_PEOPLE): customers and past customers come only from paid services
@@ -17,8 +17,6 @@ const REC_CONSENT = ['none', 'opt_in', 'customer', 'legitimate_interest'];
 const REC_EMAIL_STATUS = ['unknown', 'valid', 'risky', 'invalid', 'bounced'];
 const REC_COMPANY_KINDS = ['employer', 'university', 'agency', 'partner', 'other'];
 const REC_SIZES = ['1-10', '11-50', '51-200', '201-1000', '1000+'];
-const REC_DEAL_STAGES = ['new', 'qualified', 'proposal', 'won', 'lost'];
-const REC_DEAL_STAGE_LABELS = { new: 'New', qualified: 'Qualified', proposal: 'Proposal sent', won: 'Won', lost: 'Lost' };
 const REC_SEGMENTS = ['customers', 'past', 'leads', 'prospects', 'employers', 'other'];
 const REC_SOURCES = ['website', 'account', 'import', 'scraper', 'manual'];
 const REC_LOG_KINDS = ['note', 'call', 'email', 'meeting', 'linkedin', 'social'];
@@ -145,10 +143,10 @@ async function recOwner(env, value) {
   return owner;
 }
 
-function recLog(db, { kind, subject = '', body = '', personId = null, companyId = null, dealId = null, user, at, source = 'manual', direction = null }) {
-  return stmt(db, `INSERT INTO crm_activities (id, kind, direction, subject, body, occurred_at, source, person_id, company_id, deal_id, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, crypto.randomUUID(), kind, direction, subject.slice(0, 200), body.slice(0, 4000), at, source,
-  personId, companyId, dealId, user.email, at);
+function recLog(db, { kind, subject = '', body = '', personId = null, companyId = null, user, at, source = 'manual', direction = null }) {
+  return stmt(db, `INSERT INTO crm_activities (id, kind, direction, subject, body, occurred_at, source, person_id, company_id, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, crypto.randomUUID(), kind, direction, subject.slice(0, 200), body.slice(0, 4000), at, source,
+  personId, companyId, user.email, at);
 }
 
 // ---------- Website forms and customer accounts flow in ----------
@@ -334,10 +332,8 @@ async function recPersonRow(db, id) {
 async function recPerson(env, user, id) {
   const db = env.DB;
   const person = await recPersonRow(db, id);
-  const [losers, deals, activities, services, imported] = await Promise.all([
+  const [losers, activities, services, imported] = await Promise.all([
     all(stmt(db, 'SELECT id, email FROM crm_people WHERE merged_into = ? ORDER BY email', person.id)),
-    all(stmt(db, `SELECT id, name, stage, amount_cents AS amountCents, close_on AS closeOn, service FROM crm_deals WHERE person_id = ?
-      ORDER BY stage IN ('won', 'lost'), updated_at DESC`, person.id)),
     all(stmt(db, `SELECT id, kind, direction, subject, body, occurred_at AS at, source, created_by AS createdBy FROM crm_activities
       WHERE person_id = ? ORDER BY occurred_at DESC LIMIT 150`, person.id)),
     person.candidateId ? all(stmt(db, `SELECT id, service, purchased_on AS purchasedOn, expires_on AS expiresOn, removed_at AS removedAt
@@ -360,7 +356,7 @@ async function recPerson(env, user, id) {
     { at: person.createdAt, type: 'added', title: added, detail: person.sourceDetail || '' },
   ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const phone = person.phone || sheets.find((sheet) => sheet.phone)?.phone || null;
-  return json({ person: { ...person, emails, whatsapp: crmWhatsApp(phone) }, deals, timeline,
+  return json({ person: { ...person, emails, whatsapp: crmWhatsApp(phone) }, timeline,
     services: services.map((row) => ({ ...row, label: SERVICE_ACCESS.get(row.service) || row.service })) });
 }
 
@@ -559,7 +555,7 @@ async function recDuplicates(env, id) {
   return json({ people: rows.map(recPersonOut) });
 }
 
-// Merges other into the person: blank fields are filled from other, their timelines, deals and merged emails move over,
+// Merges other into the person: blank fields are filled from other, their timelines and merged emails move over,
 // and other's row stays (merged_into) so its email keeps finding this person. Two customer accounts are never merged.
 async function recMerge(request, env, user, id) {
   const db = env.DB;
@@ -598,7 +594,6 @@ async function recMerge(request, env, user, id) {
     stmt(db, `UPDATE crm_people SET ${columns.map((key) => key + ' = ?').join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`,
       ...columns.map((key) => merged[key]), user.email, at, id),
     stmt(db, 'UPDATE crm_activities SET person_id = ? WHERE person_id = ?', id, otherId),
-    stmt(db, 'UPDATE crm_deals SET person_id = ? WHERE person_id = ?', id, otherId),
     recLog(db, { kind: 'merge', subject: 'Merged ' + other.email + ' into this person', personId: id, user, at }),
     auditStaff(db, user, 'Merged two people in Contacts', id, at),
   ]);
@@ -661,15 +656,13 @@ async function recAddActivity(request, env, user) {
   }
   const personId = field(data.personId, 'Person', 80) || null;
   const companyId = field(data.companyId, 'Company', 80) || null;
-  const dealId = field(data.dealId, 'Deal', 80) || null;
-  if (!personId && !companyId && !dealId) fail(422, 'Choose a person, company or deal.');
+  if (!personId && !companyId) fail(422, 'Choose a person or a company.');
   if (personId && !await stmt(db, 'SELECT 1 FROM crm_people WHERE id = ? AND merged_into IS NULL', personId).first()) fail(404, 'This person is no longer in Contacts.');
   if (companyId && !await stmt(db, 'SELECT 1 FROM crm_companies WHERE id = ? AND merged_into IS NULL', companyId).first()) fail(404, 'This company is no longer in Contacts.');
-  if (dealId && !await stmt(db, 'SELECT 1 FROM crm_deals WHERE id = ?', dealId).first()) fail(404, 'This deal was removed.');
   const created = now();
   await batch(db, [
-    stmt(db, `INSERT INTO crm_activities (id, kind, direction, subject, body, occurred_at, source, person_id, company_id, deal_id, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?)`, crypto.randomUUID(), kind, direction, subject, body, at, personId, companyId, dealId, user.email, created),
+    stmt(db, `INSERT INTO crm_activities (id, kind, direction, subject, body, occurred_at, source, person_id, company_id, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?)`, crypto.randomUUID(), kind, direction, subject, body, at, personId, companyId, user.email, created),
     stmt(db, 'UPDATE crm_people SET last_activity_at = MAX(COALESCE(last_activity_at, \'\'), ?) WHERE id = ?', at, personId),
   ]);
   return json({ saved: true }, 201);
@@ -688,9 +681,7 @@ async function recDeleteActivity(env, user, id) {
 // ---------- Companies ----------
 const REC_COMPANY_FIELDS = `c.id, c.name, c.domain, c.website, c.linkedin_url AS linkedinUrl, c.kind, c.industry, c.size, c.city,
   c.owner_email AS owner, c.source, c.source_detail AS sourceDetail, c.created_at AS createdAt, c.updated_at AS updatedAt,
-  (SELECT COUNT(*) FROM crm_people p WHERE p.company_id = c.id AND p.merged_into IS NULL) AS people,
-  (SELECT COUNT(*) FROM crm_deals d WHERE d.company_id = c.id AND d.stage NOT IN ('won', 'lost')) AS openDeals,
-  (SELECT COALESCE(SUM(amount_cents), 0) FROM crm_deals d WHERE d.company_id = c.id AND d.stage NOT IN ('won', 'lost')) AS openCents`;
+  (SELECT COUNT(*) FROM crm_people p WHERE p.company_id = c.id AND p.merged_into IS NULL) AS people`;
 
 async function recCompanies(env, query) {
   const kind = query.get('kind') || '';
@@ -778,137 +769,20 @@ async function recCompany(env, id) {
   const db = env.DB;
   const company = await recCompanyRow(db, id);
   const today = todayInDublin();
-  const [people, deals, activities] = await Promise.all([
+  const [people, activities] = await Promise.all([
     all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id WHERE x.company_id = ?2
       ORDER BY lower(x.first_name || x.last_name || x.email) LIMIT 200`, today, id)),
-    all(stmt(db, `SELECT id, name, stage, amount_cents AS amountCents, close_on AS closeOn FROM crm_deals WHERE company_id = ?
-      ORDER BY stage IN ('won', 'lost'), updated_at DESC`, id)),
     all(stmt(db, `SELECT id, kind, direction, subject, body, occurred_at AS at, source, created_by AS createdBy FROM crm_activities
       WHERE company_id = ? ORDER BY occurred_at DESC LIMIT 100`, id)),
   ]);
-  return json({ company, people: people.map(recPersonOut), deals, timeline: activities.map((row) => ({ ...row, type: row.kind })) });
+  return json({ company, people: people.map(recPersonOut), timeline: activities.map((row) => ({ ...row, type: row.kind })) });
 }
 
 async function recDeleteCompany(env, user, id) {
   const db = env.DB;
   const company = await recCompanyRow(db, id);
-  if (company.people || await stmt(db, 'SELECT 1 FROM crm_deals WHERE company_id = ? LIMIT 1', id).first()) {
-    fail(409, 'Move or remove this company\'s people and deals first.');
-  }
+  if (company.people) fail(409, 'Move or remove this company\'s people first.');
   await batch(db, [stmt(db, 'DELETE FROM crm_companies WHERE id = ?', id), auditStaff(db, user, 'Removed a company from Contacts', id, now(), true)]);
-  return new Response(null, { status: 204 });
-}
-
-// ---------- Deals ----------
-const REC_DEAL_FIELDS = `d.id, d.name, d.stage, d.amount_cents AS amountCents, d.close_on AS closeOn, d.service, d.person_id AS personId,
-  d.company_id AS companyId, d.owner_email AS owner, d.lost_reason AS lostReason, d.closed_at AS closedAt, d.created_by AS createdBy,
-  d.created_at AS createdAt, d.updated_at AS updatedAt, p.email AS personEmail,
-  CASE WHEN p.first_name || p.last_name = '' THEN p.email ELSE trim(p.first_name || ' ' || p.last_name) END AS personName, c.name AS companyName`;
-
-async function recDeals(env, query) {
-  const q = field(query.get('q'), 'Search', 120);
-  const rows = await all(stmt(env.DB, `SELECT ${REC_DEAL_FIELDS} FROM crm_deals d LEFT JOIN crm_people p ON p.id = d.person_id
-    LEFT JOIN crm_companies c ON c.id = d.company_id
-    WHERE (d.stage NOT IN ('won', 'lost') OR d.closed_at >= ?1)
-      AND (?2 IS NULL OR ${searchIn("concat_ws(' ', d.name, p.email, c.name)", '?2')})
-    ORDER BY COALESCE(d.close_on, '9999'), d.updated_at DESC LIMIT 400`, new Date(Date.now() - 180 * 86400000).toISOString(), searchWays(q)));
-  return json({ deals: rows });
-}
-
-// A comma counts only as a thousands mark (1,234.50). "349,50" is refused: read without its comma it was a deal of 34,950 euro.
-function recCents(value) {
-  if (value == null || value === '') return 0;
-  const typed = String(value).replace(/[€\s]/g, '');
-  const text = /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(typed) ? typed.replaceAll(',', '') : typed;
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(text)) fail(422, 'Enter an amount in euro, for example 349 or 349.50.');
-  const cents = Math.round(Number(text) * 100);
-  if (cents > 100000000) fail(422, 'A deal can be at most 1,000,000 euro.');
-  return cents;
-}
-
-async function recDealInput(env, data, current = null) {
-  const has = (key) => current === null || Object.hasOwn(data, key);
-  const db = env.DB;
-  const out = {};
-  if (has('name')) out.name = field(data.name, 'Deal name', 160, true);
-  if (has('stage')) out.stage = recPick(data.stage ?? 'new', REC_DEAL_STAGES, 'deal stage');
-  if (has('amount')) out.amount_cents = recCents(data.amount);
-  if (has('closeOn')) {
-    const day = field(data.closeOn, 'Close date', 10);
-    if (day && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day + 'T00:00:00Z')))) fail(422, 'Choose a valid close date.');
-    out.close_on = day || null;
-  }
-  if (has('service')) out.service = data.service ? recPick(data.service, [...SERVICE_ACCESS.keys()], 'service') : null;
-  if (has('personId')) {
-    const personId = field(data.personId, 'Person', 80);
-    if (personId && !await stmt(db, 'SELECT 1 FROM crm_people WHERE id = ? AND merged_into IS NULL', personId).first()) fail(422, 'Choose a person in Contacts.');
-    out.person_id = personId || null;
-  }
-  if (has('companyId')) {
-    const companyId = field(data.companyId, 'Company', 80);
-    if (companyId && !await stmt(db, 'SELECT 1 FROM crm_companies WHERE id = ? AND merged_into IS NULL', companyId).first()) fail(422, 'Choose a company in Contacts.');
-    out.company_id = companyId || null;
-  }
-  if (has('owner')) out.owner_email = await recOwner(env, data.owner);
-  if (has('lostReason')) out.lost_reason = field(data.lostReason, 'Lost reason', 200);
-  const stage = out.stage ?? current?.stage;
-  if (out.stage && out.stage !== current?.stage) out.closed_at = ['won', 'lost'].includes(stage) ? now() : null;
-  if (stage !== 'lost' && has('stage')) out.lost_reason = '';
-  if (current === null && !out.person_id && !out.company_id) fail(422, 'Link the deal to a person or a company.');
-  return out;
-}
-
-async function recDealRow(db, id) {
-  const row = await stmt(db, `SELECT ${REC_DEAL_FIELDS} FROM crm_deals d LEFT JOIN crm_people p ON p.id = d.person_id
-    LEFT JOIN crm_companies c ON c.id = d.company_id WHERE d.id = ?`, id).first();
-  if (!row) fail(404, 'This deal was removed.');
-  return row;
-}
-
-async function recCreateDeal(request, env, user) {
-  const db = env.DB;
-  const input = await recDealInput(env, await readJson(request, 8192));
-  const id = crypto.randomUUID();
-  const at = now();
-  const row = { stage: 'new', amount_cents: 0, close_on: null, service: null, person_id: null, company_id: null, owner_email: null, lost_reason: '',
-    closed_at: null, ...input };
-  const columns = Object.keys(row);
-  await batch(db, [
-    stmt(db, `INSERT INTO crm_deals (id, ${columns.join(', ')}, created_by, created_at, updated_by, updated_at) VALUES (?, ${columns.map(() => '?').join(', ')}, ?, ?, ?, ?)`,
-      id, ...columns.map((key) => row[key]), user.email, at, user.email, at),
-    recLog(db, { kind: 'stage', subject: 'Deal opened: ' + row.name, personId: row.person_id, companyId: row.company_id, dealId: id, user, at }),
-    auditStaff(db, user, 'Opened a deal in Contacts', id, at),
-  ]);
-  return json({ id }, 201);
-}
-
-async function recUpdateDeal(request, env, user, id) {
-  const db = env.DB;
-  const data = await readJson(request, 8192);
-  const current = await recDealRow(db, id);
-  if (data.updatedAt !== current.updatedAt) fail(409, 'Someone else changed this deal. It has been reloaded.');
-  const input = await recDealInput(env, data, current);
-  const columns = Object.keys(input);
-  if (!columns.length) return json({ deal: current });
-  const at = now();
-  const moved = input.stage && input.stage !== current.stage;
-  const result = await batch(db, [
-    stmt(db, `UPDATE crm_deals SET ${columns.map((key) => key + ' = ?').join(', ')}, updated_by = ?, updated_at = ? WHERE id = ? AND updated_at = ?`,
-      ...columns.map((key) => input[key]), user.email, at, id, current.updatedAt),
-    recLog(db, { kind: moved ? 'stage' : 'edit', user, at, dealId: id, personId: input.person_id ?? current.personId, companyId: input.company_id ?? current.companyId,
-      subject: moved ? 'Deal ' + (input.name || current.name) + ': ' + REC_DEAL_STAGE_LABELS[current.stage] + ' to ' + REC_DEAL_STAGE_LABELS[input.stage]
-        : 'Deal edited: ' + (input.name || current.name),
-      body: input.stage === 'lost' && input.lost_reason ? 'Lost because: ' + input.lost_reason : '' }),
-    auditStaff(db, user, moved ? 'Moved a deal to ' + REC_DEAL_STAGE_LABELS[input.stage] : 'Changed a deal', id, at, true),
-  ]);
-  if (!result[0].meta?.changes) fail(409, 'Someone else changed this deal. It has been reloaded.');
-  return json({ deal: await recDealRow(db, id) });
-}
-
-async function recDeleteDeal(env, user, id) {
-  const db = env.DB;
-  await recDealRow(db, id);
-  await batch(db, [stmt(db, 'DELETE FROM crm_deals WHERE id = ?', id), auditStaff(db, user, 'Removed a deal from Contacts', id, now(), true)]);
   return new Response(null, { status: 204 });
 }
 
@@ -1098,7 +972,7 @@ async function recImport(request, env, user) {
 }
 
 // Undo removes the people and companies an import added, except anyone the team has worked on since (a note, an edit,
-// a deal or a merge), anyone who came back through the website, and customers. Blank fields it filled stay filled.
+// or a merge), anyone who came back through the website, and customers. Blank fields it filled stay filled.
 async function recUndoImport(env, user, id) {
   const db = env.DB;
   const row = await stmt(db, 'SELECT undone_at AS undoneAt FROM crm_imports WHERE id = ?', id).first();
@@ -1109,10 +983,8 @@ async function recUndoImport(env, user, id) {
     stmt(db, `DELETE FROM crm_people WHERE import_id = ?1 AND source IN ('import', 'scraper') AND candidate_id IS NULL AND merged_into IS NULL
       AND (latest_source IS NULL OR latest_source IN ('import', 'scraper'))
       AND NOT EXISTS (SELECT 1 FROM crm_activities a WHERE a.person_id = crm_people.id)
-      AND NOT EXISTS (SELECT 1 FROM crm_deals d WHERE d.person_id = crm_people.id)
       AND NOT EXISTS (SELECT 1 FROM crm_people m WHERE m.merged_into = crm_people.id)`, id),
     stmt(db, `DELETE FROM crm_companies WHERE import_id = ?1 AND NOT EXISTS (SELECT 1 FROM crm_people p WHERE p.company_id = crm_companies.id)
-      AND NOT EXISTS (SELECT 1 FROM crm_deals d WHERE d.company_id = crm_companies.id)
       AND NOT EXISTS (SELECT 1 FROM crm_activities a WHERE a.company_id = crm_companies.id)`, id),
     stmt(db, 'UPDATE crm_imports SET undone_by = ?, undone_at = ? WHERE id = ?', user.email, at, id),
     auditStaff(db, user, 'Undid an import in Contacts', id, at),
@@ -1149,10 +1021,10 @@ async function recFeedRoute(request, env, url) {
   return json({ importId, ...result });
 }
 
-// What the screens need once: the team for owners, services for deals, and whether the feed is connected.
+// What the screens need once: the team for owners, and whether the feed is connected.
 async function recMeta(env) {
-  return json({ team: await crmTeam(env), services: serviceAccessList(), feed: recFeedOn(env),
-    stages: REC_STAGES, kinds: REC_KINDS, companyKinds: REC_COMPANY_KINDS, sizes: REC_SIZES, dealStages: REC_DEAL_STAGES });
+  return json({ team: await crmTeam(env), feed: recFeedOn(env),
+    stages: REC_STAGES, kinds: REC_KINDS, companyKinds: REC_COMPANY_KINDS, sizes: REC_SIZES });
 }
 
 // ---------- Routes (/api/staff/crm/...; the role check is in worker.mjs, see staffNeed) ----------
@@ -1191,16 +1063,6 @@ async function recRoute(request, env, url, user) {
     if (method === 'PATCH') return recUpdateCompany(request, env, user, key);
     if (method === 'DELETE') return recDeleteCompany(env, user, key);
     fail(405, 'Use GET, PATCH or DELETE.');
-  }
-  if (pathname === '/api/staff/crm/deals') {
-    if (method === 'GET') return recDeals(env, searchParams);
-    if (method === 'POST') return recCreateDeal(request, env, user);
-    fail(405, 'Use GET or POST.');
-  }
-  if ((key = id(/^\/api\/staff\/crm\/deals\/([^/]+)$/))) {
-    if (method === 'PATCH') return recUpdateDeal(request, env, user, key);
-    if (method === 'DELETE') return recDeleteDeal(env, user, key);
-    fail(405, 'Use PATCH or DELETE.');
   }
   if (pathname === '/api/staff/crm/lists') {
     if (method === 'GET') return recLists(env);

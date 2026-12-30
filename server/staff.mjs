@@ -32,7 +32,7 @@ const RIGHT_NAMES = {
   bookings: 'Website messages and WhatsApp chats',
   service: 'How the service runs, to read',
   ops: 'Customers with profile, CVs, applications and messages, deciding on roles, Contacts and reports',
-  'tasks-all': 'Everybody’s tasks and work, projects, and sharing work out',
+  'tasks-all': 'Everybody’s tasks and work, and sharing work out',
   audit: 'The activity log, the agents and a customer’s whole history',
   workflow: 'Workflow, and the runs and tests of automations',
   knowledge: 'Drafts for the library',
@@ -41,7 +41,7 @@ const RIGHT_NAMES = {
   'service-access': 'Giving, changing and taking away a customer’s services',
   settings: 'Settings and the values for everybody',
   export: 'Exporting messages, tasks, applications and contacts as a file',
-  delete: 'Deleting contacts, tasks, projects and website messages',
+  delete: 'Deleting contacts, tasks and website messages',
   'service-control': 'The main switches, and approving that a customer’s data is deleted',
   team: 'Team access and the keys of agents',
 };
@@ -78,10 +78,9 @@ function staffNeed(pathname, method) {
   // Alerts, job runs and backups (ops-alerts.mjs): owners only.
   if (pathname === '/api/staff/alerts') return 'settings';
   if (pathname === '/api/staff/crm/export') return 'export';
-  // Contacts (crm-records.mjs): the owner and admins; removing a person, company or deal is for owners.
-  if (/^\/api\/staff\/crm\/(people|companies|deals)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
+  // Contacts (crm-records.mjs): the owner and admins; removing a person or a company is for owners.
+  if (/^\/api\/staff\/crm\/(people|companies)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
   if (pathname === '/api/staff/tasks' || pathname.startsWith('/api/staff/tasks/')) return method === 'DELETE' ? 'delete' : 'tasks';
-  if (pathname === '/api/staff/projects' || pathname.startsWith('/api/staff/projects/')) return method === 'DELETE' ? 'delete' : 'tasks-all';
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';

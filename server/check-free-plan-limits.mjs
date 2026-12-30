@@ -94,7 +94,7 @@ const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1
   '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
   '/api/staff/apply-queue?limit=10', '/api/staff/apply-queue?state=ready-to-decide&limit=200&sort=cv', '/api/staff/apply-queue?search=customer&sort=fit', '/api/staff/apply-queue/count', '/api/staff/apply-queue/c0-m0',
   '/api/staff/apply-queue/results', '/api/staff/applydesk/settings', '/api/staff/hiring-contacts', '/api/staff/outreach', '/api/staff/outreach/numbers', '/api/staff/outreach/people', '/api/staff/outreach/mails?show=planned', '/api/staff/outreach/answers', '/api/staff/outreach/customers/c0', '/api/staff/crm/meta', '/api/staff/crm/people', '/api/staff/crm/companies',
-  '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
+  '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/knowledge', '/api/staff/knowledge/export',
   '/api/staff/jobs-found', '/api/staff/jobs-found?customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/work', '/api/staff/work?person=shared', '/api/staff/work/team', '/api/staff/work/settings', '/api/staff/work/board', '/api/staff/work/board?person=all&done=30', '/api/staff/notices', '/api/staff/notices/news', '/api/staff/launch', '/api/staff/company',
@@ -140,11 +140,9 @@ assert.equal(queue.items.filter((item) => item.blocked).length, 8);
 const company = await call('/api/staff/crm/companies', { method: 'POST', data: { name: LONG_NAME, kind: 'employer' } }, 201);
 const companyId = company.company?.id || company.id;
 await call('/api/staff/crm/people', { method: 'POST', data: { email: 'orla.long@example.net', firstName: 'Órla', lastName: 'Ní Bhriain', jobTitle: LONG_NAME, segment: 'employer', companyId } }, 201);
-await call('/api/staff/crm/deals', { method: 'POST', data: { name: LONG_NAME, companyId } }, 201);
 const find = (path, text) => call(path + (path.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(text));
 assert.deepEqual((await find('/api/staff/crm/companies', LONG_NAME)).companies.map((row) => row.name), [LONG_NAME]);
 assert.deepEqual((await find('/api/staff/crm/people', LONG_NAME)).people.map((row) => row.email), ['orla.long@example.net']);
-assert.deepEqual((await find('/api/staff/crm/deals', LONG_NAME)).deals.map((row) => row.name), [LONG_NAME]);
 put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('T-long', 'staff', 'owner', 'owner@example.com', ?, 'c0', 'c0', ?)", 'Note: ' + LONG_NAME, iso());
 assert.deepEqual((await find('/api/staff/activity', LONG_NAME)).activity.map((row) => row.trackingId), ['T-long']);
 for (const text of ['Órla', 'órla', 'orla', 'NÍ BHRIAIN', 'ni bhriain']) {
@@ -162,11 +160,9 @@ for (const [email, firstName, lastName, typed] of [
   await call('/api/staff/crm/people', { method: 'POST', data: { email, firstName, lastName, segment: 'employer' } }, 201);
   for (const text of typed) assert.deepEqual((await find('/api/staff/crm/people', text)).people.map((row) => row.email), [email], 'people search: ' + text);
 }
-// The searches of companies, deals, the activity log, tasks, website messages and customers know the same letters.
-const koln = await call('/api/staff/crm/companies', { method: 'POST', data: { name: 'Škoda Süd', city: 'Köln', kind: 'employer' } }, 201);
+// The searches of companies, the activity log, tasks, website messages and customers know the same letters.
+await call('/api/staff/crm/companies', { method: 'POST', data: { name: 'Škoda Süd', city: 'Köln', kind: 'employer' } }, 201);
 for (const text of ['Škoda', 'skoda sud', 'SÜD', 'köln', 'koln']) assert.deepEqual((await find('/api/staff/crm/companies', text)).companies.map((row) => row.name), ['Škoda Süd'], 'company search: ' + text);
-await call('/api/staff/crm/deals', { method: 'POST', data: { name: 'Søren & Zoë', companyId: koln.company?.id || koln.id } }, 201);
-for (const text of ['søren', 'soren & zoe', 'ZOË', 'skoda']) assert.deepEqual((await find('/api/staff/crm/deals', text)).deals.map((row) => row.name), ['Søren & Zoë'], 'deal search: ' + text);
 put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('T-mark', 'staff', 'owner', 'owner@example.com', 'Note: Małgorzata', 'c0', 'c0', ?)", iso());
 for (const text of ['Małgorzata', 'malgorzata', 'MAŁGORZATA', 't-mark']) assert.deepEqual((await find('/api/staff/activity', text)).activity.map((row) => row.trackingId), ['T-mark'], 'activity search: ' + text);
 await call('/api/staff/tasks', { method: 'POST', data: { title: 'Call Órla about Łódź', notes: 'Her manager is Ömer.' } }, 201);

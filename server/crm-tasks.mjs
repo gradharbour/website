@@ -1,8 +1,8 @@
-// Tasks and projects for the team (Operations > Tasks, docs/CRM.md).
-// Owners and admins ('tasks-all') manage every task and project. Bookings teammates see the tasks assigned to them, can
+// Tasks for the team (Operations > Tasks, docs/CRM.md).
+// Owners and admins ('tasks-all') manage every task. Bookings teammates see the tasks assigned to them, can
 // create tasks for themselves, and update status, notes and checklist on their own tasks. Only an owner deletes.
 
-const CRM_TASK_FIELDS = `t.id, t.project_id AS projectId, p.name AS projectName, t.title, t.notes, t.status, t.priority,
+const CRM_TASK_FIELDS = `t.id, t.title, t.notes, t.status, t.priority,
   t.assignee_email AS assignee, t.due_on AS dueOn, t.contact_email AS contactEmail, t.enquiry_id AS enquiryId, t.candidate_id AS customerId, t.match_id AS roleId, t.checklist,
   t.position, t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.done_at AS doneAt, t.done_by AS doneBy, t.given_by AS givenBy,
   (SELECT COUNT(*) FROM staff_task_comments c WHERE c.task_id = t.id) AS commentCount, (SELECT l.lead_email FROM candidates l WHERE l.id = t.candidate_id) AS lead`;
@@ -72,12 +72,6 @@ async function crmTaskInput(env, input, scope, user) {
     if (input.contactEmail && !email) fail(422, 'Enter a valid email address for the person.');
     out.contactEmail = email;
   }
-  if ('projectId' in input) {
-    // Blank text means none: '' is no project and the database refuses it (QA 23 Dec 2026, G8).
-    const id = field(input.projectId, 'Project', 36) || null;
-    if (id && !await stmt(env.DB, 'SELECT 1 FROM staff_projects WHERE id = ?', id).first()) fail(422, 'Choose a listed project.');
-    out.projectId = id;
-  }
   if ('enquiryId' in input) {
     const id = field(input.enquiryId, 'Message', 36) || null;
     if (id && !await stmt(env.DB, 'SELECT 1 FROM public_enquiries WHERE id = ?', id).first()) fail(422, 'This website message was removed.');
@@ -107,7 +101,6 @@ async function crmListTasks(env, user, query) {
   const db = env.DB;
   const scope = await crmTaskScope(env, user);
   const range = crmRange(query);
-  const project = field(query.get('project'), 'Project', 36);
   const assignee = query.get('assignee') === 'me' ? user.email : cleanEmail(query.get('assignee') || '') || '';
   const search = searchWays(field(query.get('q'), 'Search', 100));
   // from and to without a due choice are custom dates too.
@@ -117,29 +110,26 @@ async function crmListTasks(env, user, query) {
   const [low, high] = { today: [today, today], week: [today, crmNextDay(today, 6)], month: [today.slice(0, 8) + '01', crmMonthEnd(today)],
     custom: [range.from, range.to] }[due] || [null, null];
   const own = scope.all ? 1 : 0;
-  const [rows, projects, counts, team] = await Promise.all([
-    all(stmt(db, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id
-      WHERE (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.project_id = ?3) AND (?4 = '' OR t.assignee_email = ?4 OR ${crmTaskLead('t.')} = ?4)
-      AND (?5 IS NULL OR t.due_on >= ?5) AND (?6 IS NULL OR t.due_on <= ?6)
-      AND (?7 <> 'overdue' OR (t.due_on < ?8 AND t.status <> 'done')) AND (?7 <> 'none' OR t.due_on IS NULL)
-      AND (t.status <> 'done' OR t.done_at >= ?9)
-      AND (?10 IS NULL OR ${searchIn("concat_ws(' ', t.title, t.notes" + (scope.desk ? ', t.contact_email)' : ')'), '?10')})
+  const [rows, counts, team] = await Promise.all([
+    all(stmt(db, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t
+      WHERE (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.assignee_email = ?3 OR ${crmTaskLead('t.')} = ?3)
+      AND (?4 IS NULL OR t.due_on >= ?4) AND (?5 IS NULL OR t.due_on <= ?5)
+      AND (?6 <> 'overdue' OR (t.due_on < ?7 AND t.status <> 'done')) AND (?6 <> 'none' OR t.due_on IS NULL)
+      AND (t.status <> 'done' OR t.done_at >= ?8)
+      AND (?9 IS NULL OR ${searchIn("concat_ws(' ', t.title, t.notes" + (scope.desk ? ', t.contact_email)' : ')'), '?9')})
       ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END, t.position, t.created_at LIMIT 500`,
-    own, user.email, project, assignee, low, high, due, today, new Date(Date.now() - 30 * 86400000).toISOString(), search)),
-    all(stmt(db, `SELECT p.id, p.name, p.description, p.owner_email AS owner, p.status, p.due_on AS dueOn, p.updated_at AS updatedAt,
-      COUNT(t.id) AS total, COALESCE(SUM(t.status = 'done'), 0) AS done FROM staff_projects p LEFT JOIN staff_tasks t ON t.project_id = p.id
-      GROUP BY p.id ORDER BY p.status = 'done', p.name LIMIT 200`)),
+    own, user.email, assignee, low, high, due, today, new Date(Date.now() - 30 * 86400000).toISOString(), search)),
     stmt(db, `SELECT COALESCE(SUM((assignee_email = ?1 OR ${crmTaskLead()} = ?1) AND status <> 'done'), 0) AS mine,
       COALESCE(SUM(due_on < ?2 AND status <> 'done' AND (?3 = 1 OR assignee_email = ?1)), 0) AS overdue FROM staff_tasks`,
     user.email, today, own).first(),
     workTeam(env),
   ]);
-  return json({ tasks: rows.map((row) => crmTaskRecord(row, team, scope)), projects, team: [...team.people.values()].map(({ email, role }) => ({ email, role })), me: user.email, today, canManage: scope.all, canDelete: scope.owner,
+  return json({ tasks: rows.map((row) => crmTaskRecord(row, team, scope)), team: [...team.people.values()].map(({ email, role }) => ({ email, role })), me: user.email, today, canManage: scope.all, canDelete: scope.owner,
     counts: { mine: counts?.mine || 0, overdue: counts?.overdue || 0 } });
 }
 
 async function crmTaskById(env, id, scope) {
-  const [row, team] = await Promise.all([stmt(env.DB, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id WHERE t.id = ?`, id).first(), workTeam(env)]);
+  const [row, team] = await Promise.all([stmt(env.DB, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t WHERE t.id = ?`, id).first(), workTeam(env)]);
   return row ? crmTaskRecord(row, team, scope) : null;
 }
 
@@ -162,12 +152,12 @@ async function crmCreateTask(request, env, user) {
   const enquiry = fields.enquiryId
     ? await stmt(env.DB, 'SELECT reply_email AS email FROM public_enquiries WHERE id = ?', fields.enquiryId).first() : null;
   const task = { id: crypto.randomUUID(), status: 'todo', priority: 'normal', checklist: '[]', position: Date.now(), notes: null,
-    projectId: null, assignee: null, dueOn: null, contactEmail: enquiry?.email || null, enquiryId: null, ...fields };
+    assignee: null, dueOn: null, contactEmail: enquiry?.email || null, enquiryId: null, ...fields };
   const at = now();
   await batch(env.DB, [
-    stmt(env.DB, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
-      checklist, position, created_by, created_at, updated_at, done_at, done_by, given_by, candidate_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${CRM_TASK_CUSTOMER}))`,
-    task.id, task.projectId, task.title, task.notes, task.status, task.priority, task.assignee, task.dueOn, task.contactEmail, task.enquiryId,
+    stmt(env.DB, `INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
+      checklist, position, created_by, created_at, updated_at, done_at, done_by, given_by, candidate_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${CRM_TASK_CUSTOMER}))`,
+    task.id, task.title, task.notes, task.status, task.priority, task.assignee, task.dueOn, task.contactEmail, task.enquiryId,
     task.checklist, task.position, user.email, at, at, task.status === 'done' ? at : null, task.status === 'done' ? user.email : null, task.assignee ? user.email : null, task.contactEmail),
     auditStaff(env.DB, user, 'Created task', task.id, at, false, task.assignee && task.assignee !== user.email ? { to: task.assignee, day: task.dueOn ? 1 : 0, due: task.dueOn } : null),
     ...await crmTaskMailJob(env, task, user, at),
@@ -177,7 +167,7 @@ async function crmCreateTask(request, env, user) {
 
 // What changed, for the history of the task (workStory, team-work.mjs): who had it and who gets it, the day, and only the names of the rest.
 function crmTaskChange(current, fields) {
-  const changed = Object.keys(fields).filter((key) => ['title', 'notes', 'priority', 'checklist', 'projectId', 'contactEmail'].includes(key) && fields[key] !== (key === 'checklist' ? JSON.stringify(current.checklist) : current[key]));
+  const changed = Object.keys(fields).filter((key) => ['title', 'notes', 'priority', 'checklist', 'contactEmail'].includes(key) && fields[key] !== (key === 'checklist' ? JSON.stringify(current.checklist) : current[key]));
   const given = 'assignee' in fields && fields.assignee !== current.assignee, day = 'dueOn' in fields && fields.dueOn !== current.dueOn;
   return changed.length || given || day ? { ...(changed.length ? { changed } : {}), ...(given || day ? { from: current.assignee, to: given ? fields.assignee : current.assignee } : {}), ...(day ? { day: 1, due: fields.dueOn } : {}) } : null;
 }
@@ -188,7 +178,7 @@ async function crmUpdateTask(request, env, user, id) {
   if (input.updatedAt !== undefined && input.updatedAt !== current.updatedAt) fail(409, 'Someone else changed this task. Reload tasks and try again.');
   const fields = await crmTaskInput(env, input, scope, user);
   const columns = { title: 'title', notes: 'notes', status: 'status', priority: 'priority', assignee: 'assignee_email', dueOn: 'due_on',
-    contactEmail: 'contact_email', enquiryId: 'enquiry_id', projectId: 'project_id', checklist: 'checklist', position: 'position' };
+    contactEmail: 'contact_email', enquiryId: 'enquiry_id', checklist: 'checklist', position: 'position' };
   const keys = Object.keys(fields).filter((key) => columns[key]);
   if (!keys.length) fail(422, 'Nothing to change.');
   const at = now();
@@ -238,59 +228,6 @@ async function crmAddComment(request, env, user, id) {
   return json({ id: commentId, author: user.email, body: text, createdAt: at }, 201);
 }
 
-function crmProjectInput(input, team) {
-  const out = {};
-  if ('name' in input) out.name = field(input.name, 'Project name', 80, true);
-  if ('description' in input) out.description = field(input.description, 'Description', 2000) || null;
-  if ('status' in input) {
-    if (!['active', 'paused', 'done'].includes(input.status)) fail(422, 'Choose Active, Paused or Done.');
-    out.status = input.status;
-  }
-  if ('dueOn' in input) out.dueOn = crmDay(input.dueOn, 'Project due date');
-  if ('owner' in input) {
-    const email = input.owner ? cleanEmail(input.owner) : null;
-    if (input.owner && (!email || !team.some((person) => person.email === email))) fail(422, 'Choose a lead from the team.');
-    out.owner = email;
-  }
-  return out;
-}
-
-async function crmSaveProject(request, env, user, id = null) {
-  const input = await readJson(request, 8192);
-  const fields = crmProjectInput(input, await crmTeam(env));
-  const at = now();
-  const db = env.DB;
-  if (!id) {
-    if (!fields.name) fail(422, 'Project name is required.');
-    const projectId = crypto.randomUUID();
-    await batch(db, [
-      stmt(db, `INSERT INTO staff_projects (id, name, description, owner_email, status, due_on, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, projectId, fields.name, fields.description ?? null, fields.owner ?? null, fields.status || 'active',
-      fields.dueOn ?? null, user.email, at, at),
-      auditStaff(db, user, 'Created project', projectId, at),
-    ]);
-    return json({ id: projectId, ...fields }, 201);
-  }
-  const columns = { name: 'name', description: 'description', status: 'status', dueOn: 'due_on', owner: 'owner_email' };
-  const keys = Object.keys(fields);
-  if (!keys.length) fail(422, 'Nothing to change.');
-  // The version the editor saw, as for tasks: an old copy never replaces a newer one (QA 23 Dec 2026, G7). Left out, it saves.
-  const seen = input.updatedAt;
-  if (seen !== undefined && typeof seen !== 'string') fail(422, 'Send the version you last saw.');
-  const [changed] = await batch(db, [
-    stmt(db, `UPDATE staff_projects SET ${keys.map((key) => columns[key] + ' = ?').join(', ')}, updated_at = ? WHERE id = ?${seen === undefined ? '' : ' AND updated_at = ?'} RETURNING id`,
-      ...keys.map((key) => fields[key]), at, id, ...(seen === undefined ? [] : [seen])),
-    auditStaff(db, user, 'Updated project', id, at, true),
-  ]);
-  if (!changed.results?.length) {
-    if (seen !== undefined && await stmt(db, 'SELECT 1 FROM staff_projects WHERE id = ?', id).first()) {
-      fail(409, 'Someone else changed this project. Reload tasks and try again.');
-    }
-    fail(404, 'This project was not found.');
-  }
-  return json({ id, ...fields });
-}
-
 async function crmTasksRoute(request, env, url, user) {
   const { pathname, searchParams } = url;
   const method = request.method;
@@ -318,20 +255,6 @@ async function crmTasksRoute(request, env, url, user) {
   }
   const comments = pathname.match(/^\/api\/staff\/tasks\/([^/]+)\/comments$/);
   if (comments && method === 'POST') return crmAddComment(request, env, user, decodePath(comments[1]));
-  if (pathname === '/api/staff/projects' && method === 'POST') return crmSaveProject(request, env, user);
-  const project = pathname.match(/^\/api\/staff\/projects\/([^/]+)$/);
-  if (project && method === 'PATCH') return crmSaveProject(request, env, user, decodePath(project[1]));
-  if (project && method === 'DELETE') {
-    const id = decodePath(project[1]);
-    if (!await stmt(db, 'SELECT 1 FROM staff_projects WHERE id = ?', id).first()) fail(404, 'This project was not found.');
-    // The project's tasks stay, without a project.
-    await batch(db, [
-      stmt(db, 'UPDATE staff_tasks SET project_id = NULL WHERE project_id = ?', id),
-      stmt(db, 'DELETE FROM staff_projects WHERE id = ?', id),
-      auditStaff(db, user, 'Deleted project', id, now(), true),
-    ]);
-    return new Response(null, { status: 204 });
-  }
   fail(404, 'This page was not found.');
 }
 
@@ -341,7 +264,6 @@ async function crmRenderTaskMail(env, job, site) {
   if (task.assignee !== job.recipient) return { skip: 'the task was given to someone else' };
   if (task.status === 'done') return { skip: 'the task is done' };
   const lines = ['You have a new task in GradHarbour Operations.', '', 'Task: ' + task.title];
-  if (task.projectName) lines.push('Project: ' + task.projectName);
   lines.push('Priority: ' + CRM_TASK_PRIORITY.get(task.priority));
   if (task.dueOn) lines.push('Due: ' + formDate(task.dueOn));
   if (task.contactEmail && roleCan((await crmTeam(env)).find(({ email }) => email === job.recipient)?.role).includes('bookings')) lines.push('Person: ' + task.contactEmail);

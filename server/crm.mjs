@@ -1215,7 +1215,7 @@ async function crmStaffRoute(request, env, url, user) {
   const spam = pathname.match(/^\/api\/staff\/contact\/([^/]+)\/spam$/);
   if (spam && method === 'PATCH') return crmMarkSpam(request, env, user, decodePath(spam[1]));
   if (/^\/api\/staff\/(tasks|projects)(\/|$)/.test(pathname)) return crmTasksRoute(request, env, url, user);
-  // The contacts database: people, companies, deals, lists and imports (crm-records.mjs).
+  // The contacts database: people, companies, lists and imports (crm-records.mjs).
   if (pathname.startsWith('/api/staff/crm/')) return recRoute(request, env, url, user);
   return null;
 }

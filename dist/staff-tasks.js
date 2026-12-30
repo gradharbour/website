@@ -1,9 +1,9 @@
-// Operations > Tasks (docs/CRM.md), after Asana and Linear: projects with progress, and tasks on a board (drag a card
+// Operations > Tasks (docs/CRM.md), after Asana and Linear: tasks on a board (drag a card
 // between To do, Doing, Waiting and Done), in a list, or in a calendar next to the calls, interviews and follow-ups. Filters:
-// assigned to, due (overdue, today, the next 7 days, this month, no due date or custom dates), project and search, remembered on this
-// device. The task sheet edits title, notes, project, assignee, due date, priority, status, checklist and the person it is about, and
+// assigned to, due (overdue, today, the next 7 days, this month, no due date or custom dates) and search, remembered on this
+// device. The task sheet edits title, notes, assignee, due date, priority, status, checklist and the person it is about, and
 // holds the comments.
-// Owners and admins manage every task and project. Bookings teammates see and update their own tasks. Only an owner
+// Owners and admins manage every task. Bookings teammates see and update their own tasks. Only an owner
 // deletes. The server checks all of this on every request.
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
@@ -19,14 +19,12 @@ const STATUS_LABEL = Object.fromEntries(STATUS);
 const PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['urgent', 'Urgent']];
 const PRIORITY_LABEL = Object.fromEntries(PRIORITY);
 const PRIORITY_TONE = { high: 'warn', urgent: 'bad' };
-const PROJECT_STATUS = [['active', 'Active'], ['paused', 'Paused'], ['done', 'Done']];
-const PROJECT_LABEL = Object.fromEntries(PROJECT_STATUS);
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
 
 const tasks = {
   board: byId('task-board'), table: byId('task-table'), rows: byId('task-rows'), feedback: byId('task-feedback'), counts: byId('task-counts'),
-  projects: byId('task-projects'), projectFeedback: byId('project-feedback'), refresh: byId('refresh-tasks'), add: byId('new-task'),
-  addProject: byId('new-project'), filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'), project: byId('task-project'),
+  refresh: byId('refresh-tasks'), add: byId('new-task'),
+  filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'),
   dueCustom: byId('task-due-custom'), dueFrom: byId('task-due-from'), dueTo: byId('task-due-to'),
   search: byId('task-search'), views: byId('task-views'), tab: document.querySelector('#staff-tabs a[href="#tasks"]'),
   bar: byId('task-bar'), ticked: new Set(), data: null, view: 'board', ticket: 0, started: false, me: null, askedAt: 0, drawn: false, countFilters: null,
@@ -68,7 +66,7 @@ function saveFilters() {
   const t = tasks;
   try {
     localStorage.setItem('gh-crm-tasks', JSON.stringify({ who: t.who.value, due: t.due.value, from: t.dueFrom.value, to: t.dueTo.value,
-      project: t.project.value, view: t.view, span: cal.span, kind: cal.kind }));
+      view: t.view, span: cal.span, kind: cal.kind }));
   } catch { /* private mode */ }
 }
 
@@ -84,7 +82,6 @@ async function loadTasks({ news = null } = {}) {
     if (t.dueFrom.value) query.set('from', t.dueFrom.value);
     if (t.dueTo.value) query.set('to', t.dueTo.value);
   }
-  if (t.project.value) query.set('project', t.project.value);
   const search = t.search.value.trim();
   if (search) query.set('q', search);
   t.askedAt = Date.now();
@@ -97,10 +94,10 @@ async function loadTasks({ news = null } = {}) {
     if (news && t.data && text === t.text) return data;
     t.text = text;
     t.data = data;
-    const asked = [t.who.value, t.project.value];
+    const asked = t.who.value;
     fillChoices(data);
-    // A saved teammate or project that is gone falls back to everyone or all projects, and the list loads again.
-    if (asked[0] !== t.who.value || asked[1] !== t.project.value) {
+    // A saved teammate who is gone falls back to everyone, and the list loads again.
+    if (asked !== t.who.value) {
       saveFilters();
       return loadTasks();
     }
@@ -132,7 +129,7 @@ async function loadTasks({ news = null } = {}) {
   }
 }
 
-// Project and teammate choices come from the server, so they always match what it accepts.
+// The teammates come from the server, so they always match what it accepts.
 function fillChoices(data) {
   const t = tasks;
   const keep = (input, choices) => {
@@ -140,7 +137,6 @@ function fillChoices(data) {
     input.replaceChildren(...choices.map(([value, label]) => el('option', { value, text: label })));
     input.value = choices.some(([value]) => value === current) ? current : choices[0][0];
   };
-  keep(t.project, [['', 'All projects'], ...data.projects.map((project) => [project.id, project.name])]);
   keep(t.who, [['', 'Everyone'], ['me', 'Me'], ...data.team.filter((person) => person.email !== data.me).map((person) => [person.email, person.email])]);
   t.countFilters();
 }
@@ -180,7 +176,6 @@ function paint() {
   if (t.view === 'board') paintBoard(shown);
   else if (t.view === 'calendar') paintCalendar();
   else paintList(shown);
-  paintProjects(data.projects);
 }
 
 // A task as staff-give.js knows a piece of work, and its menu (staff-line-menu.js), the same as in My work.
@@ -196,7 +191,7 @@ function taskCard(task) {
   const priority = priorityChip(task);
   const card = el('li', { class: 'crm-card' + (late(task) ? ' is-late' : ''), 'data-id': task.id },
     el('div', { class: 'tk-top' }, el('h4', { text: task.title }), menuOf(task)),
-    el('div', { class: 'pf-line' }, task.person || task.assignee ? personFace(task.person || task.assignee) : null, oneLine([whoHas(task), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
+    el('div', { class: 'pf-line' }, task.person || task.assignee ? personFace(task.person || task.assignee) : null, oneLine([whoHas(task), !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
       total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : ''])),
     due || priority ? el('div', { class: 'crm-chips' }, due, priority) : null);
   draggable(card, 'task:' + task.id);
@@ -205,7 +200,7 @@ function taskCard(task) {
 
 function paintBoard(list) {
   const t = tasks;
-  const filtered = [t.search.value.trim(), t.who.value, t.due.value, t.project.value].some(Boolean);
+  const filtered = [t.search.value.trim(), t.who.value, t.due.value].some(Boolean);
   redraw(t.board, ...STATUS.map(([status, label]) => {
     const rows = list.filter((task) => task.status === status);
     const column = el('ul', { class: 'crm-cards', 'aria-label': label },
@@ -238,12 +233,12 @@ function paintList(list) {
   const t = tasks;
   redraw(t.rows, ...(list.length ? list.map((task) => clickable(el('tr', { class: late(task) ? 'is-late' : null, 'data-id': task.id },
     // data-label names each cell on a phone, where the rows stack as small cards (staff-crm.css).
-    el('th', { scope: 'row' }, el('div', { class: 'wk-named' }, tickOf(task), el('span', { text: task.title }), menuOf(task))), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
+    el('th', { scope: 'row' }, el('div', { class: 'wk-named' }, tickOf(task), el('span', { text: task.title }), menuOf(task))),
     el('td', { 'data-label': 'Assigned to', text: whoHas(task) }), el('td', { 'data-label': 'Due' }, dueChip(task) || dayLabel(task.dueOn)),
     // Most tasks have the normal priority, so a phone leaves it out.
     el('td', { 'data-label': 'Priority', class: task.priority === 'normal' ? 'is-usual' : null }, priorityChip(task) || PRIORITY_LABEL[task.priority]),
     el('td', { 'data-label': 'Status', text: STATUS_LABEL[task.status] })), () => openTask(task.id), 'Open task ' + task.title))
-    : [el('tr', {}, el('td', { colspan: '6', text: 'No tasks match these filters.' }))]));
+    : [el('tr', {}, el('td', { colspan: '5', text: 'No tasks match these filters.' }))]));
 }
 
 // ---------- The calendar ----------
@@ -369,19 +364,6 @@ function paintCalendar() {
   }).catch((error) => { if (cal.ticket === ticket) say(cal.note, 'Calls and interviews could not load. ' + error.message, true); });
 }
 
-function paintProjects(projects) {
-  const t = tasks;
-  t.projects.replaceChildren(...(projects.length ? projects.map((project) => {
-    const card = el('li', { class: 'crm-project' + (project.status === 'done' ? ' is-done' : '') },
-      // Active is what a project usually is, so only the others say so.
-      el('div', { class: 'crm-msg-head' }, el('h3', { text: project.name }), project.status === 'active' ? null : chip(PROJECT_LABEL[project.status] || project.status)),
-      el('progress', { max: String(Math.max(project.total, 1)), value: String(project.done), 'aria-label': project.name + ' progress' }),
-      oneLine([project.done + ' of ' + plural(project.total, 'task') + ' done', project.owner ? 'led by ' + (project.owner === tasks.data?.me ? 'you' : nameOf(project.owner)) : '',
-        project.dueOn ? 'due ' + dayLabel(project.dueOn) : '']));
-    return clickable(card, () => projectSheet(project), 'Open project ' + project.name);
-  }) : [el('li', { class: 'crm-none', text: t.me.can.has('tasks-all') ? 'No projects yet. Add one to group tasks.' : 'No projects yet.' })]));
-}
-
 // ---------- Changes ----------
 async function moveTask(task, status) {
   const t = tasks;
@@ -403,7 +385,7 @@ async function moveTask(task, status) {
 
 async function ensureData() {
   if (!tasks.data) await loadTasks();
-  return tasks.data || { tasks: [], projects: [], team: [], me: tasks.me.email, canManage: false, canDelete: false };
+  return tasks.data || { tasks: [], team: [], me: tasks.me.email, canManage: false, canDelete: false };
 }
 
 // The links in a task's notes, as buttons: an ApplyJet task names the role that waits ("…/staff#apply-queue?match=…",
@@ -455,7 +437,7 @@ function taskForm(data, task, comments, prefill = {}) {
   const value = task || {
     // A new task starts with the person making it, as in most CRMs; a manager can pick someone else.
     title: prefill.title || '', notes: '', status: 'todo', priority: 'normal', assignee: data.me, dueOn: '',
-    projectId: prefill.projectId || '', contactEmail: prefill.contactEmail || '', checklist: [], enquiryId: prefill.enquiryId || '',
+    contactEmail: prefill.contactEmail || '', checklist: [], enquiryId: prefill.enquiryId || '',
   };
   let checklist = value.checklist.map((item) => ({ text: item.text, done: item.done }));
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
@@ -464,11 +446,8 @@ function taskForm(data, task, comments, prefill = {}) {
   notes.value = value.notes || '';
   const status = choiceRow('Status', 'status', STATUS, value.status);
   const priority = choiceRow('Priority', 'priority', PRIORITY, value.priority);
-  // A task keeps its project and person even when they are not in today's lists (a teammate whose access was removed),
+  // A task keeps its person even when they are not in today's list (a teammate whose access was removed),
   // so saving another field never clears them.
-  const projects = data.projects.map((item) => [item.id, item.name]);
-  if (value.projectId && !projects.some(([id]) => id === value.projectId)) projects.push([value.projectId, value.projectName || 'Current project']);
-  const project = select('projectId', [['', 'No project'], ...projects], value.projectId || '');
   const people = data.team.map((person) => [person.email, person.email === data.me ? person.email + ' (you)' : person.email]);
   if (value.assignee && !people.some(([email]) => email === value.assignee)) people.push([value.assignee, value.assignee + ' (no access now)']);
   const assignee = select('assignee', manage ? [['', task?.lead ? 'The lead of the customer: ' + workName(task.lead) : 'Not assigned'], ...people] : [[data.me, data.me + ' (you)']], value.assignee || '');
@@ -544,7 +523,7 @@ function taskForm(data, task, comments, prefill = {}) {
   // Somebody else changed the task while this sheet was open: what they changed comes into the form, what is typed here stays. Without this the next
   // save wrote the old words back over theirs. True when both changed the same box: then the sheet says so before a save replaces theirs.
   const boxes = () => [['title', 'the title', title], ['notes', 'the notes', notes], ['status', 'the status', status], ['priority', 'the priority', priority], ['dueOn', 'the due date', due],
-    ['projectId', 'the project', project, 'projectName'], ...(knows ? [['contactEmail', 'who it is about', contact.field]] : []), ...(manage ? [['assignee', 'who has it', assignee]] : [])];
+    ...(knows ? [['contactEmail', 'who it is about', contact.field]] : []), ...(manage ? [['assignee', 'who has it', assignee]] : [])];
   function takeNewer(fresh) {
     const both = [];
     for (const [key, words, box, label] of boxes()) {
@@ -621,7 +600,7 @@ function taskForm(data, task, comments, prefill = {}) {
     el('label', {}, 'Title', title),
     status, priority,
     el('div', { class: 'fields-2' }, el('label', {}, 'Assigned to', assignee), el('label', {}, 'Due date', due)),
-    el('div', { class: 'fields-2' }, el('label', {}, 'Project', project), knows ? contact : null),
+    knows ? contact : null,
     ofRole.box,
     el('label', {}, 'Notes', notes),
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Checklist' }), progress, items,
@@ -635,7 +614,7 @@ function taskForm(data, task, comments, prefill = {}) {
       return false;
     }
     const fields = { title: title.value.trim(), notes: notes.value.trim(), status: status.value, priority: priority.value, dueOn: due.value || null,
-      projectId: project.value || null, ...(knows ? { contactEmail: contact.field.value.trim() || null } : {}) };
+      ...(knows ? { contactEmail: contact.field.value.trim() || null } : {}) };
     if (manage) fields.assignee = assignee.value || null;
     const step = addTyped(); // typed, and "Add item" not pressed yet
     const resume = pause(...[save, quick].filter(Boolean));
@@ -646,7 +625,7 @@ function taskForm(data, task, comments, prefill = {}) {
       if (step && !stepped) { refused = true; return false; }
       if (task) {
         const before = { title: task.title, notes: task.notes || '', status: task.status, priority: task.priority, dueOn: task.dueOn || null,
-          projectId: task.projectId || null, contactEmail: task.contactEmail || null, assignee: task.assignee || null };
+          contactEmail: task.contactEmail || null, assignee: task.assignee || null };
         const changes = Object.fromEntries(Object.entries(fields).filter(([key, next]) => (next ?? null) !== (before[key] ?? null)));
         if (!Object.keys(changes).length) {
           if (!step) say(feedback, 'Nothing to save.');
@@ -752,87 +731,6 @@ async function newTaskSheet(prefill = {}) {
   document.querySelector('.d-sheet input[name="title"]')?.focus();
 }
 
-// ---------- Projects ----------
-function projectSheet(project) {
-  const data = tasks.data;
-  const manage = data?.canManage;
-  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-  // All of them: the other filters go, and so does the calendar, which has no place for a task without a date.
-  const show = button('Show its tasks', () => {
-    const t = tasks;
-    t.project.value = project.id;
-    t.search.value = t.due.value = t.who.value = '';
-    t.dueCustom.hidden = true;
-    if (t.view === 'calendar') t.view = 'board';
-    saveFilters();
-    closeSheet();
-    loadTasks();
-  });
-  const body = [el('p', { class: 'crm-meta', text: project ? project.done + ' of ' + plural(project.total, 'task') + ' done' : 'Group related tasks and follow their progress.' })];
-  if (project?.description && !manage) body.push(el('p', { text: project.description }));
-  if (project) body.push(el('div', { class: 'crm-about' }, el('div', { class: 'portal-actions' }, show)));
-  if (manage) {
-    const name = el('input', { name: 'name', type: 'text', maxlength: '80', required: true, value: project?.name || '' });
-    const description = el('textarea', { name: 'description', rows: '3', maxlength: '2000' });
-    description.value = project?.description || '';
-    const leads = data.team.map((person) => [person.email, person.email]);
-    if (project?.owner && !leads.some(([email]) => email === project.owner)) leads.push([project.owner, project.owner + ' (no access now)']);
-    const owner = select('owner', [['', 'No lead'], ...leads], project?.owner || '');
-    const status = select('status', PROJECT_STATUS, project?.status || 'active');
-    const due = el('input', { name: 'dueOn', type: 'date', min: '2020-01-01', max: '2100-12-31', value: project?.dueOn || '' });
-    const save = el('button', { type: 'submit', class: 'button primary', text: project ? 'Save project' : 'Create project' });
-    const actions = el('div', { class: 'portal-actions' }, save);
-    if (project && data.canDelete) {
-      const remove = button('Delete project', async () => {
-        if (!window.confirm('Delete this project? Its tasks stay, without a project.')) return;
-        try {
-          await api('/api/staff/projects/' + encodeURIComponent(project.id), { method: 'DELETE' });
-          if (tasks.project.value === project.id) tasks.project.value = '';
-          close();
-          say(tasks.projectFeedback, 'Project deleted. Its tasks are kept.');
-          loadTasks();
-        } catch (error) {
-          sayWhy(feedback, tasks.projectFeedback, error);
-          refocus(remove, feedback, true);
-        }
-      });
-      remove.classList.add('ct-danger');
-      actions.append(remove);
-    }
-    const form = el('form', { class: 'portal-form crm-task-form', novalidate: true }, el('label', {}, 'Name', name), el('label', {}, 'Description', description),
-      el('div', { class: 'fields-2' }, el('label', {}, 'Lead', owner), el('label', {}, 'Status', status)), el('label', {}, 'Due date', due), actions, feedback);
-    const close = () => { if (inSight(form)) closeSheet(); };
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (!name.value.trim()) {
-        say(feedback, 'Give the project a name.', true);
-        return name.focus();
-      }
-      const fields = { name: name.value.trim(), description: description.value.trim(), owner: owner.value || null, status: status.value, dueOn: due.value || null };
-      // An edit sends only what changed, so a lead who has since lost access stays unless someone picks another.
-      const data = project ? Object.fromEntries(Object.entries(fields).filter(([key, next]) => (next ?? null) !== ((key === 'description' ? project.description || '' : project[key]) ?? null))) : fields;
-      if (project && !Object.keys(data).length) return say(feedback, 'Nothing to save.');
-      // The version this sheet was opened with, so an old copy never replaces a newer one (QA 23 Dec 2026, G7).
-      if (project) data.updatedAt = project.updatedAt;
-      const resume = pause(save);
-      let refused = false;
-      try {
-        await api(project ? '/api/staff/projects/' + encodeURIComponent(project.id) : '/api/staff/projects', { method: project ? 'PATCH' : 'POST', data });
-        close();
-        say(tasks.projectFeedback, project ? 'Project saved.' : 'Project created: ' + fields.name + '.');
-        loadTasks();
-      } catch (error) {
-        refused = true;
-        sayWhy(feedback, tasks.projectFeedback, error);
-      } finally {
-        resume(refused ? feedback : null);
-      }
-    });
-    body.push(form);
-  }
-  openSheet({ kicker: project ? 'Project · ' + (PROJECT_LABEL[project.status] || project.status) : 'New project', title: project?.name || 'New project', body: el('div', {}, ...body) });
-}
-
 // ---------- Start ----------
 function start() {
   const t = tasks;
@@ -844,14 +742,12 @@ function start() {
   if ([...t.due.options].some((option) => option.value === saved.due)) t.due.value = saved.due;
   for (const [input, value] of [[t.dueFrom, saved.from], [t.dueTo, saved.to]]) input.value = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : '';
   t.dueCustom.hidden = t.due.value !== 'custom';
-  // Teammate and project choices arrive with the first load; the saved ones are put back then.
+  // The teammates arrive with the first load; the saved one is put back then.
   t.who.append(el('option', { value: saved.who || '', text: saved.who || 'Everyone' }));
   t.who.value = saved.who || '';
-  t.project.append(el('option', { value: saved.project || '', text: saved.project ? 'Saved project' : 'All projects' }));
-  t.project.value = saved.project || '';
-  t.countFilters = foldFilters(t.filters, () => [t.who.value, t.due.value, t.project.value].filter(Boolean).length);
+  t.countFilters = foldFilters(t.filters, () => [t.who.value, t.due.value].filter(Boolean).length);
   t.started = true;
-  for (const input of [t.who, t.due, t.project, t.dueFrom, t.dueTo]) {
+  for (const input of [t.who, t.due, t.dueFrom, t.dueTo]) {
     input.addEventListener('change', () => {
       t.dueCustom.hidden = t.due.value !== 'custom';
       saveFilters();
@@ -870,14 +766,6 @@ function start() {
   }
   t.refresh.addEventListener('click', () => { say(t.feedback, ''); forget('/api/staff/calendar'); loadTasks(); });
   t.add.addEventListener('click', () => newTaskSheet());
-  // The choices in the form come with the tasks. When those did not load, they are asked for once more.
-  t.addProject.addEventListener('click', async () => {
-    const resume = pause(t.addProject);
-    await ensureData();
-    resume();
-    say(t.projectFeedback, t.data ? '' : 'The projects did not load. Try again in a moment.', true);
-    if (t.data) projectSheet(null);
-  });
   loadTasks();
   onTabOpen(t.board, () => {
     if (t.data && !t.drawn) paint();

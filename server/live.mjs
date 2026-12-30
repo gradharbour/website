@@ -22,7 +22,7 @@ const LIVE_AREAS = [
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
   { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },
-  { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Created project', 'Updated project', 'Deleted project', 'Automation: created task', 'ApplyJet: created'] },
+  { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Automation: created task', 'ApplyJet: created'] },
   // Who does what (team-work.mjs): for the team only.
   { area: 'work', need: 'bookings', words: ['Website message given to a teammate', 'Task given to a teammate', 'Work of a teammate given on', 'Work settings of a teammate changed', 'Team work settings changed'] },
   { area: 'work', words: ['Roles given to a teammate', 'Responsible teammate changed', 'Customer message given to a teammate', 'Call given to a teammate'] },
@@ -30,7 +30,7 @@ const LIVE_AREAS = [
     'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent',
     'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation rule', 'Automation test run',
     'Added a person to Contacts', 'Added a company to Contacts', 'Changed a person in Contacts', 'Changed people in Contacts', 'Changed a company in Contacts', 'Merged two people in Contacts', 'Erased a person from Contacts',
-    'Removed a timeline entry', 'Removed a company from Contacts', 'Removed a deal from Contacts', 'Removed a Contacts list', 'Opened a deal', 'Moved a deal to', 'Changed a deal', 'Saved a Contacts list', 'Imported people into Contacts',
+    'Removed a timeline entry', 'Removed a company from Contacts', 'Removed a Contacts list', 'Saved a Contacts list', 'Imported people into Contacts',
     'Undid an import in Contacts', 'Contacts feed sent people', 'Changed CRM settings', 'Changed WhatsApp settings', 'Changed company details', 'Ticked a launch task', 'Unticked a launch task', 'Funnel email drafts', 'AI draft answers',
     'Published knowledge entry', 'Rolled back knowledge entry', 'Archived knowledge entry', 'Acknowledged changed code facts', 'Loaded starter library', 'Copied reply templates', 'Saved workflow layout', 'CV cleanup run',
     'Granted admin access', 'Granted applications access', 'Granted booking access', 'Removed admin access', 'Removed applications access', 'Removed booking access'],

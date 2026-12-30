@@ -1049,27 +1049,6 @@ await section('Paid services are one fold that says how many run; a day they wer
   for (const item of bought) assert.match(item.querySelector('.crm-meta').textContent, /^Paid service · \d{1,2} \w+ \d{4}$/);
 });
 
-await section('On the deals board a day that has passed is a red chip; any other day is plain words.', async () => {
-  for (const [id, stage, day] of [['deal-late', 'qualified', -3], ['deal-soon', 'new', 12], ['deal-won', 'won', -9]]) {
-    run(`INSERT INTO crm_deals (id, name, stage, amount_cents, close_on, person_id, closed_at, created_by, created_at, updated_by, updated_at)
-      VALUES (?, ?, ?, 45000, ?, 'person-05', ?, 'owner@example.com', ?, 'owner@example.com', ?)`, id, id, stage, inDays(day), stage === 'won' ? ago(1) : null, ago(30), ago(1));
-  }
-  const page = await openContacts();
-  page.button('Deals', page.box).click();
-  await page.until(() => page.box.querySelectorAll('.crm-card').length === 3, 'the deals');
-  const card = (name) => page.box.querySelectorAll('.crm-card').find((item) => item.querySelector('h4').textContent === name);
-  assert.match(card('deal-late').querySelector('.d-chip').textContent, /^Overdue, \d{1,2} \w{3}/);
-  assert.equal(card('deal-late').querySelector('.d-chip').dataset.tone, 'bad');
-  assert.match(card('deal-soon').querySelector('.crm-meta').textContent, /^€450\.00 · Person 05 · closes \w+, \d/);
-  assert.match(card('deal-won').querySelector('.crm-meta').textContent, / · closed \w+, \d/);
-  assert.equal(card('deal-soon').querySelector('.d-chip') || card('deal-won').querySelector('.d-chip'), null);
-  // Dragging works with a mouse only: those words have a class of their own, which staff-crm.css hides on a touch screen. The same in Tasks.
-  const hint = page.box.querySelectorAll('.crm-meta').find((item) => /180 days/.test(item.textContent));
-  assert.equal(hint.textContent, 'Open a deal to change it, or drag it to another stage. Won and lost deals stay here for 180 days.');
-  assert.equal(hint.querySelector('.crm-drag').textContent, ', or drag it to another stage');
-  assert.equal(page.document.getElementById('task-drag').classList.contains('crm-drag'), true);
-});
-
 await section('A list of Contacts that did not load says why, can be asked again, and the reason goes when it did load.', async () => {
   const page = await deskPage();
   const box = page.document.getElementById('contacts');
@@ -1086,8 +1065,9 @@ await section('A list of Contacts that did not load says why, can be asked again
   assert.equal(line.hidden, true, 'the reason is gone');
   assert.equal(page.document.activeElement.dataset.object, 'people', 'the button is gone, the keyboard is on the choice above the list');
   // The same for the other lists, and by opening the tab again. Whoever is typing meanwhile stays in the box.
-  for (const [name, path, there] of [['Companies', '/api/staff/crm/companies', '.ct-companies tbody tr'], ['Deals', '/api/staff/crm/deals', '.crm-card'], ['Imports', '/api/staff/crm/imports', '.ct-import-list tbody tr']]) {
+  for (const [name, path, there] of [['Companies', '/api/staff/crm/companies', '.ct-companies tbody tr'], ['Imports', '/api/staff/crm/imports', '.ct-import-list tbody tr']]) {
     page.refuse = path;
+    if (name === 'Imports') page.button('People', box).click(); // it stands beside "Add person"
     page.button(name, box).click();
     const search = name === 'Companies' ? page.field('Search', box) : null;
     search?.focus();
@@ -1114,7 +1094,7 @@ await section('A change shows in the list behind its sheet, also when the sheet 
   page.close();
   answer();
   await page.until(() => /Analyst/.test(row().textContent), 'the change in the list');
-  // Deals and companies: the card or the name that opened the sheet is drawn again, and has the focus.
+  // Companies: the name that opened the sheet is drawn again, and has the focus.
   const opened = async (item, title) => {
     item.focus();
     item.click();
@@ -1126,13 +1106,6 @@ await section('A change shows in the list behind its sheet, also when the sheet 
     await page.until(() => /Saved\./.test(page.sheet().textContent), 'the confirmation');
     page.close();
   };
-  page.button('Deals', page.box).click();
-  const card = () => page.box.querySelectorAll('.crm-card').find((item) => item.querySelector('h4').textContent === 'deal-soon');
-  const before = await page.until(card, 'the deals');
-  await opened(before, 'deal-soon');
-  await saved('Amount', '260');
-  await page.until(() => /260\.00/.test(card()?.textContent), 'the new amount');
-  assert.ok(card() !== before && page.document.activeElement === card(), 'back on the deal');
   page.button('Companies', page.box).click();
   const name = await page.until(() => page.button('Company One', page.box), 'the companies');
   await opened(name, 'Company One');
@@ -1195,10 +1168,7 @@ await section('An answer that comes late leaves a sheet that was opened meanwhil
   await late('Add person', [['Email', 'late@example.com']], /Added to Contacts\./);
   page.button('Companies', page.box).click();
   await late('Add company', [['Name', 'Late Limited']], /Company added\./);
-  page.button('Deals', page.box).click();
-  await late('New deal', [['Deal', 'Late deal'], ['Person', 'person09@example.com']], /Deal opened\./);
-  assert.deepEqual([one("SELECT COUNT(*) AS n FROM crm_people WHERE email = 'late@example.com'").n, one("SELECT COUNT(*) AS n FROM crm_companies WHERE name = 'Late Limited'").n,
-    one("SELECT COUNT(*) AS n FROM crm_deals WHERE name = 'Late deal'").n], [1, 1, 1]);
+  assert.deepEqual([one("SELECT COUNT(*) AS n FROM crm_people WHERE email = 'late@example.com'").n, one("SELECT COUNT(*) AS n FROM crm_companies WHERE name = 'Late Limited'").n], [1, 1]);
   // Erased, and somebody else is open by then.
   await page.open('late@example.com');
   page.button('Erase this person', page.sheet()).click();
@@ -1213,7 +1183,6 @@ await section('An answer that comes late leaves a sheet that was opened meanwhil
   assert.equal(page.document.querySelector('.d-sheet').hidden, false);
   page.close();
   await page.until(() => !page.names().includes('late@example.com'), 'the list to follow');
-  run("DELETE FROM crm_deals WHERE name = 'Late deal'");
 });
 
 await section('Erase says before what goes, and after what stays because it may be somebody else\'s.', async () => {
@@ -1538,38 +1507,6 @@ await section('The filters of Tasks fold behind one button that counts them.', a
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
 });
 
-await section('"Show its tasks" shows all tasks of the project, whatever the filters and the view were.', async () => {
-  run("INSERT INTO staff_projects (id, name, status, created_by, created_at, updated_at) VALUES ('intake', 'January intake', 'active', 'owner@example.com', ?1, ?1)", ago(9));
-  task('Without a date');
-  run("UPDATE staff_tasks SET project_id = 'intake', assignee_email = 'mate@example.com' WHERE id = 'Without a date'");
-  const page = await deskPage(OWNER, { 'gh-crm-tasks': { view: 'calendar', who: 'me', due: 'custom', from: inDublin(-30), to: inDublin(-20) } });
-  page.show('tasks');
-  (await page.until(() => page.document.querySelector('#task-projects .crm-project'), 'the project')).click();
-  page.button('Show its tasks').click();
-  await page.until(() => page.document.querySelectorAll('#task-board .crm-card').length, 'the board');
-  assert.deepEqual(page.document.querySelectorAll('#task-board h4').map((item) => item.textContent), ['Without a date']);
-  assert.equal(page.document.getElementById('task-board').hidden, false, 'a task without a date is in no calendar');
-  assert.equal(page.document.getElementById('task-filters').querySelector('.crm-filters').textContent, 'Filters1');
-  assert.equal(page.document.querySelector('.d-sheet').hidden, true);
-});
-
-await section('The description of a project stands once: in its box for who may change it, as text for the others.', async () => {
-  run("UPDATE staff_projects SET description = 'Graduates starting in January.' WHERE id = 'intake'");
-  const words = async (canManage) => {
-    const page = await openTasks();
-    const project = () => page.document.querySelector('#task-projects .crm-project');
-    const before = project();
-    page.plus = ['/api/staff/tasks', { canManage }];
-    page.document.getElementById('refresh-tasks').click();
-    await page.until(() => project() !== before, 'the fresh project');
-    project().click();
-    const sheet = page.document.querySelector('.d-sheet-body');
-    return [sheet.querySelectorAll('p').filter((item) => item.textContent === 'Graduates starting in January.').length, page.field('Description', sheet)?.value];
-  };
-  assert.deepEqual(await words(true), [0, 'Graduates starting in January.']);
-  assert.deepEqual(await words(false), [1, undefined]);
-});
-
 await section('When the sheet of a task closes, the focus is on its card, also when the board was drawn again meanwhile.', async () => {
   const page = await openTasks();
   const before = page.card('Later one');
@@ -1767,21 +1704,6 @@ await section('A task that is saved late leaves the task that was opened meanwhi
   assert.equal(page.document.querySelector('.d-sheet').hidden, false);
   assert.equal(title(), 'Next one');
   run("DELETE FROM staff_tasks WHERE id IN ('Slow one', 'Next one')");
-});
-
-await section('"New project" works also when the tasks did not load at first, and says so when they still do not.', async () => {
-  const page = await deskPage();
-  page.refuse = '/api/staff/tasks';
-  page.document.getElementById('refresh-tasks').click();
-  await page.until(() => /The server is busy/.test(page.document.getElementById('task-feedback').textContent), 'the reason');
-  page.show('tasks');
-  await page.settle();
-  page.document.getElementById('new-project').click();
-  await page.until(() => /did not load/.test(page.document.getElementById('project-feedback').textContent), 'the reason beside the button');
-  page.refuse = '';
-  page.document.getElementById('new-project').click();
-  await page.until(() => page.button('Create project'), 'the form');
-  assert.equal(page.document.getElementById('project-feedback').hidden, true);
 });
 
 // ---------- A double click ----------
@@ -2080,8 +2002,7 @@ await section('Refresh keeps the keyboard focus, and older messages go on with t
   await refreshed('messages', byId('refresh-drafts'));
   await refreshed('messages', () => page.button('Refresh', page.document.getElementById('unified-inbox')));
   await refreshed('tasks', byId('refresh-tasks'));
-  await refreshed('growth', byId('refresh-leads'));
-  await refreshed('growth', byId('refresh-channels'));
+  await refreshed('growth', byId('refresh-funnel'));
   page.go('#hiring-contacts?view=roles');
   await refreshed('hiring-contacts', () => page.button('Refresh', page.document.getElementById('hc-root')));
   await refreshed('whatsapp', byId('wa-refresh'));

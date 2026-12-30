@@ -232,7 +232,7 @@ assert.deepEqual(candidate.service.answers, [
   ['Programme types', answers.programmeTypes], ['Availability to share', answers.availability], ['Share availability with recruiters', 'Yes'],
   ['Daily application limit', '4'], ['Authorised to work where you are applying', 'Yes'], ['Work authorisation details', answers.workRight],
   ['Sponsorship', 'Needs sponsorship'], ['Minimum annual salary', '€38,000'], ['Excluded employers', answers.exclusions],
-  ['Reusable application answers', answers.answers], ['Application emails', 'Daily digest'],
+  ['Reusable application answers', answers.answers],
   ['Phone', answers.phone], ['City or county', answers.city], ['Visa or residence status', 'Stamp 1G'], ['Permission valid until', '31 Aug 2027'],
   ['Notice period', 'Immediate'], ['Earliest start date', '1 Feb 2027'], ['Expected salary (EUR per year)', '€42,000'],
   ['Current job title', answers.currentTitle], ['Current employer', answers.currentEmployer], ['Highest education', "Master's degree"],
@@ -242,7 +242,7 @@ assert.deepEqual(candidate.service.answers, [
 const draftId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(drafter['oai-authenticated-user-email']).id;
 const draft = (await call('/api/staff/candidates/' + encodeURIComponent(draftId), { headers: owner })).candidate.service;
 assert.equal(draft.status, 'Draft, not switched on');
-assert.deepEqual(draft.answers.map(([label]) => label), ['Full name', 'Target roles', 'Share availability with recruiters', 'Daily application limit', 'Application emails']);
+assert.deepEqual(draft.answers.map(([label]) => label), ['Full name', 'Target roles', 'Share availability with recruiters', 'Daily application limit']);
 assert.equal((await call('/api/staff/support', { headers: owner })).messages[0].message, 'Can you check my LinkedIn headline?');
 
 // A returning visitor: fit check, then CV check, then a booking without the fit check reference. The booking links to

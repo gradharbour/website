@@ -9,7 +9,7 @@ import { customerChanged, customerDashboard, openCustomer, say, whenStaffReady }
 import { pick } from '/staff-pick.js';
 import { chooseLead, hasLead, leadButton, leadFilter } from '/staff-give.js';
 import { foldFilters, inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
-import { act, chip, drop, el, longDay, note, person, plural, shortList } from '/staff-customer-kit.js';
+import { act, drop, el, longDay, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
 import { changeOf, dayBox, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
 import { rulesView } from '/staff-writer-rules.js';

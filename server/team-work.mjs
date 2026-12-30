@@ -441,7 +441,7 @@ async function workStory(env, user, can, asked) {
   if (about.starts) add(about.starts, about.starts > now() ? 'The call begins' : 'The call began', { next: about.starts > now(), late: false });
   return json({ entries: entries.sort((a, b) => (a.at < b.at ? -1 : Number(a.at > b.at))), before: null });
 }
-const WORK_STORY_CHANGED = { title: 'Title changed', notes: 'Notes changed', priority: 'Priority changed', checklist: 'Checklist changed', projectId: 'Project changed', contactEmail: 'Person changed' };
+const WORK_STORY_CHANGED = { title: 'Title changed', notes: 'Notes changed', priority: 'Priority changed', checklist: 'Checklist changed', contactEmail: 'Person changed' };
 const WORK_STORY_WORDS = { 'Task moved to Done': 'Done', 'Marked website message replied': 'Answered', 'Closed website message': 'Closed', 'Reopened website message': 'Opened again', 'Took a WhatsApp chat': 'Taken', 'Handed a WhatsApp chat back to the assistant': 'Given back to the assistant', 'Closed a WhatsApp chat': 'Closed' };
 
 // ---------- Giving ----------

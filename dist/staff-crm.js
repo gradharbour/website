@@ -449,7 +449,7 @@ const LEAD_STAGE = Object.fromEntries(LEAD_STAGES);
 const OPEN_STAGES = new Set(['new', 'contacted', 'call_booked']);
 const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
 const leads = {
-  board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
+  board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-funnel'), summary: byId('lead-summary'),
   rows: [], offset: null, ticket: 0, askedAt: 0, dates: null,
 };
 // Something changed that the board shows. It loads again now when it is on screen, or else when Growth is opened next.
@@ -621,7 +621,7 @@ function startLeads() {
 }
 
 // ---------- Growth: where leads come from, and tracked links ----------
-const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0, askedAt: 0 };
+const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-funnel'), dates: null, ticket: 0, askedAt: 0 };
 
 async function loadChannels() {
   const ticket = ++channels.ticket;

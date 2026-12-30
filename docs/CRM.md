@@ -1,8 +1,8 @@
 # Operations CRM
 
-Operations (https://gradharbour.com/staff) is the team's CRM. Every website form lands in one inbox with spam checks and the channel the person came from. Leads move on a board, calls book themselves with Google Meet, the team shares tasks, and the owner can export everything to Excel, CSV or a Google Sheet. The company Gmail sends the emails through a small Google Apps Script, the bridge, so no paid mail or calendar service is needed.
+Operations (https://gradharbour.com/staff) is the team's CRM. Every website form lands in one inbox with spam checks and the channel the person came from. Leads move on a board, calls book themselves with Google Meet, the team shares tasks, and the owner can export everything to Excel. The emails about forms and calls go through Resend, like the log-in codes. The company Gmail can be connected through a small Google Apps Script, the bridge, for Google Meet links and a Google Sheet.
 
-The bridge is optional. Without it, Operations, the spam checks, the leads board, tasks and exports all work, and the website falls back to the older receipts in `docs/booking-mail.gs`. With it, booking emails, Meet links, reminders, form alerts, task emails, busy times, Gmail reply tracking and the Google Sheet switch on.
+The bridge is optional. Without it everything works, and `crmMailTick` in `server/crm.mjs` sends the emails through Resend on the 5-minute job: form alerts, receipts, booking confirmations and changes, reminders before a call, task emails and WhatsApp hand-offs. They come from `noreply@` the site's domain, and an answer goes to the company mailbox or, for a form alert, to the person who wrote. At most 40 a day go this way, because Resend's free plan sends 100 a day and the log-in codes need it too; emails about a booking always go. An email is tried 5 times and is not sent when it is older than 2 days. With the bridge, the company Gmail sends them, and Meet links, busy times, Gmail reply tracking and the Google Sheet switch on. Check: `node server/check-form-mail.mjs`.
 
 ## Views and who sees them
 
@@ -15,15 +15,15 @@ The server checks the role on every request, so a hidden page or button is never
 | Pipeline | Applications across customers, with the CV each one used and its score. What a person should do first stands on top | Yes | Yes | No | No |
 | Apply queue | Every role to decide, to apply for or to check, with its CV, letter, answers and log-in | Yes | Yes | The roles they have or may take, from Ready to apply on | No |
 | Customers | Customer progress with the lead of each customer and LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No | No |
-| Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No | No |
+| Contacts | Everyone GradHarbour knows in segments, companies, imports and the scraper feed | Yes | Yes | No | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | No | Yes |
-| Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks | Own tasks |
+| Tasks | Task board and list | All tasks | All tasks | Own tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No | No |
 | Team | Team access (owners only), ApplyJet agents, activity log | Yes | Yes | No | No |
-| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No | No |
+| Settings | Form and booking emails, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No | No |
 | Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | No | Only the older engine |
 
-Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
+Only an owner deletes tasks, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
 
 ### Access
 
@@ -115,16 +115,15 @@ The rules are in `docs/OPERATIONS.md`, Team work. On the screen:
 - **Days away, who covers, the morning email** (`staff-work-settings.js`): everybody sets their own under "…" on My work. An owner sets those of a colleague, and how many roles a day, under Team, Team access, "Work".
 - With the keyboard: up and down move, Enter opens, Space ticks, G opens Give to, Escape closes and then clears the ticks.
 
-## Tasks and projects
+## Tasks
 
 Tasks sit on a board (To do, Doing, Waiting, Done) or in a list. Drag a card to change its status.
 
-- Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates), project and search.
-- The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.
+- Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates) and search.
+- The task sheet edits the title, notes, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.
 - In the list several open tasks can be ticked and given to somebody or moved to another day together.
-- Projects group tasks and show how far each one has got.
-- Owners and admins manage every task and project. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes. A task with the email address of a customer on it is about that customer, and without a person of its own it is with their lead (`docs/OPERATIONS.md`, Team work).
-- What is due comes in one email each morning. With the bridge on, a teammate also gets an email for each task someone gives them when an owner turns that on (Settings > Task emails, off as standard).
+- Owners and admins manage every task. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes. A task with the email address of a customer on it is about that customer, and without a person of its own it is with their lead (`docs/OPERATIONS.md`, Team work).
+- What is due comes in one email each morning. A teammate also gets an email for each task someone gives them when an owner turns that on (Settings > Task emails, off as standard).
 
 ## Calls and the private link
 
@@ -132,7 +131,7 @@ Intro calls are booked at https://gradharbour.com/book-call. Signed-in customers
 
 After booking, the guest gets a private link, `/book-call?manage=<id>.<signature>`, on the confirmation page and in every email. It shows the call and lets them move or cancel it until the call starts. The link is signed with `GRADHARBOUR_CONTACT_KEY`, so nothing secret is stored and the link keeps working after a move.
 
-With the bridge on, each booking gets a Google Calendar event with a Meet link (Google invites the guest), a confirmation email with the time, the Meet link and the private link (with Calendar off, the email carries a calendar file instead), and a reminder 24 hours before calls booked more than 26 hours ahead. A move updates the event and emails the new time. A cancel, by the guest or by the team, removes the event and emails the guest a link to book again. Without the bridge, the booking page says the time is held and the team confirms by email.
+Each booking gets a confirmation email with the time, the private link and a calendar file, and a reminder 24 hours before calls booked more than 26 hours ahead. A move emails the new time. A cancel, by the guest or by the team, emails the guest a link to book again. With the bridge on, each booking also gets a Google Calendar event with a Meet link (Google invites the guest): the email then holds the Meet link instead of the file, a move updates the event and a cancel removes it. Without the bridge the team sends the call link before the call.
 
 ## Settings (owners)
 
@@ -144,7 +143,7 @@ Two owners can have Settings open at once. Each save carries the version the pag
 
 | Panel | What it sets |
 | --- | --- |
-| Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
+| Form and booking emails | Who sends them (Resend, or the company Gmail once the bridge is connected), emails waiting and failed, sent in the last 7 days. With the bridge also its last check-in, Gmail sends left today, Google Calendar and Meet, and busy times |
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
 | AI spend caps | Most WhatsApp AI answers a day (100 by default), 0 to stop them, counted per Irish day (the most cloud runs a day, 50 by default, are set in Control > Defaults); the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
@@ -154,7 +153,7 @@ Two owners can have Settings open at once. Each save carries the version the pag
 | Task emails and Google Sheet | Email a teammate when someone gives them a task or a chat (off as standard); keep a Google Sheet of every form up to date |
 | Applying | A link. The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does), how many customers one run works on at a time (1 to 8) and the runs a day are values of the applying tool, and stand with its other values in Control > Defaults. The two switches Cloud applying and Account access wording are shown there and cannot be changed on a page |
 | Old CV files | A button that deletes CV files no customer and no application uses: files left when a delete did not work or an upload did not finish. It asks first, takes up to 25 files a press, and is in the activity log as "CV cleanup run" |
-| Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
+| Export data | One Excel workbook for the chosen dates, with or without spam |
 
 ## Email the team (owners)
 
@@ -169,7 +168,7 @@ Code: `server/team-email.mjs`, `dist/staff-team-email.js`. It needs `GRADHARBOUR
 
 ## Exports and the Google Sheet
 
-The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions), and one each for tasks, applications, service deliverables, people, companies and deals, with labelled columns and Irish dates. The Applications sheet has, for each application, the customer, company, role, status, the CV used, its score and score type (ATS Hound out of 100, or the share of the advert's requirements found), the missing keywords, whether a cover letter went with it, the evidence link, the follow-up date and the job link. The Service deliverables sheet has each service's status, the score before and after (such as the LinkedIn profile out of 100), the note, the file link and who updated it. The browser builds the Excel or CSV file; the server only sends the rows.
+The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions), and one each for tasks, applications, service deliverables, people and companies, with labelled columns and Irish dates. The Applications sheet has, for each application, the customer, company, role, status, the CV used, its score and score type (ATS Hound out of 100, or the share of the advert's requirements found), the missing keywords, whether a cover letter went with it, the evidence link, the follow-up date and the job link. The Service deliverables sheet has each service's status, the score before and after (such as the LinkedIn profile out of 100), the note, the file link and who updated it. The browser builds the Excel file; the server only sends the rows.
 
 The browser asks for one sheet at a time, in parts of 500 rows (`GET /api/staff/crm/export?sheet=People`, then `&after=<next>&log=<log>` until `next` is null), because all sheets in one answer took more processing time than the Workers Free plan allows. A CSV loads only its own sheet. Every export is one line in the activity log with its row count, dates and sheets, however many parts it took. Without `sheet` the route still answers with everything at once.
 
@@ -208,7 +207,7 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 
 ## Data and checks
 
-- Migration `0022_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes.
+- Migration `0022_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes. `staff_projects` and `staff_tasks.project_id` have not been used since projects left Tasks (30 December 2026); the table stays.
 - Secrets: `GRADHARBOUR_BRIDGE_KEY` (32 or more characters) turns the bridge on. `GRADHARBOUR_CONTACT_KEY` signs the private links and form times.
 - Code: `server/crm.mjs` (settings, checks, channels, alerts, the person sheet, bridge routes), `server/crm-booking.mjs` (hours, busy times, the private link), `server/crm-tasks.mjs`, `server/crm-export.mjs`; screens in `dist/staff-crm*.js`, `dist/staff-tasks.js`, `dist/staff-settings.js` and `dist/staff-export.js`.
 - `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports. `node server/check-staff-settings.mjs` uses the Settings screen itself (without a browser) against the real server.
@@ -296,17 +295,17 @@ Migration `0025_service_access` adds `customer_services`. Which services there a
 
 ## Contacts
 
-Contacts is the database of everyone GradHarbour knows: graduates, customers, employer contacts and partners. It keeps one record per email address, so nobody appears twice, and puts each person in exactly one segment. Owners and admins use it; only owners erase people or remove companies and deals.
+Contacts is the database of everyone GradHarbour knows: graduates, customers, employer contacts and partners. It keeps one record per email address, so nobody appears twice, and puts each person in exactly one segment. Owners and admins use it; only owners erase people or remove companies.
 
-- **Segments.** Customers (at least one live paid service), Past customers (every paid service has ended or been removed), Employers and partners, Prospects, Leads and Other, checked in that order. Customers and past customers come only from the paid services an owner gives in the customer's window, so nobody can be typed into those two. Each segment shows its count; Everyone shows all of them.
-- **Where people come from.** Website forms (fit checks, CV checks, contact messages, intro calls and 1-on-1 sessions) and new customer accounts arrive on their own each time the list opens, at most every 20 seconds. A new email becomes a person; a known person gets blank fields filled, their stage moved forward (never back) and their latest source. A stage or consent set by hand stays until the person sends a new form. Spam messages are left out. The team can also add people by hand, import a CSV or connect the scraper feed.
+- **Segments.** Customers (at least one live paid service), Past customers (every paid service has ended or been removed), Employers and partners, Prospects, Leads and Other, checked in that order. Customers and past customers come only from the paid services an owner gives in the customer's window, so nobody can be typed into those two. Each segment shows its count, and one with nobody in it is hidden; Everyone shows all of them.
+- **Where people come from.** Website forms (fit checks, CV checks, contact messages, intro calls and 1-on-1 sessions) and new customer accounts arrive on their own each time the list opens, at most every 20 seconds. A new email becomes a person; a known person gets blank fields filled, their stage moved forward (never back) and their latest source. A stage or consent set by hand stays until the person sends a new form. Spam messages are left out. The team can also add people by hand, import a CSV (**Imports**, beside **Add person**) or connect the scraper feed.
 - **People.** Search (like every search box in Operations, it finds a name with or without its marks, small or in capitals: Ömer, omer or ÖMER), filter by owner, stage, source and tag, and sort by latest activity, name or newest. **Needs review** lists people from forms, imports and the feed who share a phone number, or a full name and company, with someone already in Contacts. **Do not contact** lists people the team must not email or call. **Save this view** keeps the current filters as a list the whole team sees. Tick people to change many at once: owner, stage, type, lead status, tags or do not contact.
-- **A person.** The sheet holds the details (each form box has a label only), the person's deals and paid services, a timeline with every form, call, email, note, stage change and edit, and buttons for Gmail, WhatsApp and LinkedIn. **Log a note, call or email** adds to the timeline; only the writer or the primary owner removes an entry. Two people editing at once cannot overwrite each other: the second save is refused and the sheet reloads.
-- **Duplicates and merging.** The sheet suggests people with the same phone number, full name or LinkedIn page, or finds one by email. A merge keeps the open record, fills its blank fields from the other, and moves the other's timeline and deals across. The other email keeps pointing to the kept person, and a search for it finds them.
-- **Companies and deals.** A company groups its people and deals, with type, industry, size, city and owner. Deals sit on a board (New, Qualified, Proposal sent, Won and Lost) with an amount in euro and a close date; drag a card to change its stage. Won and lost deals stay on the board for 180 days.
+- **A person.** The sheet holds the details (each form box has a label only), the person's paid services, a timeline with every form, call, email, note, stage change and edit, and buttons for Gmail, WhatsApp and LinkedIn. **Log a note, call or email** adds to the timeline; only the writer or the primary owner removes an entry. Two people editing at once cannot overwrite each other: the second save is refused and the sheet reloads.
+- **Duplicates and merging.** The sheet suggests people with the same phone number, full name or LinkedIn page, or finds one by email. A merge keeps the open record, fills its blank fields from the other, and moves the other's timeline across. The other email keeps pointing to the kept person, and a search for it finds them.
+- **Companies.** A company groups its people, with type, industry, size, city and owner.
 - **Consent.** Each person carries a marketing consent: none, agreed to marketing emails (with where they agreed), customer (service emails only) or legitimate interest (business contacts). Feed people start with no consent. An import starts with none unless the team picks one; pick it only when you can show where they agreed. Taking an opt-in away also clears the marketing tick on their fit checks.
 - **Erase.** An owner can erase a person who asks to be forgotten. Their record, timeline, log-in, website forms, WhatsApp chat, email drafts, queued emails and the emails they sent to support go, also what came from an address the team merged into them (the question names it, so a wrong merge can be seen). Their email is taken out of every task, note and deal, and their name out of those about them. A one-way hash of their email is kept, so an import or the feed never brings them back. An entry in Hiring contacts goes too, and only its address stays, on the do-not-contact list there. The inbox of a company (jobs@...) stays, without a name. A call that is still to come is cancelled first. What may be somebody else's stays, and the answer says so: a WhatsApp chat when somebody else gave the same number, what came from an address that somebody who stays uses too, a saved list with their name or address in it, and their name in a text that is not about them. It also says when a call with them may still stand in the team's Google Calendar, and when only one name of theirs is known, which stays in texts that are not about them. Of somebody who sent STOP on WhatsApp the bare number stays, so that no message ever goes there again. A customer has no such button: their record goes with the account ([Deleting a customer](OPERATIONS.md)).
-- **Export.** The Excel, CSV and Google Sheet exports add People, Companies and Deals sheets.
+- **Export.** The Excel and Google Sheet exports add People and Companies sheets.
 
 ### Importing a CSV
 
@@ -326,4 +325,4 @@ Every call appears in Past imports as Scraper feed and can be undone like a CSV.
 
 ### Data and checks
 
-Migration `0029_crm_records` adds `crm_people`, `crm_companies`, `crm_deals`, `crm_activities`, `crm_lists`, `crm_imports` and `crm_suppressions`. It only adds tables and indexes. Code: `server/crm-records.mjs`, with the screen in `dist/staff-contacts.js`. `node server/check-crm-records.mjs` tests the segments, form and account sync, imports and undo, the feed, merging, erasing, roles and the export.
+Migration `0029_crm_records` adds `crm_people`, `crm_companies`, `crm_deals`, `crm_activities`, `crm_lists`, `crm_imports` and `crm_suppressions`. It only adds tables and indexes. `crm_deals` has not been used since deals left Contacts (30 December 2026); the table stays. Code: `server/crm-records.mjs`, with the screen in `dist/staff-contacts.js`. `node server/check-crm-records.mjs` tests the segments, form and account sync, imports and undo, the feed, merging, erasing, roles and the export.
