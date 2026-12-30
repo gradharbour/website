@@ -1330,7 +1330,7 @@
       "columns": {
         "board": "The system, a colon and the name of the list there, such as greenhouse:acme.",
         "name": "The name of the employer.",
-        "site": "Their website.",
+        "site": "Their website. Nothing: nobody looked for it yet. An empty text: it was looked for, and none was found.",
         "agency": { "about": "Is it an agency?", "values": { "0": "No.", "1": "Yes." } },
         "chosen": { "about": "Did we pick it?", "values": { "0": "No, Scrape Studio found it.", "1": "Yes, or it is in the list the site began with. It is read first." } },
         "state": { "about": "Is it read?", "values": { "on": "Yes.", "off": "No." } },

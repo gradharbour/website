@@ -1528,7 +1528,7 @@ The employers whose list of jobs Scrape Studio reads.
 | --- | --- | --- | --- |
 | `board` | text, key | yes | The system, a colon and the name of the list there, such as greenhouse:acme. |
 | `name` | text | yes | The name of the employer. |
-| `site` | text | no | Their website. |
+| `site` | text | no | Their website. Nothing: nobody looked for it yet. An empty text: it was looked for, and none was found. |
 | `agency` | integer | yes, else `0` | Is it an agency? <br>`0`: No.<br>`1`: Yes. |
 | `chosen` | integer | yes, else `0` | Did we pick it? <br>`0`: No, Scrape Studio found it.<br>`1`: Yes, or it is in the list the site began with. It is read first. |
 | `state` | text | yes, else `on` | Is it read? <br>`on`: Yes.<br>`off`: No. |

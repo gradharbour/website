@@ -210,7 +210,7 @@ const JP_SAYS = {
 };
 const jpSaid = (text) => { const line = jfWords(text); return / hybrid /.test(line) ? 'hybrid' : FIT_REMOTE.test(line) ? 'remote' : / (?:office|on site|onsite|in person) /.test(line) ? 'office' : ''; };
 function jpWay({ mode, type, place, title, text = '' }) {
-  const alone = JP_ALONE.exec(title || '')?.[1].toLowerCase(), said = jpSaid(mode) || /\b(?:remote|hybrid)\b/i.exec(type || '')?.[0].toLowerCase() || jpSaid(String(place || '').replace(/\boffice\b/gi, ' ')) || (alone ? { r: 'remote', h: 'hybrid', o: 'office' }[alone[0]] : '');
+  const alone = JP_ALONE.exec(title || '')?.[1].toLowerCase(), said = jpSaid(mode) || /\b(?:remote|hybrid)\b/i.exec(type || '')?.[0].toLowerCase() || jpSaid(String(place || '').replace(/\boffice\b(?![- ]based)/gi, ' ')) || (alone ? { r: 'remote', h: 'hybrid', o: 'office' }[alone[0]] : '');
   if (said || !text) return said;
   const says = (way) => JP_SAYS[way].some((words) => words.test(text)), not = JP_SAYS.office[2].test(text), hybrid = says('hybrid'), remote = !not && says('remote');
   return hybrid !== remote ? (hybrid ? 'hybrid' : 'remote') : hybrid ? '' : says('office') ? 'office' : ''; // both: nobody can tell

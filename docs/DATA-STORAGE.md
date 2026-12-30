@@ -8,7 +8,7 @@ anywhere else.
 
 | Class | What it is | Allowed places |
 |---|---|---|
-| **Code** | Website code, ApplyJet code, tests, docs, the demo client | This repo (GitHub, private) |
+| **Code** | Website code, ApplyJet code, tests, docs, the demo client | This repo (GitHub) |
 | **Customer** | Anything about a real person: CVs, profile, answers, job lists, applications, emails, sign-ins | The website's database and file store; the ApplyJet computer that works for them |
 | **Secret** | Agent keys, API keys, passwords, tokens | Cloudflare secret settings; `%USERPROFILE%\.gradharbour\` on each agent computer |
 

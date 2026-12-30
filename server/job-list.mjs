@@ -5,6 +5,7 @@
 //                                    ?job=<id> &customer= -> { job, on, people, mark? }: one job in any state, whose list it is on and who hires there.
 //                                      job.seen: when its employer last showed it. job.goes: when it is deleted, if no reading shows it again
 //   GET    /api/staff/jobs-found/list ?v= &after=        -> { columns, jobs, next }: the open jobs in parts, the newest first
+//   GET    /api/staff/jobs-found/advert ?job=<id>        -> { parts, cut } or { why }: the words of its advert, read on the employer's own board now (studio-advert.mjs)
 //   GET    /api/staff/jobs-found/marks ?ids= &customer=  -> { marks }: what the list does not say about the jobs on screen
 //   GET    /api/staff/jobs-found/contacts ?after=        -> { columns, contacts, next }: everybody who hires, in parts
 //   POST   /api/staff/jobs-found/searches { query }      -> { search }: the team keeps a search
@@ -173,6 +174,7 @@ async function jobListRoute(request, env, url, user) {
   if (method === 'GET') {
     if (pathname === base) return url.searchParams.has('job') ? jlOne(env, url) : jlStart(env, user);
     if (pathname === base + '/list') return jlList(env, url);
+    if (pathname === base + '/advert') return saStaffRoute(env, url);
     if (pathname === base + '/marks') return jlMarks(env, url);
     if (pathname === base + '/contacts') return jlPeople(env, url);
   }

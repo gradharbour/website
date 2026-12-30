@@ -9,6 +9,7 @@ The website https://gradharbour.com, the customer's dashboard (`/dashboard`), Op
 | Any AI (ChatGPT, Codex, Grok, Claude, Gemini, Copilot) | [AGENTS.md](AGENTS.md), the rules, then [docs/README.md](docs/README.md), which guide for which task |
 | A founder or a teammate | [docs/STEPS.md](docs/STEPS.md): the steps for the business and for the project |
 | New to the code | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md), [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |
+| Looking for data | [docs/DATA-MAP.md](docs/DATA-MAP.md): what every table, column, stored file and setting holds |
 
 ## The short version
 

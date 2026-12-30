@@ -1,6 +1,6 @@
 // Operations > Jobs found: one job, opened. On a wide screen it stands beside the list, as on a job portal; on a tablet and a phone it is a sheet.
-// First what the list knows, at once. Then what only the server knows: who hires there, whose list it is on, when it goes. The words of the advert are not
-// kept: they are read on the employer's own site.
+// First what the list knows, at once. Then what only the server knows: who hires there, whose list it is on, when it goes. Last the words of the advert, so
+// that nothing moves when they come: they are not kept, and read on the employer's own site a moment after the job was opened (server/studio-advert.mjs).
 import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { pick } from '/staff-pick.js';
@@ -9,6 +9,8 @@ import { landName, tongueName } from '/staff-jobs-search.js';
 import { LEVELS, TERMS, WAYS, action, asListed, fitChip, foreignWords, jobTags, listOf, listed, onDay, outside, payWords, postedWords, tongueWords, words } from '/staff-jobs-rows.js';
 
 const BESIDE = 860; // px the list needs before a job stands beside it
+const SOON = 400; // ms before an advert is asked for: whoever only goes through the list asks no employer for anything
+const TEXTS = 20; // adverts this page remembers, so that going back to one shows it at once
 export const KINDS = { hr: 'HR', talent: 'Talent', 'hiring-manager': 'Hiring manager', inbox: 'Hiring inbox', other: 'Other' };
 export const SURE = { printed: ['Printed on their site', 'good'], vendor: ['Vendor verified', 'good'], pattern: ['Pattern guess', 'warn'], unknown: ['Unknown', 'muted'] };
 // Where a role is that is on somebody's list (the states of the Apply queue).
@@ -26,6 +28,7 @@ const part = (title, ...kids) => el('section', { class: 'jf-one-part' }, el('h4'
 // with this in its search. opened(id): which job is open now, 0 for none. homeOf(id): what gets the keyboard when the row that was pressed is gone.
 export function openedJob({ store, change, ask, showPeople, opened, homeOf }) {
   const pane = el('section', { class: 'jf-one', 'aria-label': 'The opened job', tabindex: '-1', hidden: true });
+  const texts = new Map(); // job -> { parts, cut }
   let turn = 0, now = 0, back = null, inSheet = null; // inSheet: what of ours stands in the sheet
   const beside = () => (pane.parentElement?.clientWidth || 0) >= BESIDE;
 
@@ -76,12 +79,40 @@ export function openedJob({ store, change, ask, showPeople, opened, homeOf }) {
     line.focus();
   }
 
+  // Its headings, paragraphs and lists as the server took them apart: only their text goes on the page, never markup of somebody else.
+  function write(box, { parts, cut }) {
+    const nodes = [];
+    for (const [kind, text] of parts) {
+      if (kind !== 'li') { nodes.push(el(kind === 'h' ? 'h5' : 'p', { text })); continue; }
+      if (nodes.at(-1)?.tagName !== 'UL') nodes.push(el('ul', {}));
+      nodes.at(-1).append(el('li', { text }));
+    }
+    box.replaceChildren(...nodes, ...(cut ? [el('p', { class: 'crm-meta', text: 'It is longer than that. Press Open advert to read the rest there.' })] : []));
+  }
+  const note = (box, text) => box.replaceChildren(el('p', { class: 'crm-meta', role: 'status', text }));
+  async function advert(box, job, mine, opened) {
+    if (job.status !== 'open') { note(box, 'The advert is closed.'); return; }
+    if (texts.has(job.id)) { write(box, texts.get(job.id)); return; }
+    await new Promise((resolve) => { setTimeout(resolve, opened + SOON - Date.now()); });
+    if (mine !== turn) return;
+    try {
+      const said = await api('/api/staff/jobs-found/advert?job=' + job.id, { timeout: 30000 });
+      if (said.parts?.length) {
+        if (texts.size >= TEXTS) texts.delete(texts.keys().next().value);
+        texts.set(job.id, said);
+      }
+      if (mine !== turn) return;
+      if (said.parts?.length) write(box, said); else note(box, said.why);
+    } catch (error) { if (mine === turn) note(box, error.message + ' Press Open advert to read it there.'); }
+  }
+
   function draw(job, { customer, keyboard }) {
     const line = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-    const boxes = { tags: el('p', { class: 'jf-tags' }), acts: el('div', { class: 'portal-actions jf-one-acts' }), fit: el('p', { class: 'jf-why', hidden: true }), facts: el('dl', { class: 'jf-facts' }), people: el('div', {}), lists: el('div', {}), end: el('p', { class: 'crm-meta' }) };
+    const boxes = { tags: el('p', { class: 'jf-tags' }), acts: el('div', { class: 'portal-actions jf-one-acts' }), fit: el('p', { class: 'jf-why', hidden: true }), facts: el('dl', { class: 'jf-facts' }), people: el('div', {}), lists: el('div', {}), end: el('p', { class: 'crm-meta' }), text: el('div', { class: 'jf-text' }) };
     const meta = [job.place || (job.way === 'remote' ? '' : 'Place not stated'), postedWords(job)].filter(Boolean).join(' · ');
     boxes.tags.append(...jobTags(job, { speaks: customer?.speaks }));
-    const body = [el('p', { class: 'jf-one-meta', text: meta }), boxes.tags, boxes.acts, line, boxes.fit, boxes.facts, boxes.people, boxes.lists, boxes.end];
+    if (texts.has(job.id)) write(boxes.text, texts.get(job.id)); else note(boxes.text, 'Reading it on the employer’s site…');
+    const body = [el('p', { class: 'jf-one-meta', text: meta }), boxes.tags, boxes.acts, line, boxes.fit, boxes.facts, boxes.end, boxes.people, boxes.lists, part('The advert', boxes.text)];
     inSheet = beside() ? null : boxes.tags;
     if (!inSheet) {
       const title = el('h3', { class: 'jf-one-title', tabindex: '-1', text: job.title });
@@ -148,7 +179,7 @@ export function openedJob({ store, change, ask, showPeople, opened, homeOf }) {
 
   // opener: what was pressed, it has the keyboard again afterwards. keyboard: it was pressed with the keyboard, which goes on in the opened job.
   async function show(id, { customer = null, opener = null, keyboard = false } = {}) {
-    const mine = ++turn, known = store.byId.get(id);
+    const mine = ++turn, at = Date.now(), known = store.byId.get(id);
     now = id;
     back = opener;
     opened(id);
@@ -158,8 +189,10 @@ export function openedJob({ store, change, ask, showPeople, opened, homeOf }) {
       if (mine !== turn) return;
       boxes ??= draw(asListed(answer.job), { customer, keyboard });
       fill(boxes, answer);
+      advert(boxes.text, answer.job, mine, at);
     } catch (error) {
       if (mine !== turn) return;
+      if (boxes) note(boxes.text, 'Open the job again to read it.');
       if (!boxes) { if (inSheet) closeSheet(); if (now) over(); throw error; }
       say(boxes.line, error.message, true);
     }

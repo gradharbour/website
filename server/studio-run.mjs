@@ -9,6 +9,7 @@
 //   - A job that is not on a board's whole list any more is closed. A list that is suddenly empty, far shorter or not there is believed the second time,
 //     six hours later at the earliest: two requests can read one list within a second.
 //   - The text of an advert is read for its level, languages, sponsorship and pay (studio-words.mjs) and then forgotten.
+//   - The website of an employer is what its adverts or the home page of its board name (studio-site.mjs). It is looked for once.
 //   - Nothing about a customer is ever here: the object knows the request, the boards and their jobs.
 // The order: srTake (the next request) > srPlan (what it needs) > srRound (one step) > srFinish (what is told about it).
 const SR_LANES = 5, SR_CALLS = 45, SR_DB = 44, SR_ROUND_MS = 20000;
@@ -16,6 +17,7 @@ const SR_SAVE = 250;           // jobs in one statement
 const SR_FILLS = 6;            // adverts read one by one before other boards have their turn
 const SR_UNSURE = 40;          // new adverts of one board that are opened only to see where the job is
 const SR_ALL_AT = 12;          // more new adverts than this on a Greenhouse board: its whole list with all texts is one request
+const SR_ALONE = 150;          // adverts that one reading opens one by one where all texts in one answer are too long. The next readings bring the others
 const SR_TRIES = 3, SR_FAULTS = 5;
 const SR_FRESH_HOURS = 12;     // a search does not read a board again that was read this lately
 const SR_SEEN_HOURS = 20;      // a job that is still on its list is marked as seen, once a day: from then on it is counted how long it is kept (retention.mjs)
@@ -26,6 +28,7 @@ const SR_MOST = 15000;         // open jobs in all. A job takes about a kilobyte
 const SR_NEW_DAY = 8000;       // new jobs in one day (UTC). Each writes six rows or more, and the plan allows 100,000 a day for the whole site
 const SR_REWORK = 400;         // jobs in one step when the rules for places have changed (srRework)
 const SR_FOUND = 1000;         // the most jobs one request lists
+const SR_HOMES = 150;          // home pages of boards that one reading looks at for the website of the employer. The others come with the next one
 const SR_OBJECT = 'one';
 // sentBy: its own mark on the jobs it brings, so that the whole list of a Scrape Studio outside with the same name takes none of them away.
 const srAgent = () => ({ id: 'agent:scrape-studio', email: 'agent:scrape-studio', name: 'Scrape Studio', sentBy: 'Scrape Studio inside', isOwner: false, isAgent: true });
@@ -57,9 +60,12 @@ class ScrapeStudio {
     this.store = state.storage;
     this.env = env;
     this.hosts = new Map(); // when each site may be asked again (studio-net.mjs)
+    this.adverts = new Map(); // what was read for the team in the last minutes, only here (studio-advert.mjs)
   }
 
-  async fetch() {
+  // /wake: somebody asked for something. /advert: somebody opened a job.
+  async fetch(request) {
+    if (new URL(request.url).pathname === '/advert') return Response.json(await saRead(this, await request.json()));
     if (await this.store.getAlarm() == null) await this.store.setAlarm(Date.now());
     return new Response(null, { status: 204 });
   }
@@ -93,12 +99,12 @@ async function srStep({ store, env, hosts }) {
     }
     const net = snNet({ hosts, store, calls: SR_CALLS, ask: env.STUDIO_FETCH || fetch });
     const work = { store, db, net, run, agent, hosts, dbLeft: () => SR_DB - meter.used }, wait = await srRound(work);
-    const left = srLeft(run);
-    if (left && Date.now() - (run.told || 0) >= SR_TELL_MS) {
+    const left = srLeft(run), more = left + (run.homes?.length || 0);
+    if (more && Date.now() - (run.told || 0) >= SR_TELL_MS) {
       run.told = Date.now();
       await jfTell(db, agent, run.id, { state: 'taken', done: run.total - left, total: run.total, message: srWords(run) }); // 409: somebody cancelled it
     }
-    if (left) {
+    if (more) {
       const lost = work.step.fault && !work.step.did; // nothing went into the database
       if (lost && (run.faults || 0) + 1 >= SR_FAULTS) throw work.step.fault;
       run.faults = lost ? (run.faults || 0) + 1 : 0;
@@ -149,6 +155,7 @@ async function srSeed(db) {
   if (kept?.value === SO_VERSION) return;
   await batch(db, [stmt(db, `INSERT INTO scrape_sources (board, name, agency, chosen, added_by, added_at) SELECT value ->> 'board', value ->> 'name', value ->> 'agency', value ->> 'chosen', 'Scrape Studio', ?2 FROM json_each(?1) WHERE true
     ON CONFLICT(board) DO NOTHING`, JSON.stringify(soSources()), now()),
+  stmt(db, "UPDATE scrape_sources SET state = 'off', problem = 'Another list of this employer is read.' WHERE board IN (SELECT value FROM json_each(?1)) AND added_by = 'Scrape Studio' AND state = 'on'", JSON.stringify(SO_GONE)),
   stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', key, SO_VERSION, now())]);
 }
 // Each thing a job says is worked out when it comes in (jfCheckJob). When the rules change (JP_VERSION), the jobs that are here already are worked out again from
@@ -223,18 +230,20 @@ async function srPlan(db, ask) {
   return run;
 }
 const splitTyped = (text) => String(text || '').split(',').map((one) => one.trim()).filter(Boolean);
+// The home pages (run.homes) are not counted: what the team waits for are the employers.
 const srLeft = (run) => run.boards.length + run.sites.length + run.people.length + Object.keys(run.fills).length;
 // What it says while it is at work.
-const srWords = ({ kind, sum }) => (['contacts', 'people'].includes(kind) ? `${sum.people} found so far.` : `${sum.jobs.toLocaleString('en-IE')} open jobs so far, ${sum.created.toLocaleString('en-IE')} new.`);
+const srWords = (run) => (['contacts', 'people'].includes(run.kind) ? `${run.sum.people} found so far.` : `${run.sum.jobs.toLocaleString('en-IE')} open jobs so far, ${run.sum.created.toLocaleString('en-IE')} new.${srLeft(run) ? '' : ' Now the websites of employers.'}`);
 
 // ---------- One round: several sites side by side, each one after the other ----------
 // The boards of one system stand on one server, so they share a lane. Every Workday customer has a server of its own.
 const srLane = (board) => { const [system] = sbCut(board); return system === 'workday' ? board.split('/')[0] : system === 'greenhouse_eu' ? 'greenhouse' : system; };
 // The pieces of work that are left. key: how a piece is named in storage. calls, db: what it may need of this step.
-const srPieces = (run) => [...Object.keys(run.fills).map((board) => ({ key: 'fill ' + board, lane: srLane(board), fill: board, calls: SR_FILLS + 1, db: 3 })),
-  ...run.boards.map((board) => ({ key: 'board ' + board, lane: srLane(board), board, calls: srNeeds(board), db: 5 })),
+const srPieces = (run) => [...Object.keys(run.fills).map((board) => ({ key: 'fill ' + board, lane: srLane(board), fill: board, calls: SR_FILLS + 1, db: 4 })),
+  ...run.boards.map((board) => ({ key: 'board ' + board, lane: srLane(board), board, calls: srNeeds(board), db: 6 })),
   ...run.sites.map((site) => ({ key: 'site ' + site, lane: 'site ' + site, site, calls: 14, db: 6 })),
-  ...run.people.map((site) => ({ key: 'people ' + site, lane: 'people ' + site, people: site, calls: SE_PAGES + 4, db: 6 }))];
+  ...run.people.map((site) => ({ key: 'people ' + site, lane: 'people ' + site, people: site, calls: SE_PAGES + 4, db: 6 })),
+  ...(run.homes || []).map((board) => ({ key: 'home ' + board, lane: srLane(board), home: board, calls: 6, db: 2 }))];
 async function srRound(work) {
   const { store, net, run, dbLeft } = work, until = Date.now() + SR_ROUND_MS, busy = new Set(), held = { calls: 0, db: 0 }, trying = new Set();
   // did: something was read and is stored. full: no request is left. alone: one piece is the whole step. fault: what stopped us, not a site
@@ -272,7 +281,7 @@ async function srRound(work) {
       try {
         if (run.careful) run.careful = run.careful.filter((key) => key !== piece.key);
         await store.put('trying', [...trying.add(piece.key)]);
-        await (piece.board ? srBoard(mine, piece.board) : piece.fill ? srFill(mine, piece.fill) : piece.site ? srSite(mine, piece.site) : srPeople(mine, piece.people));
+        await (piece.board ? srBoard(mine, piece.board) : piece.fill ? srFill(mine, piece.fill) : piece.site ? srSite(mine, piece.site) : piece.home ? srHome(mine, piece.home) : srPeople(mine, piece.people));
       } catch (error) { // the database, or a fault of ours: the piece is done again, and after three times left out
         console.error('Scrape Studio could not store', piece.key + ':', String(error?.message || error).slice(0, 160));
         const tries = run.tries['own ' + piece.key] = (run.tries['own ' + piece.key] || 0) + 1;
@@ -292,10 +301,11 @@ async function srRound(work) {
   const waits = Object.values(run.paused || {}).filter((time) => time > Date.now());
   return waits.length && !step.did ? Math.min(...waits) - Date.now() + 50 : 1000;
 }
-function srPutBack(run, { board, site, people }) {
+function srPutBack(run, { board, site, people, home }) {
   if (board && !run.boards.includes(board)) run.boards.push(board);
   if (site && !run.sites.includes(site)) run.sites.push(site);
   if (people && !run.people.includes(people)) run.people.push(people);
+  if (home && !run.homes.includes(home)) run.homes.push(home);
 }
 // A piece that is left out, and what the team reads about it.
 async function srGiveUp(work, key, kind) {
@@ -307,6 +317,9 @@ async function srGiveUp(work, key, kind) {
     if (!run.fills[name]) return;
     delete run.fills[name];
     await store.delete('fill:' + name); // its new jobs come with the next reading
+  } else if (what === 'home') {
+    run.homes = run.homes.filter((one) => one !== name);
+    await srKeepSite(work.db, { board: name }, '');
   } else {
     if (what === 'site') run.sites = run.sites.filter((one) => one !== name); else run.people = run.people.filter((one) => one !== name);
     run.sum.failed += 1;
@@ -445,7 +458,7 @@ async function srBoard(work, board) {
   const { want } = srFollow(run, set.results[0]); // the list is asked for these, and what is not on it is judged by the same ones
   const said = tool.fill && await store.get(srAway(board)) || {}, out = new Map(), still = new Set(); // out: the numbers that are left out, and why. still: on a customer's list, so it stays as it is
   const words = (job) => (typeof job.text === 'function' ? job.text() : job.text), id = (job) => String(job.id);
-  let read, match, wanted, here, records, fill = [], unsure = 0, shut = 0;
+  let read, match, wanted, here, records, own = '', fill = [], unsure = 0, shut = 0;
   try {
     read = await tool.read(name, reader, want);
     match = srMatch(board, had.results, read.jobs);
@@ -482,14 +495,23 @@ async function srBoard(work, board) {
       const names = new Set(), again = new Set();
       if (tool.all) for (const job of here) (names.has(kpName(job)) ? again : names).add(kpName(job));
       if (tool.all && (fill.length > SR_ALL_AT || fill.some((job) => again.has(kpName(job))))) {
-        const full = new Map((await tool.all(name, reader)).map((job) => [id(job), job])), more = (job) => ({ ...job, ...full.get(id(job)) });
-        twice(here.map(more));
-        save = fill.filter((job) => !out.has(id(job))).map(more);
-        fill = [];
+        const texts = await tool.all(name, reader).catch((error) => { if (error.kind === 'big') return null; throw error; });
+        if (texts) {
+          const full = new Map(texts.map((job) => [id(job), job])), more = (job) => ({ ...job, ...full.get(id(job)) });
+          twice(here.map(more));
+          save = fill.filter((job) => !out.has(id(job))).map(more);
+          fill = [];
+        } else { // too long for one answer: one by one, the newest first
+          const next = new Set(fill.sort((a, b) => (b.posted || '').localeCompare(a.posted || '')).splice(SR_ALONE).map(id).filter((one) => !known.has(one)));
+          here = here.filter((job) => !next.has(id(job)));
+          run.sum.next = (run.sum.next || 0) + next.size;
+        }
       }
     }
-    records = save.map((job) => srRecord(source, job, at));
+    own = source.site ? '' : shOwn(source, save.some((job) => job.html) ? save : read.jobs);
+    records = save.map((job) => srRecord(own ? { ...source, site: own } : source, job, at));
   } catch (error) { return srTrouble(work, board, error); }
+  if (own) await srKeepSite(db, source, own);
   const ids = new Set(read.jobs.map(id)), { known, moves, twins, away } = match;
   // A list that is empty, or that lost more than half of our jobs at once, can be a fault of the site. A look some hours later decides: when it says the same,
   // it is true. Until then the time of the first look stays.
@@ -507,7 +529,7 @@ async function srBoard(work, board) {
   for (const why of out.values()) srCount(run, why);
   const problem = !odd ? read.note || (shut ? srMany(shut, 'job', 'jobs') + ' left out: no address of their own.' : null)
     : empty ? 'Its list was empty. It is looked at once more before its jobs are closed.' : `Its list was far shorter than before. It is looked at once more before ${srMany(lost.length, 'job is', 'jobs are')} closed.`;
-  if (fill.length) await store.put('fill:' + board, fill.map(({ text, ...job }) => job));
+  if (fill.length) await store.put('fill:' + board, fill.map(({ text, html, ...job }) => job));
   if (tool.fill) await srRemember(store, board, said, ids);
   await srSave(work, source, records, { gone, moves, extra: [
     stmt(db, 'UPDATE scrape_sources SET read_at = ?2, tried_at = ?6, jobs = ?3, problem = ?4, misses = ?5, blank = ?5 WHERE board = ?1', board, at, here.length + (odd ? lost.length : 0), problem, odd ? 1 : 0, (odd && source.blank && source.tried) || at),
@@ -520,6 +542,27 @@ async function srBoard(work, board) {
   run.sum.jobs += here.length;
   if (run.kind === 'employer') Object.assign(run, { board, name: source.name, all: read.jobs.length });
   if (fill.length) run.fills[board] = fill.length;
+  // Nobody looked for its website yet, and its adverts do not name it. A search is not kept waiting for that.
+  if (source.site === null && SH_ASKED.has(system) && ['project', 'employer'].includes(run.kind) && (run.homed || 0) < SR_HOMES) { run.homed = (run.homed || 0) + 1; (run.homes ||= []).push(board); }
+}
+// The website of an employer. site '': looked for, and none found, so nobody looks again until the team enters it (srSite). The jobs we have get it at once and
+// before they are saved: it is no news about them, and nobody's suggestions are compared again.
+async function srKeepSite(db, source, site) {
+  source.site = site;
+  await batch(db, [stmt(db, "UPDATE scrape_sources SET site = ?2 WHERE board = ?1 AND COALESCE(site, '') = ''", source.board, site),
+    ...(site ? [stmt(db, "UPDATE job_finds SET company_site = ?3 WHERE studio_id > ?1 AND studio_id < ?2 AND +status = 'open' AND company_site IS NULL", source.board + ':', source.board + ';', site)] : [])]);
+}
+async function srHome(work, board) {
+  const { db, run, reader } = work, source = await srSource(db, board).first();
+  run.homes = run.homes.filter((one) => one !== board);
+  if (source?.site !== null) return;
+  let site = '';
+  try { site = await shHome(source, reader); } catch (error) {
+    if (error.kind === 'busy') (run.paused ||= {})[srLane(board)] = error.until || Date.now() + 5000;
+    if (!['robots', 'refused', 'gone'].includes(error.kind)) return; // it did not answer now, so the next reading looks again
+  }
+  await srKeepSite(db, source, site);
+  work.step.did = true;
 }
 // ids: the numbers that are on the list. What is not there any more is forgotten.
 async function srRemember(store, board, said, ids = null) {
@@ -564,6 +607,8 @@ async function srFill(work, board) {
   }
   // The number of its jobs is counted when the last advert was read: some were left out only then.
   const last = jobs.length ? [] : [stmt(db, "UPDATE scrape_sources SET jobs = (SELECT COUNT(*) FROM job_finds WHERE studio_id > ?1 || ':' AND studio_id < ?1 || ';' AND +status = 'open') WHERE board = ?1", board)];
+  const own = source.site ? '' : shOwn(source, records);
+  if (own) await srKeepSite(db, source, own);
   if (records.length || gone.length || last.length) await srSave(work, source, records.map((job) => srRecord(source, job, at)), { gone, extra: last });
   await srRemember(store, board, said);
   if (read || !jobs.length) work.step.did = true;
@@ -640,7 +685,7 @@ async function srSite(work, typed) {
   }
   const [, slug] = sbCut(found.board), name = (found.name || slug.split('/')[0].replace(/\.[a-z.]+$/i, '').replace(/[-_]+/g, ' ').replace(/(^| )\p{L}/gu, (one) => one.toUpperCase())).slice(0, 160);
   await srWrite(stmt(db, `INSERT INTO scrape_sources (board, name, site, agency, chosen, added_by, added_at) VALUES (?1, ?2, ?3, ?4, 1, 'the team', ?5)
-    ON CONFLICT(board) DO UPDATE SET state = 'on', chosen = 1, misses = 0, blank = 0, site = COALESCE(scrape_sources.site, excluded.site)`, found.board, name, found.site || null, SR_AGENCY.test(name) ? 1 : 0, now()));
+    ON CONFLICT(board) DO UPDATE SET state = 'on', chosen = 1, misses = 0, blank = 0, site = COALESCE(NULLIF(scrape_sources.site, ''), excluded.site)`, found.board, name, found.site || null, SR_AGENCY.test(name) ? 1 : 0, now()));
   over();
   if (!run.boards.includes(found.board)) { run.boards.unshift(found.board); run.total += 1; }
 }
@@ -687,6 +732,7 @@ const srPlaces = (codes) => codes.slice(0, 3).map(jpNameOf).join(', ') + (codes.
 async function srFinish(db, run) {
   const { kind, at, ask, sum, notes, board, name, all: many, total } = run;
   const later = [sum.later ? `${srMany(sum.later, 'new job waits', 'new jobs wait')} for tomorrow: the database takes ${SR_NEW_DAY.toLocaleString('en-IE')} new ones a day.` : '',
+    sum.next ? `${srMany(sum.next, 'new job comes', 'new jobs come')} with the next readings: ${SR_ALONE} long adverts of one employer at a time.` : '',
     sum.full ? `${srMany(sum.full, 'new job has', 'new jobs have')} no room: ${SR_MOST.toLocaleString('en-IE')} are the most. Take a country off, or keep newer adverts only.` : ''].filter(Boolean).join(' ');
   // What was on the lists and is not kept.
   const out = [['old', `older than ${run.days} days`], ['pool', 'no job'], ['twice', 'there twice'], ['over', 'over']].filter(([why]) => sum.left?.[why]).map(([why, said]) => sum.left[why].toLocaleString('en-IE') + ' ' + said).join(', '), left = out && `Left out: ${out}.`;
@@ -727,7 +773,7 @@ const SR_PAGE = 25;
 const SR_SHOW = { read: "s.state = 'on'", trouble: "s.state = 'on' AND s.misses > 0", off: "s.state = 'off'" };
 const SR_SELECT = `s.board, s.name, s.site, s.agency, s.chosen, s.state, s.read_at AS readAt, s.tried_at AS triedAt, s.jobs, s.problem, s.misses,
   (SELECT json_group_array(DISTINCT j.company) FROM job_finds j WHERE j.studio_id > s.board || ':' AND j.studio_id < s.board || ';' AND +j.status = 'open') AS companies`;
-const srView = (row) => { const [system, name] = sbCut(row.board), tool = SB_SYSTEMS[system]; return { ...row, agency: Boolean(row.agency), chosen: Boolean(row.chosen), system: tool?.label || system, url: tool ? tool.home(name) : null, companies: JSON.parse(row.companies) }; };
+const srView = (row) => { const [system, name] = sbCut(row.board), tool = SB_SYSTEMS[system]; return { ...row, site: row.site || null, agency: Boolean(row.agency), chosen: Boolean(row.chosen), system: tool?.label || system, url: tool ? tool.home(name) : null, companies: JSON.parse(row.companies) }; };
 async function srStaffSources(env, url) {
   await srSeed(env.DB);
   const ask = url.searchParams, show = ask.get('show') || 'read', offset = jfOffset(ask), params = [];

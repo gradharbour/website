@@ -134,7 +134,7 @@ body.staff-page .jf-closed { padding: 2px 16px; }
 body.staff-page .jf-closed > summary h3 { flex: 0 1 auto; }
 
 /* ---------- One job, opened ---------- */
-body.staff-page .jf-one { position: sticky; top: calc(var(--s-top-h, 56px) + 12px); min-width: 0; max-height: calc(100dvh - var(--s-top-h, 56px) - 28px); padding: 0 20px 18px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--d-line); border-radius: 16px; background: var(--g-solid); }
+body.staff-page .jf-one { position: sticky; top: calc(var(--s-top-h, 56px) + 12px); min-width: 0; max-height: calc(100dvh - var(--s-top-h, 56px) - 28px); padding: 0 20px 18px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; border: 1px solid var(--d-line); border-radius: 16px; background: var(--g-solid); } /* the gutter: no line breaks anew when the advert makes it longer */
 body.staff-page .jf-one[hidden] { display: none; }
 body.staff-page .jf-one:focus { outline: none; }
 body.staff-page .jf-one-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: start; justify-content: space-between; gap: 12px; margin: 0 -20px; padding: 18px 20px 10px; background: var(--g-solid); }
@@ -149,8 +149,17 @@ body.staff-page .jf-one-acts .button { min-height: 44px; }
 body.staff-page .jf-give { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 body.staff-page .jf-give > .pick > .pick-box { width: 200px; }
 body.staff-page :is(.jf-one, .d-sheet-body) > .jf-facts { margin-top: 16px; }
+body.staff-page .d-sheet-body:has(> .jf-one-meta) { gap: 0; } /* in the sheet the same distances as beside the list */
 body.staff-page .jf-one-part { margin-top: 20px; }
 body.staff-page .jf-one-part > h4 { margin: 0 0 8px; color: var(--ink); font-size: 16px; line-height: 1.3; }
+/* The words of the advert. */
+body.staff-page .jf-text { color: var(--ink); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+body.staff-page .jf-text > * { margin: 0 0 10px; }
+body.staff-page .jf-text > :last-child { margin-bottom: 0; }
+body.staff-page .jf-text > p { white-space: pre-line; }
+body.staff-page .jf-text > h5 { margin: 18px 0 6px; font-size: 15px; font-weight: 600; line-height: 1.35; }
+body.staff-page .jf-text > h5:first-child { margin-top: 0; }
+body.staff-page .jf-text > ul { display: grid; gap: 5px; padding-left: 20px; }
 body.staff-page .jf-ons { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
 
 /* ---------- Who hires ---------- */
@@ -183,7 +192,7 @@ body.staff-page :is(.jf-options, .jf-asked) > summary { min-height: 44px; paddin
 body.staff-page .jf-asked > summary { min-height: 32px; padding: 6px 0; font-size: 13px; }
 body.staff-page :is(.jf-options, .jf-asked) > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 body.staff-page .jf-ask .portal-actions { margin: 0; }
-body.staff-page .jf-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 5px 16px; margin: 0; font-size: 14px; }
+body.staff-page .jf-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); align-items: baseline; gap: 5px 16px; margin: 0; font-size: 14px; }
 body.staff-page .jf-facts dt { color: var(--d-ink-2); }
 body.staff-page .jf-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 body.staff-page .jf-far { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; color: var(--d-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
