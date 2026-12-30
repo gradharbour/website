@@ -55,7 +55,7 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
       const { added, left } = await change(customer, { action: 'add', jobs: [job.id] });
       if (!added.length) throw new Error(left[0]?.why || 'It was not added.');
       button.replaceWith(chip('On ' + listOf(customer.name), added[0].note ? 'warn' : 'good'));
-      say(line, added[0].note ? 'Added. ' + added[0].note.replace('Added by hand. ', '') : 'Added. The team decides in the Apply queue.');
+      say(line, added[0].note ? 'Added. ' + added[0].note.replace('Added by hand. ', '') : 'Added. ApplyJet writes the CV next, then the team decides in the Apply queue.');
     } catch (error) {
       say(line, error.message, true);
       button.disabled = false;

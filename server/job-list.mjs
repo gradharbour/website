@@ -138,7 +138,7 @@ async function jlOne(env, url) {
 const JL_SEARCH = 'id, query, made_by AS by, made_at AS at';
 const JL_FILTERS = { q: 300, where: 100, land: 160, speak: 80, way: 40, days: 3, again: 5, level: 80, terms: 60, pay: 20, employer: 600, more: 80 };
 function jlQuery(value) {
-  const typed = new URLSearchParams(field(value, 'Search', 2000, true)), clean = new URLSearchParams();
+  const typed = new URLSearchParams(field(value, 'Search', 4000, true)), clean = new URLSearchParams();
   for (const key of new Set(typed.keys())) if (!Object.hasOwn(JL_FILTERS, key)) fail(422, 'A search has no filter ' + key.slice(0, 40) + '.');
   for (const [key, most] of Object.entries(JL_FILTERS)) { const text = field(typed.get(key), 'A filter', most).replace(/\s+/g, ' '); if (text) clean.set(key, text); }
   if (!clean.size) fail(422, 'Choose a filter first.');

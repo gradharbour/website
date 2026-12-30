@@ -5,7 +5,7 @@ import { api } from '/portal-shared.js';
 import { pick } from '/staff-pick.js';
 import { chip, el, openCustomer, say, when } from '/staff-crm-kit.js';
 import { ROLE_AT } from '/staff-jobs-one.js';
-import { PAGE, action, asListed, jobRow, listed, number, onDay, tickBar, words } from '/staff-jobs-rows.js';
+import { PAGE, action, addedWords, asListed, jobRow, listed, number, onDay, tickBar, words } from '/staff-jobs-rows.js';
 
 // The parts of one customer: [the word on the switch, when it is empty]
 const FITS = { suggested: ['Suggested', 'No job waits here.'], added: ['Added', 'Nothing was added from here yet.'], skipped: ['Skipped', 'Nothing was skipped.'], all: ['All jobs', ''] };
@@ -72,11 +72,7 @@ export function customerJobs({ store, open, change, ask, turned }) {
       bar.ticked.clear();
       await load();
       if (kind === 'skip') say(feedback, words(answer.done, 'job', 'jobs') + ' skipped. They do not come back by themselves.');
-      else {
-        const reasons = [...new Set(answer.left.map(({ why }) => why))];
-        say(feedback, (answer.added.length ? words(answer.added.length, 'role', 'roles') + ' added for ' + customer.name + '. They wait in the Apply queue for a decision.' : 'Nothing was added.')
-          + (answer.left.length ? ' ' + number(answer.left.length) + ' not added: ' + reasons.join(' ') : ''), !answer.added.length);
-      }
+      else say(feedback, addedWords(answer, customer.name), !answer.added.length);
     } catch (error) {
       say(feedback, error.message, true);
       bar.paint();

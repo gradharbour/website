@@ -1,14 +1,14 @@
 // Operations > Jobs found > Jobs: the search, as on a job portal (docs/SCRAPE-STUDIO.md, "The job search"). The page holds every open job, so each filter
 // answers at once and costs the server nothing: staff-jobs-search.js looks through them. What is looked for stands in the address of the page, so a link
 // shows a colleague the same. For one customer the search begins with their roles and languages, and each job says how it fits them.
-import { api } from '/portal-shared.js';
+import { api, plainText } from '/portal-shared.js';
 import { pick } from '/staff-pick.js';
 import { chip, copy, dublinDay, el, say, when } from '/staff-crm-kit.js';
 import { drop } from '/staff-customer-kit.js';
 import { filterRow, shortly, switched } from '/staff-filter-row.js';
 import { askName } from '/staff-jobs-ask.js';
 import { DAYS, EXTRAS, PAYS, SORTS, blank, landName, look, readAddress, tidy, tongueName, townsOf, wordsOf, writeAddress } from '/staff-jobs-search.js';
-import { LEVELS, PAGE, TERMS, WAYS, action, jobRow, listOf, listed, number, tickBar, words } from '/staff-jobs-rows.js';
+import { LEVELS, PAGE, TERMS, WAYS, action, addedWords, jobRow, listOf, listed, number, tickBar, words } from '/staff-jobs-rows.js';
 
 const SAID = { none: 'Not said' };
 const LEVEL = { ...LEVELS, ...SAID }, WAY = { ...WAYS, remote: 'Remote jobs', ...SAID }, TERM = { ...TERMS, ...SAID };
@@ -169,7 +169,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
     if (news) line('The list has changed since you opened it. ', link('Show the new one', () => { const run = news; news = null; run(); }));
     if (only) line('These are from “' + askName(only.ask) + '”, ' + when(only.ask.doneAt || only.ask.askedAt) + '. ', link('Show all jobs', () => { only = null; set(blank()); }));
     if (customer) line(customer.roles.length ? customer.name + ' looks for ' + customer.roles.join(', ') + '.' : customer.name + ' has no target role yet, so no job can be compared.', customer.roles.length && state.q !== rolesOf(customer) ? [' ', link('Look for their roles', () => set(startOf(customer)))] : null,
-      customer.town && !state.where.toLowerCase().includes(customer.town.toLowerCase()) ? [' ', link('Only ' + customer.town + ' and remote', () => set({ where: customer.town + ', remote' }))] : null);
+      customer.town && !plainText(state.where).includes(plainText(customer.town)) ? [' ', link('Only ' + customer.town + ' and remote', () => set({ where: customer.town + ', remote' }))] : null);
     if (also.length) line('Also found by: ' + also.join(', ') + '.');
     const extra = [without.speak && !state.speak.includes('any') ? [words(without.speak, 'more needs', 'more need') + ' another language. ', link('Show them', () => set({ speak: ['any'] }))] : null,
       state.where && !/\bremote\b/i.test(state.where) && !state.way.includes('remote') ? [link('Also remote jobs', () => set({ where: state.where + ', remote' }))] : null].filter(Boolean);
@@ -241,8 +241,8 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
     const whom = customer;
     bar.busy();
     try {
-      const { added, left } = await change(whom, { action: 'add', jobs: ids }), reasons = [...new Set(left.map(({ why }) => why))];
-      say(feedback, (added.length ? words(added.length, 'role', 'roles') + ' added for ' + whom.name + '. They wait in the Apply queue for a decision.' : 'Nothing was added.') + (left.length ? ' ' + number(left.length) + ' not added: ' + reasons.join(' ') : ''), !added.length);
+      const answer = await change(whom, { action: 'add', jobs: ids });
+      say(feedback, addedWords(answer, whom.name), !answer.added.length);
     } catch (error) { say(feedback, error.message, true); }
     bar.paint();
     feedback.focus();

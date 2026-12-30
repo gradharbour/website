@@ -18,7 +18,7 @@ const LIVE_AREAS = [
   { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Writer’s rules: ', 'CV template: ', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Computer', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request', 'Scrape Studio reads an employer again', 'Scrape Studio stopped reading an employer',
-    'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again', 'Link scored for a customer', 'Link could not be scored'] },
+    'Changed what Scrape Studio reads and keeps', 'Kept a job search', 'Took a job search off', 'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again', 'Link scored for a customer', 'Link could not be scored'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
   { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },

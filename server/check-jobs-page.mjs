@@ -208,7 +208,7 @@ try {
   await page.sees('#jf-list .jf-job', 'On Eva’s list');
   await page.click('#jf-list .jf-tick');
   await page.click('.jf-bar .button', 'Add 1 role');
-  await said('jf-board-feedback', '1 role added for Eva Example');
+  await said('jf-board-feedback', '1 role added for Eva Example. ApplyJet writes the CV next, then the team decides in the Apply queue.');
   assert.deepEqual(rows("SELECT role FROM matches WHERE candidate_id = 'eva' ORDER BY role").map((one) => one.role), ['Account Manager, DACH', 'Sales Development Representative']);
   await page.click('.jf-who .pick-open');
   await page.click('.pick-pop:popover-open .pick-line', 'Liam Test');

@@ -11,6 +11,11 @@ export const words = (n, one, many) => number(n) + ' ' + (n === 1 ? one : many);
 export const listed = (names, last = ' and ') => (names.length > 1 ? names.slice(0, -1).join(', ') + last + names.at(-1) : names[0] || '');
 export const action = (text, onclick, primary = false) => el('button', { type: 'button', class: 'button ' + (primary ? 'primary' : 'secondary'), text, onclick });
 export const outside = (text, href, primary = false) => el('a', { class: 'button ' + (primary ? 'primary' : 'secondary'), href, target: '_blank', rel: 'noopener noreferrer', text });
+// After "Add": what was added and what follows. answer: { added, left } of POST /api/staff/job-fits.
+export function addedWords({ added, left }, name) {
+  const n = added.length, reasons = [...new Set(left.map(({ why }) => why))];
+  return (n ? words(n, 'role', 'roles') + ' added for ' + name + '. ApplyJet writes the ' + (n === 1 ? 'CV' : 'CVs') + ' next, then the team decides in the Apply queue.' : 'Nothing was added.') + (left.length ? ' ' + number(left.length) + ' not added: ' + reasons.join(' ') : '');
+}
 export const firstName = (name) => realName(name).split(/\s+/)[0];
 export const listOf = (name) => (firstName(name) ? firstName(name) + '’s list' : 'their list');
 
