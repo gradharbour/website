@@ -40,13 +40,14 @@
       "about": "Everybody with an account. Who has, or had, a paid service (customer_services) is a customer. The name is not here: it stands in the profile (candidate_profiles, else profile_json).",
       "row": "one account",
       "personal": "yes",
-      "kept": "As long as the account. An owner deletes it after a request or on the Database page, and everything that hangs on it goes too.",
+      "kept": "Until the account is deleted. For a customer an owner does that, after a request or on the Database page. An account that never had a service can go by itself (service_deletion_requests). Everything that hangs on it goes too.",
       "page": ["customer", "account"],
       "columns": {
         "id": "The number of the customer. Other tables call it candidate_id. The rules say how it is made.",
         "email": "The address the customer signs in with. No two accounts have the same one, whatever the capitals.",
         "created_at": "When the account was made.",
-        "lead_email": "The teammate who looks after this customer. Work without a teammate of its own counts as theirs. Empty: nobody yet."
+        "lead_email": "The teammate who looks after this customer. Work without a teammate of its own counts as theirs. Empty: nobody yet.",
+        "used_on": "The day somebody last opened the dashboard of this account. Where it is empty, the nightly look writes the day they last did something, else the day they signed up."
       }
     },
     "candidate_profiles": {
@@ -196,13 +197,16 @@
     },
     "service_deletion_requests": {
       "group": "people",
-      "about": "Customers who asked us to delete their account. From then on nothing more is sent for them or to them. After 21 days the owner gets a task, from day 28 the site shows an alert.",
-      "row": "one customer who asked",
+      "about": "Accounts that will be deleted. With a day (goes_on) the account goes by itself. Without one it waits for an owner, who gets a task after 21 days and an alert from day 28. Nothing is sent for them any more, only the email about it.",
+      "row": "one account that will be deleted",
       "personal": "some",
-      "kept": "Until an owner deletes the account. There is no way to take the request back on the site.",
+      "kept": "Until the account is deleted. A row with a day also goes when the account stays: the person keeps it, an owner puts it back, or somebody logs in to an unused one.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
-        "requested_at": "When they asked."
+        "requested_at": "When it began: they asked, an owner deleted the account, or the nightly look found that nobody uses it.",
+        "how": { "about": "Who wants it gone. Empty: a customer asked, and an owner deletes the account.", "values": { "self": "The person deleted their account in their dashboard. Only they can keep it.", "team": "An owner deleted it on the Database page, and can put it back there.", "unused": "Nobody logged in for as long as the owners chose. They got an email, and logging in keeps the account." } },
+        "goes_on": "The day on which the account goes by itself, 28 days after it began. It moves on by a day while something is in the way, such as a call that is still to come. Empty: it waits for an owner.",
+        "by_email": "The owner who deleted the account, when how is team."
       }
     },
     "funnel_leads": {
@@ -748,12 +752,12 @@
       "columns": {
         "id": "What it is, in words: such as welcome- and the number of the customer, or weekly-, the customer and the day.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
-        "kind": { "about": "What sort of email.", "values": { "welcome": "The welcome after the first log-in.", "onboarding": "A reminder to finish the form.", "weekly": "The weekly report.", "monthly": "The monthly report.", "access": "A service was given, changed, renewed, removed or ended, or we answered a message.", "service-mode": "Applying was turned on, paused or stopped.", "account-setup": "The team made the account.", "connect": "The link to connect the job mailbox.", "reconnect": "The job mailbox stopped, with a new link.", "application": "Older service: an application was sent.", "action": "Older service: an application needs them.", "sent-email": "Older service: an application went by email.", "recruiter": "Older service: an employer wrote.", "interview-staff": "Older service: an interview, for the team.", "pilot-source-failure": "Older service: a source of jobs failed, for the team." } },
+        "kind": { "about": "What sort of email.", "values": { "welcome": "The welcome after the first log-in.", "onboarding": "A reminder to finish the form.", "weekly": "The weekly report.", "monthly": "The monthly report.", "access": "A service was given, changed, renewed, removed or ended, or we answered a message.", "service-mode": "Applying was turned on, paused or stopped.", "account-setup": "The team made the account.", "connect": "The link to connect the job mailbox.", "reconnect": "The job mailbox stopped, with a new link.", "leaving": "They deleted their account: the day on which it goes, and how to keep it.", "unused": "Nobody has logged in for a long time: the day on which the account goes, and how to keep it.", "application": "Older service: an application was sent.", "action": "Older service: an application needs them.", "sent-email": "Older service: an application went by email.", "recruiter": "Older service: an employer wrote.", "interview-staff": "Older service: an interview, for the team.", "pilot-source-failure": "Older service: a source of jobs failed, for the team." } },
         "work_id": { "about": "The application of the older service it is about.", "link": "delegated_work.id" },
         "next_at": "Not before this time. After a failed try it moves on.",
         "sent_at": "When it went out. Empty: not yet, or never.",
         "attempts": "How often it was tried. After 5 it is given up.",
-        "payload_json": { "about": "What the text is made from.", "json": "Depends on the kind. access: event, service, purchasedOn, expiresOn. service-mode: mode, by, channel, day. Reports: the numbers of the week or month." },
+        "payload_json": { "about": "What the text is made from.", "json": "Depends on the kind. access: event, service, purchasedOn, expiresOn. service-mode: mode, by, channel, day. leaving and unused: goesOn. Reports: the numbers of the week or month." },
         "bridge_job": "Its number at the company Gmail, when that sends it.",
         "bridge_lease": "Which hand-out to the company Gmail this is.",
         "bridge_until": "Until when this try holds the email. After that another try may take it.",
@@ -2292,7 +2296,7 @@
       "kept": "90 days.",
       "columns": {
         "id": "The number of the run.",
-        "job": { "about": "Which job.", "values": { "self-check": "The look at the site itself, every hour.", "backup": "The daily backup.", "retention": "Removing what is older than it may be, daily.", "deletion-reminders": "Tasks about requests to delete an account, daily.", "cleanup": "Removing old records of the website, daily.", "service-emails": "The daily emails about services.", "weekly": "The weekly reports for customers.", "monthly": "The monthly reports for customers.", "founder-digest": "The daily email to the owners.", "automations": "The job that runs every 5 minutes: it failed as a whole.", "automation-steps": "Parts of that job failed.", "studio": "Waking up Scrape Studio failed." } },
+        "job": { "about": "Which job.", "values": { "self-check": "The look at the site itself, every hour.", "backup": "The daily backup.", "retention": "Removing what is older than it may be, daily.", "deletion-reminders": "Tasks about requests to delete an account, daily.", "cleanup": "Removing old records of the website, daily.", "service-emails": "The daily emails about services.", "weekly": "The weekly reports for customers.", "monthly": "The monthly reports for customers.", "founder-digest": "The daily email to the owners.", "automations": "The job that runs every 5 minutes: it failed as a whole.", "automation-steps": "Parts of that job failed.", "studio": "Waking up Scrape Studio failed.", "accounts": "The nightly look for accounts that nobody uses. Deleting an account on its day is written down only when it failed." } },
         "status": { "about": "How it went.", "values": { "ok": "It worked.", "failed": "It failed.", "skipped": "There was nothing to do, or it is switched off." } },
         "started_at": "When it began.",
         "finished_at": "When it ended.",
@@ -2572,6 +2576,7 @@
       "founder-sent:<day or week>:<day>": "The email to the owners went out, and how: resend or gmail.",
       "refund-check:<purchase>": "The end of this purchase was checked for a refund. task: a task was made. interviews: and a number: there were enough.",
       "deletion-task:<customer>": "The task about a request to delete the account that has waited 21 days was made.",
+      "accounts:unused": "After how many months without a log-in an account that never had a service goes: 3, 6, 12 or 24, or 0 for never. An owner chooses it on the Database page. Not there: 12.",
       "ops-health-first-seen": "When somebody outside first asked how the site is, before it had looked at itself once.",
       "support-ai:<mail>": "asked: AI was asked for a draft to this mail. person: a person answers it. Goes after 7 days.",
       "push-key": "The pair of keys that signs alerts on phones. The private half is encrypted.",
