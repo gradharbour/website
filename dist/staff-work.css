@@ -48,7 +48,6 @@ body.staff-page .wk-when { color: var(--d-ink-2); font-size: 14px; font-variant-
 body.staff-page .wk-line[data-when="late"] .wk-when { color: var(--d-bad); }
 body.staff-page .wk-side { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 body.staff-page .wk-side > .button { min-width: 84px; }
-body.staff-page .wk-select { display: none; }
 body.staff-page .wk-grey { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin: 14px 0 0; padding: 0 2px; color: var(--d-ink-2); font-size: 14.5px; }
 
 /* Who has it, on a line of any other screen */
@@ -170,7 +169,6 @@ body.staff-page .wk-line:has(.wk-main + .wk-main) { grid-template-columns: 24px 
   body.staff-page .wk-line:has(.wk-main + .wk-main) .wk-side { grid-row: 3; grid-column: 2; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; }
   body.staff-page .wk-line:has(.wk-main + .wk-main) .wk-side > :last-child { margin-left: auto; }
   html body.customer-page.dash.staff-page .wk-title { min-height: 32px; }
-  body.staff-page .wk-select { display: flex; }
   body.staff-page .wk-keys { display: none; }
   body.staff-page .wk-bar { right: 12px; left: 12px; width: auto; max-width: none; padding: 8px 10px; transform: none; }
   body.staff-page .wk-bar > strong { flex: 1 1 100%; }

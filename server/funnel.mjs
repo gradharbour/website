@@ -78,8 +78,6 @@ function recommendFunnelService(blocker, graduationDate, at = new Date()) {
 // Intro-call slots: 30 minutes, Monday to Friday 10:00-18:00 Europe/Dublin, next 14 weekdays.
 const INTRO_CALL_ZONE = 'Europe/Dublin';
 const INTRO_CALL_MINUTES = 30;
-const INTRO_CALL_FIRST_HOUR = 10;
-const INTRO_CALL_END_HOUR = 18;
 const INTRO_CALL_WEEKDAYS = 14;
 const INTRO_CALL_NOTICE_MINUTES = 120;
 const INTRO_CALL_DAILY_CAP = 24;

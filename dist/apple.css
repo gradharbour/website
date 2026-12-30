@@ -367,7 +367,6 @@ body.gh-public.gh-v3 main :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card) .
 /* The services: what is included, one line each, with ticks that suit the card */
 body.gh-public.gh-v3 .v5-service .v3-list { gap: 6px 24px; margin: 10px 0 4px; font-size: 16px; }
 body.gh-public.gh-v3 .v9-all > .v5-service { padding: 18px 20px 10px; }
-body.gh-public.gh-v3.harbour-services #all-services { padding-block: clamp(28px, 3.5vw, 44px); }
 body.gh-public.gh-v3 .v9-services > .v7-plan { padding: 18px 20px 16px; }
 body.gh-public.gh-v3 .v9-services > .v7-plan h3 { font-size: 19px; }
 body.gh-public.gh-v3 .v9-services > .v7-plan > p { line-height: 1.4; }

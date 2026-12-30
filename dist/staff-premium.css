@@ -237,7 +237,6 @@ body.staff-page .s-quiet { margin: 0; }
 }
 
 /* Two cards side by side, equally high, and the activity log, folded */
-body.staff-page .f-row { align-items: stretch; gap: 12px; }
 body.staff-page #cc-feed { padding-block: 6px; }
 body.staff-page #cc-feed > summary { min-height: 44px; width: auto; }
 body.staff-page #cc-feed > summary h2 { margin: 0; font: 600 16px/1.3 var(--font); letter-spacing: -.01em; }
@@ -452,7 +451,7 @@ body.staff-page .customer-content .portal-panel h2 { margin: 0; font: 650 17px/1
 body.staff-page .customer-content .portal-panel > p { margin: 4px 0 12px; font-size: 14px; }
 body.staff-page .customer-content .portal-panel h3 { margin: 16px 0 6px; font: 650 14px/1.3 var(--font); letter-spacing: 0; }
 body.staff-page .customer-content .portal-panel h4 { margin: 12px 0 6px; font: 650 13.5px/1.3 var(--font); }
-body.staff-page .portal-list > li, body.staff-page .portal-item { padding: 10px 0; }
+body.staff-page .portal-list > li { padding: 10px 0; }
 body.staff-page .portal-list h3 { margin: 0 0 2px; font-size: 15px; }
 body.staff-page .portal-list p { margin: 2px 0 8px; font-size: 14px; }
 body.staff-page .portal-form { gap: 10px; margin-top: 10px; }
@@ -470,7 +469,6 @@ body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p
 
 /* One-line forms on wide screens: find a customer, team access. */
 @media (min-width: 700px) {
-  body.staff-page #candidate-search { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
   body.staff-page .s-access-form { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; }
 }
 body.staff-page .s-member .portal-actions { margin-top: 6px; }
@@ -522,13 +520,6 @@ body.staff-page .s-facts > div { min-width: 0; }
 body.staff-page .s-facts dt { color: var(--d-ink-2); font-size: 12px; }
 body.staff-page .s-facts dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 /* Shortlist rows: role and status on the left, the row's buttons on the right when there is room. */
-body.staff-page #candidate-work { container-type: inline-size; }
-@container (min-width: 520px) {
-  body.staff-page #staff-matches > li:not(.empty) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: center; }
-  body.staff-page #staff-matches > li > :is(h3, p) { grid-column: 1; margin: 0 0 2px; }
-  body.staff-page #staff-matches > li > .portal-actions { grid-column: 2; grid-row: 1 / span 3; justify-content: flex-end; margin: 0; }
-  body.staff-page #staff-matches > li > form { grid-column: 1 / -1; margin-top: 8px; }
-}
 /* Form answers in Operations: long answers take a full row. The Messages tab counts new messages. */
 body.staff-page .s-facts .s-wide { grid-column: 1 / -1; }
 body.staff-page .s-facts .s-wide dd { white-space: pre-wrap; }

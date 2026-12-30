@@ -14,13 +14,10 @@ body.staff-page .or-text > p { margin: 0 0 8px; }
 body.staff-page .or-text > p:last-child { margin: 0; }
 body.staff-page .or-text .or-last { color: var(--muted); font-size: 12px; }
 body.staff-page .or-said { margin: 6px 0; padding: 8px 14px; border-left: 3px solid var(--g-accent); background: var(--g-card-2); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
-body.staff-page .or-start { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
-body.staff-page .or-start > p { margin: 0 0 8px; }
 body.staff-page .or-names { display: grid; gap: 6px; margin: 6px 0; padding: 0; list-style: none; font-size: 13px; overflow-wrap: anywhere; }
 body.staff-page .or-names > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 body.staff-page .or-form { max-width: 720px; }
 body.staff-page .or-form [hidden], body.staff-page .or-fill[hidden] { display: none; }
-body.staff-page .or-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 12px; max-height: 260px; margin: 0; padding: 8px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
 body.staff-page .or-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: end; }
 body.staff-page .portal-form .crm-check { display: flex; }
 body.staff-page .or-fill { margin: 8px 0 14px; padding: 12px 14px; border-radius: 12px; background: var(--g-card-2); }
