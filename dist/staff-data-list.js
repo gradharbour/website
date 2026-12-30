@@ -93,9 +93,9 @@ const later = (a, b) => (a.at !== b.at ? (a.at < b.at ? 1 : -1) : /^\d+$/.test(a
 // A setting that belongs to the list of accounts: after how long one that nobody uses goes (server/accounts.mjs). An owner chooses, the others read it. renew(): the lists are read again.
 function unusedRule({ owner, renew }) {
   let rule = null;
-  const name = ({ months, n }) => (months ? 'after ' + months + ' months' : 'never') + (n ? ' (' + number(n) + many(n, ' account', ' accounts') + ')' : '');
-  const pick = el('select', { disabled: true, onchange: () => choose(Number(pick.value)) }, el('option', { text: '…' })), told = el('span', { text: '…' });
-  const node = el(owner ? 'label' : 'p', { class: 'dp-rule', hidden: true }, el('span', { text: 'Unused accounts go' }), owner ? pick : told);
+  const name = ({ months, n }) => (months ? 'after ' + months + ' months' : 'never') + (n ? ' (' + number(n) + ')' : '');
+  const pick = el('select', { disabled: true, title: 'In brackets: how many accounts that is today.', onchange: () => choose(Number(pick.value)) }, el('option', { text: '…' })), told = el('span', { text: '…' });
+  const node = el(owner ? 'label' : 'p', { class: 'dp-rule', hidden: true }, el('span', { text: 'Unused ones go' }), owner ? pick : told);
   function paint(next) {
     if (!next) return;
     rule = next;

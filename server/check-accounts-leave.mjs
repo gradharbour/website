@@ -76,6 +76,7 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com');
   assert.deepEqual([details.deletion, details.goesOn, details.service.mode, leaves('ben')], [false, null, 'paused', undefined]);
   await call(WISH, { data: { keep: true }, who: 'ben' });
   assert.deepEqual(logged('ben'), ['Account kept'], 'it stands in their history once');
+  assert.equal(row("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'ben' AND action = 'Data deletion requested'").n, 2, 'and is not written down as another wish to be deleted');
   console.log('PASS a person deletes their own account: a day, an email, and "Keep my account" brings everything back');
 }
 
