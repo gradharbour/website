@@ -48,8 +48,8 @@ The short ones go before the long ones. The same request is not made twice: whoe
 **Which systems it can read:** Greenhouse, Lever, Ashby, Workable, Recruitee, Rippling, Personio, Teamtailor, BambooHR, Breezy, HireHive, HiBob, Workday, and the lists of Amazon and
 TikTok. An employer whose careers page is made by hand cannot be read: the request says so.
 
-**When a job closes:** when it is not on the employer's whole list any more. A list that is suddenly empty is believed when it is empty twice. A list that is gone
-closes its jobs the second time, and after five times the employer is not read any more (**Employers**, "Not read").
+**When a job closes:** when it is not on the employer's whole list any more. Half a list closes nothing. A list that is suddenly empty is believed when it is empty twice. A list that is gone
+closes its jobs the second time, and after five times the employer is not read any more (**Employers**, "Not read"). Only these two count here: a site that does not answer or refuses us closes nothing.
 
 **Which addresses are taken:** only work addresses that stand on the employer's own page, with the page and the day. Never one made out of a name, never a private one, and
 never one for complaints, privacy or accessibility. Somebody on the do-not-contact list does not come back.
@@ -63,7 +63,7 @@ gets 30 seconds for each step. `wrangler.jsonc` binds it as `STUDIO`. There is o
    that repeats is started there.
 2. The object works in steps, one alarm each: at most 45 requests to other sites and 44 calls to the database (the plan allows 50 each), 5 sites side by side, 20 seconds. The rest
    waits for the next step, a second later. What it is doing is kept in its own storage.
-3. A step that dies is done again, one employer at a time. The one that stops it twice more is left out and named, and everybody else is read.
+3. A step that dies is done again, one employer or website at a time. The one that stops it twice more is left out, and everybody else is read. When the database refuses, the same employers are read again a minute later; after five times the request ends and says so.
 4. What was found is saved like a post from outside (`jfSave`), so suggestions for customers, closed roles and the list work the same way.
 
 **The employers** are in the table `scrape_sources`. The first look, or the first request, puts in those of `server/studio-list.mjs`: 755 public lists, 67 of them picked by
