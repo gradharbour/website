@@ -38,7 +38,7 @@ const dpBin = (db, table, ids, id = 'id') => stmt(db, `DELETE FROM ${table} WHER
 const DP_KINDS = {
   // ---------- People ----------
   customer: { group: 'people', name: 'Customers', one: 'customer', table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
-    sub: "concat_ws(' · ', r.email, p.target_roles)",
+    sub: "concat_ws(' · ', r.email, p.target_roles, p.location)",
     state: `CASE WHEN ${DP_LEAVING} THEN 'leaving' WHEN EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = r.id AND x.removed_at IS NULL AND x.expires_on >= date('now')) THEN 'service' ELSE 'over' END`,
     states: { service: ['Has a service', 'good'], over: ['Service over', 'muted'], leaving: ['Being deleted', 'bad'] },
     find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
@@ -47,7 +47,7 @@ const DP_KINDS = {
     fields: [['Email', 'email', 'email'], ['Account since', 'created_at', 'when'], ['Lives in', 'location'], ['Looks for', 'roles'], ['Services', 'services', 'services'], ['Applications', 'mode', 'words'], ['Responsible', 'lead_email', 'staff']],
     shelf: 'leave', fixed: 'A customer is changed in their own window. An account cannot be archived: when it goes, everything of theirs goes with it.' },
   account: { group: 'people', name: 'Accounts without a service', one: 'account', table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: 'NOT ' + DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
-    sub: "concat_ws(' · ', r.email, p.target_roles)",
+    sub: "concat_ws(' · ', r.email, p.target_roles, p.location)",
     state: `CASE WHEN ${DP_LEAVING} THEN 'leaving' WHEN r.created_at >= ${dpAgo(30)} THEN 'new' WHEN r.created_at >= ${dpAgo(182)} THEN 'month' ELSE 'half' END`,
     states: { new: ['New', 'info'], month: ['Over a month', 'warn'], half: ['Over 6 months', 'muted'], leaving: ['Being deleted', 'bad'] },
     find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
@@ -55,7 +55,7 @@ const DP_KINDS = {
       (SELECT MAX(occurred_at) FROM staff_activity WHERE candidate_id = r.id AND actor_kind = 'customer') AS seen`,
     fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last did something', 'seen', 'when'], ['Lives in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff']],
     shelf: 'leave', fixed: 'They signed up and have no service yet. When an account goes, everything of theirs goes with it.' },
-  lead: { group: 'people', name: 'Leads', one: 'lead', area: 'messages', need: 'bookings', table: 'funnel_leads', by: dpOf('r.email'), email: 'r.email', at: 'r.created_at', person: true, title: 'r.name', sub: "concat_ws(' · ', r.target_role, r.email)",
+  lead: { group: 'people', name: 'Leads', one: 'lead', area: 'messages', need: 'bookings', table: 'funnel_leads', by: dpOf('r.email'), email: 'r.email', at: 'r.created_at', person: true, title: 'r.name', sub: "concat_ws(' · ', r.target_role, r.email, r.phone)",
     state: 'r.status', states: { new: ['New', 'info'], contacted: ['Contacted', 'info'], call_booked: ['Call booked', 'warn'], converted: ['Customer', 'good'], closed: ['Closed', 'muted'] },
     find: ['r.name', 'r.email', 'r.phone', 'r.target_role'], keeps: `Deleted ${dpLong(KEEP_LEADS_DAYS)} after the last change, but for those who became customers.`,
     fields: [['Email', 'email', 'email'], ['Phone', 'phone', 'phone'], ['Looks for', 'target_role'], ['Country', 'country', 'countries'], ['Permission to work', 'visa_type', 'words'], ['Until', 'permission_end', 'day'],
@@ -125,7 +125,7 @@ const DP_KINDS = {
     links: { mail: 'r.support_message_id = ?1', role: 'r.id = (SELECT match_id FROM support_messages WHERE id = ?1)' }, shelf: true,
     gone: (db, ids) => [stmt(db, `UPDATE inbound_mail SET support_message_id = NULL WHERE support_message_id ${dpIn}`, ids), stmt(db, `DELETE FROM support_replies WHERE message_id ${dpIn}`, ids), dpBin(db, 'support_messages', ids)] },
   mail: { group: 'messages', name: 'Support emails', one: 'support email', area: 'messages', table: 'inbound_mail', by: dpOwn('r.from_address'), email: 'r.from_address', at: 'r.received_at',
-    title: "COALESCE(NULLIF(trim(r.subject), ''), 'No subject')", sub: 'r.from_address', state: 'r.status', states: { accepted: ['Received', 'good'], rejected: ['Refused', 'bad'], duplicate: ['Came twice', 'muted'] },
+    title: "COALESCE(NULLIF(trim(r.subject), ''), 'No subject')", sub: "concat_ws(' · ', r.from_address, r.body)", state: 'r.status', states: { accepted: ['Received', 'good'], rejected: ['Refused', 'bad'], duplicate: ['Came twice', 'muted'] },
     find: ['r.subject', 'r.from_address', 'r.body'], keeps: `Deleted after ${dpLong(RETENTION_DAYS)}, a customer’s after ${dpLong(RETENTION.inboundCustomerDays)}.`,
     fields: [['From', 'from_address', 'email'], ['Came', 'received_at', 'when'], ['Attachments, not kept', 'attachments', 'some']], text: 'body',
     links: { support: 'r.id = (SELECT support_message_id FROM inbound_mail WHERE id = ?1)', website: 'r.id = (SELECT enquiry_id FROM inbound_mail WHERE id = ?1)', draft: "r.source_key = 'support-answer:' || ?1" }, shelf: true },
@@ -145,7 +145,7 @@ const DP_KINDS = {
     stop: [["r.state = 'ask'", 'Nobody has decided yet what this email says. Do that first, under Messages > Inbox replies.']] },
 
   // ---------- Emails ----------
-  draft: { group: 'emails', name: 'Emails we approve', one: 'email', area: 'messages', table: 'mail_drafts', by: dpOwn('r.to_email'), email: 'r.to_email', at: 'COALESCE(r.sent_at, r.created_at)', base: "NOT (r.shelf IS 'deleted' AND r.body = '-')", title: 'r.subject', sub: 'r.to_email',
+  draft: { group: 'emails', name: 'Emails we approve', one: 'email', area: 'messages', table: 'mail_drafts', by: dpOwn('r.to_email'), email: 'r.to_email', at: 'COALESCE(r.sent_at, r.created_at)', base: "NOT (r.shelf IS 'deleted' AND r.body = '-')", title: 'r.subject', sub: "concat_ws(' · ', r.to_email, r.body)",
     state: 'r.state', states: { draft: ['To approve', 'warn'], sending: ['On its way', 'info'], sent: ['Sent', 'good'], discarded: ['Not sent', 'muted'], failed: ['Failed', 'bad'] }, find: ['r.subject', 'r.to_email', 'r.body', CUSTOMER_NAME],
     fields: [['To', 'to_email', 'email'], ['About', 'kind', 'words'], ['Written', 'created_at', 'when'], ['Sent', 'sent_at', 'when'], ['Decided by', 'decided_by', 'staff'], ['What went wrong', 'last_error'], ['Note', 'note']], text: 'body',
     keeps: `Deleted ${dpLong(MAIL_DRAFT_KEEP_DAYS)} after it was sent or put aside.`, links: { lead: 'r.id = (SELECT lead_id FROM mail_drafts WHERE id = ?1)', mail: "'support-answer:' || r.id = (SELECT source_key FROM mail_drafts WHERE id = ?1)" },
@@ -169,7 +169,7 @@ const DP_KINDS = {
     fields: [['To', 'recipient', 'email'], ['Made', 'created_at', 'when'], ['Done', 'done_at', 'when'], ['Tries', 'attempts', 'some'], ['What went wrong', 'error']], fixed: 'The site writes these itself. The list keeps the same email from going twice.' },
 
   // ---------- Jobs ----------
-  job: { group: 'jobs', name: 'Jobs found', one: 'job found', area: 'jobs', table: 'job_finds', number: true, base: "r.status <> 'dropped'", at: 'r.fresh_on', title: 'r.title', sub: "concat_ws(' · ', r.company, r.place)", state: 'r.status',
+  job: { group: 'jobs', name: 'Jobs found', one: 'job found', area: 'jobs', table: 'job_finds', number: true, base: "r.status <> 'dropped'", at: 'r.fresh_on', title: 'r.title', sub: "concat_ws(' · ', r.company, r.place, r.pay)", state: 'r.status',
     states: { open: ['Open', 'good'], closed: ['Closed', 'muted'] }, find: ['r.title', 'r.company', 'r.place', 'r.department'], keeps: 'Deleted some days after the employer last showed it. The days are set under Jobs found > Requests.',
     fields: [['Company', 'company'], ['Website', 'company_site', 'site'], ['Place', 'place'], ['Countries', 'country', 'countries'], ['Languages', 'speaks', 'languages'], ['Level', 'level', 'words'], ['Pay', 'pay'], ['Posted', 'posted_on', 'day'], ['Posted again', 'reposted_on', 'day'],
       ['Open until', 'valid_until', 'day'], ['Advert', 'url', 'link'], ['Read', 'checked_at', 'when'], ['Closed', 'closed_at', 'when'], ['Why closed', 'closed_reason']],

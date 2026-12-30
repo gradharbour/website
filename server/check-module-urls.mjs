@@ -77,10 +77,10 @@ const startOf = (page) => {
 const [customerStart, staffStart] = ['dashboard.html', 'staff.html'].map(startOf);
 assert.ok(customerStart.has('portal-shared.js') && ![...customerStart].some((name) => name.startsWith('staff-')), 'no script of the team on the page of the customer');
 const LATER = ['staff-questions.js', 'staff-customer-list.js', 'staff-outreach-start.js', 'staff-outreach-kit.js', 'staff-contacts.js', 'staff-settings.js', 'staff-canvas.js', 'staff-canvas-model.js', 'staff-workflow.js', 'staff-automations.js', 'staff-control.js', 'staff-control-runs.js', 'staff-engine-sheet.js', 'staff-writer-rules.js', 'staff-cv-sample.js', 'staff-start.js', 'staff-setting-box.js', 'staff-cv-templates.js', 'staff-cv-read.js', 'staff-pdf-lines.js', 'staff-cv-layout.js', 'staff-cv-draw.js', 'staff-activity.js', 'staff-computers.js', 'staff-outreach.js', 'staff-outreach-upload.js',
-  'staff-jobs-found.js', 'staff-jobs-board.js', 'staff-jobs-search.js', 'staff-jobs-rows.js', 'staff-jobs-fits.js', 'staff-jobs-one.js', 'staff-jobs-people.js', 'staff-jobs-keep.js', 'staff-jobs-ask.js', 'staff-jobs-employers.js', 'staff-jobs-score.js', 'staff-filter-row.js'];
+  'staff-jobs-found.js', 'staff-jobs-board.js', 'staff-jobs-search.js', 'staff-jobs-rows.js', 'staff-jobs-fits.js', 'staff-jobs-one.js', 'staff-jobs-people.js', 'staff-jobs-keep.js', 'staff-jobs-ask.js', 'staff-jobs-employers.js', 'staff-jobs-score.js', 'staff-filter-row.js', 'staff-data.js', 'staff-data-list.js', 'staff-data-one.js'];
 for (const name of LATER) assert.ok(assets.has('/' + name) && !staffStart.has(name), name + ' is read when its tab is opened');
 assert.deepEqual([...text(assets.get('/staff.js')).matchAll(/\bimport\('\/([\w-]+\.js)\?v=/g)].map((match) => match[1]).sort(),
-  ['staff-activity.js', 'staff-automations.js', 'staff-computers.js', 'staff-contacts.js', 'staff-control.js', 'staff-jobs-found.js', 'staff-outreach.js', 'staff-settings.js', 'staff-team-email.js', 'staff-workflow.js']);
+  ['staff-activity.js', 'staff-automations.js', 'staff-computers.js', 'staff-contacts.js', 'staff-control.js', 'staff-data.js', 'staff-jobs-found.js', 'staff-outreach.js', 'staff-settings.js', 'staff-team-email.js', 'staff-workflow.js']);
 
 // The hash in an import is the hash of the file as served, so the year-long cache rule in the worker applies to it.
 // (The team's own scripts are for the team alone: check-team-only.mjs.)

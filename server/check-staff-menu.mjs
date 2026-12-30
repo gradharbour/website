@@ -80,7 +80,7 @@ const browser = await openBrowser('menu of Operations', { worker, env, people: {
 if (!browser) { console.log('menu of Operations: no local Chrome, skipped.'); process.exit(0); }
 const LINK = '#staff-tabs a', BUTTON = '#staff-menu-button', ROW = '.d-sheet .s-order li', SAVES = 'PUT ' + MENU;
 const GROUPS = { Today: ['my-work', 'today', 'messages', 'tasks', 'whatsapp'], Customers: ['customers', 'pipeline', 'contacts'], Jobs: ['jobs-found', 'apply-queue', 'hiring-contacts'], Company: ['growth', 'workflow', 'team', 'database', 'settings', 'control'] };
-const STANDARD = Object.values(GROUPS).flat();
+const STANDARD = Object.values(GROUPS).flat(), LAST = STANDARD.length - 1;
 const heads = (page) => page.run(`Object.fromEntries([...document.querySelectorAll('${LINK}[data-head]:not([hidden])')].map((link) => [link.dataset.head, link.hash.slice(1)]))`);
 const BAR = '.s-bar', MORE = '#staff-bar-more';
 const inBar = (page) => page.run(`[...document.querySelectorAll('${BAR} a')].map((link) => link.hash.slice(1))`);
@@ -128,6 +128,7 @@ try {
   await page.drag(LINK, 'Growth', 0, -4 * step, async () => { await size(640, 900); await page.sees(MORE); });
   await size(1280, 900);
   await page.gone(MORE);
+  await page.sees(LINK, 'Growth');
   assert.deepEqual(await order(page), moved('customers', 1), 'a window that changes its shape');
   const growth = await box(page, LINK + '[href="#growth"]'), [gx, gy] = [growth.left + 40, growth.top + 10], mouse = (type, y, buttons) => page.ask('Input.dispatchMouseEvent', { type, x: gx, y, button: 'left', buttons, clickCount: 1 });
   await mouse('mousePressed', gy, 1);
@@ -225,16 +226,16 @@ try {
   browser.late('olga', SAVES, 500);
   for (let n = 0; n < 3; n += 1) await page.click(up('Control'));
   browser.late('olga', SAVES);
-  await saved(page, 'olga', moved('control', 12, moved('my-work', 3, moved('tasks', 1))), 'the last of three quick moves');
+  await saved(page, 'olga', moved('control', LAST - 3, moved('my-work', 3, moved('tasks', 1))), 'the last of three quick moves');
   await page.quiet();
-  assert.equal(stored('olga'), moved('control', 12, moved('my-work', 3, moved('tasks', 1))).join(','), 'and nothing older comes after it');
+  assert.equal(stored('olga'), moved('control', LAST - 3, moved('my-work', 3, moved('tasks', 1))).join(','), 'and nothing older comes after it');
   // The page is left before the first of two answers: the second move is kept too.
   browser.late('olga', SAVES, 1500);
   for (let n = 0; n < 2; n += 1) await page.click(up('Control'));
   await page.goto('/staff?left');
   browser.late('olga', SAVES);
-  await saved(page, 'olga', moved('control', 10, moved('my-work', 3, moved('tasks', 1))), 'what was moved just before the page was left');
-  await save(olga, moved('control', 12, moved('my-work', 3, moved('tasks', 1))));
+  await saved(page, 'olga', moved('control', LAST - 5, moved('my-work', 3, moved('tasks', 1))), 'what was moved just before the page was left');
+  await save(olga, moved('control', LAST - 3, moved('my-work', 3, moved('tasks', 1))));
   await page.reload();
   // Folded to icons, the menu can be put in order as well, and choosing "icons only" in the list leaves the keyboard at the menu.
   await page.click('#staff-side-arrange');
@@ -295,7 +296,7 @@ try {
 
   // ---------- On a phone: four pages at the foot, the others behind More ----------
   const phone = await browser.open('olga', '/staff', { width: 390, height: 844 });
-  const kept = moved('control', 12, moved('my-work', 3, moved('tasks', 1)));
+  const kept = moved('control', LAST - 3, moved('my-work', 3, moved('tasks', 1)));
   await phone.sees(BAR, 'More');
   assert.equal(await phone.run(`Boolean(sight('#staff-side')) || Boolean(sight('${BUTTON}'))`), false, 'no menu and no round button until More is pressed');
   assert.deepEqual(await inBar(phone), kept.slice(0, 4), 'the first four pages of an order of their own');

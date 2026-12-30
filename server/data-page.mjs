@@ -25,7 +25,7 @@ const DP_WORDS = { hr: 'HR', none: 'No', weekly: 'Weekly report', monthly: 'Mont
   connect: 'Connect your Gmail', reconnect: 'Connect the mailbox again', application: 'Application sent', action: 'Something to do', 'sent-email': 'An email we sent for them', recruiter: 'Answer from an employer', 'interview-staff': 'Interview',
   'pilot-source-failure': 'A job source failed', opt_in: 'Agreed to marketing emails', legitimate_interest: 'As a business contact', 'support-answer': 'Answer to a support email', active: 'On', withdrawn: 'Stopped',
   resume: 'CV not getting through', attempting: 'Trying to reach', connected: 'Talking', bad_timing: 'Bad timing', unqualified: 'Not a fit', account: 'Customer account', scraper: 'Scraper feed', manual: 'Added by hand' };
-const dpWords = (code) => { const text = String(code ?? '').trim(); return Object.hasOwn(DP_WORDS, text) ? DP_WORDS[text] : (text && text[0].toUpperCase() + text.slice(1).replace(/[-_]+/g, ' ')).replace(/\b(?:cv|hr|ats)\b/gi, (word) => word.toUpperCase()); };
+const dpWords = (code) => { const text = String(code ?? '').trim(); return Object.hasOwn(DP_WORDS, text) ? DP_WORDS[text] : (text && text[0].toUpperCase() + text.slice(1).replace(/[-_]+/g, ' ')).replace(/\b(?:cv|hr|ats|1g)\b/gi, (word) => word.toUpperCase()); };
 const dpParts = (text) => String(text ?? '').split(/[|,]/).map((part) => part.trim()).filter(Boolean);
 // A value as the page shows it. Without an entry it goes as it is; an empty one is left out.
 const DP_VALUES = { words: dpWords, some: (value) => Number(value) || '', yes: (value) => (Number(value) ? 'Yes' : ''), countries: dpParts, languages: dpParts, number: (value) => '+' + value,

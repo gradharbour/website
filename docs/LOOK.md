@@ -50,6 +50,7 @@ They come from the design videos Akshay chose (December 2026). Keep them when a 
 6. **Three dots alone** are a round button: `drop('…', …)` in `staff-customer-kit.js` does it.
 7. **Calm movement**: numbers roll in, a finished line folds away (`foldAway` in `staff-desk.js`), a dragged card lifts. All of it stops when the device asks for less motion.
 8. **Pages open at once**: the script of a page is fetched when the mouse or the keyboard reaches its name in the menu (`LATER` in `staff.js`).
+9. **Compact, without empty areas** (Deepak, 30 December 2026). Title, number, search, tabs and Refresh share one row where the window has room. A record is one line on a computer: its name, its state and what is said about it stand beside each other, in columns as wide as their longest entry, and two lines on a phone. Columns of a page end at about the same height. Rare forms stay folded behind one line. The model is Operations > Database (`staff-data.css`), and `server/check-data-screens.mjs` measures it there.
 
 ## The menu of a piece of work, and the pictures of the team
 

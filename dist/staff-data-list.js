@@ -32,7 +32,7 @@ export function recordRow(row, kind, { open, near = () => {}, tick = null, named
     open(row, title);
   } });
   return el('li', { class: 'dp-row' + (tick ? ' has-tick' : ''), 'data-id': keyOf(row) }, tick, el('div', { class: 'dp-main' },
-    el('p', { class: 'dp-line' }, title, state ? chip(state[1], state[2]) : null, MARKS[row.place] ? chip(...MARKS[row.place]) : null), about ? el('p', { class: 'dp-sub', text: about }) : null), time(row.at));
+    el('p', { class: 'dp-line' }, title, el('span', { class: 'dp-marks' }, state ? chip(state[1], state[2]) : null, MARKS[row.place] ? chip(...MARKS[row.place]) : null)), about ? el('p', { class: 'dp-sub', text: about, title: about }) : null), time(row.at));
 }
 
 // Does an act and says what came of it, with the way back. moved(rows, to): they stand somewhere else now ('archived', 'deleted', null for in use, 'gone').
@@ -103,7 +103,7 @@ export function kindList({ kinds, owner, go, open, near, put, more, say }) {
   const every = el('input', { type: 'checkbox', onchange: () => { for (const row of data.rows) if (every.checked) ticked.add(keyOf(row)); else ticked.delete(keyOf(row)); paint(); } });
   const buttons = Object.entries(ACTS).map(([act, [name]]) => Object.assign(action(name, () => run(act)), { act, name }));
   const bar = el('div', { class: 'dp-bar g-float', role: 'group', 'aria-label': 'What is ticked', hidden: true }, el('label', { class: 'crm-check' }, every, el('span', { text: 'All shown' })), buttons);
-  const box = el('div', { class: 'dp-kind-list' }, note, filters, list, nothing, el('div', { class: 'dp-further' }, further), bar);
+  const box = el('div', { class: 'dp-kind-list' }, el('div', { class: 'dp-about' }, filters, note), list, nothing, el('div', { class: 'dp-further' }, further), bar);
 
   async function run(act) {
     const rows = data.rows.filter((row) => ticked.has(keyOf(row)));

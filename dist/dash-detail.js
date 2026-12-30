@@ -184,7 +184,7 @@ export function openSheet({ kicker = '', title, body = [], closed, opener, leave
   const head = document.createElement('div');
   head.className = 'd-sheet-head';
   const text = document.createElement('div');
-  if (kicker) { const k = document.createElement('p'); k.className = 'd-sub'; k.textContent = kicker; text.append(k); }
+  if (kicker) { const k = document.createElement('p'); k.className = 'd-sub'; k.append(...[kicker].flat()); text.append(k); }
   const h = document.createElement('h2');
   h.id = 'd-sheet-title';
   h.textContent = title;

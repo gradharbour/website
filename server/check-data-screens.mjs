@@ -18,6 +18,7 @@ const number = async (page, kind) => Number((await page.text(`[data-kind="${kind
 const place = (page, name) => page.click('.dp-places button', name), toast = (page, words) => page.sees('.d-toasts', words);
 const opened = async (page, name) => { await page.sees('.d-sheet #d-sheet-title', name); await page.sees('.d-sheet .cd-facts'); };
 const closed = (page) => page.until("!document.querySelector('.d-sheet')?.checkVisibility()", 'the record to close');
+const tallest = (page) => page.run("Math.max(...[...document.querySelectorAll('.dp-kind-list .dp-row')].map((one) => one.getBoundingClientRect().height))"); // the highest line of a list
 const row_ = (name) => ['.dp-kind-list .dp-title', name];
 // How far things jumped since the page came, and since this was asked last. What a press moves within half a second is no jump (the browser counts it so too).
 const WATCH = "globalThis.jumps = 0; new PerformanceObserver((list) => { for (const one of list.getEntries()) if (!one.hadRecentInput) globalThis.jumps += one.value; }).observe({ type: 'layout-shift', buffered: true }); 1";
@@ -31,10 +32,17 @@ try {
   await page.sees('.dp-kind', 'Leads');
   await page.quiet();
   assert.equal(await page.run("document.querySelector('#staff-tabs a[aria-current]')?.hash"), PAGE, 'the menu shows where one is');
-  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-group > h3')].map((one) => one.textContent)"), ['People', 'Messages', 'Emails', 'Jobs', 'Files', 'Team']);
+  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-group > h3')].map((one) => one.textContent)"), ['People', 'Storage', 'Messages', 'Emails', 'Jobs', 'Files', 'Team']);
   const { groups } = await world.call('/api/staff/data'), kinds = groups.flatMap((group) => group.kinds);
   for (const kind of kinds) assert.equal(await number(page, kind.kind), kind.n, kind.name);
-  assert.match(await page.text('#dp-status'), /^\d+ records · 7 MB of 500 MB used$/);
+  assert.match(await page.text('#dp-status'), /^\d+ records$/);
+  assert.equal(await page.text('.dp-space p'), '7 MB of 500 MB used');
+  // Compact: the head is one row, all groups are in sight on a laptop, and no column ends far above the longest one.
+  const { top, ends, low } = await page.run(`(() => { const bottom = (one) => one.getBoundingClientRect().bottom, first = document.querySelector('.dp-group').getBoundingClientRect().top;
+    return { top: first - document.getElementById('dp-root').getBoundingClientRect().top, ends: [...document.querySelectorAll('.dp-column')].map((one) => bottom(one)), low: bottom(document.getElementById('dp-root')) }; })()`);
+  assert.ok(top < 90, `the groups begin ${top} px under the edge of the page`);
+  assert.ok(Math.max(...ends) - Math.min(...ends) < 24, 'a column that is much shorter leaves a hole: ' + ends.map(Math.round));
+  assert.ok(low < 768, `the first page ends at ${low} px`);
   await steady(page, 'the first page');
 
   const leads = kinds.find((kind) => kind.kind === 'lead');
@@ -42,6 +50,7 @@ try {
   await page.sees(...row_('Many 0'));
   assert.deepEqual([await here(page), await head(page), await page.text('#dp-status')], [PAGE + '?kind=lead', 'Leads', leads.n + ' records']);
   assert.equal((await titles(page)).length, 50, 'one part');
+  assert.ok(await tallest(page) <= 44, 'a record is one line on a computer');
   await steady(page, 'the list');
   await page.click('.dp-further button');
   await page.until(`document.querySelectorAll('.dp-kind-list .dp-title').length === ${leads.n}`, 'the rest of the list');
@@ -162,7 +171,7 @@ try {
   await page.type('#dp-q', 'usedword');
   await page.sees('.dp-found', 'Website messages');
   const found = await world.call('/api/staff/data/find?q=usedword');
-  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-found > h3 small')].map((one) => Number(one.textContent))"), found.kinds.map((one) => one.total));
+  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-found h3 small')].map((one) => Number(one.textContent))"), found.kinds.map((one) => one.total));
   const chats = found.kinds.find((one) => one.kind === 'support');
   assert.ok(chats, 'customers’ messages are found');
   await page.type('#dp-q', 'many');
@@ -264,6 +273,7 @@ try {
   await steady(phone, 'the first page on a phone');
   await phone.click('.dp-kind', 'Leads');
   await phone.sees(...row_('Many 0'));
+  assert.ok(await tallest(phone) <= 64, 'a record is two lines on a phone');
   await phone.run('window.scrollTo(0, 900)');
   const stood = await phone.run('scrollY');
   await phone.run("document.querySelector('.dp-list .dp-row:nth-child(14) .dp-title').click()");

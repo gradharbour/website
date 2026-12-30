@@ -22,7 +22,11 @@ const NONE = { kind: '', place: 'use', state: '', q: '', of: '', with: '', open:
 const TONES = { people: null, messages: 'good', emails: 'violet', jobs: 'warn', files: 'teal', team: 'muted' };
 const PICTURES = { customer: 'people', account: 'person', lead: 'growth', contact: 'person', company: 'building', hr: 'persons', call: 'phone', signup: 'star', website: 'globe', support: 'chat', mail: 'mail', chat: 'phonechat', reply: 'reply', draft: 'pen', report: 'mail', hrmail: 'plane', auto: 'clock',
   job: 'briefcase', role: 'star', application: 'sent', update: 'bell', cv: 'file', version: 'pen', task: 'task', log: 'list' };
-const COLUMNS = [['people'], ['messages', 'emails'], ['jobs', 'files', 'team']]; // about as long as each other
+// The columns of the first page, about as long as each other, so that no corner stays empty: four, two or one of them where the window has room for that, else three.
+// 'space' says how much of the storage is used.
+const WINDOWS = [['(min-width: 1560px)', [['people'], ['messages', 'files'], ['emails', 'team'], ['jobs', 'space']]], ['(max-width: 720px)', [['people', 'messages', 'emails', 'jobs', 'files', 'team', 'space']]],
+  ['(max-width: 1100px)', [['people', 'messages', 'space'], ['emails', 'jobs', 'files', 'team']]]].map(([size, columns]) => ({ at: matchMedia(size), columns }));
+const columnsNow = () => WINDOWS.find(({ at }) => at.matches)?.columns || [['people', 'space'], ['messages', 'emails'], ['jobs', 'files', 'team']];
 const here = () => location.hash.split('?')[0] === PLACE;
 const viewOf = ({ kind, q, of }) => (kind ? 'list' : of || q.length >= LETTERS ? 'found' : 'start');
 
@@ -82,7 +86,7 @@ function start(session) {
 
   // ---------- The frame ----------
   const back = el('button', { type: 'button', class: 'dp-back', 'aria-label': 'Back to Database', onclick: up, hidden: true }), name = el('span', { text: 'Database' }), help = helpButton('database');
-  const title = el('h2', { class: 'dp-name', tabindex: '-1' }, back, name, help);
+  const title = el('h2', { class: 'lk-title dp-name', tabindex: '-1' }, back, name, help);
   const status = el('p', { class: 'crm-counts', id: 'dp-status', role: 'status' }), feedback = el('p', { class: 'portal-feedback', id: 'database-feedback', role: 'status', tabindex: '-1', hidden: true });
   const refresh = action('Refresh', async () => {
     const free = pause(refresh);
@@ -95,9 +99,9 @@ function start(session) {
   const typed = el('input', { type: 'search', id: 'dp-q', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', maxlength: '120', oninput: () => { clearTimeout(typing); typing = setTimeout(search, 350); } });
   const label = el('span', { text: 'Search all data' });
   const places = el('div', { class: 'cd-seg dp-places', role: 'group', 'aria-label': 'Which records' }, Object.entries(PLACES).map(([place, words]) => el('button', { type: 'button', 'data-place': place, 'aria-pressed': 'false', onclick: () => go({ place, state: '' }) }, words, el('span', { class: 'jf-count', hidden: true }))));
-  const form = el('form', { class: 'jf-search dp-search', role: 'search', onsubmit: (event) => { event.preventDefault(); search(); } }, el('label', { class: 'jf-what' }, label, typed));
+  const form = el('form', { class: 'dp-search', role: 'search', onsubmit: (event) => { event.preventDefault(); search(); } }, el('label', {}, label, el('span', { class: 'jf-what' }, typed)));
   const body = el('div', { class: 'dp-body' });
-  root.replaceChildren(title, status, refresh, el('div', { class: 'dp-tools' }, form, places), feedback, body);
+  root.replaceChildren(el('div', { class: 'dp-head' }, title, status, el('div', { class: 'dp-tools' }, form, places, refresh)), feedback, body);
   let typing = 0;
   function search() {
     clearTimeout(typing);
@@ -122,17 +126,24 @@ function start(session) {
         go(next, 'page');
       } }, icon(PICTURES[kind.kind], TONES[group.group]), el('span', { class: 'dp-kind-name', text: kind.name }), el('span', { class: 'dp-kind-n', text: count(kind) })));
     })));
-    cards.replaceChildren(...COLUMNS.map((names) => groups.filter(([group]) => names.includes(group.group))).filter((some) => some.length).map((some) => el('div', { class: 'dp-column' }, some.map(card))));
+    const parts = new Map(groups.map((one) => [one[0].group, card(one)]));
+    if (at.place === 'use' && store.space) {
+      const { used, most } = store.space, bar = el('span', { class: 'dp-meter' });
+      bar.style.setProperty('--used', Math.min(100, Math.max(1, used / most * 100)) + '%');
+      parts.set('space', el('section', { class: 'dp-group dp-space' }, el('h3', { text: 'Storage' }), el('p', {}, el('span', { text: size(used) + ' of ' + size(most) + ' used' }), bar)));
+    }
+    cards.replaceChildren(...columnsNow().map((names) => names.map((group) => parts.get(group)).filter(Boolean)).filter((some) => some.length).map((some) => el('div', { class: 'dp-column' }, some)));
     return groups.length ? cards : none;
   }
+  for (const one of WINDOWS) one.at.addEventListener('change', () => { if (ready && viewOf(at) === 'start') again(); });
 
   // ---------- The results of a search, and everything about one person ----------
   function drawFound(answer) {
     if (!answer.kinds.length) return el('p', { class: 'dp-nothing', text: at.of ? 'Nothing of this person fits.' : 'Nothing fits. Try fewer letters, a part of the name or of the email address.' });
     return el('div', { class: 'dp-results' }, answer.kinds.map(({ kind: code, total, rows }) => {
       const kind = store.kinds.get(code), next = { ...NONE, kind: code, place: 'all', q: at.q, of: at.of };
-      return el('section', { class: 'dp-found' }, el('h3', {}, icon(PICTURES[code], TONES[kind.group]), el('span', { text: kind.name }), el('small', { text: number(total) })), el('ul', { class: 'portal-list dp-list' }, rows.map((row) => recordRow(row, kind, { near, open }))),
-        total > rows.length ? Object.assign(action('Show all ' + number(total), () => go(next, 'page')), { onpointerenter: () => soon(pathOf(next)) }) : null);
+      return el('section', { class: 'dp-found' }, el('div', { class: 'dp-found-head' }, el('h3', {}, icon(PICTURES[code], TONES[kind.group]), el('span', { text: kind.name }), el('small', { text: number(total) })),
+        total > rows.length ? Object.assign(action('Show all ' + number(total), () => go(next, 'page')), { onpointerenter: () => soon(pathOf(next)) }) : null), el('ul', { class: 'portal-list dp-list' }, rows.map((row) => recordRow(row, kind, { near, open }))));
     }));
   }
 
@@ -218,8 +229,10 @@ function start(session) {
     }
     const about = [answer?.person && now === 'list' ? 'of ' + answer.person.name : '', answer?.with ? 'connected with ' + answer.with.title : '', at.q.length >= LETTERS ? 'with “' + at.q + '”' : ''].filter(Boolean).join(' ');
     const told = (n) => records(n) + (about ? ' ' + about : '');
-    if (now === 'start') status.textContent = records(sum(at.place === 'use' ? 'n' : at.place)).replace(/ (records?)$/, (more && at.place === 'use' ? '+' : '') + ' $1') + (at.place === 'use' && store.space ? ' · ' + size(store.space.used) + ' of ' + size(store.space.most) + ' used' : '');
-    else if (!answer) status.textContent = '';
+    if (now === 'start') {
+      const use = at.place === 'use', words = records(sum(use ? 'n' : at.place));
+      status.textContent = use && more ? words.replace(' ', '+ ') : words;
+    } else if (!answer) status.textContent = '';
     else if (now === 'found') status.textContent = [answer.person?.emails.join(', '), told(answer.kinds.reduce((n, part) => n + part.total, 0))].filter(Boolean).join(' · ');
     else if (at.state && answer.states) status.textContent = told(answer.states[at.state] || 0);
     else if (answer.total != null) status.textContent = told(answer.total);
