@@ -406,6 +406,7 @@ export function createWorker(assets) {
     async scheduled(controller, env, ctx) {
       if (controller?.cron === '*/5 * * * *') {
         ctx.waitUntil(opsJob(env, 'automations', () => automationTick(env), { recordOk: false, detail: false, label: 'Automation tick' }));
+        ctx.waitUntil(opsJob(env, 'studio', () => studioTick(env), { recordOk: false, detail: false, label: 'Scrape Studio tick' }));
         return;
       }
       if (controller?.cron === OPS_CRON) {

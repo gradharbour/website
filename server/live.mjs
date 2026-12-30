@@ -17,7 +17,7 @@ const LIVE_AREAS = [
       'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Employer email taken back', 'Customer stopped the application', 'Interview page shown', 'Interview page taken back', 'Interview page changed'] },
   { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Writer’s rules: ', 'CV template: ', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Computer', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
-  { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request',
+  { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request', 'Scrape Studio reads an employer again', 'Scrape Studio stopped reading an employer',
     'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again', 'Link scored for a customer', 'Link could not be scored'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
