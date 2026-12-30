@@ -269,12 +269,14 @@ const AUTOMATION_TICK_CALLS = 45;
 const AUTOMATION_RUN_CALLS = 4;
 // The steps of a tick that need room in the budget, with the words the self-check uses. A step the tick had no room for is noted with
 // the minute its wait began, in one JSON object in automation_state 'tick_waiting' (that table takes 400 characters a value); running
-// takes it out again. A step that waits OPS_STEP_WAIT_HOURS opens an alert (ops-alerts.mjs; found 22 Dec 2026: the job emails were
+// takes it out again. The minute is a number (automationMinute): with a written date and time all steps waiting at once were 426 characters, and the
+// job then failed at its end (30 Dec 2026). A step that waits OPS_STEP_WAIT_HOURS opens an alert (ops-alerts.mjs; found 22 Dec 2026: the job emails were
 // never read once three automations were on, and nobody was told).
 const AUTOMATION_WAITING = 'tick_waiting';
+const automationMinute = (iso) => Math.floor(Date.parse(iso) / 60000);
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'ApplyJet watchdog', mailboxes: 'Job mailbox check',
-  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', forms: 'Forms that wait for the AI', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'ApplyJet start and pause emails',
-  drafts: 'Email drafts', support: 'Support AI drafts', 'jobs-fill': 'Jobs found for customers' };
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', forms: 'Forms that wait for the AI', start: 'Ready customers start by themselves', connect: 'Connect emails by themselves', 'form-mail': 'Form and booking emails', 'customer-mail': 'Customer emails', pause: 'ApplyJet start and pause emails',
+  pc: 'Email about a computer', drafts: 'Email drafts', support: 'Support AI drafts', 'jobs-fill': 'Jobs found for customers' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
 function automationMeter(env) {
@@ -651,7 +653,7 @@ async function automationTick(env) {
   const ran = {};
   const step = async (name, room, label, work) => {
     if (!room) {
-      waiting[name] = at.slice(0, 16);
+      waiting[name] = automationMinute(at);
       console.warn(label + ' skipped: no room left in this tick (' + meter.used + ' calls used)');
       return;
     }
@@ -697,6 +699,8 @@ async function automationTick(env) {
   await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
   // The email that asks a customer for their Gmail (connect-self.mjs). Before the emails as well, so it goes in the same run.
   await step('connect', left() >= CONNECT_SELF_CALLS, 'Connect emails by themselves', () => connectSelf(meter.env, at));
+  // The alerts, receipts and booking emails, when the company Gmail bridge does not send them (crm.mjs).
+  await step('form-mail', left() > CRM_MAIL_CALLS, 'Form and booking emails', () => crmMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 1) / CRM_MAIL_CALLS)) }));
   await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
   // The ApplyJet "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
   // query when there is none, then up to 5 calls for each email.
@@ -725,11 +729,12 @@ async function automationTick(env) {
       crypto.randomUUID(), at, now(), JSON.stringify({ steps: failed }).slice(0, 2000))] : []),
   ]);
   if (day?.meta?.changes > 0) {
-    await stmt(env.DB, "DELETE FROM automation_runs WHERE status <> 'queued' AND COALESCE(done_at, created_at) < ?",
-      automationLater(at, -AUTOMATION_KEEP_DAYS * 86400000)).run();
-    // The "asked about once" marks of AI support drafts (support-drafts.mjs) are needed only while a mail is new.
-    await stmt(env.DB, "DELETE FROM automation_state WHERE key >= 'support-ai:' AND key < 'support-ai;' AND updated_at < ?",
-      automationLater(at, -SUPPORT_AI_KEEP_DAYS * 86400000)).run();
+    await batch(env.DB, [
+      stmt(env.DB, "DELETE FROM automation_runs WHERE status <> 'queued' AND COALESCE(done_at, created_at) < ?", automationLater(at, -AUTOMATION_KEEP_DAYS * 86400000)),
+      // The "asked about once" marks of AI support drafts (support-drafts.mjs) are needed only while a mail is new.
+      stmt(env.DB, "DELETE FROM automation_state WHERE key >= 'support-ai:' AND key < 'support-ai;' AND updated_at < ?", automationLater(at, -SUPPORT_AI_KEEP_DAYS * 86400000)),
+      ...crmJobsTidy(env.DB, at),
+    ]);
   }
 }
 
@@ -757,7 +762,6 @@ async function automationTest(env, user, id) {
 async function automationsRoute(request, env, user, url) {
   const { pathname } = url;
   const method = request.method;
-  if (pathname.startsWith('/api/staff/automation-keys')) return automationKeysRoute(request, env, user, url);
   if (pathname === '/api/staff/automations') {
     if (method === 'GET') {
       const rows = await all(stmt(env.DB, `${AUTOMATION_RULE_SQL} ORDER BY r.created_at, r.id`));

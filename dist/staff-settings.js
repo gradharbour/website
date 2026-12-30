@@ -1,9 +1,9 @@
-// Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one row per setting:
+// Operations > Settings (owners only, docs/CRM.md): how the emails about forms and calls go, then one row per setting:
 // new-form alerts, AI spend caps and the founder digest, call booking hours, support hours, reply templates, the company's social
-// pages, the values of team work, task emails and the Google Sheet, where the values of the applying tool are (Control > Defaults), old CV files,
-// and the data export (one Excel workbook, or one sheet as CSV). Each row says in one line what is set now and folds its
-// form away; one row is open at a time, so the page stays short (QA 23 Dec 2026). The launch checklist, the company details
-// (staff-launch.js) and the automation keys (staff-automations.js) are rows of the same list.
+// pages, the values of team work, task emails, old CV files, and the data export (one Excel workbook). Each row says in one line what is
+// set now and folds its form away; one row is open at a time, so the page stays short (QA 23 Dec 2026). The launch checklist and the
+// company details (staff-launch.js) are rows of the same list. What only the company Gmail bridge can do (Google Calendar, busy times, the
+// Google Sheet) is offered once the bridge is connected (30 Dec 2026).
 // Nothing is read before Settings is opened. Each form saves one setting with PUT /api/staff/crm/settings (team work with its own route), and the server
 // checks every value again. A save carries the version this page read: when someone else saved first the server refuses it,
 // the form keeps what was typed and offers Reload. Built with DOM calls only (no HTML strings), like the other Operations
@@ -11,7 +11,7 @@
 import { api, byId, refocus } from '/portal-shared.js';
 import { REPLY_TIMES } from '/staff-lists.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, answerList, when, dayLabel, dublinDay, teamChanged, dateFilter, templates } from '/staff-crm-kit.js';
-import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
+import { buildXlsx, download, XLSX_TYPE } from '/staff-export.js';
 
 const ROLE = { owner: 'Owner', admin: 'Admin', applications: 'Applications', bookings: 'Bookings' };
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
@@ -145,7 +145,7 @@ function swap(feedback, section) {
   news.focus();
 }
 
-// ---------- The company Gmail bridge ----------
+// ---------- The emails about forms and calls: Resend, or the company Gmail through its bridge ----------
 function ago(ms) {
   const minutes = Math.max(1, Math.round(ms / 60000));
   if (minutes < 120) return plural(minutes, 'minute');
@@ -153,23 +153,25 @@ function ago(ms) {
   return hours < 48 ? plural(hours, 'hour') : plural(Math.round(hours / 24), 'day');
 }
 function paintBridge() {
-  const { bridge, jobs } = s.data;
+  const { bridge, jobs, mail } = s.data;
   const age = bridge.lastSeen ? Date.now() - Date.parse(bridge.lastSeen) : null;
-  const [state, tone, help] = !bridge.connected ? ['Not set up', 'muted', 'Add the GRADHARBOUR_BRIDGE_KEY secret, then the script in docs/crm-bridge.gs (docs/CRM.md).']
-    : age === null ? ['Waiting for its first check-in', 'warn', 'Run the script once in Apps Script and turn on its 5-minute trigger.']
-      : age < 20 * 60000 ? ['Working', 'good', '']
-        : ['Not seen for ' + ago(age), 'bad', 'Open the Apps Script project and check its trigger and its log.'];
-  const failed = jobs.failed ? plural(jobs.failed, 'job') + ' failed this week' : '';
+  const [state, tone, help] = !mail ? ['Not set up', 'warn', 'Add the GRADHARBOUR_RESEND_KEY secret (docs/HOSTING.md).']
+    : mail === 'resend' ? ['On', 'good', '']
+      : age === null ? ['Waiting for its first check-in', 'warn', 'Run the script once in Apps Script and turn on its 5-minute trigger.']
+        : age < 20 * 60000 ? ['On', 'good', '']
+          : ['Not seen for ' + ago(age), 'bad', 'Open the Apps Script project and check its trigger and its log.'];
+  const failed = jobs.failed ? plural(jobs.failed, bridge.connected ? 'job' : 'email') + ' failed this week' : '';
   // The row says whether it works; what to do about it stands inside.
   s.bridgeLine?.replaceChildren(chip(state, tone), failed ? ' ' + failed : '');
-  s.bridge.replaceChildren(help ? el('p', { text: help }) : '', failed ? el('p', { text: failed + '. Each email or event is tried up to 5 times. The Apps Script log says why.' }) : '', answerList([
-    ['Last check-in', bridge.lastSeen ? when(bridge.lastSeen) : 'Never'],
-    ['Gmail sends left today', bridge.quota == null ? 'Not known yet' : String(bridge.quota)],
-    ['Google Calendar and Meet', bridge.calendar == null ? 'Not known yet' : bridge.calendar ? 'On' : 'Off'],
-    ['Busy times from the calendar', bridge.busyUpdatedAt ? plural(bridge.busyCount, 'busy time') + ', read ' + when(bridge.busyUpdatedAt) : 'Not read yet'],
-    ['Emails and events waiting', String(jobs.waiting)],
+  s.bridge.replaceChildren(help ? el('p', { text: help }) : '', failed ? el('p', { text: failed + '. Each one is tried up to 5 times.' }) : '', answerList([
+    ['Sent from', mail === 'resend' ? 'noreply@ the website' : mail ? 'The company Gmail' : 'Nowhere'],
+    ...(bridge.connected ? [['Last check-in', bridge.lastSeen ? when(bridge.lastSeen) : 'Never'],
+      ['Gmail sends left today', bridge.quota == null ? 'Not known yet' : String(bridge.quota)],
+      ['Google Calendar and Meet', bridge.calendar == null ? 'Not known yet' : bridge.calendar ? 'On' : 'Off'],
+      ['Busy times from the calendar', bridge.busyUpdatedAt ? plural(bridge.busyCount, 'busy time') + ', read ' + when(bridge.busyUpdatedAt) : 'Not read yet']] : []),
+    ['Waiting', String(jobs.waiting)],
     ['Sent in the last 7 days', String(jobs.done)],
-  ]));
+  ]), bridge.connected ? '' : el('p', { class: 'crm-meta', text: 'A Google Meet link in each booking, busy times from the company calendar and a Google Sheet of every form need the company Gmail: see docs/CRM.md.' }));
   // The latest that did not go: what it was, when, why, and whether it is still being tried.
   const problems = s.data.problems || [];
   if (problems.length) {
@@ -202,7 +204,7 @@ function alertsPanel() {
       people.map((item) => item.label)),
     suspect.label, field('Most alerts in one day', cap, 'Stops a flood of emails if a bot finds the forms.'),
     el('button', { class: 'button primary', type: 'submit', text: 'Save alerts' }), feedback);
-  const { section, line } = panel('alerts', 'New form alerts', 'An email from the company Gmail as soon as someone sends a website form, with their answers and a link to Operations.',
+  const { section, line } = panel('alerts', 'New form alerts', 'An email within 5 minutes after someone sends a website form, with their answers and a link to Operations.',
     alertsSummary(value), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -286,7 +288,7 @@ function bookingPanel() {
     field('Most new bookings in 24 hours', cap, 'After this many, the booking page asks people to email instead.'),
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Blocked dates' }), el('p', { class: 'crm-meta', text: 'Days off. Irish public holidays are always closed.' }), blockedList,
       el('div', { class: 'crm-inline' }, field('Date to block', blockDay), blockButton)),
-    calendar.label, reminders.label, busy.label,
+    s.data.bridge.connected ? [calendar.label, reminders.label, busy.label] : reminders.label,
     el('button', { class: 'button primary', type: 'submit', text: 'Save booking hours' }), feedback);
   const { section, line } = panel('booking', 'Call booking hours', 'When people can book a free Google Meet call on /book-call. Guests see the times in their own time zone. Calls already booked stay as they are.',
     bookingSummary(value), form);
@@ -468,7 +470,7 @@ function spendPanel() {
 // ---------- Task emails and the Google Sheet (switches save at once) ----------
 function switchesSummary() {
   const { tasks, sheet } = s.data.settings;
-  return 'Task emails ' + (tasks.assignMail ? 'on' : 'off') + ', Google Sheet ' + (sheet.enabled ? 'on' : 'off') + '.';
+  return 'Task emails ' + (tasks.assignMail ? 'on' : 'off') + (s.data.bridge.connected ? ', Google Sheet ' + (sheet.enabled ? 'on' : 'off') : '') + '.';
 }
 function switchesPanel() {
   const feedback = status();
@@ -484,8 +486,9 @@ function switchesPanel() {
   });
   wire(assign, 'tasks', (on) => ({ assignMail: on }));
   wire(sheet, 'sheet', (on) => ({ enabled: on }));
-  const { section, line } = panel('switches', 'Task emails and Google Sheet', 'Each switch saves as soon as you change it.', switchesSummary(), assign.label,
-    sheet.label, el('p', { class: 'crm-meta', text: 'The company Gmail bridge copies each form into a Google Sheet in the company Drive, one tab per form, every few minutes.' }),
+  const { bridge } = s.data;
+  const { section, line } = panel('switches', bridge.connected ? 'Task emails and Google Sheet' : 'Task emails', bridge.connected ? 'Each switch saves as soon as you change it.' : 'The switch saves as soon as you change it.',
+    switchesSummary(), assign.label, bridge.connected ? [sheet.label, el('p', { class: 'crm-meta', text: 'The company Gmail bridge copies each form into a Google Sheet in the company Drive, one tab per form, every few minutes.' })] : '',
     feedback);
   return section;
 }
@@ -534,14 +537,6 @@ function workPanel() {
   return section;
 }
 
-// ---------- What moved to Control ----------
-// The owner of the queue, how many customers one run works on and the runs a day are values of the applying tool. They have one place, with its
-// other values: Control > Defaults (staff-engine-sheet.js). This row says where, for who looks here.
-function applyingPanel() {
-  return panel('applydesk', 'Applying', 'Who looks after the queue, how many customers one run works on and how many runs start in a day.', 'In Control, under Defaults',
-    el('p', {}, el('a', { class: 'd-link', href: '#control?view=defaults', text: 'Open the defaults' }))).section;
-}
-
 // ---------- Old CV files (cvs.mjs, flushCvCleanup) ----------
 // The site deletes an old file itself when a CV is replaced or removed. A file stays on the list when that did not work, or
 // when an upload did not finish. One press takes up to 25 files that no customer CV and no application uses.
@@ -572,29 +567,24 @@ function cvFilesPanel() {
 }
 
 // ---------- Export ----------
-function exportName(range, extension, sheet = '') {
+function exportName(range) {
   const today = dublinDay();
-  const span = range.from || range.to ? (range.from || 'start') + '-to-' + (range.to || today) : 'all-' + today;
-  return 'gradharbour-' + (sheet ? sheet.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : 'crm') + '-' + span + '.' + extension;
+  return 'gradharbour-crm-' + (range.from || range.to ? (range.from || 'start') + '-to-' + (range.to || today) : 'all-' + today) + '.xlsx';
 }
 function exportPanel() {
   const dates = dateFilter('export', 'all', () => {});
   const spam = toggle('Include messages marked as spam', false);
-  const sheetPick = el('select', { id: 'export-sheet' }, SHEETS.map((name) => el('option', { value: name, text: name })));
   const feedback = status();
   const excel = el('button', { type: 'button', class: 'button primary', text: 'Download Excel file' });
-  const csv = el('button', { type: 'button', class: 'button secondary', text: 'Download CSV' });
-  const busy = (on) => { excel.disabled = csv.disabled = on; };
-  const ready = (button) => { busy(false); showAnswer(button, feedback, feedback.hasAttribute('data-error')); };
   // One sheet per request, in parts, joined here: the whole export in one answer was too much work for the server at once
   // (QA 23 Dec 2026, H11). The dates and the spam choice are read once, so every part answers the same question, and the log
   // number the first answer gives keeps it one line in the activity log.
-  const fetchSheets = async (names) => {
+  const fetchSheets = async () => {
     const query = dates.query(new URLSearchParams());
     if (spam.input.checked) query.set('spam', 'include');
     const sheets = [];
-    for (const name of names) {
-      if (names.length > 1) say(feedback, 'Preparing the file… sheet ' + (sheets.length + 1) + ' of ' + names.length);
+    for (const name of SHEETS) {
+      say(feedback, 'Preparing the file… sheet ' + (sheets.length + 1) + ' of ' + SHEETS.length);
       query.set('sheet', name);
       query.delete('after');
       let sheet = null;
@@ -612,39 +602,25 @@ function exportPanel() {
   };
   const range = () => (dates.describe() ? ' ' + dates.describe() : '');
   excel.addEventListener('click', async () => {
-    busy(true);
+    excel.disabled = true;
     say(feedback, 'Preparing the file…');
     // The file is named after the dates it was asked for, also when someone changes them while it loads.
-    const [name, span] = [exportName(dates.value(), 'xlsx'), range()];
+    const [name, span] = [exportName(dates.value()), range()];
     try {
-      const sheets = await fetchSheets(SHEETS);
+      const sheets = await fetchSheets();
       const rows = sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
       download(buildXlsx(sheets), name, XLSX_TYPE);
       say(feedback, 'Downloaded ' + plural(rows, 'row') + ' in ' + plural(sheets.length, 'sheet') + span + '.');
     } catch (error) {
       say(feedback, error.message, true);
     } finally {
-      ready(excel);
-    }
-  });
-  csv.addEventListener('click', async () => {
-    busy(true);
-    say(feedback, 'Preparing the file…');
-    const [name, span] = [exportName(dates.value(), 'csv', sheetPick.value), range()];
-    try {
-      const [sheet] = await fetchSheets([sheetPick.value]);
-      download(buildCsv(sheet), name, 'text/csv;charset=utf-8');
-      say(feedback, 'Downloaded ' + plural(sheet.rows.length, 'row') + ' of ' + sheet.name + span + '.');
-    } catch (error) {
-      say(feedback, error.message, true);
-    } finally {
-      ready(csv);
+      excel.disabled = false;
+      showAnswer(excel, feedback, feedback.hasAttribute('data-error'));
     }
   });
   return panel('export', 'Export data', 'A sheet for each form, and for tasks, applications, service deliverables, people, companies and deals, with dates in Irish time. Google Sheets opens the file too (File, Import, Upload). Every export is in the activity log.',
-    'One Excel file, or one sheet as CSV.', el('div', { class: 'crm-toolbar' }, dates.element), spam.label,
-    el('div', { class: 'portal-actions' }, excel),
-    el('div', { class: 'crm-toolbar' }, el('label', {}, 'Or one sheet as CSV', sheetPick), csv), feedback).section;
+    'One Excel file.', el('div', { class: 'crm-toolbar' }, dates.element), spam.label,
+    el('div', { class: 'portal-actions' }, excel), feedback).section;
 }
 
 // ---------- Start ----------
@@ -664,7 +640,7 @@ async function load() {
   try {
     [s.data, s.work] = await Promise.all([api('/api/staff/crm/settings'), api(WORK)]);
     paintBridge();
-    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), workPanel(), switchesPanel(), applyingPanel()];
+    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), workPanel(), switchesPanel()];
     if (s.me.can.has('service-control')) panels.push(cvFilesPanel());
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);

@@ -7,19 +7,19 @@ async function crmBookingConfig(env) {
   return crmSetting(env.DB, 'booking');
 }
 
-// What the booking page may promise about emails. confirmation: 'email' when the company Gmail bridge (or the older
-// booking mail) sends a confirmation, else 'none'. meet: that confirmation will carry a Google Meet link, because the
+// What the booking page may promise about emails. confirmation: 'email' when something sends a confirmation (crmMailBy, or the
+// older booking mail), else 'none'. meet: that confirmation will carry a Google Meet link, because the
 // bridge is on, Calendar is on in the booking settings, and the bridge said at its last check-in that it can use Calendar.
-// changes: 'email' when a move or cancel made with the private link is emailed too (only the bridge does that).
+// changes: 'email' when a move or cancel made with the private link is emailed too (the older booking mail does not).
 // queued: for a booking already made, whether booking mail queued its confirmation (null: a new booking now).
 async function crmBookingPromise(env, config, queued = null) {
-  const bridge = crmBridgeOn(env);
+  const bridge = crmBridgeOn(env), mail = Boolean(crmMailBy(env));
   const seen = bridge ? await crmSetting(env.DB, 'bridge') : {};
   // Booking mail sends at most 30 confirmation pairs a day (queueIntroCallEmail). Past that nothing is sent, so the
   // page must not promise an email.
-  const mailed = !bridge && bookingMailAddress(env) && (queued ?? await bookingMailOpen(env.DB));
-  return { confirmation: bridge || mailed ? 'email' : 'none', meet: bridge && config.calendar === true && seen.calendar === true,
-    changes: bridge ? 'email' : 'none' };
+  const mailed = !mail && bookingMailAddress(env) && (queued ?? await bookingMailOpen(env.DB));
+  return { confirmation: mail || mailed ? 'email' : 'none', meet: bridge && config.calendar === true && seen.calendar === true,
+    changes: mail ? 'email' : 'none' };
 }
 
 async function bookingMailOpen(db) {
@@ -27,10 +27,10 @@ async function bookingMailOpen(db) {
   return (row?.n ?? 0) < 30;
 }
 
-// Without the bridge, a booking's confirmation pair goes through booking mail; a pair held back by the daily limit is
+// When nothing sends crm_jobs, a booking's confirmation pair goes through booking mail; a pair held back by the daily limit is
 // counted for Operations.
 async function bookingConfirmationMail(env, enquiryId, at, kind) {
-  if (!bookingMailAddress(env) || crmBridgeOn(env)) return null;
+  if (!bookingMailAddress(env) || crmMailBy(env)) return null;
   await crmCountCapped(env.DB, 'receipt_capped', `SELECT COUNT(*) AS n FROM booking_mail WHERE kind = 'staff' AND created_at >= ?
     AND enquiry_id <> ?`, [at.slice(0, 10), enquiryId], 30);
   return queueIntroCallEmail(env.DB, enquiryId, at, kind);
@@ -73,9 +73,9 @@ async function crmBusy(env, config, fromMs, toMs, exceptId = '') {
 
 // A cancelled call: cancel its calendar event (Google tells the guest) and email the guest a link to book again.
 function crmCancelJobs(env, callId, at) {
-  if (!crmBridgeOn(env)) return [];
+  if (!crmMailBy(env)) return [];
   return [
-    crmJob(env.DB, { kind: 'calendar', topic: 'calendar-cancel', refId: callId, dedupe: 'calendar-cancel:' + callId, at }),
+    ...(crmBridgeOn(env) ? [crmJob(env.DB, { kind: 'calendar', topic: 'calendar-cancel', refId: callId, dedupe: 'calendar-cancel:' + callId, at })] : []),
     crmJob(env.DB, { topic: 'booking-cancelled', refId: callId, dedupe: 'booking-cancelled:' + callId, at }),
   ];
 }
@@ -89,10 +89,10 @@ function crmLeadAfterCancel(db, callId, at) {
 
 // A moved call: move the calendar event, email the new time, and set a new reminder.
 async function crmMoveJobs(env, callId, startsAt, at) {
-  if (!crmBridgeOn(env)) return [];
+  if (!crmMailBy(env)) return [];
   const booking = await crmBookingConfig(env);
   return [
-    crmJob(env.DB, { kind: 'calendar', topic: 'calendar-move', refId: callId, dedupe: 'calendar-move:' + callId + ':' + startsAt, at }),
+    ...(crmBridgeOn(env) ? [crmJob(env.DB, { kind: 'calendar', topic: 'calendar-move', refId: callId, dedupe: 'calendar-move:' + callId + ':' + startsAt, at })] : []),
     crmJob(env.DB, { topic: 'booking-moved', refId: callId, dedupe: 'booking-moved:' + callId + ':' + startsAt, at }),
     ...crmReminderJob(env.DB, booking, callId, startsAt, at),
   ];

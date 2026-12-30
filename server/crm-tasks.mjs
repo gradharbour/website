@@ -89,7 +89,7 @@ async function crmTaskInput(env, input, scope, user) {
 // The assignee hears about a new task by email when that is on in Settings, unless it is their own. The statement stands after the one that
 // writes the task: a task that is with the lead of its customer has no person of its own, and then no email is queued.
 async function crmTaskMailJob(env, task, user, at) {
-  if (!task.assignee || task.assignee === user.email || task.status === 'done' || !crmBridgeOn(env)) return [];
+  if (!task.assignee || task.assignee === user.email || task.status === 'done' || !crmMailBy(env)) return [];
   const tasks = await crmSetting(env.DB, 'tasks');
   if (!tasks.assignMail) return [];
   return [stmt(env.DB, `INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at)

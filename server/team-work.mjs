@@ -511,7 +511,7 @@ async function workGive(env, user, team, items, known = null) {
     statements.push(stmt(db, `UPDATE ${table} AS t SET assignee_email = ${task ? "j.value->>'to'" : `NULLIF(j.value->>'to', (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}${dated ? ", due_on = j.value->>'due'" : ''}, given_by = j.value->>'by'${task ? ', updated_at = ?2' : ''}
       FROM json_each(?1) j WHERE ${still} RETURNING ${key} AS id, assignee_email AS own`, ...task ? [list, at] : [list]));
     // As with one task (crmTaskMailJob): who is given a task by somebody else hears of it by email, when that is on in Settings.
-    if (task && team.assignMail && crmBridgeOn(env) && !items.some((item) => item.undo)) {
+    if (task && team.assignMail && crmMailBy(env) && !items.some((item) => item.undo)) {
       statements.push(stmt(db, `INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at)
         SELECT lower(hex(randomblob(16))), 'mail', 'task-assigned', t.id, t.assignee_email, 'task-assigned:' || t.id || ':' || t.assignee_email || ':' || ?2, ?2, ?2
         FROM json_each(?1) j CROSS JOIN staff_tasks t ON t.id = j.value->>'id' WHERE t.updated_at = ?2 AND t.assignee_email = j.value->>'to' AND t.assignee_email IS NOT (j.value->>'was') AND t.assignee_email <> ?3 ON CONFLICT(dedupe) DO NOTHING`, list, at, user.email));

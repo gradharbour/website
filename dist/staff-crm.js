@@ -180,8 +180,8 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
   if (!spam) rare.push(markSpam(true));
   const callStatus = details.fields.find(([name]) => name === 'Status')?.[1];
   if (entry.callId && callStatus === 'Booked' && me.can.has('ops')) {
-    // The guest is emailed only through the Gmail bridge (crm-booking.mjs crmCancelJobs). Without it, staff tell them.
-    const emailed = Boolean(kit?.bridge);
+    // The guest gets an email when something sends the booking emails (crm-booking.mjs crmCancelJobs). Else staff tell them.
+    const emailed = Boolean(kit?.mail);
     // A cancelled call can move its lead back to Contacted (crmLeadAfterCancel), so the leads board loads again too.
     const cancel = async () => {
       await api('/api/staff/intro-calls/' + encodeURIComponent(entry.callId), { method: 'PATCH', data: { status: 'cancelled' } });

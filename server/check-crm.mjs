@@ -318,7 +318,7 @@ assert.equal(alerts(await contact()), 0);
 clearJobs();
 await put('alerts', { ...alertsOn, dailyCap: 2 });
 assert.deepEqual([await contact(), await contact(), await contact()].map(alerts), [1, 1, 0]);
-// Without the bridge there is no way to send an alert, so none is queued.
+// Without the bridge and without Resend there is no way to send an alert, so none is queued (with Resend: check-form-mail.mjs).
 await put('alerts', alertsOn);
 delete env.GRADHARBOUR_BRIDGE_KEY;
 const offline = await contact();
@@ -556,7 +556,7 @@ for (const [change, pattern] of [
 await put('booking', bookingDefaults, mate, 403);
 await put('booking', bookingDefaults);
 // What the booking page promises (crmBookingPromise): a confirmation email only when something will send one, a Meet link
-// only when the bridge reports Google Calendar and calendar events are on, and change emails only through the bridge.
+// only when the bridge reports Google Calendar and calendar events are on. The older booking mail sends no email about a change.
 const promised = async () => {
   const { confirmation, meet, changes } = await call('/api/intro-call/slots');
   return { confirmation, meet, changes };
@@ -1108,10 +1108,10 @@ await put('channels', { linkedin: 'https://www.linkedin.com/company/x' }, mate, 
 const templates = await call('/api/staff/crm/templates', { headers: bookingStaff });
 assert.deepEqual(templates.templates.map((item) => item.id), ['reply', 'book-call', 'fit-check', 'whatsapp-hello']);
 assert.equal(templates.mailbox, 'gradharbour@example.com');
-// bridge tells Messages whether a cancelled call emails the guest, so the screen promises no email that never goes.
-assert.equal(templates.bridge, true);
+// mail tells Messages whether a cancelled call emails the guest, so the screen promises no email that never goes.
+assert.equal(templates.mail, true);
 delete env.GRADHARBOUR_BRIDGE_KEY;
-assert.equal((await call('/api/staff/crm/templates', { headers: bookingStaff })).bridge, false);
+assert.equal((await call('/api/staff/crm/templates', { headers: bookingStaff })).mail, false);
 env.GRADHARBOUR_BRIDGE_KEY = BRIDGE_KEY;
 assert.deepEqual(templates.links, { booking_link: 'https://gradharbour.com/book-call', fit_check_link: 'https://gradharbour.com/fit-check',
   site: 'https://gradharbour.com', linkedin: pageLinks.linkedin, facebook: '', instagram: '', youtube: '', x: '' });
@@ -1181,7 +1181,7 @@ assert.deepEqual(JSON.parse(exportLog[0].details), { rows: exported.sheets.reduc
 {
   const screen = await readFile(new URL('../dist/staff-settings.js', import.meta.url), 'utf8');
   const listed = [...screen.slice(screen.indexOf('const SHEETS = ['), screen.indexOf('];', screen.indexOf('const SHEETS = ['))).matchAll(/'([^']+)'/g)].map(([, name]) => name);
-  assert.deepEqual(listed, exported.sheets.map((sheet) => sheet.name), 'the CSV menu has every sheet of the export');
+  assert.deepEqual(listed, exported.sheets.map((sheet) => sheet.name), 'the screen asks for every sheet of the export');
   assert.doesNotMatch(screen, /a sheet for each form and one for tasks:/);
 
   // 1,203 people, many added in the same millisecond, as an import does.
@@ -1251,8 +1251,8 @@ assert.equal((await bridge('claim', { quota: 100, calendar: true })).sheet, true
 await put('sheet', { enabled: 'on' }, owner, 422);
 console.log('Passed owner-only exports with fixed columns, the export log and the Google Sheet feed.');
 
-// 14. The Excel workbook and CSV file Operations builds in the browser from that export (dist/staff-export.js).
-const { buildXlsx, buildCsv, excelDate, csvDate, columnName, crc32 } = await import('../dist/staff-export.js');
+// 14. The Excel workbook Operations builds in the browser from that export (dist/staff-export.js).
+const { buildXlsx, excelDate, columnName, crc32 } = await import('../dist/staff-export.js');
 const close = (actual, expected, label) => assert(Math.abs(actual - expected) < 1e-9, label + ': ' + actual + ' is not ' + expected);
 assert.deepEqual([0, 25, 26, 701, 702].map(columnName), ['A', 'Z', 'AA', 'ZZ', 'AAA']);
 assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
@@ -1264,20 +1264,6 @@ close(excelDate('2026-03-29T01:30:00.000Z'), 46110 + 2.5 / 24, 'after the clocks
 assert.equal(excelDate('2026-07-01', 'date'), 46204);
 assert.equal(excelDate('2026-06-30T23:30:00.000Z', 'date'), 46204, 'a date column uses the Irish day');
 assert.equal(excelDate('soon'), null);
-assert.equal(csvDate('2026-07-01T09:30:00.000Z'), '2026-07-01 10:30');
-assert.equal(csvDate('2026-07-01', 'date'), '2026-07-01');
-assert.equal(csvDate('soon'), 'soon');
-
-// CSV: a byte order mark so Excel reads the accents, every text quoted, and nothing a spreadsheet would run as a formula.
-const csv = buildCsv({ columns: [{ label: 'Name', type: 'text' }, { label: 'Received', type: 'datetime' }, { label: 'Score', type: 'number' }],
-  rows: [['=HYPERLINK("https://example.com")', '2026-07-01T09:30:00.000Z', 7], ['Ann "Annie" Ó Sé', '', 0], ['+1 555 0100', null, -3], ['@sum', '', null]] });
-assert(csv.startsWith('﻿"Name","Received","Score"\r\n'));
-assert(csv.endsWith('\r\n'));
-const csvLines = csv.slice(1).trimEnd().split('\r\n');
-assert.deepEqual(csvLines.slice(1), ['"\'=HYPERLINK(""https://example.com"")","2026-07-01 10:30",7', '"Ann ""Annie"" Ó Sé","",0', '"\'+1 555 0100","",-3',
-  '"\'@sum","",""']);
-const contactCsv = buildCsv(exported.sheets[0]).slice(1).trimEnd().split('\r\n');
-assert.equal(contactCsv[0], exported.sheets[0].columns.map((column) => '"' + column.label + '"').join(','));
 
 // The workbook: a zip of XML parts. Each part is read back, its checksum checked and its XML compared.
 function unzip(bytes) {
@@ -1328,7 +1314,7 @@ assert.equal((contactXml.match(/<row r="/g) || []).length, exported.sheets[0].ro
 assert(exported.sheets[0].rows.length && /<c r="A2" s="2"><v>\d+\.\d+<\/v><\/c>/.test(contactXml), 'the received time is a real Excel date');
 const tasksXml = workbook.get('xl/worksheets/sheet7.xml');
 assert(tasksXml.includes('Call Guest back'));
-console.log('Passed the Excel workbook and CSV files: Irish dates, escaping, no formulas and a valid zip.');
+console.log('Passed the Excel workbook: Irish dates, escaping, no formulas and a valid zip.');
 
 // 15. The staff page has every element the CRM screens look up, and every name they import is exported.
 // A missing element or name stops a whole screen from starting, and only a browser would show it.

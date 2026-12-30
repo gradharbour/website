@@ -228,7 +228,7 @@ try {
         document.getElementById('older-engine-fold').open = true; // the older engine is folded in Control
         for (const tab of ['growth', 'control', 'workflow']) {
           location.hash = tab;
-          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'control' || document.querySelector('#older-engine .d-hit') && document.getElementById('service-sources-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
+          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'control' || document.querySelector('#older-engine .d-hit') && document.getElementById('older-engine-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
           for (const line of document.querySelectorAll('#' + tab + ' .set-row > summary > .crm-summary')) if (line.scrollWidth > line.clientWidth + 1 && getComputedStyle(line).overflowX !== 'visible') bad.push(tab + ': "' + line.textContent + '" is cut off');
         }
         if (wide('#wf-stage') < document.getElementById('workflow-canvas').clientWidth - 1) bad.push('the map is ' + Math.round(wide('#wf-stage')) + 'px wide in a frame of ' + document.getElementById('workflow-canvas').clientWidth);

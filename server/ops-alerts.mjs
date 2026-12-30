@@ -167,10 +167,10 @@ async function opsProblems(env, at) {
   }
   let waitingSince = {};
   try { waitingSince = JSON.parse(stepWaits?.value || '{}'); } catch { waitingSince = {}; }
-  const starved = Object.keys(AUTOMATION_STEPS).filter((name) => waitingSince[name] && waitingSince[name] < opsHoursAgo(at, OPS_STEP_WAIT_HOURS));
+  const starved = Object.keys(AUTOMATION_STEPS).filter((name) => waitingSince[name] < automationMinute(opsHoursAgo(at, OPS_STEP_WAIT_HOURS)));
   if (starved.length && heartbeat?.at >= heartbeatLate) {
     add('starved:automation-steps', 'amber', 'Part of the 5-minute job has had no room to run for ' + OPS_STEP_WAIT_HOURS + ' hours',
-      starved.map((name) => AUTOMATION_STEPS[name] + ' (waiting since ' + waitingSince[name].replace('T', ' ') + ' UTC)').join(', ')
+      starved.map((name) => AUTOMATION_STEPS[name] + ' (waiting since ' + new Date(waitingSince[name] * 60000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC)').join(', ')
       + '. The job is too busy: turn off automations you do not need (Operations > Workflow), or ask for the job to be split.');
   }
   const steps = new Map();
@@ -228,7 +228,7 @@ async function opsProblems(env, at) {
       'Make a new key in Operations > Team > Keys for ApplyJet (revoke, then create) and give it to the agent.');
   }
   if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in ' + DELETION_PLACE + ' (' + automationOrigin(env) + '/staff#service-operations).');
-  if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email(s) through the Gmail bridge failed in 24 hours', 'Operations > Settings > Gmail bridge lists them.');
+  if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email' + (mailFails.n === 1 ? '' : 's') + ' about a form or a call failed in 24 hours', 'Operations > Settings > Form and booking emails lists them.');
   if (!opsResendKey(env) && !crmBridgeOn(env)) add('mail:none', 'amber', 'Alerts can not be emailed', 'Set GRADHARBOUR_RESEND_KEY or the Gmail bridge key.');
   if (health?.issues.length) add('service', 'amber', 'The application service needs attention', health.issues.join(' '));
   // AI spend caps reached today (founder-ops.mjs): open until the Irish day ends.

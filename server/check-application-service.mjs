@@ -949,7 +949,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const parts={}, sent=[], asked=[], opened=[], keyboard=[];
   const byId=id=>parts[id]||=element('div');
   const words=item=>[item.textContent,...item.children.map(words)].join(' ').trim();
-  const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{discovery:true,replies:false},work:[],sources:[],email:{},applicationTiming:{},
+  const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,interviews:[],integrations:{discovery:true,replies:false},email:{},
     health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01T09:00:00.000Z',also:[]}]:[]});
   let answer=model(3,true), left=1, stayed={}, yes=true, reads=0, broken=false, open=null, ready=null;
   // The words about what stays are shared with Contacts, so they are read from the kit itself.
@@ -964,7 +964,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     node:(tag,text,className)=>Object.assign(element(tag),{textContent:text??'',className}),
     tell:(target,text,error=false)=>Object.assign(target,{textContent:text,hidden:false,error}),
     showList:(target,rows,empty)=>target.replaceChildren(...(rows.length?rows:[Object.assign(element('li'),{textContent:empty})])),
-    api:async (path,options)=>{ if (!options) { if (broken) throw new Error('No answer.'); reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left,...stayed}; }};
+    api:async (path,options)=>{ if (!options) { if (broken) throw new Error('No answer.'); reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer={...model(left,true),connected:true}; return {pendingFiles:left,...stayed}; }};
   const script=(await readFile(new URL('../dist/application-operations.js',import.meta.url),'utf8')).replace(/^import .*$/gm,'');
   runInNewContext(script,context);
   const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
@@ -976,14 +976,14 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(reads,0,'nothing is asked before Control opens');
   ready({can:new Set(['ops','settings'])});
   // Nothing could be read yet: the headings say so, they do not stand over nothing (QA 23 Dec 2026).
-  const summaries=()=>['service-figures-summary','service-sources-summary'].map(id=>byId(id).textContent);
+  const summary=()=>byId('older-engine-summary').textContent;
   byId('service-operations').hidden=true;broken=true;
   open();await settle();
-  assert.deepEqual([byId('service-operations').hidden,...rows().map(words),...summaries()],[false,'Not loaded.','Not loaded.','Not loaded.']);
+  assert.deepEqual([byId('service-operations').hidden,...rows().map(words),summary()],[false,'Not loaded.','Not loaded.']);
   broken=false;
   open();await settle();
   assert.equal(reads,1);
-  assert(!summaries().includes('Not loaded.'));
+  assert.notEqual(summary(),'Not loaded.');
   // A later read that fails leaves what was read before.
   broken=true;const listed=rows().map(words);
   open();await settle();
@@ -1029,6 +1029,11 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(asked.at(-1),'Delete all GradHarbour data and CV files of someone@example.com? What came from old@example.com (Some One), work@example.com goes too: '
     +'merged in Contacts, or their job mailbox. This cannot be undone.');
   const switches=()=>byId('service-integration-controls').children;
+  // The stops of that engine are offered only while it is on: they did nothing on a site without it.
+  assert.equal(byId('service-switches').hidden,true);
+  answer.connected=true;
+  open();await settle();
+  assert.deepEqual([byId('service-switches').hidden,byId('older-engine-summary').textContent],[false,'On · 3 things need attention']);
   assert.deepEqual(switches().map(words).map(text=>text.replace(/\s+/g,' ')),['Discovery finds new roles On Pause discovery','Replies reads employer replies Paused Resume replies']);
   await press('Pause discovery',switches()).listeners.click();
   assert.match(asked.at(-1),/^Pause discovery\?/);
@@ -1067,7 +1072,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   keyboard.splice(4,5);
   assert.deepEqual(keyboard,[['Retry file removal',true],['Retry file removal',true],['Retry file removal',true],['Resume replies',true],['Delete GradHarbour records',true]]);
   // Only an owner can remove files or use the switches, so nobody else is offered the buttons.
-  answer=model(3,false);
+  answer={...model(3,false),connected:true};
   await byId('service-operations-refresh').listeners.click();
   assert.equal(retry(),undefined);
   assert.equal(byId('service-switches').hidden,true);

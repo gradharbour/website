@@ -238,7 +238,7 @@ async function crmSettingsView(env) {
   const bridge = read('bridge');
   const busy = read('calendar_busy');
   return json({
-    settings, versions, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env),
+    settings, versions, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env), mail: crmMailBy(env),
     bridge: { connected: crmBridgeOn(env), lastSeen: bridge?.lastSeen || null, quota: bridge?.quota ?? null, calendar: bridge?.calendar ?? null,
       busyUpdatedAt: busy?.updatedAt || null, busyCount: busy?.busy?.length || 0 },
     jobs: { waiting: jobs?.waiting || 0, failed: jobs?.failed || 0, done: jobs?.done || 0 },
@@ -526,9 +526,15 @@ async function crmScreen(env, { data, email, name = '', text = '' }) {
   return { spamStatus: score >= 5 ? 'spam' : score >= 2 ? 'suspect' : 'clean', spamReasons: reasons.join('; ').slice(0, 500) || null, ...found };
 }
 
-// ---------- Jobs for the company Gmail bridge ----------
+// ---------- Emails about forms and calls, and the calendar jobs ----------
 function crmBridgeOn(env) {
   return typeof env.GRADHARBOUR_BRIDGE_KEY === 'string' && env.GRADHARBOUR_BRIDGE_KEY.length >= 32;
+}
+
+// Who sends the emails waiting in crm_jobs: the company Gmail through its bridge when that is set up, else Resend from the 5-minute job
+// (crmMailTick). null: nobody, so none is queued. Calendar jobs need the bridge.
+function crmMailBy(env) {
+  return crmBridgeOn(env) ? 'gmail' : serviceMailResendKey(env) ? 'resend' : null;
 }
 
 // One job. dedupe makes it happen once; cap (with capSince) stops a flood of the same topic in one Irish day.
@@ -541,7 +547,7 @@ function crmJob(db, { kind = 'mail', topic, refId, recipient = null, dedupe, not
 
 // The alert for a new form, or null when alerts are off for it. Spam never alerts.
 async function crmAlertJob(env, form, enquiryId, at, spamStatus) {
-  if (spamStatus === 'spam' || !crmBridgeOn(env)) return null;
+  if (spamStatus === 'spam' || !crmMailBy(env)) return null;
   const alerts = await crmSetting(env.DB, 'alerts');
   if (!alerts.enabled || alerts.forms?.[form] === false || (spamStatus === 'suspect' && !alerts.suspect)) return null;
   const capSince = dublinToUtc(todayInDublin(), 0, 0).toISOString();
@@ -581,18 +587,18 @@ const CRM_RECEIPT = 'form-receipt:';
 const CRM_SUPPORT_ALERT = 'support-alert:';
 
 // The "we have your message" email for a website form (contact, session request, fit check, CV check results):
-// through the company Gmail bridge when it is on, otherwise through booking mail when that is set. Spam gets none.
+// through crm_jobs when something sends those (crmMailBy), otherwise through booking mail when that is set. Spam gets none.
 // One per form: both queues are keyed on the enquiry id, so a retried or repeated post adds nothing.
 async function formReceipt(env, enquiryId, email, at, spamStatus) {
   if (spamStatus === 'spam' || !email) return null;
-  if (crmBridgeOn(env)) return crmJob(env.DB, { topic: 'form-alert', refId: enquiryId, recipient: email, dedupe: CRM_RECEIPT + enquiryId, at });
+  if (crmMailBy(env)) return crmJob(env.DB, { topic: 'form-alert', refId: enquiryId, recipient: email, dedupe: CRM_RECEIPT + enquiryId, at });
   if (!bookingMailAddress(env)) return null;
   await crmCountCapped(env.DB, 'receipt_capped', `SELECT COUNT(*) AS n FROM booking_mail WHERE enquiry_kind = 'contact' AND created_at >= ?
     AND enquiry_id <> ?`, [at.slice(0, 10), enquiryId], 30);
   return queueContactAcknowledgement(env.DB, enquiryId, at);
 }
 
-// Without the bridge, a session request is emailed through booking mail as a pair (the team's copy and the customer's),
+// When nothing sends crm_jobs, a session request is emailed through booking mail as a pair (the team's copy and the customer's),
 // at most 30 pairs a day. A pair held back by that limit is counted, so Operations sees it.
 async function sessionRequestMail(env, enquiryId, at) {
   await crmCountCapped(env.DB, 'receipt_capped', `SELECT COUNT(*) AS n FROM booking_mail WHERE kind = 'staff' AND created_at >= ?
@@ -603,7 +609,7 @@ async function sessionRequestMail(env, enquiryId, at) {
 // A signed-in customer's help message that got no automatic answer: one alert to the team (the same people as form
 // alerts), "[Refund]" first in the subject when it asks for a refund or raises a billing complaint.
 async function crmSupportAlertJob(env, messageId, at) {
-  if (!crmBridgeOn(env)) return null;
+  if (!crmMailBy(env)) return null;
   const alerts = await crmSetting(env.DB, 'alerts');
   if (!alerts.enabled || alerts.forms?.support === false) return null;
   return crmJob(env.DB, { topic: 'form-alert', refId: messageId, dedupe: CRM_SUPPORT_ALERT + messageId, at });
@@ -611,11 +617,11 @@ async function crmSupportAlertJob(env, messageId, at) {
 
 // Calendar event, confirmation and reminder for a new booking (intro call or 1-on-1 session).
 async function crmBookingJobs(env, callId, startsAt, at) {
-  if (!crmBridgeOn(env)) return [];
+  if (!crmMailBy(env)) return [];
   const booking = await crmSetting(env.DB, 'booking');
   const db = env.DB;
   const jobs = [];
-  if (booking.calendar) jobs.push(crmJob(db, { kind: 'calendar', topic: 'calendar-create', refId: callId, dedupe: 'calendar-create:' + callId, at }));
+  if (booking.calendar && crmBridgeOn(env)) jobs.push(crmJob(db, { kind: 'calendar', topic: 'calendar-create', refId: callId, dedupe: 'calendar-create:' + callId, at }));
   jobs.push(crmJob(db, { topic: 'booking-confirmation', refId: callId, dedupe: 'booking-confirmation:' + callId, at }));
   jobs.push(...crmReminderJob(db, booking, callId, startsAt, at));
   return jobs;
@@ -627,6 +633,67 @@ function crmReminderJob(db, booking, callId, startsAt, at) {
   if (!booking.reminders || remindAt < Date.parse(at) + 2 * 3600000) return [];
   return [crmJob(db, { topic: 'booking-reminder', refId: callId, dedupe: 'booking-reminder:' + callId + ':' + startsAt,
     notBefore: new Date(remindAt).toISOString(), at })];
+}
+
+// An email nobody sent within 2 days is no use any more, one tried 5 times has failed, and what is over goes after 30 days.
+const CRM_MAIL_TRIES = 5;
+const crmMailTooOld = () => new Date(Date.now() - 2 * 86400000).toISOString();
+const crmJobsTidy = (db, at) => [
+  stmt(db, `UPDATE crm_jobs SET done_at = ?, error = 'Not sent within 2 days', lease_id = NULL, lease_until = NULL
+    WHERE done_at IS NULL AND kind = 'mail' AND not_before < ?`, at, crmMailTooOld()),
+  stmt(db, `UPDATE crm_jobs SET done_at = ?, error = COALESCE(error, 'Stopped after ${CRM_MAIL_TRIES} tries'), lease_id = NULL, lease_until = NULL
+    WHERE done_at IS NULL AND attempts >= ${CRM_MAIL_TRIES} AND (lease_until IS NULL OR lease_until < ?)`, at, at),
+  stmt(db, 'DELETE FROM crm_jobs WHERE done_at IS NOT NULL AND done_at < ?', new Date(Date.now() - 30 * 86400000).toISOString()),
+];
+const CRM_MAIL_ORDER = `CASE WHEN j.topic LIKE 'booking-%' THEN 0 WHEN j.dedupe LIKE '${CRM_RECEIPT}%' THEN 1 ELSE 2 END, j.not_before, j.created_at, j.id`;
+
+// The emails of crm_jobs without the bridge: a step of the 5-minute job. Each is written from the record as it is now, as for the bridge. Resend's free
+// plan sends 100 a day and the log-in codes need it too, so at most CRM_MAIL_DAY a day (UTC) go this way; the rest wait for the next day. An email
+// about a booking always goes. One call when there is nothing to send, else up to CRM_MAIL_CALLS for each.
+const CRM_MAIL_DAY = 40;
+const CRM_MAIL_CALLS = 6;
+async function crmMailTick(env, at, { limit }) {
+  if (crmMailBy(env) !== 'resend') return 0;
+  const db = env.DB;
+  const lease = crypto.randomUUID();
+  const rows = await all(stmt(db, `UPDATE crm_jobs SET lease_id = ?1, lease_until = ?2, attempts = attempts + 1
+    WHERE id IN (SELECT j.id FROM crm_jobs j WHERE j.kind = 'mail' AND j.done_at IS NULL AND j.not_before <= ?3 AND j.not_before >= ?4 AND j.attempts < ${CRM_MAIL_TRIES}
+      AND (j.lease_until IS NULL OR j.lease_until < ?3)
+      AND (j.topic LIKE 'booking-%' OR (SELECT COUNT(*) FROM crm_jobs d WHERE d.done_at >= ?5 AND d.kind = 'mail' AND d.error IS NULL) < ${CRM_MAIL_DAY})
+      ORDER BY ${CRM_MAIL_ORDER} LIMIT ?6)
+    RETURNING id, kind, topic, ref_id AS refId, recipient, dedupe, attempts`, lease, new Date(Date.now() + 10 * 60000).toISOString(), at, crmMailTooOld(), at.slice(0, 10), limit));
+  const site = crmSite(env);
+  let sent = 0;
+  for (const job of rows) {
+    let result = 'Sent through Resend', failed = null;
+    try {
+      const { skip, payload } = await crmRenderJob(env, job, site);
+      if (skip) result = 'Nothing to send: ' + skip;
+      else { await crmMailSend(env, job, payload); sent += 1; }
+    } catch (error) {
+      failed = { why: String(error?.code || error?.name || 'Error').slice(0, 200), minutes: job.attempts * (error?.full ? 180 : 5) };
+      console.warn('CRM: ' + crmJobLabel(job.topic, job.dedupe) + ' not sent: ' + failed.why);
+    }
+    await run(failed
+      ? stmt(db, `UPDATE crm_jobs SET error = ?, lease_id = NULL, lease_until = NULL, not_before = ?, done_at = CASE WHEN attempts >= ${CRM_MAIL_TRIES} THEN ? END
+        WHERE id = ? AND lease_id = ?`, failed.why, new Date(Date.now() + failed.minutes * 60000).toISOString(), at, job.id, lease)
+      : stmt(db, 'UPDATE crm_jobs SET done_at = ?, result = ?, error = NULL, lease_id = NULL, lease_until = NULL WHERE id = ? AND lease_id = ?', at, result, job.id, lease));
+  }
+  return sent;
+}
+
+// From noreply@ the site's domain, as the log-in codes; replies go where the email says. The key makes a retry after a lost answer safe: when that try
+// was taken, Resend refuses the second one (its calendar file has a new time stamp), and that counts as sent.
+async function crmMailSend(env, job, { to, replyTo, subject, text, ics = null, icsName = null }) {
+  const host = new URL(automationOrigin(env)).hostname.replace(/^www\./, '');
+  const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+    headers: { authorization: 'Bearer ' + serviceMailResendKey(env), 'content-type': 'application/json', 'user-agent': 'gradharbour-site', 'idempotency-key': job.dedupe.slice(0, 256) },
+    body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to, reply_to: replyTo, subject, text,
+      ...(ics ? { attachments: [{ filename: icsName, content: jobBase64(new TextEncoder().encode(ics)) }] } : {}) }) });
+  if (response.ok) return;
+  const name = String((await response.json().catch(() => null))?.name || '').replace(/[^a-z_]/g, '').slice(0, 60);
+  if (response.status === 409 && name === 'invalid_idempotent_request') return;
+  throw Object.assign(new Error('Mail refused'), { code: 'Resend answered ' + response.status + (name ? ' (' + name + ')' : ''), full: name.endsWith('quota_exceeded') });
 }
 
 // ---------- Website message actions ----------
@@ -668,11 +735,11 @@ function crmWhatsApp(phone) {
 }
 
 // Reply templates (Settings, with the published library templates on top: knowledgeTemplates) and the links they use, for
-// everyone who answers website messages. Live values are already filled in; the browser adds the person's name. bridge says whether the Gmail
-// bridge sends booking emails (a cancelled call emails the guest only then), so the screens promise no email that never goes.
+// everyone who answers website messages. Live values are already filled in; the browser adds the person's name. mail says whether
+// booking emails are sent (a cancelled call emails the guest only then), so the screens promise no email that never goes.
 async function crmTemplates(env) {
   const { values } = await knowledgeLive(env);
-  return json({ templates: await knowledgeTemplates(env, values), mailbox: values.company_email, bridge: crmBridgeOn(env),
+  return json({ templates: await knowledgeTemplates(env, values), mailbox: values.company_email, mail: Boolean(crmMailBy(env)),
     links: Object.fromEntries(['booking_link', 'fit_check_link', 'site', ...Object.keys(CRM_SOCIAL_HOSTS)].map((key) => [key, values[key] || ''])) });
 }
 
@@ -806,11 +873,7 @@ async function crmBridgeClaim(env, data) {
     stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('bridge', ?, 'bridge', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     JSON.stringify({ lastSeen: at, quota, calendar, version: Number.isSafeInteger(data.version) ? data.version : 1 }), at),
-    stmt(db, `UPDATE crm_jobs SET done_at = ?, error = 'Not sent within 2 days', lease_id = NULL, lease_until = NULL
-      WHERE done_at IS NULL AND kind = 'mail' AND not_before < ?`, at, new Date(Date.now() - 2 * 86400000).toISOString()),
-    stmt(db, `UPDATE crm_jobs SET done_at = ?, error = COALESCE(error, 'Stopped after 5 tries'), lease_id = NULL, lease_until = NULL
-      WHERE done_at IS NULL AND attempts >= 5 AND (lease_until IS NULL OR lease_until < ?)`, at, at),
-    stmt(db, 'DELETE FROM crm_jobs WHERE done_at IS NOT NULL AND done_at < ?', new Date(Date.now() - 30 * 86400000).toISOString()),
+    ...crmJobsTidy(db, at),
   ];
   if (!calendar) {
     statements.push(stmt(db, `UPDATE crm_jobs SET done_at = ?, result = 'Google Calendar is off in the bridge', lease_id = NULL, lease_until = NULL
@@ -833,7 +896,7 @@ async function crmBridgeClaim(env, data) {
       AND (j.lease_until IS NULL OR j.lease_until < ?)
       AND (j.topic NOT LIKE 'booking-%' OR NOT EXISTS (SELECT 1 FROM crm_jobs c WHERE c.ref_id = j.ref_id AND c.kind = 'calendar'
         AND c.done_at IS NULL AND c.created_at <= j.created_at AND c.created_at > ?))
-      ORDER BY CASE WHEN j.topic LIKE 'booking-%' THEN 0 WHEN j.dedupe LIKE 'form-receipt:%' THEN 1 ELSE 2 END, j.not_before, j.created_at, j.id LIMIT ?)`,
+      ORDER BY ${CRM_MAIL_ORDER} LIMIT ?)`,
   lease, leaseUntil, at, at, new Date(Date.now() - 15 * 60000).toISOString(), cap - keep));
   statements.push(stmt(db, `SELECT id, kind, topic, ref_id AS refId, recipient, dedupe, attempts FROM crm_jobs WHERE lease_id = ?
     ORDER BY kind, not_before, created_at, id`, lease));
@@ -948,7 +1011,7 @@ async function crmBridgeReplies(env, data) {
   return json({ updated: ids.length });
 }
 
-// ---------- Emails and calendar events, written when the bridge claims them ----------
+// ---------- Emails and calendar events, written when they are sent (by the bridge or crmMailTick) ----------
 async function crmRenderJob(env, job, site) {
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_RECEIPT)) return crmRenderReceipt(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_SUPPORT_ALERT)) return crmRenderSupportAlert(env, job, site);

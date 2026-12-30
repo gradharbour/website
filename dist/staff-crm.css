@@ -654,7 +654,6 @@ body.staff-page .wf-rule-fields[disabled] :is(input, select, textarea) { opacity
 body.staff-page .wf-rule-form small { display: block; margin-top: 4px; font-weight: 400; }
 body.staff-page .wf-check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
 body.staff-page .wf-check input { width: auto; min-height: 0; margin: 0; }
-body.staff-page .wf-perms { margin-bottom: 4px; }
 body.staff-page .wf-danger { color: var(--d-bad); border-color: color-mix(in srgb, var(--d-bad) 45%, var(--d-line)); }
 body.staff-page .wf-runs-head { margin: 18px 0 6px; font-size: 1rem; }
 body.staff-page .wf-runs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

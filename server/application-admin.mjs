@@ -148,11 +148,8 @@ async function serviceOperations(env,user,role) {
   const pilotFounder=pilot && (await pilotNoticeFounders(env,pilot)).includes(user.email);
   const canReview=role==='owner' || role==='admin' || pilotFounder;
   const pilotCandidate=pilot?.candidate||null;
-  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files,integrations,unfinished,health,sources,connected,ours] = await Promise.all([
-    stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
-    all(stmt(db,'SELECT state, COUNT(*) AS total FROM delegated_work GROUP BY state')),
+  const [email,issues,deletions,mailboxes,interviews,files,integrations,unfinished,health,ours] = await Promise.all([
     stmt(db,`SELECT COUNT(sent_at) AS accepted, COALESCE(SUM(${SERVICE_MAIL_OPEN}),0) AS pending, COALESCE(SUM(attempts>0 AND ${SERVICE_MAIL_OPEN}),0) AS retrying FROM service_mail`).first(),
-    stmt(db,"SELECT value FROM service_control WHERE key='last_run'").first(),
     canReview ? all(stmt(db,`SELECT d.id,d.vacancy_json,d.state,c.email,d.delivery_method,d.attempts,
       CASE WHEN EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=d.id AND e.category='review')
         THEN 'A recruiter message needs a manual match or review.' ELSE d.reason END AS reason
@@ -165,19 +162,10 @@ async function serviceOperations(env,user,role) {
       JOIN candidates c ON c.id=m.candidate_id WHERE m.disconnected_at IS NOT NULL AND (? IS NULL OR c.email=?)
       ORDER BY m.disconnected_at DESC LIMIT 20`,pilotCandidate,pilotCandidate)) : [],
     canReview ? serviceInterviewQueue(db,pilot) : [],
-    stmt(db,`WITH consent AS (
-        SELECT candidate_id,MIN(occurred_at) AS first_at FROM application_permission_events WHERE mode='active' GROUP BY candidate_id
-      ), sent AS (
-        SELECT candidate_id,MIN(sent_at) AS first_at FROM delegated_work WHERE sent_at IS NOT NULL GROUP BY candidate_id
-      ) SELECT COUNT(*) AS sampleSize,AVG((julianday(sent.first_at)-julianday(consent.first_at))*24) AS hours
-      FROM sent JOIN consent USING(candidate_id) JOIN candidates c ON c.id=consent.candidate_id
-      WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
     stmt(db,FILES_WAITING).first(),
     jobSwitches(db),
     stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first(),
     pilotHealth(env),
-    all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,"+`COUNT(${firstReachSql('interview')})`+" AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
-    stmt(db,'SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL').first(),
     role==='owner' ? forgetOurs(env) : null,
   ]);
   // The other addresses that go with an account (merged in Contacts, or the job mailbox they connected): the owner reads them before the deletion.
@@ -185,13 +173,10 @@ async function serviceOperations(env,user,role) {
     const {emails,goes}=await forgetContacts(db,request.id,request.email.toLowerCase(),ours);
     request.also=emails.filter(email=>email!==request.email.toLowerCase()).map(email=>({email,name:goes.find(row=>row.email===email)?.name||''}));
   }));
-  return json({customers:customers.total,work,email,integrations,canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
+  return json({email,integrations,canToggle:role==='owner',
     unfinished:unfinished.total,
     health,
-    interviews,mailboxes,applicationTiming,
-    sourceCapabilities:jobSourceStatus(env),
-    sources,
-    connectedMailboxes:connected.total,last:last?JSON.parse(last.value):null,
+    interviews,mailboxes,
     pilot:Boolean(pilot),connected:Boolean(env.GRADHARBOUR_SERVICE_RUN_KEY && (pilot || jobGatewayReady(env))),
     // Files of deleted accounts that storage has not removed yet: the owner's "Retry file removal" button shows while there are any (G4).
     pendingFiles:files.pending,

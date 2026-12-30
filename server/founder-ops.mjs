@@ -243,7 +243,7 @@ function founderDigestMail(env, data) {
     '- Customers who stopped a role, or paused or stopped their applications, in the last 24 hours: ' + data.stopped,
     '', 'Failures in the last 24 hours',
     '- Scheduled jobs: ' + (data.failedRuns.length ? data.failedRuns.map((row) => opsLabel(row.job) + ' (' + row.n + ')').join(', ') : 'none failed'),
-    '- Emails through the Gmail bridge that failed: ' + data.mailFails,
+    '- Emails about forms and calls that failed: ' + data.mailFails,
     '- Automation runs that failed: ' + data.autoFails,
     '- Server errors: ' + data.errors,
     '', 'AI and cloud use on ' + data.yesterday,

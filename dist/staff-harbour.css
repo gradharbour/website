@@ -95,7 +95,7 @@ body.staff-page .crm-inline > label:not(.crm-check) { display: grid; gap: 6px; f
 @media (max-width: 720px) { body.staff-page #lead-summary { grid-column: 1 / -1; margin: 0; } }
 /* Rows with something to press: the words at the left, the state and the button at the end. */
 body.staff-page :is(#service-operations-issues, #service-integration-controls, #funnel-calls) > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-capabilities, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
+body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
 body.staff-page :is(#service-operations-issues, #service-integration-controls) > li > span:first-child { flex: 1 1 280px; min-width: 0; }
 @media (min-width: 700px) { body.staff-page #funnel-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; } }
 /* A row that opens something is round and wider than its words while the pointer or the keyboard is on it. At rest its line is straight and

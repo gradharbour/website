@@ -315,7 +315,7 @@ async function waHandoff(env, chat, reason, text) {
     WHERE id = ? AND state = 'bot'`, reason.slice(0, 200), at, at, chat.id));
   await waSend(env, chat, (chat.greeted ? '' : WA_DISCLOSURE + '\n\n') + WA_HANDOFF_TEXT, 'bot');
   if (!chat.greeted) await run(stmt(env.DB, 'UPDATE wa_chats SET greeted = 1 WHERE id = ?', chat.id));
-  if (crmBridgeOn(env)) await run(crmJob(env.DB, { topic: 'form-alert', refId: chat.id, dedupe: WA_HANDOFF_ALERT + chat.id + ':' + at, at }));
+  if (crmMailBy(env)) await run(crmJob(env.DB, { topic: 'form-alert', refId: chat.id, dedupe: WA_HANDOFF_ALERT + chat.id + ':' + at, at }));
 }
 
 const WA_HANDOFF_ALERT = 'wa-handoff:';
@@ -326,7 +326,7 @@ const WA_AGAIN_ALERT = WA_HANDOFF_ALERT + 'again:';
 // The first message after a team reply queues one email to the teammate who has the chat. The key holds that reply, so more
 // messages before the next reply add none.
 async function waTellAgain(env, chat) {
-  if (!chat.assignedTo || !crmBridgeOn(env)) return;
+  if (!chat.assignedTo || !crmMailBy(env)) return;
   const answered = await stmt(env.DB, `SELECT m.id FROM wa_messages m WHERE m.chat_id = ? AND m.direction = 'out' AND ${WA_TURN}
     ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1`, chat.id).first();
   if (answered) await run(crmJob(env.DB, { topic: 'form-alert', refId: chat.id, recipient: chat.assignedTo, dedupe: WA_AGAIN_ALERT + answered.id, at: now() }));
@@ -431,7 +431,7 @@ async function waOverview(env, user) {
   return json({
     number: { ...whatsapp, updatedBy: settings.updatedBy, updatedAt: settings.updatedAt },
     settings: { bot: settings.bot !== false, ai: Boolean(settings.ai), handoffTo: settings.handoffTo || [], updatedAt: settings.updatedAt },
-    connected: { send: waConnected(env), webhook: waWebhookReady(env), ai: waAiReady(env), bridge: crmBridgeOn(env) },
+    connected: { send: waConnected(env), webhook: waWebhookReady(env), ai: waAiReady(env), mail: Boolean(crmMailBy(env)) },
     canSettings, me: user.email, team: team.map((person) => ({ email: person.email, role: person.role })),
     // needsReply: the waiting chats and the ones where the customer wrote last to a teammate. The other numbers count states.
     counts: { ...Object.fromEntries(WA_STATES.map((state) => [state, counts.find((row) => row.state === state)?.n || 0])),
@@ -495,7 +495,7 @@ async function waChatAction(request, env, user, id) {
   if (!updated.meta?.changes) fail(409, 'Someone else changed this chat. It has been reloaded.');
   await run(trackActivity(env.DB, user.isAgent ? 'agent' : 'staff', user, label, id, at, action === 'assign' ? { details: { from: chat.assignedTo ?? null, to: change.assigned_to } } : {}));
   // A teammate who is given a chat by someone else gets one email about it, when emails for each task are on in Settings.
-  if (action === 'assign' && change.assigned_to !== user.email && change.assigned_to !== chat.assignedTo && crmBridgeOn(env) && (await crmSetting(env.DB, 'tasks')).assignMail) {
+  if (action === 'assign' && change.assigned_to !== user.email && change.assigned_to !== chat.assignedTo && crmMailBy(env) && (await crmSetting(env.DB, 'tasks')).assignMail) {
     await run(crmJob(env.DB, { topic: 'form-alert', refId: id, recipient: change.assigned_to, dedupe: WA_GIVEN_ALERT + id + ':' + at, at }));
   }
   return json({ chat: await waChatRow(env.DB, id) });

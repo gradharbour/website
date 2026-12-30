@@ -1202,7 +1202,8 @@ function drawPipeline() {
 function engineCard(engine) {
   if (!engine) return card('engine-title', 'Engine health', null, answers.get(ENGINE)?.error ? failure('The engine status did not load.', ENGINE) : quiet('Loading…'));
   const h = engine.health;
-  const integrations = Object.entries(engine.integrations || {});
+  // The engine's own stops say something only while it is on.
+  const integrations = engine.connected || engine.pilot ? Object.entries(engine.integrations || {}) : [];
   return card('engine-title', 'Engine health', el('span', { class: 'd-pill', 'data-state': h.issues.length ? 'warn' : h.on === false ? 'off' : null, text: h.issues.length ? 'Needs attention' : h.on === false ? 'Off' : 'Healthy' }),
     el('ul', { class: 'd-health' }, [
       ['Last run', h.lastRun ? ago(h.lastRun) : 'None recorded', h.lastRun ? 'Last application service run: ' + fmtTime(h.lastRun) + '.' : 'No run recorded yet.'],
@@ -1211,7 +1212,7 @@ function engineCard(engine) {
       ['Failed mail', h.failedEmail, 'Emails that failed and need a look.'],
       ['Setup not finished', engine.unfinished, 'Customers without a CV or saved details yet.'],
       ['Disconnected mailboxes', h.disconnected, 'Customer mailboxes that need reconnecting.'],
-      ['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.'],
+      ...(integrations.length ? [['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.']] : []),
     ].map(([label, value, tip]) => clickable(el('li', { 'data-tip': tip + ' Click for service controls.' }, el('span', { text: label }), el('b', { text: value })),
       () => goTo('service-operations'), label + ': ' + value + '. Open service controls'))),
     h.issues.length ? el('ul', { class: 'd-rows', style: { 'margin-top': '12px' } }, h.issues.map((issue) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: { color: 'var(--ink)' }, text: issue }), chip('Issue', { Issue: ['Issue', 'warn'] }))))) : null,

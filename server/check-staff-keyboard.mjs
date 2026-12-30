@@ -144,7 +144,6 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   if (url.pathname === '/api/staff/automations') { db.rules.push(rule('new', { name: data.name, step: data.step })); return answer({ rule: db.rules.at(-1) }); }
   if (url.pathname.startsWith('/api/staff/automations/') && method === 'PUT') { const saved = db.rules.find((one) => one.id === url.pathname.split('/').at(-1)); saved.name = data.name; return answer({ rule: saved }); }
   if (url.pathname.startsWith('/api/staff/automations/') && method === 'DELETE') { db.rules = db.rules.filter((one) => one.id !== url.pathname.split('/').at(-1)); return new Response(null, { status: 204 }); }
-  if (url.pathname === '/api/staff/automation-keys') return answer({ keys: [] });
   if (url.pathname === '/api/staff/workflow/customers') return answer({ customers: db.customers });
   if (url.pathname === '/api/staff/workflow') return answer({ at: '2026-12-23T10:00:00.000Z', customer: url.searchParams.get('customer') || undefined, steps: [{ id: 'enquiries', name: 'Enquiries', light: 'green', week: 1, waiting: 0, opens: '#messages' }] });
   if (url.pathname === '/api/staff/knowledge') return answer({ entries: db.library, library: 1, facts: null, services: null });

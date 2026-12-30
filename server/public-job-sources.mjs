@@ -50,14 +50,3 @@ async function publicBoardVacancies(board) {
 function jobGatewayReady(env) {
   return Boolean(env.GRADHARBOUR_SERVICE_GATEWAY && env.GRADHARBOUR_SERVICE_GATEWAY_KEY);
 }
-
-function jobSourceStatus(env) {
-  const pilot=controlledPilot(env);
-  return [
-    ...(pilot?[{name:'Greenhouse · '+pilot.employer,discovery:'Public Ireland vacancy',submission:'Controlled Gmail test only',tracking:'Simulated replies from the company inbox'}]:[]),
-    ...publicJobBoards(env).map(board=>({name:board.source,discovery:'Configured public feed',submission:'Applicant opens employer form',tracking:'Unavailable'})),
-    {name:'Approved employer gateway',discovery:controlledPilotMode(env)?'Disabled in pilot':jobGatewayReady(env)?'Configured':'Waiting for setup',submission:!controlledPilotMode(env)&&jobGatewayReady(env)?'Per employer capability':'Unavailable',tracking:!controlledPilotMode(env)&&jobGatewayReady(env)?'Provider events if supported':'Unavailable'},
-    ...['LinkedIn','Indeed','Jobs.ie'].map(name=>({name,discovery:'No authorised integration',submission:'Unavailable',tracking:'Unavailable'})),
-  ];
-}
-

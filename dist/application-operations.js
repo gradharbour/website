@@ -1,8 +1,8 @@
 import { api, byId, dateLabel, node, refocus, tell, showList } from './portal-shared.js';
-import { chip, firstLoad, openCustomer, whatStays, when, whenStaffReady, whenViewOpens } from './staff-crm-kit.js';
+import { chip, firstLoad, openCustomer, whatStays, whenStaffReady, whenViewOpens } from './staff-crm-kit.js';
 
-// Operations > Control > Older engine. The last row of Control, folded, and for the bookings role the only one. What needs attention stands first; the switches, the figures and the job sources are rows that
-// say what they hold and open one at a time. It is read once, when Control opens, so the folded row can say that something waits.
+// Operations > Control > Older engine. The last row of Control, folded, and for the bookings role the only one. What needs attention stands first. The switches are offered
+// only while that engine is on (30 Dec 2026). It is read once, when Control opens, so the folded row can say that something waits.
 const service='/api/staff/application-service';
 const target = byId('service-operations');
 const feedback=byId('service-operations-feedback');
@@ -99,25 +99,12 @@ function interviewRow(event) {
   return row((event.simulated?'Simulated interview':'Interview')+' · '+event.role+' at '+event.company+' · ',{id:event.candidateId,email:event.email,tab:'jobs',job:event.id},
     ' · '+(event.startsAt?moment(event.startsAt):'no day and time yet')+(event.deadline?' · Reply by '+moment(event.deadline):''));
 }
-// The figures as label and value pairs in a compact grid.
-function figures(model) {
-  const last=model.last ? when(model.last.at)+' · vacancy fetch '+model.last.discovery+' · outcome fetch '+model.last.outcomes : 'No background run recorded yet';
-  return [
-    ['Customers',model.customers], ['Unfinished onboarding',model.unfinished], ['Connected job-search mailboxes',model.connectedMailboxes], ['Vacancies evaluated',model.work.reduce((total,work)=>total+work.total,0)],
-    ...model.work.map(work=>[capital(work.state),work.total]),
-    ['Email accepted by provider',model.email.accepted], ['Email queued',model.email.pending],
-    ['Average time from set-up to first application',model.applicationTiming.sampleSize ? model.applicationTiming.hours.toFixed(1)+' hours · '+count(model.applicationTiming.sampleSize,'account') : 'No submissions recorded'],
-    ['Email retrying',model.email.retrying || 0], ['Last run',last],
-    ...model.sources.map(source=>[source.name,source.found+' matches evaluated · '+source.applications+' applications recorded · '+source.interviews+' interviews']),
-  ].map(([label,value])=>{ const item=node('li'); item.append(node('span',label),node('b',String(value))); return item; });
-}
-
 async function loadServiceOperations(get=api) {
   try {
     const model = await get(service);
     target.hidden = false;
-    byId('service-operations-state').textContent = model.pilot ? 'Controlled Ireland pilot. Interview updates are simulated.' :
-      model.connected ? 'Provider configured.' : 'Waiting for a job, submission and email provider.';
+    const on = Boolean(model.connected || model.pilot);
+    byId('service-operations-state').hidden = !model.pilot;
     // Deletion work comes first: the list folds after five rows, and a deletion request has a legal deadline of one month.
     const waits=[
       ...fileRemoval(model),
@@ -127,17 +114,13 @@ async function loadServiceOperations(get=api) {
       ...model.mailboxes.map(box=>row('Disconnected mailbox '+box.address+' · ',{email:box.email},' · Ask the customer to connect it again under Details on their dashboard.')),
     ];
     showList(byId('service-operations-issues'),waits,'Nothing needs attention.');
-    byId('older-engine-summary').textContent=(model.connected||model.pilot?'On':'Off')+(waits.length?' · '+count(waits.length,'thing')+(waits.length===1?' needs':' need')+' attention':'');
+    byId('older-engine-summary').textContent=(on?'On':'Off')+(waits.length?' · '+count(waits.length,'thing')+(waits.length===1?' needs':' need')+' attention':'');
     byId('service-interviews-part').hidden=!model.interviews.length;
     byId('service-interviews').replaceChildren(...model.interviews.map(interviewRow));
     const integrations=Object.entries(model.integrations), paused=integrations.filter(([,enabled])=>!enabled).map(([name])=>name);
-    byId('service-switches').hidden=!model.canToggle;
+    byId('service-switches').hidden=!model.canToggle || !on;
     byId('service-switches-summary').textContent=paused.length ? 'Paused: '+paused.join(', ') : 'All on';
     byId('service-integration-controls').replaceChildren(...(model.canToggle?integrations.map(switchRow):[]));
-    byId('service-figures-summary').textContent=count(model.customers,'customer')+', '+count(model.email.pending,'email')+' waiting';
-    byId('service-operations-metrics').replaceChildren(...figures(model));
-    byId('service-sources-summary').textContent=model.sourceCapabilities.map(source=>source.name).join(', ');
-    byId('service-capabilities').replaceChildren(...model.sourceCapabilities.map(source=>row(source.name+' · Finds roles: '+source.discovery+' · Sends: '+source.submission+' · Outcomes: '+source.tracking)));
     feedback.hidden = true;
     return true;
   } catch (error) {
@@ -145,7 +128,7 @@ async function loadServiceOperations(get=api) {
     // headings stood over nothing (QA 23 Dec 2026).
     if (target.hidden) {
       showList(byId('service-operations-issues'),[],'Not loaded.');
-      for (const line of ['older-engine-summary','service-figures-summary','service-sources-summary']) byId(line).textContent='Not loaded.';
+      byId('older-engine-summary').textContent='Not loaded.';
     }
     target.hidden=false;
     tell(feedback,error.message,true);

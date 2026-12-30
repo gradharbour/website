@@ -153,7 +153,7 @@ function staffNeed(pathname, method) {
   // Automations (automations.mjs): admins see rules, their runs and run tests; only owners make, change or delete rules and keys.
   if (pathname === '/api/staff/automations' && method === 'GET') return 'workflow';
   if (/^\/api\/staff\/automations\/[^/]+\/(runs|test)$/.test(pathname)) return 'workflow';
-  if (pathname.startsWith('/api/staff/automations') || pathname.startsWith('/api/staff/automation-keys')) return 'automations';
+  if (pathname.startsWith('/api/staff/automations')) return 'automations';
   if (['seed', 'import-templates', 'facts-ack'].some((name) => pathname === '/api/staff/knowledge/' + name)
     || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
   if (pathname === '/api/staff/knowledge' || pathname.startsWith('/api/staff/knowledge/')) return 'knowledge';

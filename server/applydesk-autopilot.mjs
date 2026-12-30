@@ -1167,7 +1167,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   ]);
   const [saved, mark] = [settings, marks].map((list) => new Map(list.map((row) => [row.key, row.value])));
   if (oldest?.since && !(mark.get(APPLYDESK_MARKED) > applydeskHoursAgo(at, APPLYDESK_MARK_HOURS))) await applydeskMarkWaiting(db, at);
-  const late = automationLater(at, -600000).slice(0, 16), behind = kbParse(mark.get(AUTOMATION_WAITING), null) || {};
+  const late = automationMinute(at) - 10, behind = kbParse(mark.get(AUTOMATION_WAITING), null) || {};
   const makeRoom = Math.floor(Date.parse(at) / 300000) % 2 === 0 && ['mail', 'mailboxes', 'needs', 'cloud', 'watchdog', 'purge'].some((name) => behind[name] <= late);
   for (const row of makeRoom ? [] : rows) {
     try { await applydeskRemindOne(env, db, row, at, h72); }

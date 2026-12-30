@@ -516,30 +516,8 @@
     <div class="set-body" id="company-body"></div>
   </details>
   <details class="set-row" name="settings" id="bridge">
-    <summary><h3>Company Gmail bridge</h3><span class="crm-summary" id="bridge-summary">Opening…</span></summary>
-    <div class="set-body"><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p><div id="bridge-status"></div></div>
-  </details>
-  <details class="set-row" name="settings" id="automation-keys" data-need="automations" hidden>
-    <summary><h3>Automation keys</h3><span class="crm-summary" id="automation-key-summary">Opening…</span></summary>
-    <div class="set-body">
-      <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail.</p>
-      <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
-      <details class="s-fold"><summary>Make a new key</summary>
-        <form class="portal-form s-agent-form" id="automation-key-form">
-          <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
-          <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
-            <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
-            <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
-          </fieldset>
-          <button class="button primary" type="submit">Create key</button>
-        </form>
-      </details>
-      <div class="s-agent-key" id="automation-key" hidden>
-        <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
-        <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
-      </div>
-      <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
-    </div>
+    <summary><h3>Form and booking emails</h3><span class="crm-summary" id="bridge-summary">Opening…</span></summary>
+    <div class="set-body"><p>The alert to the team and the receipt to the visitor for each website form, and the emails about a booked call: confirmation, reminder, new time and cancellation.</p><div id="bridge-status"></div></div>
   </details>
   <div id="settings-root"></div>
   </div>
@@ -557,24 +535,16 @@
 <div class="ctl-older">
 <section id="service-operations" class="portal-panel set-panel" hidden aria-labelledby="service-operations-title">
   <h2 id="service-operations-title">Application service</h2>
-  <p id="service-operations-state"></p>
+  <p id="service-operations-state" hidden>Controlled Ireland pilot. Interview updates are simulated.</p>
   <button type="button" class="button secondary" id="service-operations-refresh">Refresh service</button>
   <p id="service-operations-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <h3>Needs attention</h3>
   <ul id="service-operations-issues" class="portal-list" data-compact="5"></ul>
   <div id="service-interviews-part" hidden><h3>Interviews by response deadline</h3><ul id="service-interviews" class="portal-list" data-compact="5"></ul></div>
-  <div class="set-list">
-  <details class="set-row" name="engine" id="service-switches" hidden>
+  <div class="set-list" id="service-switches" hidden>
+  <details class="set-row">
     <summary><h3>Switches</h3><span class="crm-summary" id="service-switches-summary"></span></summary>
     <div class="set-body"><p>For the older engine only. The Apply queue does not use them.</p><ul id="service-integration-controls" class="portal-list"></ul></div>
-  </details>
-  <details class="set-row" name="engine">
-    <summary><h3>Figures</h3><span class="crm-summary" id="service-figures-summary"></span></summary>
-    <div class="set-body is-wide"><ul id="service-operations-metrics" class="portal-list s-figures"></ul></div>
-  </details>
-  <details class="set-row" name="engine">
-    <summary><h3>Job sources</h3><span class="crm-summary" id="service-sources-summary"></span></summary>
-    <div class="set-body"><ul id="service-capabilities" class="portal-list" data-compact="5"></ul></div>
   </details>
   </div>
 </section>
