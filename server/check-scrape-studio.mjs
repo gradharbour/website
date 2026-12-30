@@ -170,7 +170,7 @@ await call('/api/staff/agents/own-key', { method: 'DELETE' });
 // 2. Jobs in.
 const post = (body, status) => agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', id: 'd1', sent_at: '2026-12-23T10:00:00Z', project: 'gradharbour', part: 1, parts: 1, ...body } }, status);
 await agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', jobs: [] }, auth: 'gha_' + 'x'.repeat(43) }, 401);
-assert.deepEqual(await agent('/api/agent/jobs', { method: 'POST', data: { event: 'ping', id: 'p' } }), { ok: true, contract: 3, asks: [] }, 'the Test button');
+assert.deepEqual(await agent('/api/agent/jobs', { method: 'POST', data: { event: 'ping', id: 'p' } }), { ok: true, contract: 4, asks: [] }, 'the Test button');
 await agent('/api/agent/jobs', { method: 'PUT', data: {} }, 405);
 await post({ event: 'results', rows: [] }, 422);
 await post({ jobs: 'x' }, 422);
@@ -189,7 +189,7 @@ const first = await post({ jobs: [
   job({ id: 'open?', verdict: 'again', url: 'https://acme.ie/2' }),
 ], text: 'ignored', read_since: '2026-12-23T09:30:00Z', open: 4 });
 assert.ok(calls <= 6, 'one post stays far below the database limit: ' + calls);
-assert.deepEqual(first, { ok: true, contract: 3, counts: { created: 4, updated: 0, unchanged: 0, closed: 0, dropped: 0, rejected: 3 },
+assert.deepEqual(first, { ok: true, contract: 4, counts: { created: 4, updated: 0, unchanged: 0, closed: 0, dropped: 0, rejected: 3 },
   rejected: [{ id: 'again', reason: 'duplicate' }, { id: 'bad', reason: 'no-link' }, { id: 'open?', reason: 'not-checked' }], asks: [] });
 const stored = (where = '1=1') => sql.prepare('SELECT * FROM job_finds WHERE ' + where + ' ORDER BY id').all();
 assert.equal(stored().length, 4);
@@ -354,10 +354,10 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   const forget = () => sql.exec("DELETE FROM automation_state WHERE key LIKE 'scrape-studio:new:%'");
   const list = async (who) => (await call('/api/staff/jobs-found', { headers: who })).studio;
   forget();
-  assert.deepEqual(await list(owner).then(({ news, contract, ours }) => ({ news, contract, ours })), { news: [], contract: null, ours: 3 });
+  assert.deepEqual(await list(owner).then(({ news, contract, ours }) => ({ news, contract, ours })), { news: [], contract: null, ours: 4 });
   const later = (extra) => job({ id: 'later', url: 'https://acme.ie/later', system: 'NewBoard', level: 'principal', needs_language: 'de gsw', remote_days: 3, benefits: ['Bike', 'Pension'], ...extra });
   const came = await post({ contract: 3, jobs: [later({ about: 'x'.repeat(4000), recruiter: 'jane@acme.ie', phone: '+353 1 234 5678', deep: { a: { b: 1 } }, nothing: null, '<b>x</b>': 1, constructor: 'odd' })] });
-  assert.deepEqual([came.counts.created, came.counts.rejected, came.contract], [1, 0, 3]);
+  assert.deepEqual([came.counts.created, came.counts.rejected, came.contract], [1, 0, 4]);
   const kept = stored("studio_id = 'later'")[0];
   assert.deepEqual([kept.system, kept.level, kept.needs_language], ['NewBoard', null, 'de xx'], 'the known part is used: German, or another language');
   assert.deepEqual(JSON.parse(kept.more_json), { level: 'principal', needs_language: 'de gsw', remote_days: '3', benefits: 'Bike, Pension', about: 'a long text, not kept', recruiter: 'an address or a number, not kept', phone: 'an address or a number, not kept', deep: 'several values', constructor: 'odd' });

@@ -39,7 +39,7 @@ const JF_ROLES = 8;
 const JF_ROLE_WORDS = 6;
 const JF_SEEN = 500;
 const JF_HANGS_HOURS = 24;
-const JF_CONTRACT = 3; // 1: the Scrape Studio that sends no number
+const JF_CONTRACT = 4; // 1: the Scrape Studio that sends no number
 
 // ---------- One job ----------
 function jfText(value, max) {
