@@ -170,6 +170,7 @@ async function waInbound(env, message, name) {
   const chatId = 'wa-' + crypto.randomUUID();
   // All in one batch (QA 23 Dec 2026, H14): when a write fails nothing is kept, so Meta's next try is new and is answered.
   // The row id is new on every call, so a repeat finds no row with it: it changes nothing and reads no chat.
+  // Somebody writes: their chat is in use again, also when it was archived or deleted on the Database page.
   const rowId = crypto.randomUUID();
   const mine = '(SELECT chat_id FROM wa_messages WHERE id = ?)';
   const results = await batch(env.DB, [
@@ -178,7 +179,7 @@ async function waInbound(env, message, name) {
     stmt(env.DB, `INSERT INTO wa_messages (id, chat_id, wa_message_id, direction, author, body, status, created_at)
       SELECT ?, id, ?, 'in', 'customer', ?, 'received', ? FROM wa_chats WHERE wa_id = ? ON CONFLICT(wa_message_id) DO NOTHING`,
     rowId, messageId, body, at, waId),
-    stmt(env.DB, `UPDATE wa_chats SET last_in_at = ?, updated_at = ?, version = version + 1 WHERE id = ${mine}`, at, at, rowId),
+    stmt(env.DB, `UPDATE wa_chats SET last_in_at = ?, updated_at = ?, version = version + 1, shelf = NULL, shelf_at = NULL, shelf_by = NULL WHERE id = ${mine}`, at, at, rowId),
     stmt(env.DB, `SELECT ${WA_CHAT_FIELDS} FROM wa_chats WHERE id = ${mine}`, rowId),
   ]);
   const chat = results[3].results?.[0];
@@ -418,8 +419,8 @@ async function waOverview(env, user) {
   const [whatsapp, team, chats, counts, library, templates, canSettings] = await Promise.all([
     companyWhatsApp(env, settings), crmTeam(env),
     all(stmt(env.DB, `SELECT ${WA_CHAT_FIELDS}, (SELECT body FROM wa_messages m WHERE m.chat_id = c.id AND m.direction = 'in' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS lastBody, ${WA_NEEDS_REPLY} AS needsReply
-      FROM wa_chats c ORDER BY CASE state WHEN 'waiting' THEN 0 WHEN 'human' THEN 1 WHEN 'bot' THEN 2 ELSE 3 END, needsReply DESC, updated_at DESC LIMIT 200`)),
-    all(stmt(env.DB, `SELECT c.state, COUNT(*) AS n, SUM(${WA_NEEDS_REPLY}) AS needsReply FROM wa_chats c GROUP BY c.state`)),
+      FROM wa_chats c WHERE c.shelf IS NULL ORDER BY CASE state WHEN 'waiting' THEN 0 WHEN 'human' THEN 1 WHEN 'bot' THEN 2 ELSE 3 END, needsReply DESC, updated_at DESC LIMIT 200`)),
+    all(stmt(env.DB, `SELECT c.state, COUNT(*) AS n, SUM(${WA_NEEDS_REPLY}) AS needsReply FROM wa_chats c WHERE c.shelf IS NULL GROUP BY c.state`)),
     all(stmt(env.DB, "SELECT id, title, state, has_changes AS hasChanges, published, surfaces, bot_mode AS botMode, match FROM kb_entries WHERE state <> 'archived' ORDER BY sort, id")),
     knowledgeLive(env).then(({ values }) => knowledgeTemplates(env, values)), waCanSettings(env, user),
   ]);

@@ -7,7 +7,7 @@ async function candidateSupportPage(db, candidateId, query) {
       !after || after.length > 200)) fail(422, 'Choose a valid support message page.');
   const rows = await all(stmt(db, 'SELECT id, message, created_at AS createdAt, reply, replied_at AS repliedAt, ' +
     '(SELECT count(*) FROM support_replies r WHERE r.message_id = m.id) AS replyCount ' +
-    'FROM support_messages m WHERE candidate_id = ? AND (? IS NULL OR created_at < ? OR (created_at = ? AND id > ?)) ' +
+    'FROM support_messages m WHERE candidate_id = ? AND shelf IS NOT \'deleted\' AND (? IS NULL OR created_at < ? OR (created_at = ? AND id > ?)) ' +
     'ORDER BY created_at DESC, id LIMIT ?', candidateId, before, before, before, after, SUPPORT_PAGE_LIMIT + 1));
   const messages = rows.slice(0, SUPPORT_PAGE_LIMIT);
   const last = messages.at(-1);
@@ -17,7 +17,7 @@ async function candidateSupportPage(db, candidateId, query) {
 async function candidateSupportReplies(db, candidateId, messageId, query) {
   const after = Number(query.get('after') ?? 0);
   if (!Number.isSafeInteger(after) || after < 0) fail(422, 'Choose a valid support reply page.');
-  const message = await stmt(db, 'SELECT reply, replied_at AS repliedAt FROM support_messages WHERE id = ? AND candidate_id = ?',
+  const message = await stmt(db, "SELECT reply, replied_at AS repliedAt FROM support_messages WHERE id = ? AND candidate_id = ? AND shelf IS NOT 'deleted'",
     messageId, candidateId).first();
   if (!message) fail(404, 'This support message was not found.');
   const rows = await all(stmt(db, 'SELECT r.id, r.reply, r.created_at AS createdAt FROM support_replies r ' +

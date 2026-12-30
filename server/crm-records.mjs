@@ -170,11 +170,11 @@ async function recSync(env) {
       SELECT lower(l.email) AS email, l.name, l.phone, 'website' AS source, CASE WHEN l.source = 'cv-check' THEN 'CV check' ELSE 'Fit check' END AS detail,
         CASE WHEN l.status IN ('call_booked', 'converted') THEN 'qualified' ELSE 'lead' END AS stage, l.marketing_opt_in AS optIn, NULL AS candidateId,
         l.created_at AS at FROM funnel_leads l LEFT JOIN public_enquiries e ON e.id = l.enquiry_id
-        WHERE COALESCE(e.spam_status, '') <> 'spam' AND (l.created_at >= ?1 OR (${released}))
+        WHERE l.shelf IS NULL AND COALESCE(e.spam_status, '') <> 'spam' AND (l.created_at >= ?1 OR (${released}))
       UNION ALL SELECT lower(e.reply_email), e.customer_name, NULL, 'website', 'Website message', 'lead', 0, NULL, e.created_at FROM public_enquiries e
-        WHERE e.reply_email IS NOT NULL AND e.spam_status <> 'spam' AND (e.created_at >= ?1 OR (${released}))
+        WHERE e.shelf IS NULL AND e.reply_email IS NOT NULL AND e.spam_status <> 'spam' AND (e.created_at >= ?1 OR (${released}))
       UNION ALL SELECT lower(email), name, phone, 'website', CASE WHEN kind = 'session' THEN '1-on-1 session' ELSE 'Intro call' END, 'qualified', 0,
-        candidate_id, created_at FROM intro_calls WHERE created_at >= ?1
+        candidate_id, created_at FROM intro_calls WHERE shelf IS NULL AND created_at >= ?1
       UNION ALL SELECT lower(c.email), ${CUSTOMER_NAME}, NULL, 'account', 'Customer account', 'lead', 0, c.id, c.created_at FROM candidates c
         ${CUSTOMER_NAME_JOINS} WHERE c.created_at >= ?1)
     WHERE email LIKE '%_@_%._%' ORDER BY at LIMIT 1000`, since ? new Date(Date.parse(since) - 300000).toISOString() : ''));
@@ -222,7 +222,7 @@ async function recSync(env) {
         FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM crm_people p WHERE p.email = json_extract(value, '$.email'))`, list, at),
       // Known people (a merged email updates the person it was merged into). Only forms newer than the person's latest source
       // count for the stage and the consent. An import or the feed also sets that source, so after one of those the last run
-      // (?2) decides which forms were counted.
+      // (?2) decides which forms were counted. Somebody who was archived or deleted and writes again is back in the list.
       stmt(db, `UPDATE crm_people AS p SET
           first_name = CASE WHEN p.first_name = '' AND p.last_name = '' THEN r.first ELSE p.first_name END,
           last_name = CASE WHEN p.first_name = '' AND p.last_name = '' THEN r.last ELSE p.last_name END,
@@ -234,6 +234,7 @@ async function recSync(env) {
           consent_note = CASE WHEN p.consent = 'none' AND r.optedAt IS NOT NULL THEN 'Ticked marketing emails on the fit check' ELSE p.consent_note END,
           candidate_id = COALESCE(p.candidate_id, (SELECT c.id FROM candidates c WHERE c.id = r.candidateId OR c.email = r.email COLLATE NOCASE LIMIT 1)),
           latest_source = CASE WHEN r.at >= COALESCE(p.latest_source_at, '') THEN r.latest ELSE p.latest_source END,
+          shelf = CASE WHEN r.newRank IS NULL THEN p.shelf END, shelf_at = CASE WHEN r.newRank IS NULL THEN p.shelf_at END, shelf_by = CASE WHEN r.newRank IS NULL THEN p.shelf_by END,
           latest_source_at = MAX(COALESCE(p.latest_source_at, ''), r.at), last_activity_at = MAX(COALESCE(p.last_activity_at, ''), r.at)
         FROM (SELECT t.id AS target, json_extract(j.value, '$.email') AS email, json_extract(j.value, '$.first') AS first,
             json_extract(j.value, '$.last') AS last, json_extract(j.value, '$.phone') AS phone, json_extract(j.value, '$.candidateId') AS candidateId,
@@ -257,11 +258,11 @@ async function recSync(env) {
 function recFlagDuplicates(db, where, value) {
   const phone = "substr(replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), -9)";
   const name = "lower(first_name) || char(9) || lower(last_name) || char(9) || COALESCE(company_id, '')";
-  const shared = (key, has) => `(${has} AND ${key} IN (SELECT ${key} FROM crm_people WHERE merged_into IS NULL AND ${has} GROUP BY 1 HAVING COUNT(*) > 1))`;
+  const shared = (key, has) => `(${has} AND ${key} IN (SELECT ${key} FROM crm_people WHERE merged_into IS NULL AND shelf IS NULL AND ${has} GROUP BY 1 HAVING COUNT(*) > 1))`;
   const samePhone = shared(phone, 'phone IS NOT NULL');
   return stmt(db, `UPDATE crm_people SET needs_review = 1,
       review_reason = CASE WHEN ${samePhone} THEN 'Same phone number as another person' ELSE 'Same name and company as another person' END
-    WHERE ${where} AND needs_review = 0 AND merged_into IS NULL AND (${samePhone} OR ${shared(name, "first_name <> '' AND last_name <> ''")})`, value);
+    WHERE ${where} AND needs_review = 0 AND merged_into IS NULL AND shelf IS NULL AND (${samePhone} OR ${shared(name, "first_name <> '' AND last_name <> ''")})`, value);
 }
 
 // ---------- People ----------
@@ -287,7 +288,7 @@ async function recPeople(env, query) {
   const today = todayInDublin();
   const [rows, counts, tags] = await Promise.all([
     all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
-      WHERE (?2 = '' OR x.segment = ?2)
+      WHERE x.shelf IS NULL AND (?2 = '' OR x.segment = ?2)
         AND (?4 = '' OR x.owner_email = ?4 OR (?4 = '-' AND x.owner_email IS NULL))
         AND (?5 = 0 OR x.needs_review = 1) AND (?6 = 0 OR x.do_not_contact = 1) AND (?7 = '' OR x.lifecycle = ?7)
         AND (?8 = '' OR EXISTS (SELECT 1 FROM json_each(x.tags) t WHERE t.value = ?8)) AND (?9 = '' OR x.source = ?9)
@@ -296,8 +297,8 @@ async function recPeople(env, query) {
           OR ${searchIn("concat_ws(' ', x.email, x.first_name, x.last_name, c.name, x.job_title, x.phone)", '?3')})
       ORDER BY ${REC_SORTS[filter.sort]} LIMIT ?11 OFFSET ?12`, today, filter.segment, searchWays(filter.q), filter.owner, filter.review, filter.dnc,
     filter.stage, filter.tag, filter.source, filter.company, REC_PAGE + 1, page * REC_PAGE)),
-    all(stmt(db, `${REC_PEOPLE} SELECT segment, COUNT(*) AS total, SUM(needs_review) AS review, SUM(do_not_contact) AS dnc FROM people GROUP BY segment`, today)),
-    all(stmt(db, `SELECT t.value AS tag, COUNT(*) AS total FROM crm_people p, json_each(p.tags) t WHERE p.merged_into IS NULL
+    all(stmt(db, `${REC_PEOPLE} SELECT segment, COUNT(*) AS total, SUM(needs_review) AS review, SUM(do_not_contact) AS dnc FROM people WHERE shelf IS NULL GROUP BY segment`, today)),
+    all(stmt(db, `SELECT t.value AS tag, COUNT(*) AS total FROM crm_people p, json_each(p.tags) t WHERE p.merged_into IS NULL AND p.shelf IS NULL
       GROUP BY t.value ORDER BY total DESC, tag LIMIT 40`)),
   ]);
   const count = { all: 0, review: 0, dnc: 0, ...Object.fromEntries(REC_SEGMENTS.map((segment) => [segment, 0])) };
@@ -413,11 +414,13 @@ const REC_FIELD_NAMES = { email: 'email', first_name: 'first name', last_name: '
   owner_email: 'owner', email_status: 'email status', tags: 'tags', consent: 'consent', consent_note: 'consent note',
   do_not_contact: 'do not contact', dnc_reason: 'do-not-contact reason', needs_review: 'review' };
 
+// The same address or domain a second time. The first may be in the archive or the bin of the Database page (data-page.mjs), where this list does not show it.
+const recThere = (row, who, words) => { if (row) fail(409, row.shelf ? `${who} was ${row.shelf}. Put the record back on the Database page.` : words); };
 async function recCreatePerson(request, env, user) {
   const db = env.DB;
   const data = await readJson(request, 8192);
   const input = await recPersonInput(env, data);
-  if (await stmt(db, 'SELECT 1 FROM crm_people WHERE email = ?', input.email).first()) fail(409, 'This email is already in Contacts. Search for it to open the record.');
+  recThere(await stmt(db, 'SELECT shelf FROM crm_people WHERE email = ?', input.email).first(), 'The person with this email', 'This email is already in Contacts. Search for it to open the record.');
   const at = now();
   const id = crypto.randomUUID();
   const row = { first_name: '', last_name: '', phone: null, job_title: null, company_id: null, linkedin_url: null, city: null, kind: 'graduate',
@@ -442,7 +445,7 @@ async function recUpdatePerson(request, env, user, id) {
   const input = await recPersonInput(env, data, current);
   if (input.email && input.email !== current.email) {
     if (current.candidateId) fail(422, 'A customer\'s email comes from their account and cannot be changed here.');
-    if (await stmt(db, 'SELECT 1 FROM crm_people WHERE email = ?', input.email).first()) fail(409, 'This email is already in Contacts.');
+    recThere(await stmt(db, 'SELECT shelf FROM crm_people WHERE email = ?', input.email).first(), 'The person with this email', 'This email is already in Contacts.');
   }
   const stored = { email: current.email, first_name: current.firstName, last_name: current.lastName, phone: current.phone, job_title: current.jobTitle,
     linkedin_url: current.linkedinUrl, city: current.city, company_id: current.companyId, kind: current.kind, lifecycle: current.lifecycle,
@@ -681,7 +684,7 @@ async function recDeleteActivity(env, user, id) {
 // ---------- Companies ----------
 const REC_COMPANY_FIELDS = `c.id, c.name, c.domain, c.website, c.linkedin_url AS linkedinUrl, c.kind, c.industry, c.size, c.city,
   c.owner_email AS owner, c.source, c.source_detail AS sourceDetail, c.created_at AS createdAt, c.updated_at AS updatedAt,
-  (SELECT COUNT(*) FROM crm_people p WHERE p.company_id = c.id AND p.merged_into IS NULL) AS people`;
+  (SELECT COUNT(*) FROM crm_people p WHERE p.company_id = c.id AND p.merged_into IS NULL AND p.shelf IS NULL) AS people`;
 
 async function recCompanies(env, query) {
   const kind = query.get('kind') || '';
@@ -690,10 +693,10 @@ async function recCompanies(env, query) {
   const page = Math.min(Math.max(Number.parseInt(query.get('page') || '0', 10) || 0, 0), 400);
   const db = env.DB;
   const [rows, counts] = await Promise.all([
-    all(stmt(db, `SELECT ${REC_COMPANY_FIELDS} FROM crm_companies c WHERE c.merged_into IS NULL AND (?1 = '' OR c.kind = ?1)
+    all(stmt(db, `SELECT ${REC_COMPANY_FIELDS} FROM crm_companies c WHERE c.merged_into IS NULL AND c.shelf IS NULL AND (?1 = '' OR c.kind = ?1)
       AND (?2 IS NULL OR ${searchIn("concat_ws(' ', c.name, c.domain, c.city, c.industry)", '?2')})
       ORDER BY lower(c.name), c.id LIMIT ?3 OFFSET ?4`, kind, searchWays(q), REC_PAGE + 1, page * REC_PAGE)),
-    all(stmt(db, 'SELECT kind, COUNT(*) AS total FROM crm_companies WHERE merged_into IS NULL GROUP BY kind')),
+    all(stmt(db, 'SELECT kind, COUNT(*) AS total FROM crm_companies WHERE merged_into IS NULL AND shelf IS NULL GROUP BY kind')),
   ]);
   const count = { all: 0, ...Object.fromEntries(REC_COMPANY_KINDS.map((key) => [key, 0])) };
   for (const row of counts) { count[row.kind] = row.total; count.all += row.total; }
@@ -715,14 +718,12 @@ async function recCompanyInput(env, data, current = null) {
   if (has('size')) out.size = data.size ? recPick(data.size, REC_SIZES, 'company size') : null;
   if (has('city')) out.city = field(data.city, 'City', 80) || null;
   if (has('owner')) out.owner_email = await recOwner(env, data.owner);
-  if (out.domain && await stmt(env.DB, 'SELECT 1 FROM crm_companies WHERE domain = ? AND id <> ?', out.domain, current?.id || '').first()) {
-    fail(409, 'A company with this domain is already in Contacts.');
-  }
+  if (out.domain) recThere(await stmt(env.DB, 'SELECT shelf FROM crm_companies WHERE domain = ? AND id <> ?', out.domain, current?.id || '').first(), 'The company with this domain', 'A company with this domain is already in Contacts.');
   return out;
 }
 
 async function recCompanyRow(db, id) {
-  const row = await stmt(db, `SELECT ${REC_COMPANY_FIELDS}, c.merged_into AS mergedInto FROM crm_companies c WHERE c.id = ?`, id).first();
+  const row = await stmt(db, `SELECT ${REC_COMPANY_FIELDS}, c.merged_into AS mergedInto FROM crm_companies c WHERE c.id = ? AND c.shelf IS NOT 'deleted'`, id).first();
   if (!row || row.mergedInto) fail(404, 'This company is no longer in Contacts.');
   return row;
 }
@@ -770,7 +771,7 @@ async function recCompany(env, id) {
   const company = await recCompanyRow(db, id);
   const today = todayInDublin();
   const [people, activities] = await Promise.all([
-    all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id WHERE x.company_id = ?2
+    all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id WHERE x.company_id = ?2 AND x.shelf IS NULL
       ORDER BY lower(x.first_name || x.last_name || x.email) LIMIT 200`, today, id)),
     all(stmt(db, `SELECT id, kind, direction, subject, body, occurred_at AS at, source, created_by AS createdBy FROM crm_activities
       WHERE company_id = ? ORDER BY occurred_at DESC LIMIT 100`, id)),
@@ -782,7 +783,8 @@ async function recDeleteCompany(env, user, id) {
   const db = env.DB;
   const company = await recCompanyRow(db, id);
   if (company.people) fail(409, 'Move or remove this company\'s people first.');
-  await batch(db, [stmt(db, 'DELETE FROM crm_companies WHERE id = ?', id), auditStaff(db, user, 'Removed a company from Contacts', id, now(), true)]);
+  const at = now();
+  await batch(db, [dpToBin(db, 'crm_companies', id, user, at), auditStaff(db, user, 'Removed a company from Contacts', id, at, true)]);
   return new Response(null, { status: 204 });
 }
 
@@ -909,13 +911,15 @@ async function recUpsert(env, { rows, importId, source, sourceDetail, kind, stag
       FROM json_each(?1) j`, JSON.stringify(fresh), kind, stage, source, sourceDetail, consent, consentNote, importId, actor, at));
   }
   if (update.length) {
+    // The file of a teammate brings back whom it names from the archive or the bin of the Database page. The feed does not.
     statements.push(stmt(db, `UPDATE crm_people AS p SET
         first_name = CASE WHEN p.first_name = '' AND p.last_name = '' THEN r.first ELSE p.first_name END,
         last_name = CASE WHEN p.first_name = '' AND p.last_name = '' THEN r.last ELSE p.last_name END,
         phone = COALESCE(p.phone, r.phone), job_title = COALESCE(p.job_title, r.jobTitle), company_id = COALESCE(p.company_id, r.companyId),
         linkedin_url = COALESCE(p.linkedin_url, r.linkedin), city = COALESCE(p.city, r.city),
         email_status = CASE WHEN p.email_status = 'unknown' THEN r.emailStatus ELSE p.email_status END, confidence = COALESCE(p.confidence, r.confidence),
-        latest_source = ?2, latest_source_at = ?3
+        latest_source = ?2, latest_source_at = ?3, shelf = CASE WHEN ?2 <> 'import' THEN p.shelf END, shelf_at = CASE WHEN ?2 <> 'import' THEN p.shelf_at END,
+        shelf_by = CASE WHEN ?2 <> 'import' THEN p.shelf_by END
       FROM (SELECT json_extract(j.value, '$.target') AS target, json_extract(j.value, '$.first') AS first, json_extract(j.value, '$.last') AS last,
           json_extract(j.value, '$.phone') AS phone, json_extract(j.value, '$.jobTitle') AS jobTitle, ${company} AS companyId,
           json_extract(j.value, '$.linkedin') AS linkedin, json_extract(j.value, '$.city') AS city, json_extract(j.value, '$.emailStatus') AS emailStatus,

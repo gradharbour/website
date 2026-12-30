@@ -82,6 +82,7 @@ const OUTREACH_APPS_SQL = `SELECT * FROM (SELECT m.candidate_id AS customer, m.i
     EXISTS (SELECT 1 FROM employer_mails e WHERE e.application_id = a.id AND e.answer IS NOT NULL AND e.answer NOT IN ('receipt', 'nothing')) AS answered, ROW_NUMBER() OVER (PARTITION BY m.candidate_id ORDER BY a.created_at DESC) AS n
   FROM matches m JOIN applications a ON a.match_id = m.id WHERE m.candidate_id IN (SELECT value FROM json_each(?1))) WHERE n <= 300`;
 const OUTREACH_OVER = new Set(['rejected', 'withdrawn']);
+const OUTREACH_JOB_OPEN = "EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open' AND j.shelf IS NULL)"; // the job an email is about
 const outreachAppOpen = (app) => !app.gone && !app.closed && !OUTREACH_OVER.has(app.status);
 const outreachAppSite = (app) => app.site || hcRoleDomain(app.url);
 
@@ -140,7 +141,7 @@ async function outreachPlan(env, user, id) {
   const asked = JSON.stringify(ids), first = readTogether(db);
   const [setting, people, apps, jobs, names, may] = await Promise.all([first.list(OUTREACH_SETTINGS_SQL), first.list(OUTREACH_CUSTOMER_SQL + ' WHERE c.id IN (SELECT value FROM json_each(?))', asked), first.list(OUTREACH_APPS_SQL, asked),
     first.list(`SELECT * FROM (SELECT f.candidate_id AS customer, f.state, f.score, j.id, j.title, j.company, j.company_site AS site, j.url, j.status, j.agency, MAX(COALESCE(j.listed_at, ''), COALESCE(j.checked_at, '')) AS seen, ROW_NUMBER() OVER (PARTITION BY f.candidate_id ORDER BY f.score DESC, j.id DESC) AS n
-      FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id IN (SELECT value FROM json_each(?1)) AND j.company_site IS NOT NULL AND j.fresh_on >= ?2) WHERE n <= 60`, asked, outreachDaysAgo(at, 60).slice(0, 10)),
+      FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id IN (SELECT value FROM json_each(?1)) AND j.company_site IS NOT NULL AND j.shelf IS NULL AND j.fresh_on >= ?2) WHERE n <= 60`, asked, outreachDaysAgo(at, 60).slice(0, 10)),
     outreachNamesOf(db), applydeskEligibleFor(db, ids)]);
   const settings = outreachSettingsOf(setting), customers = people.map((row) => outreachCustomer(row, at)), left = [];
   if (choice.bare) Object.assign(settings, { firm: OUTREACH_BARE, legal: '', address: '' });
@@ -291,7 +292,7 @@ function outreachTake(db, mail, { at, act, settings, customer, byHand, hash, lim
   `NOT EXISTS (SELECT 1 FROM outreach_mails x WHERE x.candidate_id = :customer AND x.taken_at >= :firm AND x.step = 1 AND x.state IN ('sending', 'unsure', 'sent', 'bounced') AND ${OUTREACH_FIRM} AND x.id <> outreach_mails.id)`,
   `NOT EXISTS (SELECT 1 FROM outreach_mails x WHERE x.email = outreach_mails.email AND x.step > 0 AND x.taken_at >= :since AND x.state IN ('sending', 'unsure', 'sent', 'bounced') AND x.id <> outreach_mails.id)`);
   if (letter && mail.kind === 'applied') when.push(`EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.id = outreach_mails.match_id AND a.status = 'submitted' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM employer_mails e WHERE e.application_id = a.id AND e.answer IS NOT NULL AND e.answer NOT IN ('receipt', 'nothing')))`);
-  if (letter && mail.kind === 'role') when.push("EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open')");
+  if (letter && mail.kind === 'role') when.push(OUTREACH_JOB_OPEN);
   if (mail.step === 2) when.push("EXISTS (SELECT 1 FROM outreach_mails o WHERE o.id = outreach_mails.parent_id AND o.state = 'sent' AND (o.answer IS NULL OR o.answer = 'away'))");
   if (ours) when.push("NOT EXISTS (SELECT 1 FROM outreach_mails o WHERE o.id = outreach_mails.parent_id AND o.answer = 'stop')");
   const values = { id: mail.id, customer: customer.id, at, act, json: customer.json, hash, day: dublinMidnight(todayInDublin(Date.parse(at))), perDay: settings.perDay, limit, apart: outreachLater(at, -OUTREACH_APART), started: outreachDaysAgo(at, OUTREACH_START_DAYS), since: outreachDaysAgo(at, settings.rest), firm: outreachDaysAgo(at, OUTREACH_FIRM_DAYS), everybody: settings.everybody ? 1 : 0, hand: byHand ? 1 : 0, email: mail.email };
@@ -375,10 +376,10 @@ async function outreachWhyNot(db, mail, at, hash) {
   const never = `(${outreachStopSql('outreach_mails.email', "COALESCE(outreach_mails.site, '')")} OR EXISTS (SELECT 1 FROM crm_suppressions s WHERE s.email_hash = :hash))`;
   const over = `NOT EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.id = outreach_mails.match_id AND a.status = 'submitted' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM employer_mails e WHERE e.application_id = a.id AND e.answer IS NOT NULL AND e.answer NOT IN ('receipt', 'nothing')))`;
   await batch(db, [stmt(db, ...workQuery(`UPDATE outreach_mails SET state = 'stopped', why = CASE WHEN ${never} THEN 'Do not contact' WHEN outreach_mails.kind = 'applied' AND outreach_mails.step < 3 AND ${over} THEN 'The application is over or has an answer'
-      WHEN outreach_mails.kind = 'role' AND outreach_mails.step < 3 AND NOT EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open') THEN 'The job is closed' ELSE 'The person is not in the list any more, or has answered' END, updated_at = :at
+      WHEN outreach_mails.kind = 'role' AND outreach_mails.step < 3 AND NOT ${OUTREACH_JOB_OPEN} THEN 'The job is closed' ELSE 'The person is not in the list any more, or has answered' END, updated_at = :at
     WHERE id = :id AND state = 'planned' AND (${never} OR (outreach_mails.step < 3 AND (NOT EXISTS (SELECT 1 FROM hiring_contacts h WHERE h.id = outreach_mails.contact_id AND h.email = outreach_mails.email AND ${OUTREACH_READY})
       OR (outreach_mails.kind = 'applied' AND ${over})
-      OR (outreach_mails.kind = 'role' AND NOT EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open')) OR (outreach_mails.step = 2 AND EXISTS (SELECT 1 FROM outreach_mails o WHERE o.id = outreach_mails.parent_id AND (o.state = 'bounced' OR o.answer NOT IN ('away')))))))`, { id: mail.id, at, hash })),
+      OR (outreach_mails.kind = 'role' AND NOT ${OUTREACH_JOB_OPEN}) OR (outreach_mails.step = 2 AND EXISTS (SELECT 1 FROM outreach_mails o WHERE o.id = outreach_mails.parent_id AND (o.state = 'bounced' OR o.answer NOT IN ('away')))))))`, { id: mail.id, at, hash })),
     stmt(db, "UPDATE outreach_mails SET not_before = ?2 WHERE id = ?1 AND state = 'planned' AND step = 1", mail.id, outreachOpening(at)),
     stmt(db, "UPDATE outreach_mails SET state = 'stopped', why = 'The person rests, or a limit stood in the way', updated_at = ?2 WHERE id = ?1 AND state = 'planned' AND step = 2", mail.id, at)]);
 }
@@ -403,7 +404,7 @@ async function outreachSent(env, id, customerId, { at, gmailId = null, threadId 
   return true;
 }
 async function outreachFollow(env, mail, settings, at) {
-  const db = env.DB, [row, contact] = await Promise.all([stmt(db, OUTREACH_CUSTOMER_SQL + ' WHERE c.id = ?', mail.candidate_id).first(), stmt(db, `SELECT ${OUTREACH_CONTACT} FROM hiring_contacts h WHERE h.email = ?`, mail.email).first()]);
+  const db = env.DB, [row, contact] = await Promise.all([stmt(db, OUTREACH_CUSTOMER_SQL + ' WHERE c.id = ?', mail.candidate_id).first(), stmt(db, `SELECT ${OUTREACH_CONTACT} FROM hiring_contacts h WHERE h.email = ? AND h.shelf IS NULL`, mail.email).first()]);
   if (!row || !contact) return [];
   const customer = outreachCustomer(row, at), token = randomWord(32, MAILBOX_LETTERS), day = outreachDay(todayInDublin(Date.parse(mail.sent_at))), link = automationOrigin(env) + '/w/' + token, wording = outreachWordingOf(settings, 'follow', customer.id);
   const last = outreachLastLines({ firm: { name: settings.firm, legal: settings.legal, address: settings.address }, sourceUrl: contact.sourceUrl, sourceOn: contact.sourceOn, link });
@@ -586,7 +587,7 @@ async function outreachHome(env, asked = '') {
   const [setting, rounds, today, waiting, people, boxes] = await Promise.all([list(OUTREACH_SETTINGS_SQL),
     list(`SELECT r.id, r.name, r.state, r.made_by AS madeBy, r.made_at AS madeAt, r.started_at AS startedAt, r.stopped_at AS stoppedAt, json_array_length(r.choice_json, '$.who') AS customers, ${OUTREACH_SUMS}, COALESCE(SUM(m.step IN (1, 2) AND m.state IN ('planned', 'held', 'sending', 'unsure')), 0) AS open
       FROM outreach_rounds r LEFT JOIN outreach_mails m ON m.round_id = r.id GROUP BY r.id ORDER BY r.made_at DESC LIMIT 50`),
-    one(`SELECT COUNT(*) AS n, COALESCE(SUM(state = 'sending'), 0) AS out FROM outreach_mails WHERE taken_at >= ? AND by_hand = 0`, day), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${OUTREACH_WAITS}`), one(`SELECT COUNT(*) AS n, COALESCE(SUM(${OUTREACH_READY}), 0) AS ready, (SELECT COUNT(*) FROM hiring_contact_optouts) AS never FROM hiring_contacts h`),
+    one(`SELECT COUNT(*) AS n, COALESCE(SUM(state = 'sending'), 0) AS out FROM outreach_mails WHERE taken_at >= ? AND by_hand = 0`, day), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${OUTREACH_WAITS}`), one(`SELECT COUNT(*) AS n, COALESCE(SUM(${OUTREACH_READY}), 0) AS ready, (SELECT COUNT(*) FROM hiring_contact_optouts) AS never FROM hiring_contacts h WHERE h.shelf IS NULL`),
     list(OUTREACH_CUSTOMER_SQL + ` WHERE x.running = 1 OR i.helper_key_hash IS NOT NULL OR c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id NOT IN (SELECT value FROM json_each(?1)), name LIMIT ${OUTREACH_CUSTOMERS}`, ticked)]);
   const settings = outreachSettingsOf(setting), customers = boxes.map((row) => outreachCustomer(row, at)).sort((a, b) => String(a.name || a.mailbox).localeCompare(String(b.name || b.mailbox))), may = await applydeskEligibleFor(db, customers.map((one) => one.id));
   for (const one of customers) one.cannot = outreachLeftOut(one, may.get(one.id));

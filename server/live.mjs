@@ -39,10 +39,11 @@ const LIVE_AREAS = [
   { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Cover letter downloaded',
     'Base CV read', 'Employer email opened', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown', 'Turned alerts'] },
 ];
-// Services and the team's work on them are named in their lines. Their lists stand in other files, so the table is put together on first use.
+// Services and the team's work on them are named in their lines, and so is each kind of record on the Database page (data-kinds.mjs). Their lists stand in other
+// files, so the table is put together on first use.
 let liveWords;
 function liveTable() {
-  return liveWords ??= [...LIVE_AREAS, { area: 'other', page: [...[...SERVICE_ACCESS.values()].flatMap((name) => ['Gave ', 'Changed ', 'Removed '].map((verb) => verb + name + ' access')),
+  return liveWords ??= [...LIVE_AREAS, ...Object.values(DP_KINDS).filter((kind) => kind.area).map((kind) => ({ area: kind.area, need: kind.need, [kind.page ? 'page' : 'words']: [dpLogWords(kind)] })), { area: 'other', page: [...[...SERVICE_ACCESS.values()].flatMap((name) => ['Gave ', 'Changed ', 'Removed '].map((verb) => verb + name + ' access')),
     ...[...DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to')] }]
     .flatMap(({ area, need = 'ops', words = [], page = [] }) => [...words, ...page].map((start) => ({ start, area, need, page: page.includes(start) })))
     // The tool is called ApplyJet and older lines of the log say Apply Desk: both names stand for the same area.

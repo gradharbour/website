@@ -345,7 +345,7 @@ async function jfAgentJobs(env, url) {
   const after = Number(ask.get('after') || 0);
   const limit = Math.min(Number(ask.get('limit') || JF_READ_MAX), JF_READ_MAX);
   if (!Number.isInteger(after) || after < 0 || !Number.isInteger(limit) || limit < 1) fail(422, 'after and limit must be whole numbers.');
-  const rows = await all(stmt(env.DB, `SELECT ${JF_SELECT} FROM job_finds j WHERE (j.updated_at, j.id) > (?1, ?2) AND (?3 = 'all' OR j.status = ?3)
+  const rows = await all(stmt(env.DB, `SELECT ${JF_SELECT} FROM job_finds j WHERE (j.updated_at, j.id) > (?1, ?2) AND (?3 = 'all' OR j.status = ?3) AND j.shelf IS NULL
     ORDER BY j.updated_at, j.id LIMIT ?4`, since, after, status, limit));
   const last = rows.at(-1);
   return json({ jobs: rows.map(jfView), next: rows.length === limit ? { since: last.updatedAt, after: last.id } : null });

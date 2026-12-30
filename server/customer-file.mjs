@@ -108,18 +108,18 @@ async function staffCustomerFile(env, user, id) {
       ORDER BY received_at DESC LIMIT ?`, id, FILE_LIST),
     list(`SELECT s.message, s.created_at AS sentAt, s.replied_at AS repliedAt,
         (SELECT COUNT(*) FROM support_replies r WHERE r.message_id = s.id) AS replies
-      FROM support_messages s WHERE s.candidate_id = ? ORDER BY s.created_at DESC LIMIT ?`, id, FILE_LIST),
+      FROM support_messages s WHERE s.candidate_id = ? AND s.shelf IS NOT 'deleted' ORDER BY s.created_at DESC LIMIT ?`, id, FILE_LIST),
     list(`SELECT kind, starts_at AS startsAt, duration_min AS minutes, status, cancelled_at AS cancelledAt, created_at AS bookedAt, phone
-      FROM intro_calls WHERE candidate_id = ? OR email = ? COLLATE NOCASE ORDER BY starts_at DESC LIMIT ?`, id, email, FILE_LIST),
+      FROM intro_calls WHERE (candidate_id = ? OR email = ? COLLATE NOCASE) AND shelf IS NOT 'deleted' ORDER BY starts_at DESC LIMIT ?`, id, email, FILE_LIST),
     list(`SELECT source, status, score, cv_score AS cvScore, recommended_service AS recommendedService, target_role AS targetRole,
         utm_source AS utmSource, utm_campaign AS utmCampaign, landing_page AS landingPage, marketing_opt_in AS marketingOptIn,
         quote_sent_at AS quoteSentAt, created_at AS createdAt, phone
-      FROM funnel_leads WHERE email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
+      FROM funnel_leads WHERE email = ? COLLATE NOCASE AND shelf IS NOT 'deleted' ORDER BY created_at DESC LIMIT 20`, email),
     list(`SELECT source, workflow_status AS status, message, created_at AS sentAt, replied_at AS repliedAt
-      FROM public_enquiries WHERE reply_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
-    one('SELECT created_at AS at FROM early_access_signups WHERE email = ? COLLATE NOCASE', email),
+      FROM public_enquiries WHERE reply_email = ? COLLATE NOCASE AND shelf IS NOT 'deleted' ORDER BY created_at DESC LIMIT 20`, email),
+    one("SELECT created_at AS at FROM early_access_signups WHERE email = ? COLLATE NOCASE AND shelf IS NOT 'deleted'", email),
     list(`SELECT title, status, priority, assignee_email AS assignee, ${crmTaskLead()} AS lead, due_on AS dueOn, done_at AS doneAt
-      FROM staff_tasks WHERE contact_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
+      FROM staff_tasks WHERE contact_email = ? COLLATE NOCASE AND shelf IS NOT 'deleted' ORDER BY created_at DESC LIMIT 20`, email),
     list('SELECT kind, COUNT(*) AS n, MAX(created_at) AS latestAt FROM agent_records WHERE candidate_id = ? GROUP BY kind ORDER BY n DESC', id),
     list('SELECT stage, agent, expires_at AS expiresAt FROM agent_leases WHERE candidate_id = ? AND expires_at > ?', id, at),
     list('SELECT actor_kind AS kind, COUNT(*) AS n FROM staff_activity WHERE candidate_id = ? GROUP BY actor_kind', id),

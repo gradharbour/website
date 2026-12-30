@@ -201,12 +201,12 @@ async function founderDigestData(env, at) {
     // Without the customers who asked for deletion, so the numbers match the Apply queue in Operations (QA 23 Dec 2026, A6).
     stmt(db, `SELECT state, COUNT(*) AS n FROM applydesk_queue WHERE state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')
       AND ${NOT_DELETING} GROUP BY state`),
-    stmt(db, `SELECT (SELECT COUNT(*) FROM wa_chats WHERE state = 'waiting') AS whatsapp,
-      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS website,
-      (SELECT COUNT(*) FROM support_messages m WHERE NOT EXISTS (SELECT 1 FROM support_replies r WHERE r.message_id = m.id)) AS help,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done') AS tasks,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND due_on < ?1) AS overdue,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?2) AS refunds,
+    stmt(db, `SELECT (SELECT COUNT(*) FROM wa_chats WHERE state = 'waiting' AND shelf IS NULL) AS whatsapp,
+      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam' AND shelf IS NULL) AS website,
+      (SELECT COUNT(*) FROM support_messages m WHERE m.shelf IS NULL AND NOT EXISTS (SELECT 1 FROM support_replies r WHERE r.message_id = m.id)) AS help,
+      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND shelf IS NULL) AS tasks,
+      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND due_on < ?1 AND shelf IS NULL) AS overdue,
+      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?2 AND shelf IS NULL) AS refunds,
       (SELECT COUNT(*) FROM service_deletion_requests) AS deletions`, today, REFUND_TITLE),
     stmt(db, `SELECT job, COUNT(*) AS n FROM ops_runs WHERE status = 'failed' AND started_at >= ? GROUP BY job ORDER BY job`, since),
     stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', since),
@@ -270,7 +270,7 @@ async function founderWeekData(env, at) {
     stmt(db, `SELECT (SELECT COUNT(DISTINCT candidate_id) FROM customer_services WHERE removed_at IS NULL AND purchased_on <= ?1 AND expires_on >= ?1) AS customers,
       (SELECT COUNT(*) FROM customer_services WHERE removed_at IS NULL AND purchased_on BETWEEN ?2 AND ?3) AS started,
       (SELECT COUNT(*) FROM applications a WHERE ${SENT_DAY} BETWEEN ?2 AND ?3) AS applications,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?4) AS refundChecks`, today, from, to, REFUND_TITLE),
+      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?4 AND shelf IS NULL) AS refundChecks`, today, from, to, REFUND_TITLE),
     // Applications that got their first reply, interview, offer or no this week, not messages: two about one interview are one interview. The rule is that of the
     // customer's page, their reports and Overview. Only the refund check below asks for the invitation itself.
     stmt(db, `SELECT ${['reply', 'interview', 'offer'].map((step) => `COUNT(CASE WHEN ${step} >= ?1 AND ${step} < ?2 THEN 1 END) AS ${step}`).join(', ')}, COUNT(CASE WHEN no >= ?1 AND no < ?2 THEN 1 END) AS noes, ROUND(AVG(CASE WHEN reply >= ?1 AND reply < ?2 THEN days END)) AS days

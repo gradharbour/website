@@ -26,24 +26,25 @@ const crmSpamLabel = (row) => CRM_SPAM_LABELS.get(row.spamStatus) || 'Clean';
 
 // Website messages, fit check leads and calls each fill two sheets: the same query with its own condition.
 const crmMessageRead = (form) => ({ fields: CRM_ENQUIRY_FIELDS, from: 'public_enquiries e', only: `${CRM_FORM_KIND} = '${form}'`,
-  at: 'e.created_at', id: 'e.id', spam: 'e.spam_status' });
+  at: 'e.created_at', id: 'e.id', spam: 'e.spam_status', shelf: 'e.shelf' });
 const crmLeadRead = (only) => ({ fields: `l.id, l.enquiry_id AS enquiryId, l.source AS form, l.name, l.email, l.phone, l.country, l.visa_type AS visaType,
     l.permission_end AS permissionEnd, l.graduation_date AS graduationDate, l.target_role AS targetRole, l.blocker,
     l.recommended_service AS service, l.score, l.cv_score AS cvScore, l.status, l.marketing_opt_in AS marketingOptIn,
     l.utm_source AS utmSource, l.utm_medium AS utmMedium, l.utm_campaign AS utmCampaign, l.landing_page AS landingPage,
     l.quote_sent_at AS quoteSentAt, l.created_at AS createdAt, e.message, e.spam_status AS spamStatus, e.source, e.source_detail AS sourceDetail`,
-  from: 'funnel_leads l LEFT JOIN public_enquiries e ON e.id = l.enquiry_id', only, at: 'l.created_at', id: 'l.id', spam: "COALESCE(e.spam_status, 'clean')" });
+  from: 'funnel_leads l LEFT JOIN public_enquiries e ON e.id = l.enquiry_id', only, at: 'l.created_at', id: 'l.id', spam: "COALESCE(e.spam_status, 'clean')", shelf: 'l.shelf' });
 const crmCallSheet = (name, kind) => ({ name, read: { fields: `c.id, c.kind, c.name, c.email, c.phone, c.starts_at AS startsAt, c.duration_min AS minutes, c.status,
     c.meet_url AS meetUrl, c.created_at AS createdAt, c.cancelled_at AS cancelledAt, c.moved_from AS movedFrom, e.message, e.source, f.score AS leadScore`,
   from: 'intro_calls c LEFT JOIN public_enquiries e ON e.id = c.enquiry_id LEFT JOIN funnel_leads f ON f.id = c.lead_id',
-  only: `c.kind = '${kind}'`, at: 'c.created_at', id: 'c.id' },
+  only: `c.kind = '${kind}'`, at: 'c.created_at', id: 'c.id', shelf: 'c.shelf' },
 columns: [['Booked at', 'datetime'], ['Call time', 'datetime'], ['Length (minutes)', 'number'], ['Status'], ['Name'], ['Email'], ['Phone'], ['Google Meet'], ['Note'],
   ...(kind === 'intro' ? [['Fit check score', 'number'], ['Came from']] : []), ['Moved from', 'datetime'], ['Cancelled at', 'datetime'], ['Reference']],
 row: (row) => [row.createdAt, row.startsAt, row.minutes, INTRO_CALL_STATES.get(row.status) || row.status, row.name, row.email, row.phone, row.meetUrl,
   bookingNote(row.message), ...(kind === 'intro' ? [row.leadScore, crmSource(row)] : []), row.movedFrom, row.cancelledAt, row.id] });
 
 // The sheets in the order of the workbook. read: what to select, the time and the id that order the rows (and mark where a part
-// ends), and the spam column when the sheet has one. row: the cells, in the order of the columns.
+// ends), the spam column when the sheet has one, and the mark of the Database page: what was deleted there is in no sheet. row: the
+// cells, in the order of the columns.
 // The browser's list of names (SHEETS in dist/staff-settings.js) must match; check-crm.mjs compares them.
 // A function, because other files of the Worker (crm-records.mjs) define what it uses.
 const crmSheetList = () => [
@@ -83,7 +84,7 @@ const crmSheetList = () => [
   { name: 'Tasks', read: { fields: `t.id, t.title, t.notes, t.status, t.priority, t.assignee_email AS assignee, t.due_on AS dueOn, t.contact_email AS contact,
       t.created_by AS createdBy, t.created_at AS createdAt, t.done_at AS doneAt,
       (SELECT COUNT(*) FROM json_each(t.checklist)) AS items, (SELECT COUNT(*) FROM json_each(t.checklist) WHERE json_extract(value, '$.done') = 1) AS itemsDone`,
-    from: 'staff_tasks t', at: 't.created_at', id: 't.id' },
+    from: 'staff_tasks t', at: 't.created_at', id: 't.id', shelf: 't.shelf' },
     columns: [['Created', 'datetime'], ['Title'], ['Status'], ['Priority'], ['Assignee'], ['Due', 'date'],
       ['Done at', 'datetime'], ['Checklist done', 'number'], ['Checklist items', 'number'], ['Person'], ['Created by'], ['Notes'], ['Reference']],
     row: (row) => [row.createdAt, row.title, CRM_TASK_STATUS.get(row.status) || row.status, CRM_TASK_PRIORITY.get(row.priority) || row.priority,
@@ -113,7 +114,7 @@ const crmSheetList = () => [
     from: `cv_templates t LEFT JOIN candidates c ON c.id = t.candidate_id ${CUSTOMER_NAME_JOINS}`, at: 't.created_at', id: 't.id' },
     columns: [['Added', 'datetime'], ['Template'], ['For'], ['Email'], ['Values'], ['Added by'], ['Changed', 'datetime'], ['Changed by'], ['Archived', 'datetime'], ['Reference']],
     row: (row) => [row.createdAt, row.name, row.email ? row.customer : 'Everybody', row.email, cvTemplateWords(jsonOr(row.valuesJson, {})), row.createdBy, row.updatedAt, row.updatedBy, row.archivedAt, row.id] },
-  { name: 'People', read: { with: REC_PEOPLE, fields: REC_PERSON_FIELDS, from: 'people x LEFT JOIN crm_companies c ON c.id = x.company_id', at: 'x.created_at', id: 'x.id' },
+  { name: 'People', read: { with: REC_PEOPLE, fields: REC_PERSON_FIELDS, from: 'people x LEFT JOIN crm_companies c ON c.id = x.company_id', at: 'x.created_at', id: 'x.id', shelf: 'x.shelf' },
     columns: [['Added', 'datetime'], ['Email'], ['First name'], ['Last name'], ['Segment'], ['Stage'], ['Type'],
       ['Lead status'], ['Company'], ['Job title'], ['Phone'], ['City'], ['LinkedIn'], ['Owner'], ['Source'], ['Source details'], ['Marketing consent'],
       ['Do not contact'], ['Email status'], ['Tags'], ['Last activity', 'datetime'], ['Reference']],
@@ -123,7 +124,7 @@ const crmSheetList = () => [
         row.leadStatus.replace('_', ' '), row.companyName, row.jobTitle, row.phone, row.city, row.linkedinUrl, row.owner, row.source, row.sourceDetail,
         row.consent.replace('_', ' '), row.dnc ? 'Yes' : 'No', row.emailStatus, row.tags.join(', '), row.lastActivityAt, row.id];
     } },
-  { name: 'Companies', read: { fields: REC_COMPANY_FIELDS, from: 'crm_companies c', only: 'c.merged_into IS NULL', at: 'c.created_at', id: 'c.id' },
+  { name: 'Companies', read: { fields: REC_COMPANY_FIELDS, from: 'crm_companies c', only: 'c.merged_into IS NULL', at: 'c.created_at', id: 'c.id', shelf: 'c.shelf' },
     columns: [['Added', 'datetime'], ['Name'], ['Domain'], ['Type'], ['Industry'], ['Size'], ['City'],
       ['LinkedIn'], ['People', 'number'], ['Owner'], ['Source'], ['Reference']],
     row: (row) => [row.createdAt, row.name, row.domain, row.kind, row.industry, row.size, row.city, row.linkedinUrl, row.people,
@@ -135,7 +136,7 @@ async function crmExportSheets(db, { start = null, end = null, includeSpam = fal
   const wanted = crmSheetList().filter((item) => !sheet || item.name === sheet);
   const { list } = readTogether(db);
   const found = await Promise.all(wanted.map(({ read }) => list(`${read.with || ''} SELECT ${read.fields}, ${read.at} AS partAt, ${read.id} AS partId FROM ${read.from}
-    WHERE ${read.only || '1'} AND (?2 IS NULL OR ${read.at} >= ?2) AND (?3 IS NULL OR ${read.at} < ?3)${read.spam ? ` AND (?4 = 1 OR ${read.spam} <> 'spam')` : ''}
+    WHERE ${read.only || '1'}${read.shelf ? ` AND ${read.shelf} IS NOT 'deleted'` : ''} AND (?2 IS NULL OR ${read.at} >= ?2) AND (?3 IS NULL OR ${read.at} < ?3)${read.spam ? ` AND (?4 = 1 OR ${read.spam} <> 'spam')` : ''}
       AND (?5 IS NULL OR ${read.at} > ?5 OR (${read.at} = ?5 AND ${read.id} > ?6))
     ORDER BY ${read.at}, ${read.id} LIMIT ?7`, todayInDublin(), start, end, includeSpam ? 1 : 0, after?.at ?? null, after?.id ?? null, part ? part + 1 : -1)));
   return wanted.map(({ name, columns, row }, index) => {

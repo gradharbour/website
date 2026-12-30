@@ -435,12 +435,12 @@ async function staffLeads(db, query) {
       l.blocker, l.recommended_service AS recommendedService, l.score, l.marketing_opt_in AS marketingOptIn,
       l.utm_source AS utmSource, l.utm_medium AS utmMedium, l.utm_campaign AS utmCampaign, l.landing_page AS landingPage,
       l.status, l.created_at AS createdAt, l.source, l.cv_score AS cvScore, l.quote_sent_at AS quoteSentAt,
-      (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' ORDER BY starts_at LIMIT 1) AS callAt,
-      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall,
+      (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' AND c.shelf IS NULL ORDER BY starts_at LIMIT 1) AS callAt,
+      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.shelf IS NULL ORDER BY starts_at DESC LIMIT 1) AS lastCall,
       (SELECT message FROM public_enquiries e WHERE e.id = l.enquiry_id AND l.source = 'cv-check') AS message,
       (SELECT json_object('id', t.id, 'title', t.title, 'dueOn', t.due_on, 'assignee', COALESCE(t.assignee_email, ${crmTaskLead('t.')})) FROM staff_tasks t
-        WHERE t.contact_email = l.email AND t.status <> 'done' ORDER BY t.due_on IS NULL, t.due_on, t.created_at LIMIT 1) AS nextTask
-    FROM funnel_leads l WHERE NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')
+        WHERE t.contact_email = l.email AND t.status <> 'done' AND t.shelf IS NULL ORDER BY t.due_on IS NULL, t.due_on, t.created_at LIMIT 1) AS nextTask
+    FROM funnel_leads l WHERE l.shelf IS NULL AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')
       AND (? IS NULL OR l.created_at >= ?) AND (? IS NULL OR l.created_at < ?)
     ORDER BY l.created_at DESC, l.id LIMIT ? OFFSET ?`, range.start, range.start, range.end, range.end, size + 1, offset));
   // A CV check lead also gets the fix list the person asked us to email.

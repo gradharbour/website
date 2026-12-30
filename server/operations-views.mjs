@@ -12,7 +12,7 @@ function opsDateRange(query, maxDays) {
 async function opsAppointments(db, range, pilot, includeFollowUps = false) {
   const [bookings, interviews, followUps, offers] = await Promise.all([
     all(stmt(db, `SELECT id, kind, name, starts_at AS startsAt, duration_min AS durationMin, enquiry_id AS enquiryId
-      FROM intro_calls WHERE status = 'booked' AND starts_at >= ?1 AND starts_at < ?2
+      FROM intro_calls WHERE status = 'booked' AND starts_at >= ?1 AND starts_at < ?2 AND shelf IS NULL
       ORDER BY starts_at, id`, range.start, range.end)),
     // The same day and time as the customer's page and window name (interviews.mjs), also when a teammate wrote it down.
     interviewRoles(db, { range, pilot }).then((roles) => roles.map(({ id, candidateId, company, role, customer, interview }) =>
@@ -58,8 +58,8 @@ async function opsReport(db, range, pilot) {
   const perHourReached = (step) => perHour(`(SELECT ${firstReachSql(step)} AS reached FROM applications a)`, 'reached');
   const [applications, interviews, offers, accounts, support, employerUpdates, leads, cohort, snapshot, appointments, sources] = await Promise.all([
     perHour('applications', 'created_at'), perHourReached('interview'), perHourReached('offer'),
-    perHour('candidates', 'created_at'), perHour('support_messages', 'created_at'), perHour('application_updates', 'received_at'),
-    list(`SELECT json_extract(value,'$.day') AS day, (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at>=json_extract(value,'$.start')
+    perHour('candidates', 'created_at'), perHour("(SELECT created_at FROM support_messages WHERE shelf IS NOT 'deleted')", 'created_at'), perHour('application_updates', 'received_at'),
+    list(`SELECT json_extract(value,'$.day') AS day, (SELECT COUNT(*) FROM funnel_leads l WHERE l.shelf IS NOT 'deleted' AND l.created_at>=json_extract(value,'$.start')
         AND l.created_at<json_extract(value,'$.end') AND NOT EXISTS (
         SELECT 1 FROM public_enquiries e WHERE e.id=l.enquiry_id AND e.spam_status='spam')) AS total FROM json_each(?)`, JSON.stringify(days)),
     stmt(db, `SELECT COUNT(*) AS applications,
@@ -68,10 +68,10 @@ async function opsReport(db, range, pilot) {
     stmt(db, `SELECT (SELECT COUNT(*) FROM candidates) AS customers,
       (SELECT COUNT(*) FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM candidate_profiles p WHERE p.candidate_id=c.id)
         OR NOT EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id=c.id)) AS needsSetup,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status<>'done') AS openTasks,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status<>'done' AND due_on<?1) AS overdueTasks,
-      (SELECT COUNT(*) FROM support_messages WHERE reply IS NULL) AS supportWaiting,
-      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status='new' AND spam_status<>'spam') AS websiteWaiting,
+      (SELECT COUNT(*) FROM staff_tasks WHERE status<>'done' AND shelf IS NULL) AS openTasks,
+      (SELECT COUNT(*) FROM staff_tasks WHERE status<>'done' AND due_on<?1 AND shelf IS NULL) AS overdueTasks,
+      (SELECT COUNT(*) FROM support_messages WHERE reply IS NULL AND shelf IS NULL) AS supportWaiting,
+      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status='new' AND spam_status<>'spam' AND shelf IS NULL) AS websiteWaiting,
       (SELECT COUNT(DISTINCT candidate_id) FROM matches WHERE created_at>=?2) AS activeCustomers`,
     todayInDublin(), dublinToUtc(crmNextDay(todayInDublin(), -29), 0, 0).toISOString()).first(),
     opsAppointments(db, range, pilot),

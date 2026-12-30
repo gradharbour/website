@@ -138,25 +138,25 @@ const WORK_KINDS = {
     from: (rows) => `${rows ? `(${rows}) r CROSS JOIN applydesk_queue q ON q.match_id = r.match_id` : 'applydesk_queue q'} CROSS JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id`,
     where: `q.state IN ${WORK_OPEN} AND ${workNotLeaving('q.candidate_id')}` },
   support: { own: 's.assignee_email', of: 's.candidate_id', most: 100, what: () => `s.id, substr(s.message, 1, 140) AS title, s.created_at AS since, ${workHot('s.created_at')} AS hot`,
-    from: () => 'support_messages s JOIN candidates c ON c.id = s.candidate_id', where: 's.replied_at IS NULL AND s.reply IS NULL' },
+    from: () => 'support_messages s JOIN candidates c ON c.id = s.candidate_id', where: 's.replied_at IS NULL AND s.reply IS NULL AND s.shelf IS NULL' },
   website: { own: 'e.assignee_email', most: 100, what: () => `e.id, substr(e.message, 1, 140) AS title, e.customer_name AS who, e.created_at AS since, ${workHot('e.created_at')} AS hot`,
-    from: () => 'public_enquiries e LEFT JOIN candidates c ON c.email = e.reply_email COLLATE NOCASE', where: "e.workflow_status = 'new' AND +e.spam_status <> 'spam'" },
+    from: () => 'public_enquiries e LEFT JOIN candidates c ON c.email = e.reply_email COLLATE NOCASE', where: "e.workflow_status = 'new' AND +e.spam_status <> 'spam' AND e.shelf IS NULL" },
   // The first condition is that of the index, the second says which ones. A call whose outcome nobody saved is late an hour after it began.
   call: { own: 'k.assignee_email', of: 'k.candidate_id', most: 50, what: () => 'k.id, k.kind AS step, k.name AS who, k.starts_at AS since, k.meet_url AS link, CASE WHEN k.starts_at < :call_late THEN 2 ELSE k.starts_at < :day_end END AS hot',
-    from: () => 'intro_calls k LEFT JOIN candidates c ON c.id = k.candidate_id', where: "k.status IN ('booked', 'done') AND k.status = 'booked' AND k.starts_at >= :call_from AND k.starts_at < :call_until" },
+    from: () => 'intro_calls k LEFT JOIN candidates c ON c.id = k.candidate_id', where: "k.status IN ('booked', 'done') AND k.status = 'booked' AND k.starts_at >= :call_from AND k.starts_at < :call_until AND k.shelf IS NULL" },
   chat: { own: 'w.assigned_to', most: 50, what: () => 'w.id, w.handoff_reason AS title, w.name AS who, w.state AS step, w.last_in_at AS since, w.version, 1 AS hot',
-    from: () => 'wa_chats w LEFT JOIN (SELECT NULL AS id, NULL AS lead_email) c', where: "w.state IN ('waiting', 'human')" },
+    from: () => 'wa_chats w LEFT JOIN (SELECT NULL AS id, NULL AS lead_email) c', where: "w.state IN ('waiting', 'human') AND w.shelf IS NULL" },
   // Left out: a task the software made for a role that needs a person (the role stands for it), or to follow up an application that has a
   // follow-up day and is not over (the follow-up stands for it).
   task: { own: 't.assignee_email', of: 't.candidate_id', most: 200, what: () => `t.id, t.title, t.status AS step, t.priority, t.due_on AS due, t.created_at AS since, t.updated_at AS version, (COALESCE(t.due_on, '9') <= :today) + (COALESCE(t.due_on, '9') < :today) AS hot`,
     from: () => 'staff_tasks t LEFT JOIN candidates c ON c.id = t.candidate_id',
-    where: "t.status IN ('todo', 'doing', 'waiting') AND t.id NOT IN (SELECT task_id FROM applydesk_queue WHERE state = 'needs-person' AND task_id IS NOT NULL) AND NOT (t.created_by = 'applydesk' AND substr(t.title, 1, 10) = 'Follow up:' AND EXISTS (SELECT 1 FROM applications f WHERE f.match_id = t.match_id AND f.follow_up_on <> '' AND f.status IN ('submitted', 'interview')))" },
+    where: "t.status IN ('todo', 'doing', 'waiting') AND t.shelf IS NULL AND t.id NOT IN (SELECT task_id FROM applydesk_queue WHERE state = 'needs-person' AND task_id IS NOT NULL) AND NOT (t.created_by = 'applydesk' AND substr(t.title, 1, 10) = 'Follow up:' AND EXISTS (SELECT 1 FROM applications f WHERE f.match_id = t.match_id AND f.follow_up_on <> '' AND f.status IN ('submitted', 'interview')))" },
   // The last three have no person of their own: they are the lead's.
   'follow-up': { own: 'NULL', of: 'm.candidate_id', most: 100, what: () => "a.id, m.role || ' at ' || m.company AS title, m.id AS role, a.follow_up_on AS due, a.follow_up_on AS since, 1 + (a.follow_up_on < :today) AS hot",
     from: (rows) => (rows ? 'matches m CROSS JOIN applications a ON a.match_id = m.id' : 'applications a CROSS JOIN matches m ON m.id = a.match_id') + ' CROSS JOIN candidates c ON c.id = m.candidate_id',
     where: `a.follow_up_on <= :today AND a.follow_up_on <> '' AND +a.status IN ('submitted', 'interview') AND ${workNotLeaving('m.candidate_id')}` },
   draft: { own: 'NULL', of: 'd.candidate_id', most: 50, what: () => `d.id, d.subject AS title, d.kind AS step, d.created_at AS since, ${workHot('d.created_at')} AS hot`,
-    from: () => 'mail_drafts d LEFT JOIN candidates c ON c.id = d.candidate_id', where: `d.state = 'draft' AND ${mailDraftShown} AND ${workNotLeaving('d.candidate_id')}` },
+    from: () => 'mail_drafts d LEFT JOIN candidates c ON c.id = d.candidate_id', where: `d.state = 'draft' AND d.shelf IS NULL AND ${mailDraftShown} AND ${workNotLeaving('d.candidate_id')}` },
   service: { own: 'NULL', most: 50, what: () => "x.candidate_id || ':' || x.service AS id, x.service AS step, x.updated_at AS since, 0 AS hot",
     from: () => 'candidates c CROSS JOIN service_deliverables x ON x.candidate_id = c.id', where: `x.status = 'in_progress' AND ${workNotLeaving('c.id')}` },
 };
@@ -294,12 +294,12 @@ function workBoardOpen(kind, who, given, decides) {
 // What was finished since :done_from, by whom and when. Work the software finished has nobody. :done_old: such a record can not be older.
 const WORK_BOARD_DONE = {
   role: "SELECT m.id, m.role || ' at ' || m.company AS title, NULL AS who, a.created_at AS at, a.recorded_by AS doer, m.candidate_id AS customer, q.given_by AS given, NULL AS role FROM applications a CROSS JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE a.created_at >= :done_from AND a.recorded_by IS NOT NULL",
-  support: 'SELECT s.id, substr(s.message, 1, 140) AS title, NULL AS who, MAX(r.created_at) AS at, r.actor_email AS doer, s.candidate_id AS customer, s.given_by AS given, NULL AS role FROM support_replies r CROSS JOIN support_messages s ON s.id = r.message_id WHERE r.created_at >= :done_from AND r.actor_email IS NOT NULL GROUP BY s.id',
-  website: "SELECT e.id, substr(e.message, 1, 140) AS title, e.customer_name AS who, e.replied_at AS at, e.replied_by AS doer, NULL AS customer, e.given_by AS given, NULL AS role FROM public_enquiries e WHERE e.created_at >= :done_old AND e.replied_at >= :done_from AND +e.workflow_status = 'replied'",
-  call: "SELECT k.id, NULL AS title, k.name AS who, k.done_at AS at, k.done_by AS doer, k.candidate_id AS customer, k.given_by AS given, NULL AS role FROM intro_calls k WHERE k.done_at >= :done_from AND +k.status IN ('done', 'no_show')",
-  task: "SELECT t.id, t.title, NULL AS who, t.done_at AS at, t.done_by AS doer, t.candidate_id AS customer, t.given_by AS given, NULL AS role, t.updated_at AS version, t.due_on AS due, t.assignee_email AS own FROM staff_tasks t WHERE t.done_at >= :done_from AND +t.status = 'done'",
+  support: "SELECT s.id, substr(s.message, 1, 140) AS title, NULL AS who, MAX(r.created_at) AS at, r.actor_email AS doer, s.candidate_id AS customer, s.given_by AS given, NULL AS role FROM support_replies r CROSS JOIN support_messages s ON s.id = r.message_id WHERE r.created_at >= :done_from AND r.actor_email IS NOT NULL AND s.shelf IS NOT 'deleted' GROUP BY s.id",
+  website: "SELECT e.id, substr(e.message, 1, 140) AS title, e.customer_name AS who, e.replied_at AS at, e.replied_by AS doer, NULL AS customer, e.given_by AS given, NULL AS role FROM public_enquiries e WHERE e.created_at >= :done_old AND e.replied_at >= :done_from AND +e.workflow_status = 'replied' AND e.shelf IS NOT 'deleted'",
+  call: "SELECT k.id, NULL AS title, k.name AS who, k.done_at AS at, k.done_by AS doer, k.candidate_id AS customer, k.given_by AS given, NULL AS role FROM intro_calls k WHERE k.done_at >= :done_from AND +k.status IN ('done', 'no_show') AND k.shelf IS NOT 'deleted'",
+  task: "SELECT t.id, t.title, NULL AS who, t.done_at AS at, t.done_by AS doer, t.candidate_id AS customer, t.given_by AS given, NULL AS role, t.updated_at AS version, t.due_on AS due, t.assignee_email AS own FROM staff_tasks t WHERE t.done_at >= :done_from AND +t.status = 'done' AND t.shelf IS NOT 'deleted'",
   'follow-up': "SELECT a.id, m.role || ' at ' || m.company AS title, NULL AS who, a.followed_up_at AS at, a.followed_up_by AS doer, m.candidate_id AS customer, NULL AS given, m.id AS role FROM applications a CROSS JOIN matches m ON m.id = a.match_id WHERE a.followed_up_at >= :done_from",
-  draft: "SELECT d.id, d.subject AS title, NULL AS who, d.sent_at AS at, d.decided_by AS doer, d.candidate_id AS customer, NULL AS given, NULL AS role FROM mail_drafts d WHERE d.state = 'sent' AND d.created_at >= :done_old AND d.sent_at >= :done_from",
+  draft: "SELECT d.id, d.subject AS title, NULL AS who, d.sent_at AS at, d.decided_by AS doer, d.candidate_id AS customer, NULL AS given, NULL AS role FROM mail_drafts d WHERE d.state = 'sent' AND d.created_at >= :done_old AND d.sent_at >= :done_from AND d.shelf IS NOT 'deleted'",
   service: "SELECT x.candidate_id || ':' || x.service AS id, x.service AS title, NULL AS who, x.updated_at AS at, x.updated_by AS doer, x.candidate_id AS customer, NULL AS given, NULL AS role FROM service_deliverables x WHERE x.status = 'delivered' AND x.updated_at >= :done_from",
 };
 // What each person finished today: the same pieces as the column Done of the board, so a number opens exactly what it counts. A task counts for

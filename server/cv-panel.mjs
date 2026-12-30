@@ -73,7 +73,7 @@ async function cvPanel(env, id, some = false) {
     one(enginePeopleSql('SELECT candidate_id FROM application_cv_versions WHERE id = ?2'), todayInDublin(), id),
     // The contacts that can be this employer's: hcRoleContacts then decides, as it does on the page of the HR contacts.
     list(`SELECT h.email, h.company, h.company_domain AS companyDomain, h.kind, h.job_function AS jobFunction, h.verification FROM matches m JOIN hiring_contacts h
-      ON instr(lower(m.url), h.company_domain) > 0 OR substr(lower(h.company), 1, 2) = substr(lower(m.company), 1, 2) WHERE m.id = ${role} LIMIT 1000`, id),
+      ON instr(lower(m.url), h.company_domain) > 0 OR substr(lower(h.company), 1, 2) = substr(lower(m.company), 1, 2) WHERE m.id = ${role} AND h.shelf IS NULL LIMIT 1000`, id),
     one("SELECT value FROM crm_settings WHERE key = 'engine'"),
     one(`SELECT settings_json AS settingsJson FROM engine_settings WHERE candidate_id = ${mine}`, id),
   ]);

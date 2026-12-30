@@ -112,7 +112,7 @@ async function crmListTasks(env, user, query) {
   const own = scope.all ? 1 : 0;
   const [rows, counts, team] = await Promise.all([
     all(stmt(db, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t
-      WHERE (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.assignee_email = ?3 OR ${crmTaskLead('t.')} = ?3)
+      WHERE t.shelf IS NULL AND (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.assignee_email = ?3 OR ${crmTaskLead('t.')} = ?3)
       AND (?4 IS NULL OR t.due_on >= ?4) AND (?5 IS NULL OR t.due_on <= ?5)
       AND (?6 <> 'overdue' OR (t.due_on < ?7 AND t.status <> 'done')) AND (?6 <> 'none' OR t.due_on IS NULL)
       AND (t.status <> 'done' OR t.done_at >= ?8)
@@ -120,7 +120,7 @@ async function crmListTasks(env, user, query) {
       ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END, t.position, t.created_at LIMIT 500`,
     own, user.email, assignee, low, high, due, today, new Date(Date.now() - 30 * 86400000).toISOString(), search)),
     stmt(db, `SELECT COALESCE(SUM((assignee_email = ?1 OR ${crmTaskLead()} = ?1) AND status <> 'done'), 0) AS mine,
-      COALESCE(SUM(due_on < ?2 AND status <> 'done' AND (?3 = 1 OR assignee_email = ?1)), 0) AS overdue FROM staff_tasks`,
+      COALESCE(SUM(due_on < ?2 AND status <> 'done' AND (?3 = 1 OR assignee_email = ?1)), 0) AS overdue FROM staff_tasks WHERE shelf IS NULL`,
     user.email, today, own).first(),
     workTeam(env),
   ]);
@@ -129,7 +129,7 @@ async function crmListTasks(env, user, query) {
 }
 
 async function crmTaskById(env, id, scope) {
-  const [row, team] = await Promise.all([stmt(env.DB, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t WHERE t.id = ?`, id).first(), workTeam(env)]);
+  const [row, team] = await Promise.all([stmt(env.DB, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t WHERE t.id = ? AND t.shelf IS NOT 'deleted'`, id).first(), workTeam(env)]);
   return row ? crmTaskRecord(row, team, scope) : null;
 }
 
@@ -243,13 +243,10 @@ async function crmTasksRoute(request, env, url, user) {
     if (method === 'GET') return crmTaskComments(env, user, id);
     if (method === 'PATCH') return crmUpdateTask(request, env, user, id);
     if (method === 'DELETE') {
-      // Only owners reach this (staffNeed: 'delete'). Comments go first, so this works with or without foreign keys.
+      // Only owners reach this (staffNeed: 'delete'). It stays 30 days in the bin of the Database page.
       if (!await crmTaskById(env, id)) fail(404, 'This task was not found.');
-      await batch(db, [
-        stmt(db, 'DELETE FROM staff_task_comments WHERE task_id = ?', id),
-        stmt(db, 'DELETE FROM staff_tasks WHERE id = ?', id),
-        auditStaff(db, user, 'Deleted task', id, now(), true),
-      ]);
+      const at = now();
+      await batch(db, [dpToBin(db, 'staff_tasks', id, user, at), auditStaff(db, user, 'Deleted task', id, at, true)]);
       return new Response(null, { status: 204 });
     }
   }

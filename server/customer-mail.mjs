@@ -83,7 +83,7 @@ const mailDraftSender = (env) => { const sender = serviceMailSender(env); return
 // discarded. The idempotency key stays 'draft-<id>', so for 24 hours Resend does not send a copy that did go again. After that,
 // and with the other senders, a second copy can go, so the screen says that the email may already have gone.
 const MAIL_DRAFT_STUCK_MINUTES = 10;
-const MAIL_DRAFT_OPEN = "(state IN ('draft', 'failed') OR (state = 'sending' AND decided_at < ?))";
+const MAIL_DRAFT_OPEN = "(shelf IS NULL AND (state IN ('draft', 'failed') OR (state = 'sending' AND decided_at < ?)))"; // shelf: not archived or deleted on the Database page
 const mailDraftStuckBefore = (at) => new Date(Date.parse(at) - MAIL_DRAFT_STUCK_MINUTES * 60000).toISOString();
 
 const mailFirstName = (name) => String(name || '').trim().split(/\s+/)[0].slice(0, 40);
@@ -210,7 +210,7 @@ async function mailFunnelDrafts(env, at, limit) {
     // The blockers for which this tip names Ireland: not for people who live outside it.
     const irish = [...FUNNEL_BLOCKERS.keys()].filter((blocker) => mailNamesIreland(template === 'fit-nurture-1' ? mailFirstTip(blocker) : template));
     for (const row of await all(stmt(db, `SELECT l.id AS lead_id, l.name, l.email, l.blocker FROM funnel_leads l
-      WHERE l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
+      WHERE l.shelf IS NULL AND l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
         AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id)
         AND (l.visa_type <> ? OR l.blocker NOT IN (SELECT value FROM json_each(?)))
         AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam') AND NOT ${mailNoContact('l.email')}
@@ -225,7 +225,7 @@ async function mailFunnelDrafts(env, at, limit) {
   for (const template of MAIL_FUNNEL_CALL) {
     const hours = FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
     for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, l.recommended_service FROM intro_calls c JOIN funnel_leads l ON l.id = c.lead_id
-      WHERE c.status = 'done' AND c.kind = 'intro' AND l.marketing_opt_in = 1 AND l.status <> 'converted' AND l.country = 'IE'
+      WHERE c.shelf IS NULL AND l.shelf IS NULL AND c.status = 'done' AND c.kind = 'intro' AND l.marketing_opt_in = 1 AND l.status <> 'converted' AND l.country = 'IE'
         AND c.starts_at >= ? AND c.starts_at <= ? AND NOT EXISTS (SELECT 1 FROM candidates x WHERE lower(x.email) = lower(c.email)) AND NOT ${mailNoContact('c.email')}
         AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) AND (l.visa_type <> ? OR ? = 0) ORDER BY c.starts_at LIMIT ?`,
     ...fitWindow(hours), template + ':', FUNNEL_OUTSIDE, Number(mailNamesIreland(template)), limit))) {
@@ -235,7 +235,7 @@ async function mailFunnelDrafts(env, at, limit) {
   // A missed intro call: a service email (no opt-in needed), an hour after the booked time. It keeps its lead, so erasing the
   // person removes the draft too (QA 23 Dec 2026, C4).
   for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, c.starts_at FROM intro_calls c
-    WHERE c.status = 'no_show' AND c.kind = 'intro' AND c.starts_at >= ? AND c.starts_at <= ? AND NOT ${mailNoContact('c.email')}
+    WHERE c.shelf IS NULL AND c.status = 'no_show' AND c.kind = 'intro' AND c.starts_at >= ? AND c.starts_at <= ? AND NOT ${mailNoContact('c.email')}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'intro-call-no-show:' || c.id) ORDER BY c.starts_at LIMIT ?`,
   ...fitWindow(1), limit))) {
     await add('intro-call-no-show', 'intro-call-no-show:' + row.id, row, { callTime: introCallLabel(row.starts_at) });
@@ -261,8 +261,8 @@ const mailDraftOut = ({ opt_in, out_of_date, answered, no_contact, ...row }, stu
 async function mailDraftsList(env) {
   const db = env.DB;
   const [open, recent] = await Promise.all([
-    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, (SELECT c.lead_email FROM candidates c WHERE c.id = d.candidate_id) AS lead, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.state IN ('draft', 'sending', 'failed') AND ${mailDraftShown} ORDER BY d.created_at DESC LIMIT 100`)),
-    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, (SELECT c.lead_email FROM candidates c WHERE c.id = d.candidate_id) AS lead, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.shelf IS NULL AND d.state IN ('draft', 'sending', 'failed') AND ${mailDraftShown} ORDER BY d.created_at DESC LIMIT 100`)),
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.shelf IS NULL AND d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
   ]);
   return json(await workNamed(env, { drafts: open.map((row) => mailDraftOut(row, mailDraftStuckBefore(now()))), recent: recent.map((row) => mailDraftOut(row)), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),
     aiReady: waAiReady(env), senderReady: Boolean(mailDraftSender(env)) }, workTeam(env), { kind: 'draft', rows: 'drafts' }));

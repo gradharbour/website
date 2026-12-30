@@ -997,14 +997,14 @@ await section('A company is added once per press, and is removed only after a se
   assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1);
   assert.equal(page.link('once.example', page.sheet()).getAttribute('href'), 'https://once.example/');
   assert.equal(page.sheet().textContent.split(/website|once\.example/i).length - 1, 2, 'the website is on its button and in the form, not a third time');
-  const remove = page.button('Remove company', page.sheet());
+  const remove = page.button('Delete company', page.sheet());
   remove.click();
   remove.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail: 2 }));
   await page.settle();
   assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1, 'the first press asks, and the second half of a double click is no answer');
-  page.button('Remove Once Limited for good?', page.sheet()).click();
-  await page.until(() => !one("SELECT 1 FROM crm_companies WHERE name = 'Once Limited'"), 'the company to go');
-  await page.until(() => /Once Limited was removed\./.test(page.box.textContent), 'the message');
+  page.button('Delete Once Limited?', page.sheet()).click();
+  await page.until(() => one("SELECT shelf FROM crm_companies WHERE name = 'Once Limited'").shelf === 'deleted', 'the company to go');
+  await page.until(() => /Once Limited was deleted\./.test(page.box.textContent), 'the message');
   assert.equal(page.document.querySelector('.d-sheet').hidden, true);
   await page.until(() => !page.names().includes('Once Limited'), 'the list to follow');
 });

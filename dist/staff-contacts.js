@@ -895,10 +895,10 @@ async function fillCompany(content, id, message = '') {
       fold('Edit details', form), logForm({ companyId: company.id }, refresh),
       part('People'), miniList(people, 'people:' + id) || el('p', { class: 'crm-meta', text: 'Nobody yet. Choose this company on a person to link them.' }),
       part('Timeline'), entryList(data.timeline, 'timeline:' + id),
-      me.can.has('delete') ? el('div', { class: 'portal-actions' }, sureButton('Remove company', 'Remove ' + company.name + ' for good?', note, async () => {
+      me.can.has('delete') ? el('div', { class: 'portal-actions' }, sureButton('Delete company', 'Delete ' + company.name + '?', note, async () => {
         await api(address, { method: 'DELETE' });
         companyNames = null;
-        leaveSheet(note, company.name + ' was removed.');
+        leaveSheet(note, company.name + ' was deleted. It can be put back for 30 days, on the Database page.');
       }, { danger: true })) : null], note, message);
   } catch (error) { sheetFailed(content, error); }
 }
