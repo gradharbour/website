@@ -83,6 +83,8 @@ for (let n = 0; n < CUSTOMERS; n++) {
   }
 }
 put("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-limits-0000', 'c0', 'desk-older', ?, ?)", iso(0.01), iso(0.01));
+put(`INSERT INTO job_finds (id, link, studio_id, title, company, url, title_words, more_words, status, fresh_on, sent_by, received_at, updated_at) VALUES (1, 'https://jobs.example.com/1', 'x:1', 'Analyst', 'Company 1', 'https://jobs.example.com/1', ' analyst ', '', 'open', ?, 'Scrape Studio', ?, ?)`, day(), iso(), iso());
+put("INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, done_at) VALUES (1, 'search', 'Analyst', 'done', 'owner@example.com', ?, ?)", iso(), iso());
 sql.exec('COMMIT');
 
 // ---------- Every page's data answers inside the budget ----------
@@ -97,7 +99,7 @@ const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1
   '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/knowledge', '/api/staff/knowledge/export',
-  '/api/staff/jobs-found', '/api/staff/jobs-found?customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/work', '/api/staff/work?person=shared', '/api/staff/work/team', '/api/staff/work/settings', '/api/staff/work/board', '/api/staff/work/board?person=all&done=30', '/api/staff/notices', '/api/staff/notices/news', '/api/staff/launch', '/api/staff/company',
+  '/api/staff/jobs-found', '/api/staff/jobs-found?job=1&customer=c0', '/api/staff/jobs-found/list', '/api/staff/jobs-found/marks?ids=1&customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/scrapes/1', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/work', '/api/staff/work?person=shared', '/api/staff/work/team', '/api/staff/work/settings', '/api/staff/work/board', '/api/staff/work/board?person=all&done=30', '/api/staff/notices', '/api/staff/notices/news', '/api/staff/launch', '/api/staff/company',
   '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
 const heavy = [];
 for (const path of READS) {

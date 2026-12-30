@@ -1,14 +1,14 @@
 // Operations > Jobs found > Employers: whose job lists Scrape Studio reads (srStaffSources in server/studio-run.mjs, docs/SCRAPE-STUDIO.md). One short
-// row an employer: how many jobs it has for us, when it was read, and what went wrong. The team stops one or has it read again; a new one comes
+// row an employer: how many open jobs it has for us, when it was read, and what went wrong. The team stops one or has it read again; a new one comes
 // in with the request "Read one employer". Nothing is asked for before this part is opened.
 import { api } from '/portal-shared.js';
 import { chip, el, say, when } from '/staff-crm-kit.js';
+import { landName } from '/staff-jobs-search.js';
+import { action, number, words } from '/staff-jobs-rows.js';
 
-const number = (value) => Number(value || 0).toLocaleString('en-IE');
-const action = (text, onclick) => el('button', { type: 'button', class: 'button secondary', text, onclick });
-
-// onAdd: "Add an employer" was pressed. onJobs(name): the jobs of this employer are wanted.
-export function employerList({ onAdd, onJobs }) {
+// store: { start, openAt }. onAdd: "Add an employer" was pressed. onJobs(names): the jobs of this employer are wanted. They stand under the names that its
+// adverts give, and the number is what a press shows.
+export function employerList({ store, onAdd, onJobs }) {
   const list = el('ul', { class: 'portal-list jf-list' });
   const found = el('p', { class: 'crm-counts', role: 'status' });
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-employers-feedback', role: 'status', tabindex: '-1', hidden: true });
@@ -36,7 +36,7 @@ export function employerList({ onAdd, onJobs }) {
       feedback.focus();
     });
     turn.setAttribute('aria-label', turn.textContent + ': ' + one.name);
-    const jobs = one.jobs ? action(number(one.jobs) + (one.jobs === 1 ? ' job' : ' jobs'), () => onJobs(one.name)) : null;
+    const open = store.openAt(one.companies), jobs = open ? action(words(open, 'job', 'jobs'), () => onJobs(one.companies)) : null;
     jobs?.setAttribute('aria-label', jobs.textContent + ' of ' + one.name);
     const line = el('li', { class: 'jf-employer' }, el('div', { class: 'jf-main' }, el('p', { class: 'crm-msg-head' }, el('strong', { text: one.name }),
       el('span', { class: 'crm-chips' }, one.chosen ? chip('Picked', 'info', 'The team picked this employer') : null, one.agency ? chip('Agency') : null, off ? chip('Not read', 'muted') : null)),
@@ -59,7 +59,7 @@ export function employerList({ onAdd, onJobs }) {
       shown += sources.length;
       if (!total) list.replaceChildren(el('li', { class: 'empty', text: search.value.trim() ? 'No employer matches this search.' : 'None.' }));
       for (const option of show.options) option.textContent = names[option.value] + ' (' + number(counts[option.value]) + ')';
-      found.textContent = 'Scrape Studio reads ' + number(counts.read) + ' employers: their jobs in Ireland, and those from home for all of Europe.' + (search.value.trim() && total ? ' ' + number(total) + ' match.' : '');
+      found.textContent = 'Scrape Studio reads ' + number(counts.read) + ' employers. Countries: ' + store.start.keep.countries.map(landName).join(', ') + ', and remote jobs open to all of Europe.' + (search.value.trim() && total ? ' ' + number(total) + ' match.' : '');
       more.hidden = total <= shown;
       more.textContent = 'Show ' + Math.min(25, Math.max(0, total - shown)) + ' more';
     } catch (error) {

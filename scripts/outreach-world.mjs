@@ -99,7 +99,7 @@ export function contact(company, { email = null, name = 'Nora Byrne', title = 'H
 }
 export function job(id, company, { title = 'Data Analyst', score = 80, state = 'suggested', seen = 1, agency = 0, status = 'open' } = {}) {
   const site = company.toLowerCase().replace(/[^a-z0-9]/g, '') + '.ie', number = ++n + 1000;
-  insert('job_finds', { id: number, studio_id: number, more_words: '', system: 'x', sent_by: 'studio', link: 'https://' + site + '/jobs/' + number, title, company, company_site: site, place: 'Dublin', url: 'https://www.' + site + '/jobs/' + number, found_on: day(-seen), agency, fresh_on: day(-seen), checked_at: iso(-seen), title_words: title.toLowerCase(), status, received_at: iso(-seen), updated_at: iso(-seen), listed_at: iso(-seen) });
+  insert('job_finds', { id: number, studio_id: number, more_words: '', system: 'x', sent_by: 'studio', link: 'https://' + site + '/jobs/' + number, title, company, company_site: site, place: 'Dublin', url: 'https://www.' + site + '/jobs/' + number, found_on: 'Greenhouse', agency, fresh_on: day(-seen), checked_at: iso(-seen), title_words: title.toLowerCase(), status, received_at: iso(-seen), updated_at: iso(-seen), listed_at: iso(-seen) });
   insert('job_fits', { candidate_id: id, job_id: number, score, state, changed_by: 'system', created_at: iso(-seen), updated_at: iso(-seen) });
   return number;
 }

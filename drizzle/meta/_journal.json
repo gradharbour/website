@@ -484,6 +484,13 @@
       "when": 1802102400000,
       "tag": "0071_studio_inside",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1802188800000,
+      "tag": "0072_job_search",
+      "breakpoints": true
     }
   ]
 }

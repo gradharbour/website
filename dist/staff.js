@@ -188,6 +188,7 @@ const LATER = {
   workflow: () => import('/staff-workflow.js'),
   control: () => import('/staff-control.js'),
   'hiring-contacts': () => import('/staff-outreach.js'),
+  'jobs-found': () => import('/staff-jobs-found.js'),
 };
 const isRead = new Set();
 // The mouse on its name, or the keyboard: the browser fetches the script already, so the page opens at once. It does not run before it is opened.

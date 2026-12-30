@@ -121,7 +121,7 @@ function tr(row) {
         item('Messages', () => document.dispatchEvent(new CustomEvent('gh:open-message', { detail: { name: row.email } }))), item('Their runs', () => setView('runs', { customer: row.id })), item('Jobs found', () => found(row)),
         s.me.can.has('audit') ? el('a', { class: 'cd-pop-item', href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Their page as they see it' }) : null], 'More for ' + who)));
 }
-const found = (row) => window.dispatchEvent(new CustomEvent('gh:jobs-for', { detail: { id: row.id } }));
+const found = (row) => { location.hash = '#jobs-found?customer=' + encodeURIComponent(row.id); };
 
 // ---------- Drawing ----------
 const HEADS = ['Customer', 'State', 'Lead', 'Now', 'To decide', 'Week', 'A day', 'Fit', 'Jobs found', 'CVs', 'Mailbox', ''];

@@ -140,7 +140,7 @@ async function outreachPlan(env, user, id) {
   const asked = JSON.stringify(ids), first = readTogether(db);
   const [setting, people, apps, jobs, names, may] = await Promise.all([first.list(OUTREACH_SETTINGS_SQL), first.list(OUTREACH_CUSTOMER_SQL + ' WHERE c.id IN (SELECT value FROM json_each(?))', asked), first.list(OUTREACH_APPS_SQL, asked),
     first.list(`SELECT * FROM (SELECT f.candidate_id AS customer, f.state, f.score, j.id, j.title, j.company, j.company_site AS site, j.url, j.status, j.agency, MAX(COALESCE(j.listed_at, ''), COALESCE(j.checked_at, '')) AS seen, ROW_NUMBER() OVER (PARTITION BY f.candidate_id ORDER BY f.score DESC, j.id DESC) AS n
-      FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id IN (SELECT value FROM json_each(?1)) AND j.company_site IS NOT NULL AND j.found_on >= ?2) WHERE n <= 60`, asked, outreachDaysAgo(at, 60).slice(0, 10)),
+      FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id IN (SELECT value FROM json_each(?1)) AND j.company_site IS NOT NULL AND j.fresh_on >= ?2) WHERE n <= 60`, asked, outreachDaysAgo(at, 60).slice(0, 10)),
     outreachNamesOf(db), applydeskEligibleFor(db, ids)]);
   const settings = outreachSettingsOf(setting), customers = people.map((row) => outreachCustomer(row, at)), left = [];
   if (choice.bare) Object.assign(settings, { firm: OUTREACH_BARE, legal: '', address: '' });

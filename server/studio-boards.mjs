@@ -1,4 +1,4 @@
-// Scrape Studio inside GradHarbour, part 2 of 3: the public job lists of the systems employers use (docs/SCRAPE-STUDIO.md). No sign-in, one polite
+// Scrape Studio inside GradHarbour: the public job lists of the systems employers use (docs/SCRAPE-STUDIO.md). No sign-in, one polite
 // request at a time, and never a way around a refusal. A board is written "system:name": greenhouse:stripe, workday:mastercard/wd1/CorporateCareers.
 //   sbDetect(url)                which board an address belongs to: "greenhouse:stripe", or ''
 //   sbFind(html)                 the boards a page links to or shows inside itself, the most mentioned first
@@ -19,7 +19,7 @@ function sbDay(value) {
   const exact = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(text);
   if (exact) return jfDay([exact[1], exact[2].padStart(2, '0'), exact[3].padStart(2, '0')].join('-')) || '';
   const date = new Date(time ?? (/^(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3,9} \d{4}|^[A-Za-z]{3,9} \d{1,2}, \d{4}/.test(text) ? text.replace(/^([^:]*\d{4})(?!.*\d:).*$/, '$1 UTC') : NaN));
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime()) ? '' : jfDay(date.toISOString()) || '';
 }
 
 // A feed in XML. Only what these feeds use: elements, CDATA and character references. One with entities of its own is not read.
@@ -77,7 +77,7 @@ async function sbReadAshby(name, net) {
   return { jobs: data.jobs.filter((job) => job.isListed !== false).map((job) => {
     const way = String(job.workplaceType || (job.isRemote ? 'remote' : '')).toLowerCase();
     return { id: job.id, title: job.title, url: job.jobUrl, applyUrl: job.applyUrl, place: sbJoin([ssWithCountry(job.location, job.address?.postalAddress?.addressCountry), ...(job.secondaryLocations || []).map((one) => one?.location)], ' / '), posted: sbDay(job.publishedAt),
-      department: sbJoin([job.department, job.team], ' / '), type: String(job.employmentType || '').replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(), mode: way, pay: job.compensation?.scrapeableCompensationSalarySummary || job.compensation?.compensationTierSummary,
+      department: sbJoin([job.department, job.team], ' / '), type: String(job.employmentType || '').replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(), mode: way, pay: String(job.compensation?.scrapeableCompensationSalarySummary || job.compensation?.compensationTierSummary || '').replace(/(?<![A-Z])\$/g, 'US$'), // it writes CA$ and A$ itself
       text: () => ssLines(job.descriptionPlain).slice(0, SS_TEXT_MAX) || ssPlain(job.descriptionHtml) };
   }) };
 }
@@ -211,14 +211,13 @@ const sbFacets = (nodes) => (nodes || []).flatMap((node) => {
 // The filter for the wanted places: { ids: { field: [id] }, country, cut }. By country when every wanted place is one ("London" is none), else by every
 // office whose name fits or does not say. null: it offers no filter for places at all. No ids: no office fits. cut: it has more offices than can be asked for.
 const SB_OFFICES = 60;
-const sbLand = (word) => Object.values(SP_COUNTRIES).some((name) => name.toLowerCase() === spKey(word));
 function sbWorkdayFilter(facets, want) {
   let offices = null, cut = false;
   for (const [field, name, values] of sbFacets(facets)) {
     const words = (field + ' ' + name).toLowerCase();
     if (words.includes('country')) {
       const ids = values.filter(([label]) => ssFits(label, want) === true).map(([, id]) => id);
-      if (ids.length && want.every((word) => sbLand(word) || values.some(([label]) => ssFits(label, [word]) === true))) return { ids: { [field]: ids }, country: true, cut: false };
+      if (ids.length && want.every((word) => jpLandOf(word) || values.some(([label]) => ssFits(label, [word]) === true))) return { ids: { [field]: ids }, country: true, cut: false };
     } else if (/\blocations?\b/.test(words) && !words.includes('type')) {
       const said = values.map(([label, id]) => [ssFits(label, want), id]), ids = [...said.filter(([fits]) => fits === true), ...said.filter(([fits]) => fits === null)].map(([, id]) => id);
       cut ||= ids.length > SB_OFFICES;
@@ -233,7 +232,7 @@ function sbWorkdayDay(text) {
 }
 async function sbReadWorkday(name, net, want) {
   const { home, api } = sbWorkday(name), ask = (appliedFacets, offset) => net.json(api + '/jobs', { body: { appliedFacets, limit: 20, offset, searchText: '' } });
-  const everywhere = ssEverywhere(want), irish = !everywhere && want.every((word) => spKey(word) === 'ireland'), jobs = new Map();
+  const everywhere = ssEverywhere(want), irish = !everywhere && want.every((word) => jpLandOf(word) === 'IE'), jobs = new Map();
   let page = await ask({}, 0), filter = null;
   if (!everywhere) {
     filter = sbWorkdayFilter(page.facets, want);
@@ -253,14 +252,14 @@ async function sbReadWorkday(name, net, want) {
     page = await ask(filter?.ids || {}, seen);
     total = Math.max(total, Number(page.total) || 0);
   }
-  // Whole: every job it speaks of is here, and it was asked for all of the wanted places.
+  // Whole: every job it speaks of is here, and it was asked for all of the wanted places. Its offices alone say that only when whole countries are wanted.
   const whole = jobs.size >= total;
-  return { jobs: [...jobs.values()], complete: whole && (everywhere || Boolean(filter && !filter.cut && (filter.country || irish))), narrowed: !everywhere, note: whole ? '' : `The newest ${jobs.size} of ${total}.` };
+  return { jobs: [...jobs.values()], complete: whole && (everywhere || Boolean(filter && !filter.cut && (filter.country || want.every((word) => jpLandOf(word))))), narrowed: !everywhere, note: whole ? '' : `The newest ${jobs.size} of ${total}.` };
 }
 async function sbFillWorkday(name, job, net) {
   const { home, api } = sbWorkday(name), said = (await net.json(api + job.url.slice(home.length)))?.jobPostingInfo;
   if (!said || said.posted === false || said.canApply === false) return null;
-  return { title: said.title, place: ssWithCountry(sbJoin([said.location, ...(said.additionalLocations || [])], ' / '), said.country?.descriptor), posted: sbDay(said.startDate), until: sbDay(said.endDate), text: ssPlain(said.jobDescription), type: String(said.timeType || '').toLowerCase(),
+  return { title: said.title, place: sbJoin([ssWithCountry(said.location, said.country?.descriptor), ...(said.additionalLocations || [])], ' / '), posted: sbDay(said.startDate), until: sbDay(said.endDate), text: ssPlain(said.jobDescription), type: String(said.timeType || '').toLowerCase(),
     mode: /hybrid|remote/i.exec(said.remoteType || '')?.[0].toLowerCase() || '' };
 }
 

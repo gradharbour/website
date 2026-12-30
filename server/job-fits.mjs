@@ -109,17 +109,21 @@ function fitTitle(title, roles, level) {
 }
 
 // ---------- Languages ----------
-// The codes Scrape Studio sends, and the names people write.
-const FIT_LANGUAGES = new Map(('en English|ga Irish Gaeilge|de German Deutsch|fr French Francais|es Spanish Espanol Castilian|it Italian Italiano|pt Portuguese Portugues|nl Dutch Flemish Nederlands|sv Swedish|da Danish|no Norwegian|fi Finnish|'
-  + 'is Icelandic|pl Polish Polski|cs Czech|sk Slovak|hu Hungarian|ro Romanian|bg Bulgarian|hr Croatian|sr Serbian|bs Bosnian|sl Slovenian|mk Macedonian|sq Albanian|el Greek|tr Turkish|ru Russian|uk Ukrainian|et Estonian|lv Latvian|'
-  + 'lt Lithuanian|ca Catalan|ar Arabic|he Hebrew|fa Persian Farsi|hi Hindi|ur Urdu|bn Bengali Bangla|pa Punjabi|ta Tamil|te Telugu|kn Kannada|ml Malayalam|mr Marathi|gu Gujarati|zh Chinese Mandarin Cantonese|ja Japanese|ko Korean|'
-  + 'th Thai|vi Vietnamese|id Indonesian|ms Malay|tl Tagalog Filipino|sw Swahili').split('|').flatMap((line) => {
-  const [code, ...names] = line.split(' ');
-  return [[code, { code, name: names[0] }], ...names.map((name) => [name.toLowerCase(), { code, name: names[0] }])];
-}));
+// Every language with its code (the shortest one it has) and the names people write, the first one being the name we show. Mandarin and Cantonese are two:
+// who speaks one does not speak the other.
+const FIT_TONGUES = ('en English|ga Irish Gaeilge|cy Welsh Cymraeg|de German Deutsch|fr French Français Francais Francophone|es Spanish Español Espanol Castilian|it Italian Italiano|pt Portuguese Português Portugues|nl Dutch Flemish Nederlands|'
+  + 'sv Swedish Svenska|da Danish Dansk|no Norwegian Norsk|fi Finnish Suomi|is Icelandic|pl Polish Polski|cs Czech|sk Slovak Slovakian|hu Hungarian|ro Romanian|bg Bulgarian|hr Croatian|sr Serbian|bs Bosnian|sl Slovenian Slovene|'
+  + 'mk Macedonian|sq Albanian|el Greek|tr Turkish|ru Russian|uk Ukrainian|be Belarusian|et Estonian|lv Latvian|lt Lithuanian|ca Catalan Catalán|eu Basque|gl Galician|mt Maltese|lb Luxembourgish|rm Romansh|ar Arabic|he Hebrew|'
+  + 'fa Persian Farsi|ku Kurdish|ps Pashto|hy Armenian|ka Georgian|az Azerbaijani|kk Kazakh|ky Kyrgyz|uz Uzbek|tg Tajik|tk Turkmen|mn Mongolian|hi Hindi|ur Urdu|bn Bengali Bangla|pa Punjabi|ta Tamil|te Telugu|kn Kannada|ml Malayalam|'
+  + 'mr Marathi|gu Gujarati|or Odia|as Assamese|ne Nepali|si Sinhala Sinhalese|zh Chinese Mandarin Putonghua Guoyu|yue Cantonese|ja Japanese|ko Korean|th Thai|vi Vietnamese|id Indonesian Bahasa|ms Malay|tl Tagalog Filipino|km Khmer|'
+  + 'lo Lao|my Burmese|sw Swahili|af Afrikaans|am Amharic|ti Tigrinya|so Somali|ha Hausa|yo Yoruba|ig Igbo|zu Zulu|xh Xhosa|rw Kinyarwanda').split('|').map((line) => line.split(' '));
+const FIT_LANGUAGES = new Map(FIT_TONGUES.flatMap(([code, ...names]) => [[code, { code, name: names[0] }], ...names.map((name) => [jfWords(name).trim(), { code, name: names[0] }])]));
 const fitLanguageName = (code) => (code === 'xx' ? 'another language' : FIT_LANGUAGES.get(code)?.name ?? code);
-// Languages a title names. "Irish Tax Accountant" is about the country, and an English teacher is found by the title.
-const fitTitleLanguages = (line) => line.trim().split(' ').map((word) => (word.length > 2 ? FIT_LANGUAGES.get(word)?.code : null)).filter((code) => code && !['en', 'ga'].includes(code));
+// The languages a job needs in words: "de fr/nl" is "German, and French or Dutch". starts: what somebody has begun to learn, as code and level.
+function fitTongues(speaks, starts) {
+  const groups = String(speaks || '').split(' ').filter(Boolean).map((group) => group.split('/'));
+  return groups.map((group) => group.map((code) => fitLanguageName(code) + (starts?.has(code) ? ` (theirs is ${starts.get(code)})` : '')).join(' or ')).join(groups.some((group) => group.length > 1) ? ', and ' : ' and ');
+}
 // How adverts of other countries say "all genders": it is written in that language when nobody said which one it is in.
 const FIT_GENDERS = [['de', /\(\s*(?:[mwdxgn]\s*[/|,*]\s*){1,3}[mwdxgn]\s*\)/i, /w/i], ['fr', /\bh\s*\/\s*f\b|\bf\s*\/\s*h\b/i, /./], ['nl', /\(\s*m\s*\/\s*v(?:\s*\/\s*x)?\s*\)/i, /./]];
 const fitWrittenIn = (title) => FIT_GENDERS.find(([, sign, must]) => { const hit = title.match(sign); return hit && must.test(hit[0]); })?.[0] ?? null;
@@ -180,17 +184,19 @@ function fitWherever(text) {
   return { places, moves: wishes.some(move) };
 }
 const FIT_REMOTE = / (?:fully )?(?:remote|remotely|work from home|wfh|telecommute|home based) /;
-function fitWay(mode, place, title) {
-  const said = jfWords(mode);
-  if (/ hybrid /.test(said)) return 'hybrid';
-  if (FIT_REMOTE.test(said)) return 'remote';
-  if (/ (?:office|on site|onsite|in person) /.test(said)) return 'office';
-  const near = jfWords(place, title);
-  return / hybrid /.test(near) ? 'hybrid' : FIT_REMOTE.test(near) ? 'remote' : / (?:on site|onsite) /.test(near) ? 'office' : '';
-}
 
 // ---------- The customer, once for all jobs ----------
 // profile: what they confirmed (application_permissions.profile_json). today: the Irish date. person.declined: fitDeclinedKeys.
+// The languages somebody speaks, by their codes. Nearly every advert that needs a language wants it fluent, so it counts from B2 on. Who has begun to learn
+// it reads why the job was left out.
+function fitSpeaks(languages) {
+  const speaks = new Set(['en']), starts = new Map();
+  for (const entry of Array.isArray(languages) ? languages : []) {
+    const known = FIT_LANGUAGES.get(jfWords(entry?.language).trim().split(' ')[0]);
+    if (known && ['A1', 'A2', 'B1'].includes(entry.level)) starts.set(known.code, entry.level); else if (known) speaks.add(known.code);
+  }
+  return { speaks, starts };
+}
 function fitPerson(profile, today) {
   const list = (value) => String(value || '').split(/[,;|\n]+/).map((one) => one.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const wishes = fitWishes(profile.roles).map((name) => ({ name, wanted: [...new Set(fitCore(fitTokens(name)))].filter((word) => !JF_JOINING.has(word)), level: fitLevelOf(name) }));
@@ -203,12 +209,8 @@ function fitPerson(profile, today) {
   const levels = chosen || named.length ? [Math.min(...(chosen || []), ...named), Math.max(...(chosen || []), ...named)] : null;
   const { places, moves } = fitWherever(profile.locations);
   const skills = list(profile.skills).map((name) => ({ name, words: jfWords(name) })).filter((skill) => skill.words.length > 3 || /[^ a-z]/.test(skill.words)).slice(0, 60);
-  const speaks = new Set(['en']);
-  for (const entry of Array.isArray(profile.languages) ? profile.languages : []) {
-    const known = FIT_LANGUAGES.get(jfWords(entry?.language).trim().split(' ')[0]);
-    if (known && !['A1', 'A2'].includes(entry.level)) speaks.add(known.code); // a job that asks for it needs more than the first steps
-  }
-  return { roles, tooWide: wishes.filter(wide).map((role) => role.name), levels, speaks, skills, today, places, anywhere: places.some(({ name }) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: fitLand(jfWords(profile.city)).towns,
+  const { speaks, starts } = fitSpeaks(profile.languages);
+  return { roles, tooWide: wishes.filter(wide).map((role) => role.name), levels, speaks, starts, skills, today, places, anywhere: places.some(({ name }) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: fitLand(jfWords(profile.city)).towns,
     ways: new Set([['remote', /remote/i], ['hybrid', /hybrid/i], ['office', /on.?site|office/i]].filter(([, words]) => words.test(profile.workModes || '')).map(([way]) => way)),
     moves: moves || profile.relocate === 'yes', sponsor: profile.sponsorship === 'needs', leftOut: list(profile.exclusions).map((name) => ({ key: applydeskCompanyKey(name), words: jfWords(name) })).filter(({ key }) => key.length > 1), declined: [] };
 }
@@ -229,19 +231,21 @@ function fitSieve({ levels, places, home, anywhere, moves }) {
     ...(anywhere ? {} : { places: [...places.map((place) => place.words), ...whole([...FIT_FAR, ...suburbs]), ...(whichever ? whole(lands.flatMap(([, names, towns]) => [...names, ...towns])) : [])], lands: whole(lands.flatMap(([, names]) => names)), towns: whole(lands.flatMap(([, , towns]) => towns)) }) };
 }
 
-// The words a title must hold to be looked at, as the database looks for them (jfNeedle): one list for every way to write a wanted title.
+// A word is looked for at the start of a word. A short one (SDR, UX, PR) must be the whole word: PR is not "Production".
+const fitNeedle = (word) => ' ' + word + (word.length < 4 ? ' ' : '');
+// The words a title must hold to be looked at, as the database looks for them (fitNeedle): one list for every way to write a wanted title.
 function fitNeedles(person) {
   const ways = person.roles.flatMap(({ name }) => {
     const line = jfWords(name).replace(/ (?:entry|mid) level /g, ' '); // the level is compared by itself (FIT_LEVELS)
     const same = FIT_SAME_JOB.flatMap((group) => group.filter((one) => fitHas(line, one)).slice(0, 1).flatMap((one) => group.map((other) => line.replace(' ' + one + ' ', ' ' + other + ' '))));
     return [line, ...same].map((one) => [...new Set(one.trim().split(' '))].filter((word) => word !== '&' && !JF_JOINING.has(word) && !FIT_PLAIN.has(word)).slice(0, JF_ROLE_WORDS));
   });
-  return [...new Set(ways.filter((words) => words.length).map((words) => JSON.stringify(words.map((word) => jfNeedle(word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))))].map((text) => JSON.parse(text)).slice(0, FIT_WAYS);
+  return [...new Set(ways.filter((words) => words.length).map((words) => JSON.stringify(words.map((word) => fitNeedle(word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))))].map((text) => JSON.parse(text)).slice(0, FIT_WAYS);
 }
 
 const FIT_MANY = / (?:multiple|various|several) (?:locations?|sites?|offices?|cities) | (?:nation|country)wide /;
 function fitPlace(job, person) {
-  const line = fitWhere(job.place), way = fitWay(job.mode, job.place, job.title);
+  const line = fitWhere(job.place), way = job.way ?? jpWay(job);
   const onlyRemote = person.ways.size === 1 && person.ways.has('remote');
   if (onlyRemote && way && way !== 'remote') return { stop: 'not remote' };
   const strange = onlyRemote && !way ? 'Remote not stated' : person.ways.size && way && !person.ways.has(way) ? { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' }[way] + ', not what they chose' : '';
@@ -279,7 +283,7 @@ function fitDeclined(job, person, level) {
   return worst;
 }
 
-// One job against one customer: { score, why } or { stop }. job: a row of job_finds (title, company, place, mode, level, needsLanguage,
+// One job against one customer: { score, why } or { stop }. job: a row of job_finds (title, company, place, way, level, speaks, speaksPlus,
 // writtenIn, visa, department, freshOn, validUntil). Pure: no database. The two tests an advert can fail before it comes here are in the
 // query (closed, past its date, the title without the words) and the one behind it is the employer and title within 90 days (jobsFillTick).
 function fitJob(job, person) {
@@ -288,11 +292,11 @@ function fitJob(job, person) {
   if (!title.points) return { stop: 'another job' };
   if (person.leftOut.some(({ key, words }) => applydeskCompanyKey(job.company) === key || jfWords(job.company).startsWith(words))) return { stop: 'employer left out' };
   const why = [title.points > 44 ? 'Title fits' : 'Title close to ' + title.role.name];
-  // Languages. Of several an advert asks for, one is enough; "xx" is another language it does not name.
-  const line = jfWords(job.title), codes = (text) => String(text || '').split(' ').filter(Boolean);
-  const needs = codes(job.needsLanguage).length ? codes(job.needsLanguage) : fitTitleLanguages(line);
-  const spoken = needs.find((code) => person.speaks.has(code)) ?? (needs.includes('xx') && person.speaks.size > 1 ? 'xx' : null);
-  if (needs.length && !spoken) return { stop: 'asks for ' + needs.map(fitLanguageName).join(' or ') };
+  // Languages: every group is needed, and of a group one language is enough (studio-languages.mjs). "xx" is another language it does not name. When the
+  // advert was not read yet, its title says enough to be careful.
+  const codes = (text) => String(text || '').split(' ').filter(Boolean), speaks = (code) => person.speaks.has(code) || (code === 'xx' && person.speaks.size > 1);
+  const needs = codes(job.speaks ?? ssLanguages(job.title, '').speaks), lacks = needs.filter((group) => !group.split('/').some(speaks));
+  if (lacks.length) return { stop: 'asks for ' + fitTongues(lacks.join(' '), person.starts) };
   const written = codes(job.writtenIn).length ? codes(job.writtenIn) : [fitWrittenIn(job.title)].filter(Boolean);
   if (written.length && !written.some((code) => person.speaks.has(code))) return { stop: 'written in ' + written.map(fitLanguageName).join(' and ') };
   if (person.sponsor && job.visa === 'refuses') return { stop: 'no sponsorship' };
@@ -308,14 +312,16 @@ function fitJob(job, person) {
   const place = fitPlace(job, person);
   if (place.stop) return place;
   why.push(...place.why);
-  if (spoken && spoken !== 'en' && spoken !== 'xx') why.push(fitLanguageName(spoken) + ' listed');
+  const spoken = needs.map((group) => group.split('/').find(speaks)).filter((code) => code !== 'xx'), extra = codes(job.speaksPlus).find((code) => code !== 'xx' && speaks(code));
+  if (spoken.length) why.push(fitTongues(spoken.join(' ')) + ' listed');
+  if (extra) why.push(fitLanguageName(extra) + ' is a plus');
   if (person.sponsor) why.push(job.visa === 'offers' ? 'Offers sponsorship' : 'Sponsorship not stated');
   const about = jfWords(job.title, job.department), skill = person.skills.find((one) => about.includes(one.words));
   if (skill) why.push('Skill: ' + skill.name);
   const age = (Date.parse(person.today) - Date.parse(job.freshOn)) / 86400000;
   const before = fitDeclined(job, person, level);
   if (before) why.push('Like one that was declined: ' + (APPLYDESK_DECLINE_REASONS[before.reason] || 'Other').toLowerCase());
-  const score = title.points + points + place.points + (skill ? 15 : 8) + (age <= 7 ? 5 : age <= 30 ? 3 : 0) - (before?.points ?? 0);
+  const score = title.points + points + place.points + (skill ? 15 : 8) + (age <= 7 ? 5 : age <= 30 ? 3 : 0) + (extra ? 3 : 0) - (before?.points ?? 0);
   return { score: Math.max(0, Math.min(100, score)), why: why.map((text) => text.slice(0, 80)).slice(0, 8) };
 }
 
@@ -337,7 +343,7 @@ const FIT_ROWS_A_DAY = 2000000;             // rows it may read in a day, of the
 const FIT_WAIT_MS = 60000;                   // a job is looked at when it is a minute old, so none that is just being saved is passed over
 const FIT_DECLINED_READ = 40;
 const FIT_SOURCE = 'Jobs found';
-const FIT_JOB = `j.id, j.title, j.company, j.place, j.mode, j.department, j.url, j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
+const FIT_JOB = `j.id, j.title, j.company, j.place, j.way, j.department, j.url, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
   j.updated_at AS updatedAt`;
 // How many other customers have this job on their list: a declined or stopped role does not count. job: its address.
 const fitOthers = (job, customer) => `(SELECT COUNT(DISTINCT o.candidate_id) FROM matches o WHERE o.url = ${job} AND o.candidate_id <> ${customer} AND o.decision <> 'declined' AND o.withdrawn_at IS NULL AND o.closed_at IS NULL)`;
@@ -369,7 +375,7 @@ const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, 
     AND (${fitTitleHas(needles) || '0'})
     AND (CASE WHEN j.level IS NOT NULL THEN j.level NOT IN (SELECT value FROM json_each(?10, '$.off'))
       ELSE NOT EXISTS (SELECT 1 FROM json_each(?10, '$.offWords') w WHERE instr(j.title_words, w.value) > 0) OR EXISTS (SELECT 1 FROM json_each(?10, '$.keepWords') w WHERE instr(j.title_words, w.value) > 0) END)
-    AND (?10 ->> '$.places' IS NULL OR COALESCE(j.place, '') = '' OR instr(lower(COALESCE(j.mode, '')), 'remote') > 0 OR instr(lower(COALESCE(j.mode, '')), 'home') > 0
+    AND (?10 ->> '$.places' IS NULL OR COALESCE(j.place, '') = '' OR j.way = 'remote'
       OR EXISTS (SELECT 1 FROM json_each(?10, '$.places') w WHERE instr(j.more_words, w.value) > 0 OR instr(j.title_words, w.value) > 0)
       OR (EXISTS (SELECT 1 FROM json_each(?10, '$.lands') w WHERE instr(j.more_words, w.value) > 0) AND NOT EXISTS (SELECT 1 FROM json_each(?10, '$.towns') w WHERE instr(j.more_words, w.value) > 0)))
     AND NOT EXISTS (SELECT 1 FROM job_fits f WHERE f.candidate_id = ?7 AND f.job_id = j.id AND (?9 = 0 OR f.state <> 'suggested'))
@@ -497,7 +503,7 @@ function fitAddStatements(db, user, kind, customer, jobs, batchId, sameJob, at) 
   const asked = JSON.stringify(jobs), made = 'SELECT v.value ->> \'match\' FROM json_each(?1) v';
   return [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, source, fit_json, created_at)
-      SELECT v.value ->> 'match', f.candidate_id, j.company, j.title, COALESCE(NULLIF(j.place, ''), CASE WHEN lower(j.mode) = 'remote' THEN 'Remote' ELSE 'Not stated' END), j.url, '', '${FIT_SOURCE}',
+      SELECT v.value ->> 'match', f.candidate_id, j.company, j.title, COALESCE(NULLIF(j.place, ''), CASE WHEN j.way = 'remote' THEN 'Remote' ELSE 'Not stated' END), j.url, '', '${FIT_SOURCE}',
         CASE WHEN f.score > 0 THEN json_object('score', f.score, 'verdict', '', 'flags', json(f.why_json)) END, ?3
       FROM json_each(?1) v JOIN job_fits f ON f.candidate_id = ?2 AND f.job_id = v.value ->> 'job' JOIN job_finds j ON j.id = f.job_id
       WHERE f.state <> 'added' AND j.status = 'open' AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = ?2 AND m.url = j.url) AND ${fitOthers('j.url', '?2')} < ?4 RETURNING id`, asked, customer, at, sameJob),

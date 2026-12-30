@@ -15,7 +15,7 @@ await rm(probeFile);
 // ---------- Part 1: does this job fit this customer? ----------
 const today = new Date().toISOString().slice(0, 10);
 const day = (back) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
-const advert = (title, extra = {}) => ({ title, company: 'Acme', place: 'Dublin, Ireland', mode: 'hybrid', level: null, needsLanguage: null, writtenIn: null, visa: null, department: null,
+const advert = (title, extra = {}) => ({ title, company: 'Acme', place: 'Dublin, Ireland', way: 'hybrid', level: null, speaks: null, speaksPlus: null, writtenIn: null, visa: null, department: null,
   freshOn: day(2), validUntil: null, ...extra });
 const customer = (extra = {}, declined = []) => Object.assign(P.person({ roles: 'Data Analyst', locations: 'Dublin', city: 'Dublin', seniority: 'entry', workModes: '', languages: [], sponsorship: 'no', exclusions: '', skills: '', ...extra }, today), { declined: P.declined(declined) });
 // Does the database find it, and what does it score? The title must hold every word of one way to write a wanted title.
@@ -72,14 +72,30 @@ assert.ok(P.fit(advert('Software Engineer'), needs).why.includes('Sponsorship no
 assert.ok(P.fit(advert('Software Engineer', { visa: 'offers' }), needs).why.includes('Offers sponsorship'));
 // Languages.
 const german = customer({ languages: [{ language: 'German', level: 'C1' }, { language: 'French', level: 'A2' }] });
-is('Data Analyst', graduate, 'asks for German', { needsLanguage: 'de' });
-is('Data Analyst', german, 80, { needsLanguage: 'de nl' }, 'one of several is enough');
-is('Data Analyst', german, 'asks for French', { needsLanguage: 'fr' }, 'the first steps are not enough');
-is('Multilingual Data Analyst', german, 80, { needsLanguage: 'xx' });
-is('Multilingual Data Analyst', graduate, 'asks for another language', { needsLanguage: 'xx' });
+is('Data Analyst', graduate, 'asks for German', { speaks: 'de' });
+is('Data Analyst', german, 80, { speaks: 'de/nl' }, 'one of several is enough');
+is('Data Analyst', german, 'asks for French (theirs is A2)', { speaks: 'fr' }, 'the first steps are not enough');
+// An advert that needs several languages needs all of them: most people do not have both.
+is('Data Analyst', german, 'asks for Dutch', { speaks: 'de nl' });
+is('Data Analyst', german, 'asks for French (theirs is A2) or Dutch', { speaks: 'de fr/nl' });
+is('Data Analyst', graduate, 'asks for German, and French or Dutch', { speaks: 'de fr/nl' });
+const both = customer({ languages: [{ language: 'German', level: 'native' }, { language: 'Dutch', level: 'B2' }, { language: 'Spanish', level: 'B1' }, { language: 'Cantonese', level: 'C2' }] });
+is('Data Analyst', both, 80, { speaks: 'de nl' });
+is('Data Analyst', both, 80, { speaks: 'de fr/nl' });
+assert.ok(P.fit(advert('Data Analyst', { speaks: 'de nl' }), both).why.includes('German and Dutch listed'));
+is('Data Analyst', both, 'asks for Spanish (theirs is B1)', { speaks: 'es' }, 'it counts from B2 on');
+is('Data Analyst', both, 'asks for Chinese', { speaks: 'zh' }, 'Cantonese is another language than Mandarin');
+is('Data Analyst', both, 80, { speaks: 'yue/zh' });
+// Only a plus: it keeps nobody away, and whoever speaks it fits a little better.
+is('Data Analyst', graduate, 80, { speaks: '', speaksPlus: 'de' });
+const plain = P.fit(advert('Data Analyst', { speaks: '' }), german), better = P.fit(advert('Data Analyst', { speaks: '', speaksPlus: 'de es' }), german);
+assert.equal(better.score, Math.min(100, plain.score + 3));
+assert.ok(better.why.includes('German is a plus') && !plain.why.some((why) => why.includes('German')));
+is('Multilingual Data Analyst', german, 80, { speaks: 'xx' });
+is('Multilingual Data Analyst', graduate, 'asks for another language', { speaks: 'xx' });
 is('Data Analyst', graduate, 'written in German', { writtenIn: 'de' });
 is('Data Analyst', graduate, 80, { writtenIn: 'de en' });
-// An older Scrape Studio does not send the languages: the title says enough to be careful.
+// Its advert was not read yet: the title says enough to be careful.
 is('Data Analyst (German speaking)', graduate, 'asks for German');
 is('Data Analyst (m/w/d)', graduate, 'written in German');
 is('Data Analyst (m/w/d)', german, 80);
@@ -97,18 +113,18 @@ is('Data Analyst', customer({ relocate: 'yes' }), 'another place', { place: 'Ber
 is('Data Analyst', graduate, 'another place', { place: 'Dublin, Ohio' });
 is('Data Analyst', graduate, 80, { place: 'Dublin / London / Berlin' });
 is('Data Analyst', graduate, 70, { place: 'Ireland' }, 'which town is not said');
-is('Data Analyst', graduate, 70, { place: null, mode: null });
+is('Data Analyst', graduate, 70, { place: null, way: null });
 is('Data Analyst', customer({ locations: 'Ireland' }), 80, { place: 'Galway' });
 is('Data Analyst', customer({ locations: 'Ireland' }), 'another place', { place: 'Belfast, Northern Ireland' });
 is('Data Analyst', customer({ locations: 'Anywhere' }), 80, { place: 'Toronto, Canada' });
 // Remote.
-is('Data Analyst', graduate, 80, { place: 'Remote, Ireland', mode: 'remote' });
-is('Data Analyst', graduate, 80, { place: 'Remote - EMEA', mode: 'remote' });
-is('Data Analyst', graduate, 'remote in another country', { place: 'United States', mode: 'remote' });
+is('Data Analyst', graduate, 80, { place: 'Remote, Ireland', way: 'remote' });
+is('Data Analyst', graduate, 80, { place: 'Remote - EMEA', way: 'remote' });
+is('Data Analyst', graduate, 'remote in another country', { place: 'United States', way: 'remote' });
 const remote = customer({ workModes: 'Remote' });
 is('Data Analyst', remote, 'not remote');
-is('Data Analyst', remote, 70, { mode: null }, 'the advert does not say');
-is('Data Analyst (Remote)', remote, 80, { mode: null });
+is('Data Analyst', remote, 70, { way: null }, 'the advert does not say');
+is('Data Analyst (Remote)', remote, 80, { way: null });
 // Abroad.
 const london = customer({ roles: 'Marketing Manager', locations: 'London', city: 'London', seniority: 'senior' });
 is('Senior Marketing Manager', london, 90, { place: 'London, United Kingdom' });
@@ -160,7 +176,7 @@ is('Data Analyst', graduate, 'another place', { place: 'Dublin, OH' });
 is('Data Analyst', graduate, 75, { place: 'Multiple locations' });
 is('Data Analyst', graduate, 'another place', { place: 'Multiple locations, India' });
 is('Data Analyst', graduate, 75, { place: 'UK or Ireland' }, 'which town is not said');
-is('Data Analyst', graduate, 85, { place: 'UK or Ireland', mode: 'remote' });
+is('Data Analyst', graduate, 85, { place: 'UK or Ireland', way: 'remote' });
 is('Data Analyst', customer({ locations: 'Paris', city: 'Paris' }), 85, { place: 'Paris, Île-de-France' });
 // Left out, too late, old.
 is('Data Analyst', customer({ exclusions: 'Acme Ltd; Meta' }), 'employer left out');
@@ -177,7 +193,7 @@ assert.deepEqual([minus('field', { role: 'Data Analyst' }), minus('field', { rol
 // The parts add up to 100 at most, and the reasons are short.
 const best = P.fit(advert('Graduate Data Analyst', { level: 'graduate', department: 'SQL team' }), graduate);
 assert.deepEqual(best, { score: 100, why: ['Title fits', 'Level: graduate', 'Dublin', 'Skill: SQL'] });
-assert.deepEqual(P.fit(advert('Data Analyst', { place: '', mode: '' }), graduate).why, ['Title fits', 'Level not stated', 'Place not stated']);
+assert.deepEqual(P.fit(advert('Data Analyst', { place: '', way: '' }), graduate).why, ['Title fits', 'Level not stated', 'Place not stated']);
 // Nothing on the form breaks it.
 const empty = P.person({}, today);
 assert.deepEqual(P.needles(empty), []);
@@ -237,9 +253,9 @@ function person(id, profile = {}, { mode = 'active', service = 'application-supp
 let number = 0;
 function find(title, extra = {}) {
   number++;
-  const job = { company: 'Employer ' + number, place: 'Dublin, Ireland', mode: 'hybrid', url: 'https://jobs.example.com/' + number, level: null, visa: null, until: null, status: 'open', ...extra };
-  put(`INSERT INTO job_finds (id, link, studio_id, title, company, place, mode, url, fresh_on, title_words, more_words, level, visa, valid_until, status, sent_by, received_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scrape-studio', ?, ?)`,
-    number, job.url, 'x:' + number, title, job.company, job.place, job.mode, job.url, day(1), P.words(title), P.words(job.company, job.place), job.level, job.visa, job.until, job.status, time(), time());
+  const job = { company: 'Employer ' + number, place: 'Dublin, Ireland', way: 'hybrid', url: 'https://jobs.example.com/' + number, level: null, visa: null, until: null, status: 'open', ...extra };
+  put(`INSERT INTO job_finds (id, link, studio_id, title, company, place, way, url, fresh_on, title_words, more_words, level, visa, valid_until, status, sent_by, received_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scrape-studio', ?, ?)`,
+    number, job.url, 'x:' + number, title, job.company, job.place, job.way, job.url, day(1), P.words(title), P.words(job.company, job.place), job.level, job.visa, job.until, job.status, time(), time());
   return number;
 }
 // One run, and how many calls and written rows it took.
@@ -414,8 +430,8 @@ assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'c3'"
   const titles = ['Data Analyst', 'Senior Data Analyst', 'Data Analyst Intern', 'Graduate Data Analyst', 'Junior Data Analyst', 'Data Analyst II', 'Lead Data Analyst', 'Principal Data Analyst', 'Head of Data Analyst Team', 'Trainee Data Analyst',
     'Junior/Senior Data Analyst', 'Data Analyst (Remote)', 'Entry Level Data Analyst', 'Data Analyst, Lead Generation', 'Senior Graduate Data Analyst', 'Director, Data Analyst', 'Data Analyst Internship', 'Sr Data Analyst', 'Data Analyst - Hybrid', 'Mid Level Data Analyst', 'Experienced Data Analyst'];
   const places = ['', 'Dublin', 'Dublin, Ireland', 'Dublin, Ohio', 'Cork', 'Cork, Ireland', 'Cork or Dublin', 'Ireland', 'Remote', 'Remote, Ireland', 'Remote, United States', 'Europe', 'London', 'Belfast, Northern Ireland', 'München', 'Berlin, Germany', 'Germany', 'Hybrid', 'On site', 'Springfield', 'Dublin 2', 'Galway / London', 'Sandyford', 'Little Island', 'Multiple locations', 'Nationwide', 'Dublin, CA', 'UK or Ireland', 'Paris, Île-de-France'];
-  for (const title of titles) for (const place of places) for (const mode of ['', 'remote', 'hybrid', 'office']) for (const level of [null, ...(place === 'Dublin' ? ['intern', 'senior', 'lead', 'junior'] : [])]) find(title, { place, mode, level });
-  const everyJob = rows('SELECT id, title, company, place, mode, level, fresh_on AS freshOn FROM job_finds');
+  for (const title of titles) for (const place of places) for (const way of [null, 'remote', 'hybrid', 'office']) for (const level of [null, ...(place === 'Dublin' ? ['intern', 'senior', 'lead', 'junior'] : [])]) find(title, { place, way, level });
+  const everyJob = rows('SELECT id, title, company, place, way, level, fresh_on AS freshOn FROM job_finds');
   let sorted = 0;
   for (const extra of [{}, { seniority: 'mid' }, { seniority: 'senior' }, { seniority: 'lead' }, { seniority: '', roles: 'Data Analyst, Senior Data Analyst' }, { locations: 'Ireland' }, { locations: 'Cork, London' }, { locations: 'Berlin', city: 'Berlin', relocate: 'yes' }, { locations: 'Anywhere' }, { locations: 'Munich', city: 'Galway' }, { locations: 'Greater Dublin Area, Remote' }, { locations: 'Dublin, open to relocate' }, { locations: 'Dublin, Ireland' }]) {
     const who = customer(extra);
@@ -543,11 +559,12 @@ assert.deepEqual(rows("SELECT score, why_json AS why FROM job_fits WHERE candida
 // Nobody compared it, so the Apply queue shows no "Fit 0 of 100", and whoever decides reads what speaks against it.
 assert.equal(answer.added.find((one) => one.job === strange).note, 'Added by hand. Against it: level senior.');
 assert.deepEqual(rows("SELECT m.fit_json AS fit, q.note FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?", answer.added.find((one) => one.job === strange).match), [{ fit: null, note: 'Added by hand. Against it: level senior.' }]);
-// The list of all jobs says it before anybody presses.
-const far = find('Chemist', { company: 'Far Away', place: 'Berlin, Germany' }), all = await call('/api/staff/jobs-found?customer=will');
-assert.deepEqual([all.jobs.find((job) => job.id === far).against, all.jobs.find((job) => job.company === 'Lab 12').against], ['another place', null]);
-assert.ok(used <= 8, 'the list for one customer took ' + used + ' calls');
-assert.ok(!('against' in (await call('/api/staff/jobs-found')).jobs[0]) && !JSON.stringify(all.customer).includes('profile'));
+// The job search says it before anybody presses.
+const far = find('Chemist', { company: 'Far Away', place: 'Berlin, Germany' }), close = rows("SELECT id FROM job_finds WHERE company = 'Lab 12'")[0].id;
+const marks = (await call(`/api/staff/jobs-found/marks?ids=${far},${close}&customer=will`)).marks;
+assert.deepEqual([marks[far].against, marks[close].against, marks[close].score > 0], ['another place', undefined, true]);
+assert.ok(used <= 5, 'what one customer has against fifty jobs took ' + used + ' calls');
+assert.deepEqual((await call('/api/staff/jobs-found/marks?ids=' + far)).marks, { [far]: { lists: 0 } }, 'without a customer nothing is compared');
 // The same job for at most two customers (team.sameJob).
 person('xena', wishes); person('yann', wishes);
 for (let i = 0; i < 4; i++) await tick();
@@ -615,7 +632,7 @@ assert.equal((await fits('abe')).counts.suggested, 4, 'the suggestion for a clos
 assert.equal(roleOf(shut).closed, 0, 'no role closes by itself until the team wants it');
 // On. The advert opens again and closes again; one is only "dropped".
 put("INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', '{\"team\":{\"autoClose\":true}}', 'owner@example.com', ?)", time());
-const record = (job) => { const row = rows('SELECT * FROM job_finds WHERE id = ?', job)[0]; return { id: row.studio_id, title: row.title, company: row.company, place: row.place, mode: row.mode, url: row.url, posted: row.fresh_on }; };
+const record = (job) => { const row = rows('SELECT * FROM job_finds WHERE id = ?', job)[0]; return { id: row.studio_id, title: row.title, company: row.company, place: row.place, way: row.way, url: row.url, posted: row.fresh_on }; };
 await studioSays({ event: 'jobs', jobs: [record(shut)] });
 await studioSays({ event: 'jobs', gone: [gone(shut, 'closed'), gone(lost, 'dropped'), gone(held, 'closed'), gone(chosen2, 'closed')] });
 assert.deepEqual([roleOf(shut), roleOf(lost).closed, roleOf(held).closed, roleOf(chosen2).closed], [{ id: roleOf(shut).id, closed: 1, why: 'The advert is closed.', decision: 'pending', state: 'closed' }, 0, 0, 0], '"dropped", a role somebody holds and a decided one stay');

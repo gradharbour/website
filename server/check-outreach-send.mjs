@@ -138,6 +138,12 @@ view = await round();
 assert.deepEqual([view.mails[0].kind, /https:\/\/www\.globex\.ie\/jobs/.test(view.mails[0].body)], ['role', true]);
 write("UPDATE job_finds SET status = 'closed'");
 assert.deepEqual([(await ask('eva')).mail, state(view.mails[0].id).why], [undefined, 'The job is closed']);
+// An advert from more than 60 days ago gets no email, however lately the employer's list still showed it.
+for (const [posted, kinds] of [['2026-11-01', []], ['2026-12-20', ['role']]]) {
+  await fresh(); customer('eva'); job('eva', 'Globex'); contact('Globex', { invites: 1 });
+  write('UPDATE job_finds SET fresh_on = ?', posted);
+  assert.deepEqual((await round({}, { start: false })).mails.map((one) => one.kind), kinds, 'posted ' + posted);
+}
 
 // ---------- 5 Hours, limits and turns ----------
 for (const [when, wanted] of [['2027-01-15T16:31:00.000Z', false], ['2027-01-16T10:00:00.000Z', false], ['2027-03-17T10:00:00.000Z', false], ['2027-01-15T16:20:00.000Z', true]]) { await fresh(); go(when); await small(); await round(); assert.equal(Boolean((await ask('eva')).mail), wanted, when); }

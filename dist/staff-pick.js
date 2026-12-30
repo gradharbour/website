@@ -22,6 +22,28 @@ export function matching(choices, typed) {
   return [...found.filter(first), ...found.filter((item) => !first(item))];
 }
 
+// Keeps an open panel beside its box, over it when there is more room there. The style sheet makes it a sheet on a phone, above the keyboard (--keys).
+// The function it gives is told when the panel opens and closes. shut: the box has left the screen. Also for the filters of Jobs found (staff-filter-row.js).
+// tall and least: how tall and how wide it is at most and at least.
+export function beside(pop, box, shut, { tall = 380, least = 260 } = {}) {
+  const place = () => {
+    const spot = box.getBoundingClientRect();
+    const under = innerHeight - spot.bottom - 18;
+    const over = spot.top - 18;
+    const above = under < 280 && over > under;
+    const width = Math.min(Math.max(spot.width, least), innerWidth - 24);
+    pop.toggleAttribute('data-above', above);
+    for (const [key, size] of [['--w', width], ['--x', Math.max(12, Math.min(spot.left, innerWidth - width - 12))], ['--y', above ? innerHeight - spot.top + 6 : spot.bottom + 6], ['--h', Math.min(tall, above ? over : under)],
+      ['--keys', Math.max(0, innerHeight - (globalThis.visualViewport ? visualViewport.height + visualViewport.offsetTop : innerHeight))]]) pop.style.setProperty(key, Math.round(size) + 'px');
+    if (spot.bottom < 0 || spot.top > innerHeight) shut();
+  };
+  const moved = (event) => { if (!(event.target instanceof Node && pop.contains(event.target))) place(); };
+  return (open) => {
+    for (const [target, type] of [[window, 'scroll'], [window, 'resize'], [globalThis.visualViewport, 'resize']]) target?.[open ? 'addEventListener' : 'removeEventListener'](type, moved, { capture: true, passive: true });
+    if (open) place();
+  };
+}
+
 let made = 0;
 export function pick(label, name, { value = '', choices = [], many = false, own = false, empty = '', wide = false, hint = '', ...more } = {}) {
   const id = 'pick-' + ++made;
@@ -129,19 +151,7 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     else if (line.offsetTop + line.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = line.offsetTop + line.offsetHeight - list.clientHeight;
   }
 
-  // Beside its box, over it when there is more room there. The style sheet makes it a sheet on a phone, above the keyboard (--keys).
-  function place() {
-    const spot = box.getBoundingClientRect();
-    const under = innerHeight - spot.bottom - 18;
-    const over = spot.top - 18;
-    const above = under < 280 && over > under;
-    const width = Math.min(Math.max(spot.width, 260), innerWidth - 24);
-    pop.toggleAttribute('data-above', above);
-    for (const [key, size] of [['--w', width], ['--x', Math.max(12, Math.min(spot.left, innerWidth - width - 12))], ['--y', above ? innerHeight - spot.top + 6 : spot.bottom + 6], ['--h', Math.min(380, above ? over : under)],
-      ['--keys', Math.max(0, innerHeight - (visualViewport ? visualViewport.height + visualViewport.offsetTop : innerHeight))]]) pop.style.setProperty(key, Math.round(size) + 'px');
-    if (spot.bottom < 0 || spot.top > innerHeight) shut();
-  }
-  const moved = (event) => { if (!(event.target instanceof Node && pop.contains(event.target))) place(); };
+  const hold = beside(pop, box, () => shut());
   function shut() {
     if (!pop.matches?.(':popover-open')) return;
     pop.hidePopover();
@@ -160,12 +170,11 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
   pop.addEventListener('beforetoggle', (event) => {
     const open = event.newState === 'open';
     opener.setAttribute('aria-expanded', String(open));
-    for (const [target, type] of [[window, 'scroll'], [window, 'resize'], [visualViewport, 'resize']]) target?.[open ? 'addEventListener' : 'removeEventListener'](type, moved, { capture: true, passive: true });
-    if (!open) { pop.style.removeProperty('--open'); keep(); return; }
+    if (!open) { hold(false); pop.style.removeProperty('--open'); keep(); return; }
     find.value = '';
     find.hidden = !own && known().length <= 8;
     draw();
-    place();
+    hold(true);
   });
   // With a finger the keyboard of the phone comes only when the search is pressed.
   pop.addEventListener('toggle', (event) => {

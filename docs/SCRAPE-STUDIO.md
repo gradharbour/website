@@ -9,15 +9,21 @@ Jobs found > Requests**, and it begins at once.
 | `server/studio-run.mjs` | Takes a request, reads, says how far it is. The Durable Object `ScrapeStudio` |
 | `server/studio-boards.mjs` | The job systems of employers and how each list is read |
 | `server/studio-net.mjs` | How it asks other sites: robots.txt, one request a second, size, time |
-| `server/studio-words.mjs` | What an advert says: place, level, languages, sponsorship |
+| `server/studio-words.mjs` | What an advert says: place, level, sponsorship |
+| `server/studio-languages.mjs` | Which [languages](#languages) it needs, all of them or one of several, and which are a plus |
+| `server/job-places.mjs` | Which countries a place is in, the way of working and the kind of contract |
+| `server/studio-keep.mjs` | [What is kept](#what-is-kept): no entry that is no job, no double, and the pay as numbers |
 | `server/studio-people.mjs` | Work addresses that stand on an employer's own pages |
 | `server/studio-list.mjs` | The employers it starts with |
+| `server/studio-set.mjs` | The team's settings: the countries, how old an advert may be, how long a job stays |
 | `server/scrape-studio.mjs` | The list of jobs, the requests, and the door for [one outside](#a-scrape-studio-outside) |
+| `server/job-list.mjs` | The list for [the job search](#the-job-search), the searches the team keeps |
 | `server/job-fits.mjs` | Which job suits which customer |
-| `dist/staff-jobs-found.js`, `staff-jobs-ask.js`, `staff-jobs-employers.js` | The page |
+| `dist/staff-jobs-*.js` | The page. `staff-jobs-search.js` is the search itself, without a page |
 
-Migrations `0047`, `0050`, `0057` and `0071`. Checks: `server/check-studio-inside.mjs` (it reads made-up websites with a made-up clock),
-`server/check-scrape-studio.mjs` and `server/check-job-fits.mjs`.
+Migrations `0047`, `0050`, `0057`, `0071` and `0072`. Checks: `server/check-studio-inside.mjs` (it reads made-up websites with a made-up clock), `check-studio-languages.mjs`,
+`check-studio-keep.mjs`, `check-job-places.mjs`, `check-scrape-studio.mjs`, `check-job-list.mjs`, `check-jobs-search.mjs`, `check-job-fits.mjs`, and `check-jobs-page.mjs`, which clicks
+through the page in a real Chrome.
 
 ## The rules
 
@@ -28,7 +34,8 @@ Migrations `0047`, `0050`, `0057` and `0071`. Checks: `server/check-studio-insid
 - **A no is a no.** A site that refuses, or shows a page to prove that one is a person, is left alone and named under Employers. There is no way around it here, and none is to be built.
 - **Nothing about a customer goes in.** The form refuses an email address, the full name of a customer (however its accents, hyphens and apostrophes are written) and
   the addresses of LinkedIn, Indeed and Glassdoor. It cannot know a first name alone. Starting a request from a customer fills in only their job titles.
-- **No text of an advert is kept.** It is read once for its level, languages and sponsorship, and then forgotten.
+- **No text of an advert is kept.** It is read once for its level, languages, sponsorship, way of working and pay, and then forgotten.
+- **Nothing useless is kept.** Jobs go 7 days after their employer last showed them, or after the days the team chose ([What is kept](#what-is-kept)).
 
 ## What the team can ask for
 
@@ -43,13 +50,19 @@ Migrations `0047`, `0050`, `0057` and `0071`. Checks: `server/check-studio-insid
 The short ones go before the long ones. The same request is not made twice: whoever asks again gets the one that is there. A search and "Read every employer" can
 **repeat** on weekdays at 06:30, or at 06:30 and 13:00, Irish time. That is off until a person chooses it for one request.
 
-**Which jobs are kept:** every job in Ireland, and those from home for all of Europe. A search for another place also keeps the jobs there with its titles.
+**Which jobs are kept:** every job in the countries under **Requests > Countries to read** (Ireland and the United Kingdom to start with, up to 12), and those from home for all of Europe
+or the whole world. A search for another place also keeps the jobs there with its titles. When a country is added, or older adverts are wanted, the next request reads every employer again,
+also those that were read a short time ago. A reading at work goes on with the new choice from the next employer on.
 
 **Which systems it can read:** Greenhouse, Lever, Ashby, Workable, Recruitee, Rippling, Personio, Teamtailor, BambooHR, Breezy, HireHive, HiBob, Workday, and the lists of Amazon and
 TikTok. An employer whose careers page is made by hand cannot be read: the request says so.
 
-**When a job closes:** when it is not on the employer's whole list any more. Half a list closes nothing. A list that is suddenly empty is believed when it is empty twice. A list that is gone
-closes its jobs the second time, and after five times the employer is not read any more (**Employers**, "Not read"). Only these two count here: a site that does not answer or refuses us closes nothing.
+**When a job closes:** when it is not on the employer's whole list any more. Half a list closes nothing. A list that is suddenly empty, that lost more than half of the jobs we have from it (when these
+are 3 or more), or that is not there any more can be a fault of the site for some minutes. So it is looked at twice, and only a second look **at least 6 hours after the first** closes the jobs. After five times "not there", each 6 hours
+after the one before, the employer is not read any more (**Employers**, "Not read"). A site that does not answer or refuses us closes nothing.
+
+**One job is one row**, whatever its employer changes (`srMatch` in `server/studio-run.mjs`). A job with a new title often has a new address, and an advert that is put up again can have a new number at the
+address it had. Its row takes the new one. Only when the old address is a role of a customer the row keeps it, because the role finds its job by it; the new address is then the one to apply at.
 
 **Which addresses are taken:** only work addresses that stand on the employer's own page, with the page and the day. Never one made out of a name, never a private one, and
 never one for complaints, privacy or accessibility. Somebody on the do-not-contact list does not come back.
@@ -76,22 +89,98 @@ made-up list in `server/check-studio-inside.mjs`.
 
 **Operations > Jobs found** (owner and admin):
 
-- **Jobs:** search, place, employer and level. The best way through a day: choose a customer under **Jobs for**, where the
+- **Jobs:** [the job search](#the-job-search). The best way through a day: choose a customer under **Jobs for**, where the
   number of suggestions stands beside each name.
   - **Suggested** has their jobs, best first, with the reasons. Tick some, then **Add 4 roles** or **Skip 4**. Nothing is ticked at the start.
     **Undo** takes the last ones off again. A role that somebody decided, holds, or made a CV or an application for stays.
     **Next: name, 9 suggested** goes on to the next customer who has some.
   - **Added** and **Skipped** show what was done: **Open role**, **Take off**, **Suggest again**, and **Put back** when a closed advert is open again.
-  - **All jobs** has every open job whose title has all words of one of their target roles, also those the stops hold back. Adding one is the
-    team's decision. What speaks against it stands beside it ("Against it: level senior") and goes with the role into the Apply queue as a note.
+  - **All jobs** is the search with how well each job fits this customer. **Look for their roles** fills in their target roles. Adding one is the
+    team's decision, also of a job the stops hold back. What speaks against it stands beside it ("Against it: level senior") and goes with the role into the Apply queue as a note.
   - **Closed with their advert** lists the roles that closed by themselves in the last 24 hours, with **Put back**.
-- **HR emails:** every hiring contact, people before shared inboxes, with how sure the address is. They come from requests, from Start outreach and
-  from lists the team uploads.
-- **Requests:** ask Scrape Studio, see how far it is, open exactly the jobs a request found (**Show 12 jobs**), cancel, or stop one that repeats.
+- **HR emails:** every hiring contact, with a search of its own: name, employer, title or address, country, kind, how sure the address is, and whether the employer has open jobs now. They come from requests, from
+  Start outreach and from lists the team uploads.
+- **Requests:** at the top [what is read and kept](#what-is-kept): the countries, how old an advert may be, how long a job stays, and whether every employer is read on weekdays. Under it: ask Scrape Studio, see how
+  far it is, open exactly the jobs a request found (**Show 12 jobs**), cancel, or stop one that repeats.
 - **Employers:** everybody whose job list is read, with how many jobs they have for us, when they were read last and what went wrong. **Stop** and **Read again**
   for one employer, **Add an employer** for a new one.
 - **Score a link:** how well the own CV of a customer fits an advert somebody pasted, with what fits and what is missing. Scrape Studio has
   nothing to do with it: the tool that writes the CVs answers ([AGENT-LINK.md](AGENT-LINK.md), Orders with papers). **Put it on the list** makes a role of it.
+
+## The job search
+
+**Operations > Jobs found > Jobs** works like the search of a job portal: what (a title, a skill, an employer), where (a town, a country, "remote"), and a row of filters. Beside each choice
+stands how many jobs it would leave. A choice that leaves nothing stays visible with 0.
+
+| Filter | What it goes by |
+| --- | --- |
+| Remote jobs | `way` is `remote`. **More** has hybrid, on site and "not said" |
+| Date posted | The day the employer posted the job, or posted it again. Without a day: the day it was found here, and the row says "Found". **Only reposted** is in it |
+| Country | `country`. A job from home for all of Europe, or for the whole world, is a choice of its own. A country that is not read yet is offered to be added |
+| Languages | [Languages](#languages). To start with only the jobs for which English is enough. A line says how many more there are |
+| Level, job type, employer | As the employer says it. "Not said" is a choice of its own |
+| Pay | At least so many euro a year. Hours, days, weeks and months count as a full year, and other money by the European Central Bank's rates (`EURO` in `dist/staff-jobs-search.js`, about, never shown as a sum) |
+| More | Sponsorship offered or not refused, no agencies, pay given, HR emails there, new since yesterday |
+
+- **What counts as a match.** All words of the title, or the skill, wherever they stand. Several are separated by commas. "Remote sales jobs in Ireland" is understood as typed. Best match puts the title before the
+  employer and the department.
+- **Its address holds the search** with its order, the part that is open and the request it shows, so it can be sent to a colleague. It never names a customer. Back closes a job, then goes to the search before.
+- **When there is a newer list** while somebody searches, the page offers it above the list and does not move what is on screen.
+- **Saved searches** are for the whole team, at most 40. A name or an email address of a customer in one is refused.
+- **One job** opens beside the list, on a phone from below: place, days, pay, contract, languages, what else the advert says, who hires at this employer, whose list it is on, and when it will be deleted.
+
+**How it works.** The page loads all open jobs once (`/api/staff/jobs-found/list`, 1,500 at a time, kept a day by the browser until the list changes) and looks through them itself (`dist/staff-jobs-search.js`). So every
+filter answers at once, and a search costs the database nothing. Going through the jobs in the database for each search would use up the rows of a day with two hundred searches. Routes, for owners and admins:
+`GET /api/staff/jobs-found` (what the page starts with), `/list`, `/contacts`, `/marks?ids=&customer=` (how well up to 50 jobs fit), `?job=<id>`, `POST /searches`, `DELETE /searches/<id>`, and
+`POST /api/staff/scrape-keep`.
+
+**To add a filter:** 1. a column in a new migration, worked out when a job comes in (`jfCheckJob`), never when somebody searches; 2. its name in `JL_JOB` (`server/job-list.mjs`), and `JL_FORMAT` up by one; 3. a line in
+`dist/staff-jobs-search.js` and one in `staff-jobs-board.js`; 4. `JL_FILTERS`, so that it can be saved; 5. `server/check-jobs-search.mjs`, which compares every number beside a filter with a plain count.
+
+## Languages
+
+Most people speak one or two languages, so a job that needs one more is no job for them. Every advert is read for the languages it asks for (`server/studio-languages.mjs`):
+
+| `speaks` | It means | Example |
+| --- | --- | --- |
+| `de fr` | German **and** French: every one is needed | "You are fluent in German and French." |
+| `de/fr` | German **or** French: one is enough | "Fluent in German or French." |
+| `de fr/nl` | German, and one of the other two | "German is a must, and French or Dutch." |
+| `xx` | A language it does not name | "Fluent in a second European language." |
+| empty | English is enough | |
+| not known | Only the line on the employer's list was read, not the advert | |
+
+`speaks_plus` has those that are only a plus ("Spanish is an advantage"). English is never named: the adverts are for people who speak it.
+
+- **The filter:** without a choice it shows jobs for which English is enough. With German chosen it shows those and the ones that need only German. A job that needs German and French stays out until both are chosen.
+- **A customer** gets a suggestion only when they speak every language it needs. Their languages count from the level B2 on, as they stand in their details.
+- **When in doubt, nothing is said.** "Our customers speak 20 languages" and "the German market" are no requirement. `check-studio-languages.mjs` has the sentences, taken from 10,577 real adverts of December 2026.
+
+## What is kept
+
+Every job is checked before it is stored, and each thing it says has a column of its own. **Left out** before anything is stored:
+
+| Reason (`rejected`) | What it is |
+| --- | --- |
+| `no-job` | An entry that is no job: "Talent community", "General application", "Don't see your role?", "Test job". "Head of Talent Community" and "Software Engineer (Test)" are jobs |
+| `over` | Its last day to apply has passed |
+| `too-old` | It was posted before the days under **Adverts posted** (60 to start with) |
+| `duplicate` | The same advert twice, word for word. The newest one stays. When it goes, or one of the two gets another title or place, the other comes in again |
+
+**How long.** A job goes **7 days after its employer last showed it**: it stood on the list that was read, or its advert was opened. **Requests > Delete jobs not shown for** changes that at any time to 5, 7, 14, 30, 60 or
+90 days. Fewer than 5 would empty the list every weekend, when nobody is read. The page says how many jobs the change takes away. It counts from the next clearing, every night at 03:15 UTC, so a wrong choice can be taken back until then. So with 7 days the list is empty a week after the last
+reading, unless **Read every employer** is set to weekdays.
+
+At the same clearing go: jobs that are over, that got too old, or that are only in a country the team took off, and requests that are over, after the same days. **A job on a customer's list stays** while its employer shows it, however
+old it is, and for 60 days after it closed: from it the role says "Advert closed", and the emails to HR know the employer's website. The customer's role, CV and application are records of their own: no
+clearing touches them. At most 8,000 jobs go in one night, in a step of their own after everything else, so a fault there stops no other clearing; that night counts as failed. The code is `jobsNightly`
+(`server/retention.mjs`) with `SR_OVER` (`server/studio-set.mjs`).
+
+**The pay as numbers** (`kpPay` in `server/studio-keep.mjs`). A sum is for what stands nearest to it, behind it first: "€35,000 per annum, paid monthly" is the pay of a year. How long somebody works
+("39 hours per week") and when the money comes ("paid monthly") say nothing about the sum. When nothing is said, 10,000 and more is for a year. A sum for something else ("€120 per shift",
+"€1,000 per fortnight") is not turned into one of ours: then the page shows the employer's words.
+
+**How much room it takes:** a job is about 500 bytes, 3,000 jobs are about 2 MB. The page says what the database holds of the 500 MB of the Free plan.
 
 ## Jobs for a customer
 
@@ -161,8 +250,8 @@ away: the team reads "Offers sponsorship" or "Sponsorship not stated".
 page, and it is not in the daily backup, because it is worked out again. Deleting a customer deletes it.
 
 `job_finds` (one row per advert, never its text), `scrape_requests` (`jobs_json`: the numbers of the jobs a request found), `scrape_sources` and
-`agent_keys.scope` hold no customer data. The daily clean-up deletes closed and dropped jobs after 60 days, open ones that no change and no reading has
-named for 180 days, and finished requests after 90 days (`server/retention.mjs`). `job_finds` is not in the daily backup: reading every employer brings it back.
+`agent_keys.scope` hold no customer data. `job_searches` has the searches the team keeps. When jobs and requests are deleted: [What is kept](#what-is-kept). `job_finds` is not in the daily backup: reading every
+employer brings it back.
 An employer is never deleted, only switched off.
 
 The object's own storage has the request it is doing, the adverts that still wait, and the robots.txt files of the last day. Nothing else.
@@ -173,7 +262,7 @@ Until 30 December 2026 Scrape Studio was a program of its own (`deepakshebani/sc
 there, for a tool of the team that has jobs or contacts of its own, and works beside the one inside: a waiting request goes to whoever takes it first, and here that is the one inside.
 Everything from here on is the contract with such a tool. It always makes the call; nobody calls it.
 
-This is version **3** of the contract ([below](#the-number-of-the-contract)). What to do when it has something new: [NEW-VERSIONS.md](NEW-VERSIONS.md).
+This is version **4** of the contract ([below](#the-number-of-the-contract)). What to do when it has something new: [NEW-VERSIONS.md](NEW-VERSIONS.md).
 
 ### The key
 
@@ -192,8 +281,8 @@ answers it with `403`, whatever it asks for. Send it as `Authorization: Bearer g
  "read_since": "2026-12-23T09:30:00Z", "open": 1165}
 ```
 
-At most **50 jobs and 50 gone** in one post, and 128 KB. Leave out the text of the advert: it is not kept, and a post with it is
-refused (`413`). The webhook's `id`, `sent_at`, `project`, `part` and `parts` may stay in: they are ignored. A field of a job that is not
+At most **50 jobs and 50 gone** in one post, and 128 KB. Leave out the text of the advert: only the pay is read from it, it is not kept, and a post
+that grows too long with it is refused (`413`). The webhook's `id`, `sent_at`, `project`, `part` and `parts` may stay in: they are ignored. A field of a job that is not
 listed below is [kept in short](#a-new-field).
 
 | Field of a job | Kept as | Rule |
@@ -203,15 +292,20 @@ listed below is [kept in short](#a-new-field).
 | `url` | up to 2,000 | Needed, `https` only. Two links that differ only in tracking are the same job. One job is kept per address: an employer whose adverts all sit on one careers page shows as one job, so send each advert's own link where there is one |
 | `verdict` | | Only `"true"` (or left out) comes in |
 | `domain` | the employer's website | Joins the job to its hiring contacts. Left out for a job site's own address |
-| `place`, `mode`, `type`, `pay`, `department`, `apply_url`, `found_on`, `system`, `agency` | as sent, shortened | |
-| `posted`, `until`, `first_seen` | days | The newest come first: `posted`, else `first_seen` |
+| `place`, `department`, `apply_url`, `found_on`, `system`, `agency` | as sent, tidied and shortened | The countries are worked out from `place` |
+| `mode`, `type`, `pay` | codes and numbers | In the employer's own words. The way of working, the kind of contract and the pay as numbers are read from them. The words of the pay are kept only where they hold a number that could not be read |
+| `way` | `remote`, `hybrid`, `office` or empty | What the advert itself says. Empty: it was read and does not say it |
+| `posted`, `until`, `first_seen` | days | The newest come first: `posted`, else `first_seen`. A day before 2000 counts as none: "0001-01-01" is what a program writes when it knows no day |
+| `first_posted`, `reposted` | days | When it was posted first, and when it was posted again. A later `posted` of the same advert counts as posted again by itself |
 | `checked_at` | time | A later look alone is no change |
 | `level` | `intern`, `graduate`, `junior`, `mid`, `senior`, `lead` or `head` | What the advert says. Empty when it does not say it |
-| `needs_language` | codes with a space between them, `de nl` | The languages it asks for, when it names them; one of them is enough. `xx` is another language it does not name. A code of three letters (`gsw`) counts as `xx` |
+| `speaks` | codes in groups, `de fr/nl` | The [languages](#languages) it needs besides English: every group, and of a group one is enough. `xx` is one it does not name. A code of three letters (`gsw`) counts as `xx` |
+| `speaks_plus` | codes, `es it` | The languages that are only a plus |
+| `needs_language` | codes with a space between them, `de nl` | The older field without groups: one of them is enough. Not needed when `speaks` is there |
 | `written_in` | codes, `en` | The language of the text |
 | `visa` | `offers` or `refuses` | What it says about sponsoring a work permit ([below](#what-counts-as-sponsorship)). Empty or left out when it says nothing |
 
-The last four say what the advert says about itself. **Left out** (an older Scrape Studio) keeps what is known; **empty** (`""`) says that
+`way` and the last six say what the advert says about itself. **Left out** (an older Scrape Studio) keeps what is known; **empty** (`""`) says that
 the advert does not tell. A value that is not in the table counts as empty and never makes the job refused. Empty is never shown or
 counted as a no.
 
@@ -228,11 +322,11 @@ ones. Both are kept and not shown.
 **Say "I was here" at least once a day**, also when there is nothing new: an empty post (`jobs: []`) with `read_since` and `open`.
 After three days without a word the owners get an alert, as long as its key is live.
 
-The Test button: `{"event": "ping"}` answers `{"ok": true, "contract": 3, "asks": [...]}` and changes no job.
+The Test button: `{"event": "ping"}` answers `{"ok": true, "contract": 4, "asks": [...]}` and changes no job.
 
 #### The number of the contract
 
-Send `"contract": 3` beside `event`. The answers to `jobs`, `ping` and `GET /api/agent/scrapes` have ours, also as `contract`. It is only said,
+Send `"contract": 4` beside `event`. The answers to `jobs`, `ping` and `GET /api/agent/scrapes` have ours, also as `contract`. It is only said,
 never asked for: with no number (version 1), a lower or a higher one, everything goes on, and each side uses what it knows. When yours is
 higher than ours, an owner sees "Scrape Studio is newer" on Jobs found. Ignore what you do not know in an answer.
 
@@ -241,6 +335,7 @@ higher than ours, an owner sees "Scrape Studio is newer" on Jobs found. Ignore w
 | 1 | Everything on this page but what stands under 2. It sends no number |
 | 2 | The number. Fields we do not know are kept in short and named to an owner |
 | 3 | The wish `people`, and `ask` with a hiring contact |
+| 4 | The fields `speaks`, `speaks_plus`, `way`, `first_posted` and `reposted`, and the reasons `no-job`, `over` and `too-old` |
 
 It goes up by one when a field is added or changes its meaning. A field never disappears and never gets another meaning under the same
 number.
@@ -278,14 +373,14 @@ about roles that are on a list already. A new or changed job still comes with `e
 #### The answer
 
 ```json
-{"ok": true, "contract": 3, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
+{"ok": true, "contract": 4, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
  "rejected": [{"id": "x", "reason": "no-link"}], "asks": [{"id": 7, "kind": "search", "value": "Data Analyst", "place": "Galway", "askedAt": "...",
    "ask": {"look": ["sources", "companies"], "most": 200, "titles": ["Data Analyst"], "places": ["Galway"]}}]}
 ```
 
 A post can be sent again as it is: nothing is doubled. Reasons in `rejected`: `no-id`, `no-title`, `no-company`, `no-link` (not https,
-or no link), `not-checked` (the verdict is not "true"), `duplicate` (the same advert twice in one post). A refused job is not kept;
-do not send it again until it changed.
+or no link), `not-checked` (the verdict is not "true"), `duplicate` (the same advert twice in one post), and `no-job`, `over` and `too-old`
+([What is kept](#what-is-kept)). A refused job is not kept; do not send it again until it changed.
 
 | Status | Meaning |
 | --- | --- |

@@ -25,12 +25,8 @@ const RETENTION = Object.freeze({
   // record last changed. A contact that a customer's application record still names (hiring_contact_sends, which goes when
   // that customer is deleted) stays. The do-not-contact list (hiring_contact_optouts) is kept for ever, so an opt-out holds.
   hiringContactDays: 730,
-  // Jobs from Scrape Studio (job_finds; adverts, no personal data): closed ones, counted from when they closed, and open ones that
-  // neither a change nor a whole list has named since. Which customers a job suited (job_fits) goes with the job. Requests to it that are
-  // over, counted from when they were made; one that repeats stays until somebody cancels it.
-  jobsClosedDays: 60,
-  jobsOpenDays: 180,
-  scrapeRequestsDays: 90,
+  // Jobs from Scrape Studio (job_finds; adverts, no personal data) and the requests to it that are over have no period here: the team sets it under
+  // Operations > Jobs found > Requests (studio-set.mjs; 7 days to start with). See jobsNightly.
   // Hashes of the Message-IDs that came to a job mailbox's address (job_inbox_ids). The helper compares the last two days with them.
   mailIdDays: 5,
   // The link that connects a customer's Gmail (connect_links: its hash and the days), counted from when it was used or ended, or a week after it was asked for.
@@ -54,6 +50,22 @@ const RETENTION_VAULT_PER_RUN = 20;
 const retentionBefore = (at, days) => new Date(Date.parse(at) - days * 86400000).toISOString();
 const retentionChanges = (result) => result?.meta?.changes ?? 0;
 
+// Jobs that were found are kept only for some days (Deepak, 30 Dec 2026: "no more than 7days", and "a option where i can ... change any time"), counted from when
+// the employer last showed them: a job on the list that was read, or its advert when it was opened. This runs once a day, so what would be too old before the
+// next time goes now. What nobody wants any more goes at once (SR_OVER, studio-set.mjs), and so does what was taken out, a "dropped" one. Which customers a job
+// suited (job_fits) goes with it; the roles made from it stay.
+// The row with the highest number stays, taken out: the next job gets the number after it, and no number may ever mean two jobs.
+// At most as many go in one night as can come in a day (SR_NEW_DAY), the oldest first. A request that is over goes after the same days; one that repeats stays
+// until somebody cancels it.
+function jobsNightly(db, set, at) {
+  const over = srOverAt(set, at);
+  return [
+    stmt(db, `DELETE FROM job_finds WHERE id IN (SELECT id FROM job_finds WHERE id < (SELECT MAX(id) FROM job_finds) AND (status = 'dropped' OR ${SR_OVER}) ORDER BY id LIMIT ${SR_NEW_DAY})`, ...over),
+    stmt(db, "DELETE FROM scrape_requests WHERE state IN ('done', 'failed', 'cancelled') AND repeat IS NULL AND COALESCE(done_at, asked_at) < ?", over[0]),
+    stmt(db, `UPDATE job_finds SET status = 'dropped', closed_at = ?7, closed_reason = 'Its days here are over.' WHERE id = (SELECT MAX(id) FROM job_finds) AND status <> 'dropped' AND ${SR_OVER}`, ...over, at),
+  ];
+}
+
 async function retentionRun(env, at = now()) {
   const db = env.DB;
   const before = (days) => retentionBefore(at, days);
@@ -69,8 +81,6 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM inbound_mail WHERE candidate_id IS NOT NULL AND received_at < ?', before(RETENTION.inboundCustomerDays)),
     stmt(db, `DELETE FROM hiring_contacts WHERE updated_at < ? AND NOT EXISTS (SELECT 1 FROM hiring_contact_sends s
       WHERE s.email = hiring_contacts.email)`, before(RETENTION.hiringContactDays)),
-    stmt(db, "DELETE FROM job_finds WHERE (status <> 'open' AND closed_at < ?) OR (status = 'open' AND max(updated_at, COALESCE(listed_at, '')) < ?)", before(RETENTION.jobsClosedDays), before(RETENTION.jobsOpenDays)),
-    stmt(db, "DELETE FROM scrape_requests WHERE state IN ('done', 'failed', 'cancelled') AND repeat IS NULL AND asked_at < ?", before(RETENTION.scrapeRequestsDays)),
     stmt(db, 'DELETE FROM ops_runs WHERE started_at < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM ops_error_counts WHERE day < ?', before(RETENTION.opsDays).slice(0, 10)),
     stmt(db, 'DELETE FROM ops_alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?', before(RETENTION.opsDays)),
@@ -90,7 +100,7 @@ async function retentionRun(env, at = now()) {
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
   const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks, connectStates, notices, ...outreach] = results.slice(0, -2).map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks, connectStates, notices, ...outreach] = results.slice(0, -2).map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   const removed = [];
   for (const row of oldProofs) {
@@ -106,6 +116,8 @@ async function retentionRun(env, at = now()) {
     trackActivity(db, 'system', applydeskSystem(), 'Portal password deleted (no paid service)', row.candidateId, at,
       { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })])];
   if (writes.length) await batch(db, writes);
+  // The jobs come last and alone: there are thousands of them, and a fault there stops nothing that has to go by law. Then this night counts as failed.
+  const [jobsFound, scrapeRequests] = (await batch(db, jobsNightly(db, await srKept(db, Date.parse(at)), at))).map(retentionChanges);
   return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests,
     proofs: removed.length, logins: oldLogins.length,
     opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks: connectLinks + connectStates, notices, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
