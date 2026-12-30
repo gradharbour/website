@@ -296,3 +296,10 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Left as it is: a role whose page has no sign that the job is still open goes to a person, also when its text can be read.
 - Akshay is an owner of Operations too since 29 December 2026, as they asked in writing: their address stands in `GRADHARBOUR_OWNER_EMAIL` after the two that were there.
 - `check-desk-screens` failed from 30 December on, also without this change: a call in two days is then in the next year, and the page rightly writes the year. The check allows it now.
+
+## 30 December 2026: Inbox replies
+
+- Order by Deepak in writing: "add inbox replies to customer as well" and "at backend change name to inbox replies".
+- The customer's Overview has a card Inbox replies: what employers wrote about an application, the newest first, each with a sign (tick, cross, page or envelope), the company, the kind and the subject of the email. Four lines show, "Show all" opens the rest, and a line opens its role. Automatic receipts are left out, as in the number "Employer replies". Latest no longer says the same things a second time.
+- In Operations the panel "Employers' replies" is called "Inbox replies", in the customer's window and for all customers.
+- The customer's page had these messages already in the history of each role, so the server sends nothing new. No migration.
