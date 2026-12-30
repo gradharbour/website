@@ -145,7 +145,7 @@ function jlQuery(value) {
   return clean;
 }
 async function jlKeep(request, env, user) {
-  const db = env.DB, query = jlQuery((await readJson(request, 4096)).query), words = jfWords(query.get('q'), query.get('where'), query.get('employer')), at = now();
+  const db = env.DB, query = jlQuery((await readJson(request, 4096)).query), words = jfWords(...query.values()), at = now();
   if (words.includes('@') || /@/.test([...query.values()].join(' ')) || await jfNamesCustomer(db, words)) fail(422, 'This holds the name or the email address of a customer. A search has only jobs, places and employers.');
   const text = query.toString();
   if (text.length > 2000) fail(422, 'This search is too long to keep. Take some of it off.');

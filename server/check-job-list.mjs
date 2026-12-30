@@ -73,13 +73,13 @@ const id = (number) => row('SELECT id FROM job_finds WHERE studio_id = ?', 'leve
 // ---------- Who may see it, and the first answer ----------
 await call('jobs-found', { who: null }, 401);
 for (const who of ['eva', 'desk']) for (const path of ['jobs-found', 'jobs-found/list', 'jobs-found/contacts', 'jobs-found/marks?ids=1', 'jobs-found?job=1']) await call(path, { who }, 403);
-await call('scrape-keep', { method: 'POST', who: 'desk', data: { store: 3 } }, 403);
+await call('scrape-keep', { method: 'POST', who: 'desk', data: { store: 5 } }, 403);
 await call('jobs-found/searches', { method: 'POST', who: 'eva', data: { query: 'q=nurse' } }, 403);
 calls = 0;
 let start = await call('jobs-found');
 assert.ok(calls <= 6, 'the first answer needs few database calls: ' + calls);
 assert.deepEqual(Object.keys(start).sort(), ['asks', 'closed', 'customers', 'emails', 'keep', 'searches', 'studio', 'version', 'words']);
-assert.deepEqual(start.keep, { countries: ['IE', 'GB'], days: 60, store: 7, by: null, at: null, clears: '2027-02-11T03:15:00.000Z', choices: { countries: 12, days: [7, 14, 30, 60, 90, 0], store: [3, 7, 14, 30, 60, 90] }, space: { used: 7340032, most: 524288000 } }, 'what is read and kept, to start with');
+assert.deepEqual(start.keep, { countries: ['IE', 'GB'], days: 60, store: 7, by: null, at: null, clears: '2027-02-11T03:15:00.000Z', choices: { countries: 12, days: [7, 14, 30, 60, 90, 0], store: [5, 7, 14, 30, 60, 90] }, space: { used: 7340032, most: 524288000 } }, 'what is read and kept, to start with');
 assert.ok(start.words.same.some((group) => group.includes('sdr')) && start.words.towns.some(([town]) => town === 'dublin'));
 assert.deepEqual([start.customers, start.searches, start.asks, start.emails], [[], [], [], {}]);
 
@@ -195,7 +195,7 @@ const { search } = await keep('q=sales%2C+account+manager&land=IE,GB&way=remote&
 assert.deepEqual([search.query, search.by], ['q=sales%2C+account+manager&land=IE%2CGB&speak=en&way=remote&days=7&pay=40000', 'admin@example.com'], 'written one way');
 assert.equal((await keep('days=7&pay=40000&way=remote&speak=en&land=IE%2CGB&q=sales,+account+manager', 200)).search.id, search.id, 'the same search is kept once');
 assert.deepEqual((await call('jobs-found')).searches.map((one) => one.id), [search.id]);
-for (const [query, words] of [['', /Search/], ['q=', /Choose a filter/], ['customer=eva', /no filter customer/], ['q=jobs+for+Eva+Example', /customer/], ['q=liam+o%27test', /customer/], ['q=eva@example.com', /customer/], ['q=' + 'x'.repeat(301), /./], ['q=' + '%C3%A9'.repeat(300) + '&employer=' + '%C3%A9'.repeat(100), /too long to keep/]]) await refused('jobs-found/searches', { method: 'POST', data: { query } }, words);
+for (const [query, words] of [['', /Search/], ['q=', /Choose a filter/], ['customer=eva', /no filter customer/], ['q=jobs+for+Eva+Example', /customer/], ['q=liam+o%27test', /customer/], ['q=sales&level=eva+example', /customer/], ['q=eva@example.com', /customer/], ['q=' + 'x'.repeat(301), /./], ['q=' + '%C3%A9'.repeat(300) + '&employer=' + '%C3%A9'.repeat(100), /too long to keep/]]) await refused('jobs-found/searches', { method: 'POST', data: { query } }, words);
 assert.equal((await call('jobs-found/searches/' + search.id, { method: 'DELETE' })).id, search.id);
 await refused('jobs-found/searches/' + search.id, { method: 'DELETE' }, /not kept/, 404);
 for (let n = 0; n < 40; n++) await keep('q=role+' + n, 201);
@@ -207,7 +207,7 @@ const change = (data, status) => call('scrape-keep', { method: 'POST', data }, s
 await call('scrape-sources');
 const boards = () => rows("SELECT board, state FROM scrape_sources WHERE board LIKE 'amazon:%' OR board LIKE 'tiktok:%' ORDER BY board").map((one) => one.board + ' ' + one.state);
 assert.deepEqual(boards(), ['amazon:GBR on', 'amazon:IRL on', 'tiktok:CT_37 on'], 'the lists of the two countries it starts with');
-for (const [data, words] of [[{}, /what to change/], [{ store: 5 }, /how long/], [{ store: '7' }, /how long/], [{ days: 61 }, /how old/], [{ countries: [] }, /at least one/], [{ countries: 'IE' }, /from the list/], [{ countries: ['IE', 'Germany'] }, /from the list/], [{ countries: ['QQ'] }, /from the list/],
+for (const [data, words] of [[{}, /what to change/], [{ store: 3 }, /how long/], [{ store: '7' }, /how long/], [{ days: 61 }, /how old/], [{ countries: [] }, /at least one/], [{ countries: 'IE' }, /from the list/], [{ countries: ['IE', 'Germany'] }, /from the list/], [{ countries: ['QQ'] }, /from the list/],
   [{ countries: 'IE GB DE FR ES PT IT NL BE LU AT CH DK'.split(' ') }, /at most 12/], [{ keep: ['IE'] }, /no setting keep/]]) await refused('scrape-keep', { method: 'POST', data }, words);
 let now = await change({ store: 14 });
 assert.deepEqual([now.keep, now.goes, now.clears], [{ countries: ['IE', 'GB'], days: 60, store: 14, by: 'admin@example.com', at: '2027-02-10T11:00:00.000Z' }, 0, '2027-02-11T03:15:00.000Z']);
@@ -231,27 +231,45 @@ const open = () => rows("SELECT title FROM job_finds WHERE status = 'open' ORDER
 clock = RealDate.parse('2027-02-11T03:15:00Z');
 await P.retention(env, new Date(clock).toISOString());
 assert.deepEqual(open(), ['Office Manager', 'Sales Development Representative', 'Staff Nurse', 'Welder', 'Writer']);
-// How long: counted from the last time the employer showed it, and never longer than the days that were chosen.
-now = await change({ store: 3 });
+// How long: counted from the last time the employer showed it, and never longer than the days that were chosen. Employers are read on weekdays, so with every
+// choice a job that was there on Friday is still there after the next reading, on Monday.
+for (const store of (await call('jobs-found')).keep.choices.store) assert.ok(P.goesAt('2027-02-12T06:30:00.000Z', store) > '2027-02-15T06:30:00.000Z', store + ' days: gone before the next reading');
+now = await change({ store: 5 });
 assert.equal(now.goes, 0);
-clock = RealDate.parse('2027-02-12T09:00:00Z');
+clock = RealDate.parse('2027-02-14T09:00:00Z');
 put("UPDATE job_finds SET listed_at = ? WHERE title IN ('Staff Nurse', 'Office Manager')", new Date(clock).toISOString());
 assert.equal((await change({ days: 60 })).goes, 3, 'three were not shown since the 10th');
-clock = RealDate.parse('2027-02-13T03:15:00Z');
+clock = RealDate.parse('2027-02-15T03:15:00Z');
 await P.retention(env, new Date(clock).toISOString());
 assert.deepEqual(open(), ['Office Manager', 'Staff Nurse']);
 assert.equal(row("SELECT COUNT(*) AS n FROM matches WHERE url = 'https://jobs.lever.co/acme/1'").n, 1, 'the role of the customer stays');
-clock = RealDate.parse('2027-02-15T03:15:00Z');
+clock = RealDate.parse('2027-02-19T03:15:00Z');
 await P.retention(env, new Date(clock).toISOString());
-assert.deepEqual(open(), [], 'and the last ones go after three days');
+assert.deepEqual(open(), [], 'and the last ones go after five days');
 assert.deepEqual(rows("SELECT DISTINCT actor_email AS who FROM staff_activity WHERE action = 'Changed what Scrape Studio reads and keeps'"), [{ who: 'admin@example.com' }]);
-for (const [seen, days, goes] of [['2027-02-10T03:14:00.000Z', 7, '2027-02-16T03:15:00.000Z'], ['2027-02-10T03:15:00.000Z', 7, '2027-02-17T03:15:00.000Z'], ['2027-02-10T23:00:00.000Z', 3, '2027-02-13T03:15:00.000Z']]) {
+for (const [seen, days, goes] of [['2027-02-10T03:14:00.000Z', 7, '2027-02-16T03:15:00.000Z'], ['2027-02-10T03:15:00.000Z', 7, '2027-02-17T03:15:00.000Z'], ['2027-02-10T23:00:00.000Z', 5, '2027-02-15T03:15:00.000Z']]) {
   assert.equal(P.goesAt(seen, days), goes);
   assert.ok(RealDate.parse(goes) - RealDate.parse(seen) <= days * 86400000, 'never longer');
 }
 
+// Thousands may go at once: as many in one night as can come in a day, the oldest first. And when that fails, everything else was deleted before.
+const night = async (time) => { clock = RealDate.parse(time); return (await P.retention(env, new Date(clock).toISOString())).detail; }, stock = () => row('SELECT COUNT(*) AS n FROM job_finds').n;
+put(`INSERT INTO job_finds (link, studio_id, title, company, url, found_on, status, received_at, updated_at, sent_by, title_words, more_words, fresh_on)
+  WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8100) SELECT 'https://x.example/' || i, 'x:x:' || i, 'Filler', 'Filler', 'https://x.example/' || i, 'X', 'open', '2027-02-01', '2027-02-01', 'x', ' filler ', ' ', '2027-02-01' FROM n`);
+const had = stock();
+assert.equal((await night('2027-02-20T03:15:00Z')).jobsFound, 8000);
+assert.equal(stock(), had - 8000);
+const old = () => rows("SELECT id FROM staff_activity WHERE subject_id = 'long-ago'").length;
+put("INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, occurred_at) VALUES ('x', 'x@example.com', 'x', 'long-ago', '2020-01-01')");
+sql.exec("CREATE TRIGGER broken BEFORE DELETE ON job_finds BEGIN SELECT RAISE(ABORT, 'made up'); END");
+await assert.rejects(night('2027-02-21T03:15:00Z'), /made up/, 'a night that did not do all of its work says so');
+assert.deepEqual([old(), stock()], [0, had - 8000], 'what has to go by law is gone');
+sql.exec('DROP TRIGGER broken');
+await night('2027-02-22T03:15:00Z');
+assert.equal(stock(), 1, 'and the rest goes the next night');
+
 // ---------- One request and the jobs it found ----------
-clock = RealDate.parse('2027-02-15T09:00:00Z');
+clock = RealDate.parse('2027-02-22T09:00:00Z');
 put("INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, found, jobs_json) VALUES (77, 'search', 'Nurse', 'done', 'admin@example.com', 'now', 2, '[3,1]'), (78, 'project', '', 'done', 'admin@example.com', 'now', 2, NULL)");
 const asked = await call('scrapes/77');
 assert.deepEqual([asked.ask.id, asked.ask.value, asked.ask.listed, asked.jobs], [77, 'Nurse', 2, [3, 1]]);

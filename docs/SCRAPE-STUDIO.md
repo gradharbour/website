@@ -51,13 +51,18 @@ The short ones go before the long ones. The same request is not made twice: whoe
 **repeat** on weekdays at 06:30, or at 06:30 and 13:00, Irish time. That is off until a person chooses it for one request.
 
 **Which jobs are kept:** every job in the countries under **Requests > Countries to read** (Ireland and the United Kingdom to start with, up to 12), and those from home for all of Europe
-or the whole world. A search for another place also keeps the jobs there with its titles.
+or the whole world. A search for another place also keeps the jobs there with its titles. When a country is added, or older adverts are wanted, the next request reads every employer again,
+also those that were read a short time ago. A reading at work goes on with the new choice from the next employer on.
 
 **Which systems it can read:** Greenhouse, Lever, Ashby, Workable, Recruitee, Rippling, Personio, Teamtailor, BambooHR, Breezy, HireHive, HiBob, Workday, and the lists of Amazon and
 TikTok. An employer whose careers page is made by hand cannot be read: the request says so.
 
-**When a job closes:** when it is not on the employer's whole list any more. Half a list closes nothing. A list that is suddenly empty is believed when it is empty twice. A list that is gone
-closes its jobs the second time, and after five times the employer is not read any more (**Employers**, "Not read"). Only these two count here: a site that does not answer or refuses us closes nothing.
+**When a job closes:** when it is not on the employer's whole list any more. Half a list closes nothing. A list that is suddenly empty, that lost more than half of the jobs we have from it (when these
+are 3 or more), or that is not there any more can be a fault of the site for some minutes. So it is looked at twice, and only a second look **at least 6 hours after the first** closes the jobs. After five times "not there", each 6 hours
+after the one before, the employer is not read any more (**Employers**, "Not read"). A site that does not answer or refuses us closes nothing.
+
+**One job is one row**, whatever its employer changes (`srMatch` in `server/studio-run.mjs`). A job with a new title often has a new address, and an advert that is put up again can have a new number at the
+address it had. Its row takes the new one. Only when the old address is a role of a customer the row keeps it, because the role finds its job by it; the new address is then the one to apply at.
 
 **Which addresses are taken:** only work addresses that stand on the employer's own page, with the page and the day. Never one made out of a name, never a private one, and
 never one for complaints, privacy or accessibility. Somebody on the do-not-contact list does not come back.
@@ -155,17 +160,23 @@ Every job is checked before it is stored, and each thing it says has a column of
 
 | Reason (`rejected`) | What it is |
 | --- | --- |
-| `no-job` | An entry that is no job: "Talent community", "General application", "Don't see your role?" |
+| `no-job` | An entry that is no job: "Talent community", "General application", "Don't see your role?", "Test job". "Head of Talent Community" and "Software Engineer (Test)" are jobs |
 | `over` | Its last day to apply has passed |
 | `too-old` | It was posted before the days under **Adverts posted** (60 to start with) |
-| `duplicate` | The same advert twice, word for word. The newest one stays |
+| `duplicate` | The same advert twice, word for word. The newest one stays. When it goes, or one of the two gets another title or place, the other comes in again |
 
-**How long.** A job goes **7 days after its employer last showed it**: it stood on the list that was read, or its advert was opened. **Requests > Delete jobs not shown for** changes that at any time to 3, 7, 14, 30, 60 or
-90 days. The page says how many jobs the change takes away. It counts from the next clearing, every night at 03:15 UTC, so a wrong choice can be taken back until then. So with 7 days the list is empty a week after the last
+**How long.** A job goes **7 days after its employer last showed it**: it stood on the list that was read, or its advert was opened. **Requests > Delete jobs not shown for** changes that at any time to 5, 7, 14, 30, 60 or
+90 days. Fewer than 5 would empty the list every weekend, when nobody is read. The page says how many jobs the change takes away. It counts from the next clearing, every night at 03:15 UTC, so a wrong choice can be taken back until then. So with 7 days the list is empty a week after the last
 reading, unless **Read every employer** is set to weekdays.
 
 At the same clearing go: jobs that are over, that got too old, or that are only in a country the team took off, and requests that are over, after the same days. **A job on a customer's list stays** while its employer shows it, however
-old it is. The customer's role, CV and application are records of their own: no clearing touches them. The code is `jobsNightly` (`server/retention.mjs`) with `SR_OVER` (`server/studio-set.mjs`).
+old it is, and for 60 days after it closed: from it the role says "Advert closed", and the emails to HR know the employer's website. The customer's role, CV and application are records of their own: no
+clearing touches them. At most 8,000 jobs go in one night, in a step of their own after everything else, so a fault there stops no other clearing; that night counts as failed. The code is `jobsNightly`
+(`server/retention.mjs`) with `SR_OVER` (`server/studio-set.mjs`).
+
+**The pay as numbers** (`kpPay` in `server/studio-keep.mjs`). A sum is for what stands nearest to it, behind it first: "€35,000 per annum, paid monthly" is the pay of a year. How long somebody works
+("39 hours per week") and when the money comes ("paid monthly") say nothing about the sum. When nothing is said, 10,000 and more is for a year. A sum for something else ("€120 per shift",
+"€1,000 per fortnight") is not turned into one of ours: then the page shows the employer's words.
 
 **How much room it takes:** a job is about 500 bytes, 3,000 jobs are about 2 MB. The page says what the database holds of the 500 MB of the Free plan.
 
@@ -282,7 +293,7 @@ listed below is [kept in short](#a-new-field).
 | `place`, `department`, `apply_url`, `found_on`, `system`, `agency` | as sent, tidied and shortened | The countries are worked out from `place` |
 | `mode`, `type`, `pay` | codes and numbers | In the employer's own words. The way of working, the kind of contract and the pay as numbers are read from them. The words of the pay are kept only where they hold a number that could not be read |
 | `way` | `remote`, `hybrid`, `office` or empty | What the advert itself says. Empty: it was read and does not say it |
-| `posted`, `until`, `first_seen` | days | The newest come first: `posted`, else `first_seen` |
+| `posted`, `until`, `first_seen` | days | The newest come first: `posted`, else `first_seen`. A day before 2000 counts as none: "0001-01-01" is what a program writes when it knows no day |
 | `first_posted`, `reposted` | days | When it was posted first, and when it was posted again. A later `posted` of the same advert counts as posted again by itself |
 | `checked_at` | time | A later look alone is no change |
 | `level` | `intern`, `graduate`, `junior`, `mid`, `senior`, `lead` or `head` | What the advert says. Empty when it does not say it |

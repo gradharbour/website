@@ -19,7 +19,7 @@ function sbDay(value) {
   const exact = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(text);
   if (exact) return jfDay([exact[1], exact[2].padStart(2, '0'), exact[3].padStart(2, '0')].join('-')) || '';
   const date = new Date(time ?? (/^(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3,9} \d{4}|^[A-Za-z]{3,9} \d{1,2}, \d{4}/.test(text) ? text.replace(/^([^:]*\d{4})(?!.*\d:).*$/, '$1 UTC') : NaN));
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime()) ? '' : jfDay(date.toISOString()) || '';
 }
 
 // A feed in XML. Only what these feeds use: elements, CDATA and character references. One with entities of its own is not read.
@@ -252,9 +252,9 @@ async function sbReadWorkday(name, net, want) {
     page = await ask(filter?.ids || {}, seen);
     total = Math.max(total, Number(page.total) || 0);
   }
-  // Whole: every job it speaks of is here, and it was asked for all of the wanted places.
+  // Whole: every job it speaks of is here, and it was asked for all of the wanted places. Its offices alone say that only when whole countries are wanted.
   const whole = jobs.size >= total;
-  return { jobs: [...jobs.values()], complete: whole && (everywhere || Boolean(filter && !filter.cut && (filter.country || irish))), narrowed: !everywhere, note: whole ? '' : `The newest ${jobs.size} of ${total}.` };
+  return { jobs: [...jobs.values()], complete: whole && (everywhere || Boolean(filter && !filter.cut && (filter.country || want.every((word) => jpLandOf(word))))), narrowed: !everywhere, note: whole ? '' : `The newest ${jobs.size} of ${total}.` };
 }
 async function sbFillWorkday(name, job, net) {
   const { home, api } = sbWorkday(name), said = (await net.json(api + job.url.slice(home.length)))?.jobPostingInfo;

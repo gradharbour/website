@@ -57,6 +57,7 @@ assert.equal(why({ title: 'General Application' }), 'no-job');
 assert.equal(why({ title: 'Animator', type: 'Open Application' }), 'no-job');
 assert.equal(why({ until: day(1) }), 'over');
 assert.equal(P.check(job({ until: today }), today).ok, true, 'its last day is today');
+for (const none of ['0001-01-01', '1970-01-01']) { const said = P.check(job({ until: none, posted: none }), today, day(60)); assert.deepEqual([said.ok, said.row?.validUntil], [true, null], none + ' is no day'); }
 assert.deepEqual([P.check(job({ posted: day(61) }), today, day(60)).reason, P.check(job({ posted: day(60) }), today, day(60)).ok, P.check(job({ posted: day(61) }), today).ok, P.check(job({ posted: '' }), today, day(60)).ok], ['too-old', true, true, true], 'older than the first day that is kept; one without a day stays');
 assert.equal(P.check(job({ posted: day(90), reposted: day(4) }), today, day(60)).ok, true, 'posted again four days ago');
 // Each thing in a field of its own, clean.
@@ -215,6 +216,10 @@ assert.equal(stored("studio_id = 'lever:globex:7'")[0].closed_reason, 'The page 
 const back = await post({ jobs: [job({ id: 'lever:globex:7', title: 'Account Executive, SMB', company: 'Globex Teoranta', domain: 'globex.ie', url: 'https://jobs.lever.co/globex/7', apply_url: '', place: 'Cork', system: 'lever', posted: day(1) })] });
 assert.equal(back.counts.updated, 1, 'a job that is open again is a change');
 assert.deepEqual([stored("studio_id = 'lever:globex:7'")[0]].map((r) => [r.status, r.closed_at, r.closed_reason]), [['open', null, null]]);
+// The same address with a new number, in the same post as the end of the old number: the job is open.
+const again7 = await post({ jobs: [job({ id: 'lever:globex:8', title: 'Account Executive, SMB', company: 'Globex Teoranta', domain: 'globex.ie', url: 'https://jobs.lever.co/globex/7', apply_url: '', place: 'Cork', system: 'lever', posted: day(1) })],
+  gone: [{ id: 'lever:globex:7', how: 'closed', reason: 'It is not on the list.', url: 'https://jobs.lever.co/globex/7' }] });
+assert.deepEqual([again7.counts.closed, stored("url = 'https://jobs.lever.co/globex/7'").map((r) => r.status)], [0, ['open']]);
 // The activity log: one entry for a post that changed something, with numbers only; none for a post without news.
 const logged = () => sql.prepare("SELECT actor_kind, actor_email, details FROM staff_activity WHERE action = 'Jobs received from Scrape Studio' ORDER BY occurred_at, rowid").all();
 const before = logged().length;

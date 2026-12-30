@@ -5,7 +5,7 @@
 const SR_KEEP = ['IE', 'GB'];  // the countries whose jobs are kept, until the team chooses others
 const SR_KEEP_MOST = 12;
 const SR_AGES = [7, 14, 30, 60, 90, 0], SR_AGE = 60;    // how many days ago an advert may have been posted. 0: any day
-const SR_STORES = [3, 7, 14, 30, 60, 90], SR_STORE = 7; // how many days a job is kept after its employer last showed it
+const SR_STORES = [5, 7, 14, 30, 60, 90], SR_STORE = 7; // how many days a job is kept after its employer last showed it. Fewer than 5 would empty the list every weekend
 const SR_KEPT = JF_STATE + ':keep';
 const SR_SPACE = 500 * 1048576; // what the database may hold on the Free plan of Cloudflare
 const srCodes = (list) => (Array.isArray(list) ? [...new Set(list)].filter((code) => typeof code === 'string' && /^[A-Z]{2}$/.test(code) && jpLandOf(code)) : []);
@@ -14,20 +14,22 @@ function srSet(value, at = Date.now()) {
   const said = jfState(value), keep = srCodes(said.keep).slice(0, SR_KEEP_MOST), days = SR_AGES.includes(said.days) ? said.days : SR_AGE;
   return { keep: keep.length ? keep : SR_KEEP, off: srCodes(said.off), offAt: said.offAt || '', days, store: SR_STORES.includes(said.store) ? said.store : SR_STORE, oldest: days ? srDays(todayInDublin(at), -days) : '', by: said.by || null };
 }
-const srKept = async (db, at) => srSet((await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', SR_KEPT).first())?.value, at);
+const srKeptRow = (db) => stmt(db, 'SELECT value FROM automation_state WHERE key = ?', SR_KEPT), srKept = async (db, at) => srSet((await srKeptRow(db).first())?.value, at);
 const srKeepOut = (row) => { const { keep, days, store, by } = srSet(row?.value); return { countries: keep, days, store, by, at: row?.at || null }; };
 const SR_KEEP_ROW = 'SELECT value, updated_at AS at FROM automation_state WHERE key = ?';
 
 // ---------- What goes at a clearing ----------
-// It stands on the list of a customer: such a job stays as long as the employer shows it, however old it is, so that the team hears when it closes.
+// It stands on the list of a customer: such a job stays as long as the employer shows it, however old it is, so that the team hears when it closes. Closed,
+// it stays for at most SR_ROLE_DAYS more: from it the role says "Advert closed", and the emails to HR know the website of the employer.
+const SR_ROLE_DAYS = 60;
 const srUsed = (table) => `EXISTS (SELECT 1 FROM matches m WHERE m.url = ${table}.url AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined')`;
 // The employer did not show it for the days the team chose. Or nobody wants it any more: its last day has passed, it is older than the adverts that are
 // kept, or it is only in countries that were taken off after it came; then it stays only for a customer. The values are srOverAt.
-const SR_OVER = `(max(COALESCE(listed_at, ''), COALESCE(checked_at, ''), received_at) < ?1 OR (status = 'open' AND (valid_until < ?2 OR COALESCE(reposted_on, posted_on) < ?3 OR (received_at < ?4 AND country <> ''
+const SR_OVER = `((max(COALESCE(listed_at, ''), COALESCE(checked_at, ''), received_at) < ?1 AND NOT (status = 'closed' AND closed_at >= ?6 AND ${srUsed('job_finds')})) OR (status = 'open' AND (valid_until < ?2 OR COALESCE(reposted_on, posted_on) < ?3 OR (received_at < ?4 AND country <> ''
   AND NOT EXISTS (SELECT 1 FROM json_each('["' || replace(country, ' ', '","') || '"]') c WHERE c.value NOT IN (SELECT value FROM json_each(?5))))) AND NOT ${srUsed('job_finds')}))`;
 // It is cleared once a day, so what would be too old before the next time goes now.
 const srGoesAt = (seen, store) => srNight(Date.parse(seen) + (store - 1) * 86400000);
-const srOverAt = ({ store, oldest, off, offAt }, at) => [retentionBefore(at, store - 1), todayInDublin(Date.parse(at)), oldest, offAt, JSON.stringify(off)];
+const srOverAt = ({ store, oldest, off, offAt }, at) => [retentionBefore(at, store - 1), todayInDublin(Date.parse(at)), oldest, offAt, JSON.stringify(off), retentionBefore(at, SR_ROLE_DAYS - 1)];
 // The next clearing after this time (retention, worker.mjs).
 const srNight = (ms) => { const day = 86400000, at = 195 * 60000; return new Date((Math.floor((ms - at) / day) + 1) * day + at).toISOString(); };
 
@@ -52,6 +54,7 @@ async function srStaffKeep(request, env, user) {
   if (data.store !== undefined) { if (!SR_STORES.includes(data.store)) fail(422, 'Choose from the list how long a job is kept.'); news.store = data.store; }
   if (!Object.keys(news).length) fail(422, 'Choose what to change.');
   const next = srSet(JSON.stringify({ ...had, ...news })), clears = srNight(Date.parse(at)), more = next.keep.filter((code) => !had.keep.includes(code)), less = had.keep.filter((code) => !next.keep.includes(code));
+  const wider = more.length > 0 || (had.days !== 0 && (next.days === 0 || next.days > had.days));
   const [saved, , , , goes] = await batch(db, [
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = json_patch(automation_state.value, excluded.value), updated_at = excluded.updated_at RETURNING value, updated_at AS at`, SR_KEPT, JSON.stringify({ ...news, by: user.email }), at),
     trackActivity(db, 'staff', user, 'Changed what Scrape Studio reads and keeps', 'scrape-studio', at, { details: { countries: next.keep, days: next.days, store: next.store } }),
@@ -59,6 +62,8 @@ async function srStaffKeep(request, env, user) {
       ON CONFLICT(board) DO UPDATE SET state = 'on', misses = 0, blank = 0, problem = NULL, tried_at = NULL, changed_by = ?3`, JSON.stringify(more.flatMap(srOwnLists)), at, user.email),
     stmt(db, "UPDATE scrape_sources SET state = 'off', changed_by = ?2 WHERE board IN (SELECT value FROM json_each(?1))", JSON.stringify(less.flatMap(srOwnLists).map((one) => one.board)), user.email),
     stmt(db, `SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open' AND ${SR_OVER}`, ...srOverAt(srSet(JSON.stringify(next), Date.parse(clears)), clears)),
+    // More is wanted than before, and the readings until now left it out: no employer counts as read, or a search would say that all were read a short time ago.
+    ...(wider ? [stmt(db, "UPDATE scrape_sources SET tried_at = NULL WHERE state = 'on'")] : []),
   ]);
   return json({ keep: srKeepOut(saved.results[0]), goes: goes.results[0].n, clears });
 }

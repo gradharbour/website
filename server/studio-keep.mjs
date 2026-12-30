@@ -11,18 +11,22 @@
 
 // ---------- Left out ----------
 // A list of jobs often holds an entry that is none: "Talent Community", "General Application", "Don't see your role?". People who hire have such words in
-// their own titles ("Talent Community Manager"), so what follows counts too.
-const KP_WHO = '(?!\\s+(?:\\w+\\s+)?(?:manager|lead|leader|specialist|partner|coordinator|co-ordinator|director|head|recruiter|sourcer|officer|executive|associate|analyst|engineer|developer|consultant|advisor|assistant|intern|architect|scientist|support|administrator|tester)\\b)';
+// their own titles, so what follows counts too ("Talent Community Manager"), and what stands in front ("Head of Talent Community", "Manager, Talent Network").
+// "Sales Manager - Talent Pool" is a pool for sales managers: with a dash only a title without a field of its own counts ("Senior Manager - Talent Community").
+const KP_WHO = '(?!\\s+(?:\\w+\\s+)?(?:(?:&|and)\\s+\\w+\\s+)?(?:manager|lead|leader|specialist|partner|coordinator|co-ordinator|director|head|recruiter|sourcer|officer|executive|associate|analyst|engineer|developer|consultant|advisor|assistant|intern|architect|scientist|support|administrator|tester|controller|technician|operator)\\b)';
+const KP_FOR = '(?<!\\b(?:manager|lead|leader|specialist|partner|coordinator|co-ordinator|director|head|recruiter|sourcer|officer|vp|president|chief)(?:,|\\s+of)\\s+(?:(?!join|our|your)\\w+\\s+)?|^\\W*(?:senior\\s+)?(?:manager|lead|head|director|vp)\\s+(?:[-–—]\\s+)?)';
 const KP_POOL = [
-  new RegExp(`\\btalent[- ](?:pool|community|network|bank|hub|database)s?\\b${KP_WHO}`, 'i'),
+  new RegExp(`${KP_FOR}\\btalent[- ](?:pool|community|network|bank|hub|database)s?\\b${KP_WHO}`, 'i'),
   new RegExp(`\\b(?:general|open|speculative|spontaneous|unsolicited|initiative)[- ](?:job )?(?:applications?|applicants?|cvs?|submissions?|candidatures?|enquir(?:y|ies)|interest)\\b${KP_WHO}`, 'i'),
   /\bexpressions? of interest\b|\b(?:register|registration of|submit|express) (?:your |an? )?interest\b|\binterested in (?:joining|working)\b/i,
   new RegExp(`\\b(?:general|job|candidate|applicant|cv) pool\\b${KP_WHO}`, 'i'),
-  /\b(?:future|upcoming) (?:job |career |employment |work )?(?:opportunit(?:y|ies)|openings?|vacanc(?:y|ies)|roles?|positions?)\b/i,
+  new RegExp(`${KP_FOR}\\b(?:future|upcoming) (?:job |career |employment |work )?(?:opportunit(?:y|ies)|openings?|vacanc(?:y|ies)|roles?|positions?)\\b${KP_WHO}`, 'i'),
   /\b(?:don['’]?t|do not|didn['’]?t|did not|can['’]?t|cannot|can not|not) (?:see|seeing|find|finding)\b.{0,40}\b(?:role|job|position|fit|match|looking|right|vacancy|opening|here|it)\b/i,
   /\b(?:send|submit|upload|drop|share|leave|register)(?: us)? your (?:cv|c\.v|r[eé]sum[eé]|details|profile)\b|\b(?:keep|stay) in touch\b|\b(?:cv|r[eé]sum[eé]) (?:drop|database|bank|pool)\b/i,
   /^\W*(?:come and )?join (?:our|the) (?:[\w&.'’-]+ ){0,2}(?:team|family|community|crew|network)\W*$/i,
-  /^\W*(?:test|dummy|sample|example) (?:job|posting|advert|position|requisition|vacancy)\b|\bdo not apply\b|\(\s*test\s*\)\s*$|^\W*(?:[\p{L}\d]+ )?test\W*$/iu,
+  // Somebody tried the form: "Test Job", "Position (test)", "TUATH TEST". "Automation Test" and "Software Engineer (Test)" are jobs of people who test.
+  new RegExp(`^\\W*(?:test|dummy|sample|example) (?:job|posting|advert|position|requisition|vacancy)\\b${KP_WHO}`, 'i'), /\bdo not apply\b|^\W*(?:job|posting|advert|position|requisition|vacancy)\s*\(\s*test\s*\)\W*$/i,
+  /^\W*(?!(?:software|hardware|firmware|automat\w+|manual|qa|quality|systems?|integration|functional|performance|load|security|penetration|products?|production|manufacturing|mobile|web|games?|network|electrical|electronics?|mechanical|flight|vehicle|semiconductor|silicon|wafer|user|usability|regression|drug|lab|medical|engineering|development|field) )(?:[\p{L}\d]+ )?test\W*$/iu,
   /\binitiativbewerbung\b|\bcandidatures? (?:spontan[ée]es?|libres?)\b|\bopen sollicitatie\b|\b(?:candidatura|autocandidatura) (?:espont[áa]nea|spontanea)\b|\bspontanans[öo]kan\b|\buopfordret\b/i,
 ];
 // Why a job is not kept, as the team reads it.
@@ -89,8 +93,11 @@ const KP_TO = '\\s*(?:-|–|—|\\bto\\b|\\band\\b|\\bbis\\b|\\bà\\b)\\s*';
 const KP_FIRST = `(${KP_CUR})\\s?\\$?\\s?(${KP_NUM})${KP_K}(?:\\s?(${KP_CODES})\\b)?(?:${KP_TO}(?:${KP_CUR})?\\s?\\$?\\s?(${KP_NUM})${KP_K}(?:\\s?(${KP_CODES})\\b)?)?`;
 const KP_LAST = `(${KP_NUM})${KP_K}(?:${KP_TO}(${KP_NUM})${KP_K})?\\s?(€|£|(?:${KP_CODES})\\b)`;
 const kpFirst = () => new RegExp(KP_FIRST, 'gu'), kpLast = () => new RegExp(KP_LAST, 'gu');
-const KP_PER = [['hour', /\b(?:per|an|a|\/)\s?(?:hour|hr)s?\b|\/\s?(?:hour|hr|h)\b|\bhourly\b|\bp\.?\s?\/?h\.?(?:r)?\b|\bph\b/i], ['day', /\b(?:per|a)\s?day\b|\/\s?day\b|\bdaily\b|\bday rate\b|\bp\.?d\.?\b/i], ['week', /\b(?:per|a)\s?week\b|\/\s?(?:week|wk)\b|\bweekly\b|\bp\.?w\.?\b/i],
-  ['month', /\b(?:per|a)\s?month\b|\/\s?(?:month|mo)\b|\bmonthly\b|\bp\.?c?\.?m\.?\b|\bal mese\b|\bmensil|\bpro monat\b|\bmonatlich|\bpar mois\b|\bal mes\b/i], ['year', /\b(?:per|a)\s?(?:year|yr|annum)\b|\/\s?(?:year|yr|annum)\b|\bannual(?:ly|ised|ized)?\b|\byearly\b|\bp\.?\s?a\.?\b|\bpro jahr\b|\bpar an\b|\banno\b/i]];
+// What a sum can be for, each with its words: behind "per", "a" or "/", the same in other languages, and words of their own. "Perm" is no "per m".
+const KP_PER = [['hour', 'hours?|hrs?|h', 'stunde|std|uur|heure|hora|ora|timme', String.raw`\bhourly\b|\bp\.?\s?\/?h\.?(?:r)?\b`], ['day', 'days?|d', 'tag|dag|jour|d[ií]a|giorno', String.raw`\bdaily\b|\bday rate\b|\bp\.?d\.?\b`],
+  ['week', 'week|wk|w', 'woche|semaine|semana|settimana|vecka', String.raw`(?<!\bbi[- ]?)\bweekly\b|\bp\.?w\.?\b`], ['month', 'month|mth|mo|m', 'monat|maand|mois|mese|m[eê]s|m[aå]nad|m[aå]ned', String.raw`\bmonthly\b|\bp\.?c?\.?m\.?\b|\bmensil|\bmonatlich`],
+  ['year', 'year|yr|y|annum', 'jahr|jaar|an|a[nñ]o|anno|[aå]r', String.raw`\bannual(?:ly|ised|ized)?\b|\byearly\b|\bp\.?\s?a\.?\b|\banno\b`]]
+  .map(([per, said, other, words]) => [per, new RegExp(String.raw`(?:\bper(?:\s|(?=\p{L}{3}))(?:(?:calendar|working|full)\s)?|\ban?\s(?=\p{L}{2})|\/\s?)(?:${said})\b|(?:\b(?:per|pro|par|por|al)\s|\/\s?)(?:${other})\b|${words}`, 'giu')]);
 // What a sum near these words is. A budget, a bonus or a company's own money is no pay.
 const KP_PAY = /\b(?:salar(?:y|ies)|compensation|pay|paid|wages?|remuneration|ote|on[- ]target|earn(?:ings|s)?|rate|base|gross|package|gehalt|vergütung|salaire|stipend[io]*|retribuzione|ral)\b/i;
 const KP_NO = /\b(?:bonus(?:es)?|sign(?:ing)?[- ]on|referral|budgets?|allowance|raised|funding|funded|valuation|valued|revenue|arr|mrr|gmv|aum|turnover|donat\w*|match(?:ing|ed)?|learning|training|equipment|home[- ]office|vouchers?|expenses|reimburs\w*|stipend for|portfolio|assets|contracts?|deals?|quota|pipeline|accounts?|acv|tcv|transactions?|spend|savings?|customers?|clients?|companies|invest\w*|series [a-f]|per (?:employee|person|seat|user|click|lead)|insurance|cover|pension|commission(?:s)? of|up front|exceed|(?:top|high) performers?|deposit|relocation|wellness|wellbeing|gym|meal|lunch|childcare|tuition|fines?|prize|awards?|equity|stock|shares?|rsus?)\b/i;
@@ -101,14 +108,32 @@ const kpNumber = (text, k) => {
 };
 // Sums that can be what a person earns, in the currencies most lists have. Others are only compared with each other.
 const KP_LEAST = { hour: 1, day: 20, week: 100, month: 300, year: 5000 }, KP_MOST = { hour: 700, day: 4000, week: 20000, month: 80000, year: 2500000 }, KP_YEAR = { EUR: 500000, GBP: 500000, CHF: 600000 }, KP_BIG = new Set('INR JPY HUF CZK SEK DKK NOK RON ILS AED SAR ZAR MXN TRY THB MYR IDR PHP VND KRW TWD ARS CLP COP UAH NGN KES EGP ISK PLN'.split(' '));
-const kpPer = (words) => KP_PER.find(([, said]) => said.test(words))?.[0] || '';
+// How long somebody works ("39 hours per week", "4 day week") and when the money comes ("paid monthly"): neither is what the sum is for.
+const KP_WORK = /(?:\b(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six)[\s-]*(?:hours?|hrs?|h|days?|shifts?|nights?)|\b(?:hours|hrs|days|shifts|nights))\b(?:\s+\p{L}+){0,2}?[\s,-]*(?:(?:per|an?|each|every|p\.?)\s?|\/\s?)?(?:(?:working|calendar)\s)?(?:day|week|wk|w|month|year|annum|daily|weekly|monthly|annual)\b/giu;
+const KP_PAID = /\b(?:paid|payable|payments?|payroll)\s+(?:out\s+)?(?:(?:on|in)\s+an?\s+|once\s+an?\s+|each\s+|every\s+)?(day|dai|week|month)(?:ly)?\b|(?<!\bbi[- ]?)\b(dai|week|month)ly\s+pay(?:ments?|roll|days?|s)?\b/gi;
+const KP_COMES = { day: [50, 1000], week: [100, 5000], month: [300, 9999] }; // a sum of this size next to "paid weekly" is one for a week after all
+const KP_PIECE = /^\W{0,3}(?:(?:gross|net|euros?)\s+)?(?:bi[- ]?weekly\b|fortnightly\b|per\s+(?=[\p{L}\d])|\/\s?(?=\p{L})(?!doe\b|neg|dep|plus\b|gross|net\b|bonus|commission|ote\b))/iu, KP_SUM = new RegExp(`${KP_CUR}\\s?\\$?\\s?\\d|\\d\\s?(?:€|£|(?:${KP_CODES})\\b)`, 'u');
+const kpNear = (words, last) => KP_PER.flatMap(([per, said]) => [...words.matchAll(said)].map((hit) => [per, hit.index])).sort((a, b) => (last ? b[1] - a[1] : a[1] - b[1]))[0] || ['', -1];
+// What a sum is for, from the words behind it and in front of it: [per, paid]. The nearest behind counts, else the nearest in front, and none that belongs to
+// another sum: "€45,000 (€3,750 per month)". per is '?' for "per shift" and "/visit", which is no period we have. paid: when the money comes, if that is all there is.
+function kpPer(behind, before, sum) {
+  let paid = '';
+  const bare = (words) => words.replace(KP_WORK, ' ').replace(KP_PAID, (all, one, two) => { paid ||= (one || two).toLowerCase().replace('dai', 'day'); return ' '; });
+  const first = kpFirst().exec(behind), next = first || kpLast().exec(behind), other = next && kpRead(next, !first), size = other && (other.low || other.high), after = size && Math.max(size, sum) >= Math.min(size, sum) * 4 ? behind.slice(0, other.start) : behind;
+  const [per, at] = kpNear(bare(after), false), piece = KP_PIECE.exec(after);
+  if (piece && !(per && at <= piece[0].length)) return ['?', ''];
+  if (per) return [per, ''];
+  const parts = before.split(KP_SUM), front = parts.length > 1 ? parts.at(-1).replace(/^[\d.,'’\s]*[km]?\b\W{0,3}(?:(?:gross|net)\s+)?(?:(?:per|an?|p\.?)\s?|\/\s?)?(?:calendar\s)?\p{L}+\.?/iu, '') : before;
+  return [kpNear(bare(front), true)[0], paid];
+}
 // open: 'low' for "from 30,000" and "30,000+", 'high' for "up to 45,000". guess: the employer entered it as the pay, so it is one.
-function kpSum({ low, high, open }, money, per, guess) {
+function kpSum({ low, high, open }, money, [per, paid], guess) {
   if (high && !low) open = 'high';
   if (high && low && high < low) [low, high] = [high, low];
   high ||= low;
   low ||= high;
-  if (!(low > 0)) return null;
+  if (!(low > 0) || per === '?') return null;
+  if (!per && paid && (KP_BIG.has(money) || (low >= KP_COMES[paid][0] && high <= KP_COMES[paid][1]))) per = paid;
   per ||= high >= 10000 ? 'year' : !guess ? '' : high <= 150 ? 'hour' : low >= 1000 ? 'month' : '';
   if (!per || high > low * (guess ? 15 : 6)) return null;
   if (!KP_BIG.has(money) && (low < KP_LEAST[per] || high > (per === 'year' && KP_YEAR[money] || KP_MOST[per]))) return null;
@@ -130,18 +155,21 @@ function kpMoney({ sign, low, high }, lands) {
   const own = lands.length === 1 && KP_DOLLAR[lands[0]];
   return own && (low || high) >= (KP_WEAK[own] || 0) ? own : 'USD';
 }
-const KP_PLAIN = /^(?:[^\p{L}]|\b(?:salary|pay|wage|from|up|to|ote|basic|base|circa|c|ca|approx|approximately|gross|net|hourly|daily|monthly|annual|annually|yearly|rate|range|package|starting|at|of|is|between|max|min)\b)*$/iu; // "Grade 4 to 7" is no pay
+const KP_PLAIN = /^(?:[^\p{L}]|\b(?:salary|pay|wage|from|up|to|ote|basic|base|circa|c|ca|approx|approximately|gross|net|hourly|daily|weekly|monthly|annual|annually|yearly|rate|range|package|starting|at|of|is|between|max|min)\b)*$/iu; // "Grade 4 to 7" is no pay
 function kpPay(said, text = '', country = '') {
   const lands = String(country || '').split(' ').filter(Boolean), own = String(said ?? '').slice(0, 300);
   if (/\d/.test(own)) {
-    const per = kpPer(own), hit = kpFirst().exec(own), late = !hit && kpLast().exec(own), one = hit ? kpRead(hit, false) : late ? kpRead(late, true) : null;
+    const per = (one) => kpPer(own.slice(one.end), own.slice(0, one.start), one.high || one.low), hit = kpFirst().exec(own), late = !hit && kpLast().exec(own), one = hit ? kpRead(hit, false) : late ? kpRead(late, true) : null;
     // "38,850-€55,125": only the second sum has the sign.
     const lead = hit && !one.high && new RegExp(`(${KP_NUM})${KP_K}\\s*(?:-|–|—|to)\\s*$`, 'u').exec(own.slice(0, one.start));
     if (lead) Object.assign(one, { low: kpNumber(lead[1], lead[2]), high: one.low, open: '' });
-    if (one) { const sum = kpSum(one, kpMoney(one, lands), per, true); if (sum) return sum; }
+    if (one) { const sum = kpSum(one, kpMoney(one, lands), per(one), true); if (sum) return sum; }
     // "14.15" or "55,000-75,000": the money of the country, when there is one.
     const plain = !one && new RegExp(`^\\D{0,20}?(${KP_NUM})${KP_K}(?:${KP_TO}(${KP_NUM})${KP_K})?`, 'u').exec(own), money = [...new Set(lands.map((land) => (KP_EURO.has(land) ? 'EUR' : KP_LAND_MONEY[land])).filter(Boolean))];
-    if (plain && money.length === 1 && KP_PLAIN.test(plain[0].slice(0, plain[0].indexOf(plain[1])))) return kpSum(kpRead(Object.assign([plain[0], plain[1], plain[2], plain[3], plain[4], ''], { index: plain.index + plain[0].indexOf(plain[1]), input: own }), true), money[0], per, true);
+    if (plain && money.length === 1 && KP_PLAIN.test(plain[0].slice(0, plain[0].indexOf(plain[1])))) {
+      const from = plain[0].indexOf(plain[1]), bare = kpRead(Object.assign([plain[0].slice(from), plain[1], plain[2], plain[3], plain[4], ''], { index: plain.index + from, input: own }), true);
+      return kpSum(bare, money[0], per(bare), true);
+    }
     if (one) return null;
   }
   if (!text) return null;
@@ -151,9 +179,9 @@ function kpPay(said, text = '', country = '') {
     const pattern = make();
     for (let hit, n = 0; n < 40 && (hit = pattern.exec(text)); n++) {
       const one = kpRead(hit, last), before = text.slice(Math.max(0, one.start - 110), one.start), after = text.slice(one.end, one.end + 45), line = before.slice(before.lastIndexOf('\n') + 1), rest = after.split('\n')[0];
-      const near = line.slice(-70) + ' | ' + rest, per = kpPer(rest.slice(0, 28)) || kpPer(line.slice(-60)), pay = KP_PAY.test(before) || KP_PAY.test(rest), range = Boolean(one.high) && one.high > one.low;
+      const near = line.slice(-70) + ' | ' + rest, per = kpPer(rest.slice(0, 28), line.slice(-60), one.high || one.low), pay = KP_PAY.test(before) || KP_PAY.test(rest), range = Boolean(one.high) && one.high > one.low;
       if (KP_NO.test(near.replace(/\b(?:base|basic|plus|and|excluding|\+)\s+(?:bonus|commission|equity)\b/gi, ' ')) && !(range && /\b(?:salary|compensation|base pay|pay range|ote|wage)\b/i.test(line.slice(-70)))) continue;
-      if (/^\s?(?:m\b|bn\b|b\b|million|billion|mn\b|tn\b)/i.test(after) || (!pay && !(range && one.low >= 15000)) || (!range && !per && one.low < 10000)) continue;
+      if (/^\s?(?:m\b|bn\b|b\b|million|billion|mn\b|tn\b)/i.test(after) || (!pay && !(range && one.low >= 15000)) || (!range && !per.some(Boolean) && one.low < 10000)) continue;
       const sum = kpSum(one, kpMoney(one, lands), per, false);
       if (sum) finds.push(sum);
     }

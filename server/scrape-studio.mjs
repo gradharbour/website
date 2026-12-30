@@ -60,7 +60,7 @@ function jfLink(value) {
 
 function jfDay(value) {
   const text = typeof value === 'string' ? value.slice(0, 10) : '';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || text < '2000-01-01') return null; // "0001-01-01" and "1970-01-01" are what programs write when they know no day
   const date = new Date(text + 'T00:00:00Z');
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : null;
 }
@@ -160,7 +160,7 @@ const JF_NEWS = `SELECT substr(key, ${JF_NEW.length + 1}) AS name FROM automatio
 // Its pay is read from what the employer entered or, when the text of the advert is with it, from there; the text itself goes no further.
 const JF_LEFT = { pool: 'no-job', over: 'over', old: 'too-old' };
 // A day an advert can be from: none before there were adverts online, and tomorrow is today somewhere else.
-const jfPosted = (value, today) => { const day = jfDay(value); return !day || day < '2000-01-01' || Date.parse(day) > Date.parse(today) + 86400000 ? null : day > today ? today : day; };
+const jfPosted = (value, today) => { const day = jfDay(value); return !day || Date.parse(day) > Date.parse(today) + 86400000 ? null : day > today ? today : day; };
 function jfCheckJob(record, today, oldest = '') {
   const id = jfText(record?.id, 120);
   if (!id) return { ok: false, id: null, reason: 'no-id' };
@@ -223,6 +223,9 @@ const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => c
     sent_by = excluded.sent_by, updated_at = excluded.updated_at
   WHERE job_finds.status <> 'open' OR (job_finds.more_json IS NULL AND excluded.more_json IS NOT NULL) OR (${JF_FIELDS.map(([column]) => 'job_finds.' + column).join(', ')}) IS NOT (${JF_FIELDS.map(([column]) => 'excluded.' + column).join(', ')})
   RETURNING received_at = ?3 AS created`;
+// A job we have under another address or number (srMatch, studio-run.mjs). Its row takes the new one, unless that address is a row already.
+const JF_MOVE = `UPDATE OR IGNORE job_finds SET link = m.link, url = m.url, studio_id = m.id, updated_at = CASE WHEN job_finds.link = m.link THEN updated_at ELSE ?2 END
+  FROM (SELECT value ->> 'old' AS old, value ->> 'link' AS link, value ->> 'url' AS url, value ->> 'id' AS id FROM json_each(?1)) AS m WHERE job_finds.link = m.old`;
 const JF_GONE = `UPDATE job_finds SET status = g.how, closed_at = ?2, closed_reason = g.reason, updated_at = ?2
   FROM (SELECT json_extract(value, '$.link') AS link, json_extract(value, '$.how') AS how, json_extract(value, '$.reason') AS reason FROM json_each(?1)) AS g
   WHERE job_finds.link = g.link AND (+job_finds.status = 'open' OR (+job_finds.status = 'dropped' AND g.how = 'closed')) RETURNING job_finds.status AS status`;
@@ -260,8 +263,9 @@ async function jfSeen(env, data) {
 }
 
 // Jobs into the list and those that are gone out of it, whoever brings them: the Scrape Studio inside (studio-run.mjs) or one outside with a key
-// (jfReceive). extra: statements of the caller for the same batch, their results come back as more. know: what we do not know yet is kept and told. oldest: jfCheckJob.
-async function jfSave(db, { jobs = [], gone = [], agent, at = now(), extra = [], know = false, oldest = '' }) {
+// (jfReceive). moves: rows that get a new address or number first. extra: statements of the caller for the same batch, their results come back as more. know: what
+// we do not know yet is kept and told. oldest: jfCheckJob.
+async function jfSave(db, { jobs = [], gone = [], moves = [], agent, at = now(), extra = [], know = false, oldest = '' }) {
   const today = todayInDublin(), rejected = [], rows = new Map(), news = Object.fromEntries(JF_NEWS_KINDS.map((kind) => [kind, new Set()]));
   for (const record of jobs) {
     const check = jfCheckJob(record, today, oldest);
@@ -269,15 +273,15 @@ async function jfSave(db, { jobs = [], gone = [], agent, at = now(), extra = [],
     else if (rows.has(check.row.link)) rejected.push({ id: check.row.id, reason: 'duplicate' });
     else rows.set(check.row.link, { ...check.row, more: know ? jfUnknown(record, news) : null, titleWords: jfWords(check.row.title), moreWords: jfWords(check.row.company, check.row.department, check.row.place) });
   }
-  const shut = [];
+  const shut = []; // an address that is open in the same post is not closed: its job has a new number
   for (const record of gone) {
-    const url = jfLink(record?.url);
+    const url = jfLink(record?.url), link = url && agentUrlKey(url);
     if (!url) rejected.push({ id: jfText(record?.id, 120), reason: 'no-link' });
-    else shut.push({ link: agentUrlKey(url), how: record.how === 'dropped' ? 'dropped' : 'closed', reason: jfText(record.reason, 200) });
+    else if (!rows.has(link)) shut.push({ link, how: record.how === 'dropped' ? 'dropped' : 'closed', reason: jfText(record.reason, 200) });
   }
-  const list = JSON.stringify([...rows.values()]);
-  const results = await batch(db, [stmt(db, JF_UPSERT, list, agent.sentBy || agent.name, at), stmt(db, JF_GONE, JSON.stringify(shut), at), ...extra.map((one) => (typeof one === 'function' ? one(list) : one)),
-    ...fitGoneStatements(db, at)]); // last: they look at what is closed now
+  const list = JSON.stringify([...rows.values()]), first = moves.length ? [stmt(db, JF_MOVE, JSON.stringify(moves), at)] : [];
+  const results = (await batch(db, [...first, stmt(db, JF_UPSERT, list, agent.sentBy || agent.name, at), stmt(db, JF_GONE, JSON.stringify(shut), at), ...extra.map((one) => (typeof one === 'function' ? one(list) : one)),
+    ...fitGoneStatements(db, at)])).slice(first.length); // last: they look at what is closed now
   const learned = JF_NEWS_KINDS.flatMap((kind) => [...news[kind]].map((name) => kind + ' ' + name));
   if (learned.length) await run(stmt(db, JF_LEARN, JSON.stringify(learned), at));
   await fitClosedRoles(db, (results.at(-1).results || []).map((row) => row.id), at);
