@@ -76,7 +76,7 @@ async function renderStaffAccess() {
   byId('see-as').replaceChildren(...seeButtons(roles));
   closeChoice = () => {};
   // People who left stand last.
-  showList(membersList, [...owners.map(ownerRow), ...[...members].sort((a, b) => b.enabled - a.enabled).map((person) => memberRow(person, [...roles, 'none']))], 'No teammates yet.');
+  showList(membersList, [...owners.map((owner, n) => ownerRow(owner, !n)), ...[...members].sort((a, b) => b.enabled - a.enabled).map((person) => memberRow(person, [...roles, 'none']))], 'No teammates yet.');
 }
 // "What each access opens": every line comes from the server's own list of permissions (accessOpens, server/staff.mjs).
 const OPENS = { yes: 'Yes', some: 'Some', no: 'No' };
@@ -91,14 +91,14 @@ const accessPick = (email, levels, now) => {
   return select;
 };
 function accessLine(email, says, select, work = null) {
-  const row = el('li', { class: 's-member', 'data-email': email }, el('h3', { class: 'pf-line' }, personFace(email), el('span', { text: email })), el('p', { text: says }),
+  const row = el('li', { class: 's-member', 'data-email': email }, el('h3', { class: 'pf-line' }, personFace(email), el('span', { text: email })), says ? el('p', { text: says }) : null,
     el('div', { class: 'portal-actions' }, el('label', { class: 's-access-pick' }, el('span', { text: 'Access' }), select), work));
   return row;
 }
-function ownerRow({ email, you }) {
+function ownerRow({ email, you }, first) {
   const select = accessPick(email, ['owner'], 'owner');
   select.disabled = true;
-  return accessLine(email, (you ? 'You. ' : '') + 'Owners are set in the site settings, so nobody can change them here.', select);
+  return accessLine(email, [you && 'You.', first && 'Owners are set in the site settings.'].filter(Boolean).join(' '), select);
 }
 function memberRow(person, levels) {
   const { email, role, enabled, source } = person, now = accessOf(person), select = accessPick(email, levels, now);

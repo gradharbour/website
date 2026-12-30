@@ -6,7 +6,7 @@ body.staff-page #control-root { display: grid; grid-template-columns: minmax(0, 
 body.staff-page .ctl-customers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 
 /* ---------- The numbers: one row, moved sideways where it is too long ---------- */
-body.staff-page .ctl-strip { display: flex; gap: 6px; overflow-x: auto; margin: 0 -4px; padding: 4px; scrollbar-width: none; }
+body.staff-page .ctl-strip { display: flex; align-items: center; align-self: center; gap: 6px; overflow-x: auto; margin: 0 -4px; padding: 4px; scrollbar-width: none; }
 body.staff-page .ctl-strip button { flex: none; min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--g-fill); color: var(--d-ink-2); font: 500 14px/1 var(--font); white-space: nowrap; cursor: pointer; }
 body.staff-page .ctl-strip strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 body.staff-page .ctl-strip button[aria-pressed="true"] { background: var(--g-accent-tint); color: var(--g-accent-text, var(--d-accent)); }

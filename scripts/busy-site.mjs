@@ -37,6 +37,9 @@ export function busy({ add, put }) {
     }
     add('support_messages', { id: 'busy-s-' + n, candidate_id: id, message: 'Which of these roles did you send this week? I am away on Thursday.', created_at: iso(-n / 3 - 0.2), ...(n % 2 ? { reply: 'Three of them, and the others follow tomorrow.', replied_at: iso(-n / 4) } : {}) });
   }
+  // The team's computer, off since the night, with the long name and version that programs give, and the job mailboxes of two customers.
+  add('agent_keys', { name: 'gradharbour-laptop-k7x2m9qp4w', key_hash: 'c'.repeat(64), created_by: team[0], created_at: iso(-9), last_seen_at: iso(-0.7), app_version: '4c1f0b7e92aa', holder: team[0], label: 'LAPTOP-K7X2M9QP4W', system: 'Windows' });
+  for (const n of [0, 2]) add('job_mailboxes', { candidate_id: 'busy-' + n, address: mail(n, 'mailbox.example'), encrypted_token: 'made up', connected_at: iso(-3) });
   // Accounts without a service, people who wrote, and calls.
   for (let n = 10; n < 16; n += 1) {
     add('candidates', { id: 'free-' + n, email: mail(n, 'example.com'), created_at: iso(-n), used_on: day(-n + 6) });

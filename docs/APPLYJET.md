@@ -67,7 +67,7 @@ finish --all --cloud." That deletes the customers' files there when the website 
 
 ## See that it works
 
-- **Control, top line:** the name of the agent, "last seen" and "next run". Not seen for longer than an hour: look at the computer.
+- **Control, top line:** whether a computer is on, "last seen" and "next run"; its name and version show when the mouse rests there. Not seen for longer than an hour: look at the computer.
 - **Control, one customer:** the state, and the step and role of now. In their window: the tab Runs (found, built, problems) and the tab CVs.
 - **Filters in Control:** "Facts to check" waits for a person. "No sign from the tool" and "Last run failed" show the reason in the window.
 - **On the computer:** `start` ends with "Not now: <customer>: <why>" for everybody who gets no work.
