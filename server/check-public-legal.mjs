@@ -147,6 +147,8 @@ const noPersonalData = {
 const serverFiles = (await readdir(new URL('server/', root))).filter((name) => name.endsWith('.mjs') && !/^(check|eval)-/.test(name));
 const hosts = new Set();
 for (const name of serverFiles) {
+  // Scrape Studio reads employers' public pages: nothing about a customer goes in, so nothing about one goes out (docs/SCRAPE-STUDIO.md, check-scrape-studio.mjs).
+  if (/^studio-(?:boards|list|net|people|run|words)\.mjs$/.test(name)) continue;
   for (const [, host] of (await read('server/' + name)).matchAll(/['`]https:\/\/([a-z0-9.-]+)/g)) {
     if (!/(^|\.)(example(\.[a-z]+)?|gradharbour\.com)$/.test(host) && !host.endsWith('.example')) hosts.add(host);
   }
