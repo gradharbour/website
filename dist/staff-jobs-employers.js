@@ -3,12 +3,11 @@
 // in with the request "Read one employer". Nothing is asked for before this part is opened.
 import { api } from '/portal-shared.js';
 import { chip, el, say, when } from '/staff-crm-kit.js';
+import { landName } from '/staff-jobs-search.js';
+import { action, listed, number } from '/staff-jobs-rows.js';
 
-const number = (value) => Number(value || 0).toLocaleString('en-IE');
-const action = (text, onclick) => el('button', { type: 'button', class: 'button secondary', text, onclick });
-
-// onAdd: "Add an employer" was pressed. onJobs(name): the jobs of this employer are wanted.
-export function employerList({ onAdd, onJobs }) {
+// store: { start }. onAdd: "Add an employer" was pressed. onJobs(name): the jobs of this employer are wanted.
+export function employerList({ store, onAdd, onJobs }) {
   const list = el('ul', { class: 'portal-list jf-list' });
   const found = el('p', { class: 'crm-counts', role: 'status' });
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-employers-feedback', role: 'status', tabindex: '-1', hidden: true });
@@ -59,7 +58,7 @@ export function employerList({ onAdd, onJobs }) {
       shown += sources.length;
       if (!total) list.replaceChildren(el('li', { class: 'empty', text: search.value.trim() ? 'No employer matches this search.' : 'None.' }));
       for (const option of show.options) option.textContent = names[option.value] + ' (' + number(counts[option.value]) + ')';
-      found.textContent = 'Scrape Studio reads ' + number(counts.read) + ' employers: their jobs in Ireland, and those from home for all of Europe.' + (search.value.trim() && total ? ' ' + number(total) + ' match.' : '');
+      found.textContent = 'Scrape Studio reads ' + number(counts.read) + ' employers: their jobs in ' + listed(store.start.keep.countries.map(landName)) + ', and those from home for all of Europe.' + (search.value.trim() && total ? ' ' + number(total) + ' match.' : '');
       more.hidden = total <= shown;
       more.textContent = 'Show ' + Math.min(25, Math.max(0, total - shown)) + ' more';
     } catch (error) {

@@ -136,9 +136,9 @@ async function jlOne(env, url) {
 // ---------- Searches the team keeps ----------
 // A search is its filters as they stand in the address of the page. Whoever keeps it, the team sees it, so it never says for which customer it is.
 const JL_SEARCH = 'id, query, made_by AS by, made_at AS at';
-const JL_FILTERS = { q: 100, where: 100, land: 160, speak: 80, way: 40, days: 3, again: 5, level: 80, terms: 60, pay: 20, employer: 600, more: 80 };
+const JL_FILTERS = { q: 300, where: 100, land: 160, speak: 80, way: 40, days: 3, again: 5, level: 80, terms: 60, pay: 20, employer: 600, more: 80 };
 function jlQuery(value) {
-  const typed = new URLSearchParams(field(value, 'Search', 1000, true)), clean = new URLSearchParams();
+  const typed = new URLSearchParams(field(value, 'Search', 2000, true)), clean = new URLSearchParams();
   for (const key of new Set(typed.keys())) if (!Object.hasOwn(JL_FILTERS, key)) fail(422, 'A search has no filter ' + key.slice(0, 40) + '.');
   for (const [key, most] of Object.entries(JL_FILTERS)) { const text = field(typed.get(key), 'A filter', most).replace(/\s+/g, ' '); if (text) clean.set(key, text); }
   if (!clean.size) fail(422, 'Choose a filter first.');
@@ -148,6 +148,7 @@ async function jlKeep(request, env, user) {
   const db = env.DB, query = jlQuery((await readJson(request, 4096)).query), words = jfWords(query.get('q'), query.get('where'), query.get('employer')), at = now();
   if (words.includes('@') || /@/.test([...query.values()].join(' ')) || await jfNamesCustomer(db, words)) fail(422, 'This holds the name or the email address of a customer. A search has only jobs, places and employers.');
   const text = query.toString();
+  if (text.length > 2000) fail(422, 'This search is too long to keep. Take some of it off.');
   const [made, , there, all] = await batch(db, [
     stmt(db, `INSERT INTO job_searches (query, made_by, made_at) SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM job_searches) < ${JL_SEARCHES} ON CONFLICT(query) DO NOTHING RETURNING ${JL_SEARCH}`, text, user.email, at),
     trackActivity(db, 'staff', user, 'Kept a job search', 'jobs-found', at, { details: { query: text }, afterWrite: true }),

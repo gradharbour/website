@@ -37,7 +37,7 @@ ALTER TABLE job_finds ADD COLUMN pay_per TEXT CHECK (pay_per IS NULL OR pay_per 
 -- Searches the team keeps. query: the filters as they stand in the address, "q=sales&in=IE&way=remote". Never a customer.
 CREATE TABLE job_searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  query TEXT NOT NULL UNIQUE CHECK (length(query) BETWEEN 1 AND 1000),
+  query TEXT NOT NULL UNIQUE CHECK (length(query) BETWEEN 1 AND 2000),
   made_by TEXT NOT NULL,
   made_at TEXT NOT NULL
 );

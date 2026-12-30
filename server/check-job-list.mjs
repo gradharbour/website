@@ -195,7 +195,7 @@ const { search } = await keep('q=sales%2C+account+manager&land=IE,GB&way=remote&
 assert.deepEqual([search.query, search.by], ['q=sales%2C+account+manager&land=IE%2CGB&speak=en&way=remote&days=7&pay=40000', 'admin@example.com'], 'written one way');
 assert.equal((await keep('days=7&pay=40000&way=remote&speak=en&land=IE%2CGB&q=sales,+account+manager', 200)).search.id, search.id, 'the same search is kept once');
 assert.deepEqual((await call('jobs-found')).searches.map((one) => one.id), [search.id]);
-for (const [query, words] of [['', /Search/], ['q=', /Choose a filter/], ['customer=eva', /no filter customer/], ['q=jobs+for+Eva+Example', /customer/], ['q=liam+o%27test', /customer/], ['q=eva@example.com', /customer/], ['q=' + 'x'.repeat(101), /./]]) await refused('jobs-found/searches', { method: 'POST', data: { query } }, words);
+for (const [query, words] of [['', /Search/], ['q=', /Choose a filter/], ['customer=eva', /no filter customer/], ['q=jobs+for+Eva+Example', /customer/], ['q=liam+o%27test', /customer/], ['q=eva@example.com', /customer/], ['q=' + 'x'.repeat(301), /./], ['q=' + '%C3%A9'.repeat(300) + '&employer=' + '%C3%A9'.repeat(100), /too long to keep/]]) await refused('jobs-found/searches', { method: 'POST', data: { query } }, words);
 assert.equal((await call('jobs-found/searches/' + search.id, { method: 'DELETE' })).id, search.id);
 await refused('jobs-found/searches/' + search.id, { method: 'DELETE' }, /not kept/, 404);
 for (let n = 0; n < 40; n++) await keep('q=role+' + n, 201);

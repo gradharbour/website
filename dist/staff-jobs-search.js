@@ -155,8 +155,9 @@ export function tidy(state, known = () => false) {
 
 // ---------- The jobs ----------
 const A_YEAR = { year: 1, month: 12, week: 52, day: 230, hour: 2080 };
-const groups = (text) => (text == null ? null : text.split(' ').filter(Boolean).map((group) => group.split('/')));
-const split = (text) => (text ? text.split(' ').filter(Boolean) : []);
+// Every group is needed, and one of each is enough: "de fr/nl" is German, and French or Dutch. null: not read yet.
+export const asGroups = (text) => (text == null ? null : text.split(' ').filter(Boolean).map((group) => group.split('/')));
+export const asList = (text) => (text ? text.split(' ').filter(Boolean) : []);
 // The parts of GET /api/staff/jobs-found/list as jobs that can be looked through. towns: [['dublin', ['sandyford', …]]], suburbs that count for their town.
 export function readJobs(parts, towns = []) {
   const inTown = towns.map(([town, suburbs]) => [' ' + town + ' ', new RegExp(` (?:${suburbs.map(escaped).join('|')}) `)]);
@@ -165,7 +166,7 @@ export function readJobs(parts, towns = []) {
     columns.forEach((name, index) => { job[name] = row[index]; });
     const place = wordsOf(job.place), title = wordsOf(job.title);
     const { low, high, per, country, terms, speaks, plus, written } = job;
-    return Object.assign(job, { agency: Boolean(job.agency), lands: split(country), terms: split(terms), needs: groups(speaks), plus: plus == null ? null : split(plus), written: split(written), year: Math.round((high || low || 0) * (A_YEAR[per] || 0)),
+    return Object.assign(job, { agency: Boolean(job.agency), lands: asList(country), terms: asList(terms), needs: asGroups(speaks), plus: asList(plus), written: asList(written), year: Math.round((high || low || 0) * (A_YEAR[per] || 0)),
       inTitle: title, in: [title, wordsOf(job.company), wordsOf(job.department), place].join(''), at: place + inTown.filter(([town, suburbs]) => !place.includes(town) && suburbs.test(place)).map(([town]) => town).join('') });
   }));
 }
@@ -173,6 +174,7 @@ export function readJobs(parts, towns = []) {
 export const barriers = (job) => [...new Set([...(job.needs || []).flat(), ...(job.written.length && !job.written.includes('en') ? job.written : [])])];
 // Can somebody with these languages do it? One of every group is needed, and the advert has to be read. What was not read yet is not held against it.
 export const canSpeak = (job, have) => (job.needs || []).every((group) => group.some((code) => have.has(code))) && (!job.written.length || job.written.some((code) => have.has(code)));
+const ENGLISH = new Set(['en']);
 const daysOld = (day, today) => Math.max(0, Math.round((Date.parse(today) - Date.parse(day)) / 86400000));
 
 // How well the words fit: all of them together in the title, all in the title, or some beside it (employer, department, place), there without other endings.
@@ -206,7 +208,8 @@ export function look(jobs, state, { today, emails = {}, since = '', same = [], s
   // Each filter: does this job pass, and which of its choices has it?
   const FILTERS = [
     ['q', (job) => job.rank >= 0], ['where', (job) => !where.length || where.some((one) => (one === 'remote' ? job.way === 'remote' : job.at.includes(one)))],
-    ['land', (job) => has('land', job.lands), (job) => job.lands], ['speak', (job) => state.speak.includes('any') || canSpeak(job, have), barriers],
+    // Beside a language stands how many jobs it is needed for. '': English is enough.
+    ['land', (job) => has('land', job.lands), (job) => job.lands], ['speak', (job) => state.speak.includes('any') || canSpeak(job, have), (job) => ['any', ...(canSpeak(job, ENGLISH) ? [''] : []), ...barriers(job)]],
     ['way', (job) => has('way', [job.way || 'none']), (job) => [job.way || 'none']], ['days', (job) => !state.days || job.age <= Number(state.days), (job) => DAYS.filter((days) => job.age <= Number(days))],
     ['again', (job) => !state.again || state.again === (job.again ? 'again' : 'new'), (job) => [job.again ? 'again' : 'new']], ['level', (job) => has('level', [job.level || 'none']), (job) => [job.level || 'none']],
     ['terms', (job) => has('terms', job.terms.length ? job.terms : ['none']), (job) => (job.terms.length ? job.terms : ['none'])],

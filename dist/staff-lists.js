@@ -7,7 +7,9 @@ const inWords = (type, codes) => {
   return codes.split(' ').map((code) => names.of(code)).filter(Boolean).sort((a, b) => a.localeCompare(b));
 };
 export const LANGUAGES = inWords('language', 'af am ar az be bg bn bs ca cs cy da de el en es et eu fa fi fil fr ga gl gu ha he hi hr hu hy id ig is it ja ka kk km kn ko ku ky lb lo lt lv mk ml mn mr ms mt my ne nl no or pa pl ps pt ro ru rw si sk sl so sq sr sv sw ta te tg th ti tk tr uk ur uz vi xh yo yue zh zu');
-export const COUNTRIES = inWords('region', 'AE AR AT AU BE BG BR CA CH CL CO CY CZ DE DK EE EG ES FI FR GB GR HR HU ID IE IL IN IS IT JP KE KR LT LU LV MA MT MX MY NG NL NO NZ PH PL PT QA RO RS SA SE SG SI SK TH TR TW UA US VN ZA');
+// Where what is saved is the code and not the word (the countries Scrape Studio reads, staff-jobs-keep.js).
+export const COUNTRY_CODES = 'AE AR AT AU BE BG BR CA CH CL CO CY CZ DE DK EE EG ES FI FR GB GR HR HU ID IE IL IN IS IT JP KE KR LT LU LV MA MT MX MY NG NL NO NZ PH PL PT QA RO RS SA SE SG SI SK TH TR TW UA US VN ZA';
+export const COUNTRIES = inWords('region', COUNTRY_CODES);
 const IRISH = ['Dublin', 'Cork', 'Galway', 'Limerick', 'Waterford', 'Kilkenny', 'Sligo', 'Athlone', 'Dundalk', 'Drogheda', 'Letterkenny', 'Tralee', 'Wexford', 'Carlow', 'Cavan', 'Clare', 'Donegal', 'Kerry', 'Kildare',
   'Laois', 'Leitrim', 'Longford', 'Louth', 'Mayo', 'Meath', 'Monaghan', 'Offaly', 'Roscommon', 'Tipperary', 'Westmeath', 'Wicklow', 'Belfast'];
 const CITIES = ['Amsterdam', 'Athens', 'Barcelona', 'Bengaluru', 'Berlin', 'Birmingham', 'Boston', 'Bristol', 'Brussels', 'Bucharest', 'Budapest', 'Cambridge', 'Chicago', 'Cologne', 'Copenhagen', 'Delhi', 'Dubai', 'Edinburgh',
