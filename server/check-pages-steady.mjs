@@ -10,9 +10,11 @@ process.env.SLOW ||= '80';
 const { openBrowser } = await import('../scripts/browser-probe.mjs');
 const { as, makeWorld, worker } = await import('../scripts/data-world.mjs');
 const { busy } = await import('../scripts/busy-site.mjs');
+const { faultsOf } = await import('../scripts/page-faults.mjs');
 
 const world = await makeWorld(['use']);
 busy(world);
+Object.assign(world.env, { GRADHARBOUR_GOOGLE_CLIENT_ID: 'made-up', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'made-up' }); // the site can connect mailboxes, as the live one can
 const browser = await openBrowser('pages-steady', { worker, env: world.env, people: { owner: as('owner') } });
 if (!browser) { console.log('SKIP the pages of Operations open still: no Chrome here'); process.exit(0); }
 
@@ -40,6 +42,7 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
       const asked = view.requests.slice(from).filter((one) => one.startsWith('GET /api/')), twice = asked.filter((one, at) => asked.indexOf(one) !== at);
       assert.deepEqual(twice, [], what + ' asks for something twice');
       assert.ok(await view.run('document.documentElement.scrollWidth <= innerWidth'), what + ' is wider than the window');
+      assert.deepEqual(await view.run(faultsOf(page)), [], what + ' does not look right');
       const head = await view.run(`(() => { const one = [...document.querySelectorAll('#${page} h2')].find((node) => node.checkVisibility()); return one && getComputedStyle(one).fontSize; })()`);
       assert.equal(head, title, what + ' has a title of the same size as every other page');
       // A page comes after half a second whatever is missing, and a computer that is busy with other work can need longer. So one that moved is opened anew: what is wrong with it moves each time.

@@ -310,7 +310,9 @@ body.staff-page .crm-timeline .portal-actions { margin-top: 6px; }
 /* A finger moves the page and not a card, so that way to change a task is named only where it works. */
 @media (pointer: coarse) { body.staff-page .crm-drag { display: none; } }
 body.staff-page .crm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
-body.staff-page .crm-seg { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
+/* One row that never wraps: with wide letters or in a small window it slides sideways. */
+body.staff-page .crm-seg { display: inline-flex; overflow-x: auto; gap: 2px; min-width: 0; max-width: 100%; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); scrollbar-width: none; }
+body.staff-page .crm-seg > button { flex-shrink: 0; white-space: nowrap; }
 body.staff-page .crm-seg button {
   min-height: 34px; padding: 4px 14px; border: 0; border-radius: 8px; background: none; color: var(--d-ink-2); font: inherit; font-weight: 650; cursor: pointer;
 }

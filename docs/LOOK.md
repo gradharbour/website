@@ -36,6 +36,7 @@ A new colour every day is on from the start, on Operations and on the customer's
 - `check-staff-menu`: the menu, the phone bar and "All pages".
 - `check-staff-scroll`: nothing is cut off or covered, on five screen sizes.
 - `check-pages-steady`: every page opens still, with one title size, no wider than the window.
+- `check-page-faults`: every button, field, tab and title of every page, on six screens: nothing pulled out of shape, cut off, lying on something else or beyond the edge. The measuring is `scripts/page-faults.mjs`. Made-up records (`scripts/busy-site.mjs`) have names as long as in real life: a long computer name once made three big circles of the numbers on Control, and no check had such a name.
 - `check-charts`: the graphs. `check-ops-look` and `check-staff-pages`: every page.
 - `check-customer-look`: the customer's dashboard keeps its own look.
 

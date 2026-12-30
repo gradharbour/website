@@ -379,7 +379,7 @@ html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-st
 /* Customers on a phone: the two buttons beside the title, the tabs under them. With a wide letter there is no room beside the title and its help, so the
    buttons go under it: they lay over the help on the computers of GitHub, which have no other letter (30 Dec 2026). */
 @media (max-width: 760px) {
-  body.staff-page #customers .cd-head { align-items: center; gap: 4px 8px; }
+  body.staff-page #customers .cd-head { align-items: center; gap: 10px 8px; }
   body.staff-page #customers .cd-head h2 { flex: 1 0 auto; margin: 0; font-size: 24px; white-space: nowrap; }
   body.staff-page #customers .cd-head-side { flex: none; flex-wrap: nowrap; }
 }
@@ -690,8 +690,9 @@ body.staff-page .s-stack { display: contents; }
   body.staff-page .ctl-customers { grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; }
   body.staff-page .ctl-customers > * { grid-column: 1 / -1; }
   body.staff-page .ctl-customers > .ctl-strip { grid-column: 1; }
-  body.staff-page .ctl-customers > .ctl-tool { grid-column: 2; justify-content: flex-end; }
+  body.staff-page .ctl-customers > .ctl-tool { grid-column: 2; align-self: center; justify-content: flex-end; }
   body.staff-page .ctl-tool > p:first-child { flex: 0 1 auto; text-align: right; }
+  body.staff-page .ctl-tool:not(:has(> :is(.ctl-new, .ctl-google))) { flex-wrap: nowrap; } /* long words take a second line, never the buttons */
   /* A role is one line: whose it is, what it is, what to do. */
   body.staff-page .aq-list-wrap .aq-row { padding-block: 9px; }
   body.staff-page .aq-list-wrap .aq-who { grid-template-columns: minmax(230px, 2fr) minmax(0, 3fr); align-items: center; column-gap: 20px; }
@@ -707,5 +708,12 @@ body.staff-page .s-stack { display: contents; }
 }
 @media (max-width: 1199px) { body.staff-page #customers .cd-head > .cb-bar { order: 1; flex: 1 0 100%; } }
 body.staff-page .ct-head > .ct-objects { margin: 0; }
-@media (max-width: 760px) { body.staff-page .ct-head > .ct-objects { order: 2; } }
+@media (max-width: 760px) {
+  body.staff-page .ct-head > .ct-objects { order: 2; }
+  /* "Add person" stands beside the title and "Imports" beside the number of people: a row less, and nothing lies under the "?". */
+  body.staff-page .ct-head > .portal-actions:not(:empty) { display: contents; }
+  body.staff-page .ct-head > .portal-actions > :first-child { order: 1; margin-left: auto; }
+  body.staff-page .ct-head > .portal-actions > :not(:first-child) { order: 4; }
+  body.staff-page .ct-head > .crm-counts { flex: 1 1 0; }
+}
 body.staff-page .customer-content #access.portal-panel > h2 { margin-bottom: 8px; }

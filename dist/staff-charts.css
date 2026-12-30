@@ -54,7 +54,7 @@ body.staff-page .ch .ch-title h2 { font-size: 17px; }
 .staff-page .is-dense .ch-label { justify-content: flex-start; }
 .staff-page .ch-stage .is-dense .ch-bar { border-radius: 3px 3px 0 0; }
 @container ch (max-width: 480px) { .staff-page .ch-stage .is-many li:nth-last-child(even) .ch-label { visibility: hidden; } }
-@container ch (max-width: 330px) { .staff-page .ch-stage .ch-plot:not([aria-label]) li:nth-last-child(even) .ch-label { visibility: hidden; } }
+@container ch (max-width: 350px) { .staff-page .ch-stage .ch-plot:not([aria-label]) .ch-label { font-size: 11px; } .staff-page .ch-stage .ch-plot:not([aria-label]) li:nth-last-child(even) .ch-label { visibility: hidden; } }
 
 /* Lying bars for steps, people or a ranking: name and numbers over the whole track, or beside it where there is room. */
 .staff-page .is-lying .ch-plot { display: grid; flex: 1 1 auto; grid-auto-rows: 1fr; align-content: start; max-height: calc(var(--n) * 76px); margin: 0 -8px; }

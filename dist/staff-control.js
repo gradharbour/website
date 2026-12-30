@@ -162,15 +162,17 @@ function newSettings(news) {
 function paintTool() {
   const { agents, reads, runsToday, runsMost, google, news } = s.tool, tool = agents.find((one) => one.version) || agents[0];
   const on = agents.filter((one) => Date.now() - Date.parse(one.lastSeenAt || 0) < 5 * 60000 || Date.parse(one.nextRunAt || 0) > Date.now()).length;
-  const words = !tool ? ['No tool is connected yet. Add a computer under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
-    reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : '', on > 1 ? on + ' computers are on' : on ? '' : 'no computer is on, an order waits up to 24 hours'];
+  // The name and the version, which only somebody who repairs it needs, stand in the tooltip.
+  const words = !tool ? ['No tool is connected yet. Add a computer under Team.'] : [on > 1 ? on + ' computers are on' : on ? 'A computer is on' : 'No computer is on, an order waits up to 24 hours', tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen',
+    tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '', reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : ''];
+  const used = google.used + ' of ' + google.most + ' Gmail connections used', near = google.used >= google.most * 0.8; // said by itself only when it matters
   // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
   const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
-  keepFocus(part.tool, () => part.tool.replaceChildren(...[el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),
+  keepFocus(part.tool, () => part.tool.replaceChildren(...[el('p', { class: 'cd-ws-sub', title: tool ? [tool.name, tool.version].filter(Boolean).join(' ') : null, text: words.filter(Boolean).join(' · ') }),
     ...newSettings(news).map((text) => el('p', { class: 'cd-ws-sub ctl-new', text })),
     el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'run-now', text: 'Run now', disabled: !running.length, 'aria-label': 'Run now for the running customers', onclick: () => askMany('run', next.slice(0, MOST).map((row) => row.id), next.length - MOST) }),
-    google.ready && s.rows.some(TESTS.mailbox) ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'connect-all', text: 'Send connect emails', 'aria-label': 'Send connect emails to the customers without a mailbox', onclick: () => askMany('connect', null) }) : null,
-    google.used ? el('p', { class: 'cd-ws-sub ctl-google', 'data-tone': google.used >= google.most * 0.8 ? 'warn' : null, text: google.used + ' of ' + google.most + ' Gmail connections used' + (google.used >= google.most ? '. No more connect emails go out until Google has reviewed our app.' : google.used >= google.most * 0.8 ? '. Google has to review our app before the next ones. Start that now.' : '') }) : null].filter(Boolean)));
+    google.ready && s.rows.some(TESTS.mailbox) ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'connect-all', text: 'Send connect emails', title: used, 'aria-label': 'Send connect emails to the customers without a mailbox', onclick: () => askMany('connect', null) }) : null,
+    near ? el('p', { class: 'cd-ws-sub ctl-google', 'data-tone': 'warn', text: used + (google.used >= google.most ? '. No more connect emails go out until Google has reviewed our app.' : '. Google has to review our app before the next ones. Start that now.') }) : null].filter(Boolean)));
 }
 function paintRows() {
   const rows = seen();
