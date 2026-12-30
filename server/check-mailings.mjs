@@ -241,7 +241,7 @@ clock = Math.floor(clock / DAY) * DAY + 10 * HOUR;
   // Two of the last six take it back before their turn, one asks us to delete the account, and one is put away in Contacts by the team.
   const rest = rows("SELECT email FROM mailing_sends WHERE mailing_id = ? AND state = 'waiting'", id).map(({ email }) => email.split('@')[0]);
   assert.equal(rest.length, 6);
-  fans = many.filter((id) => !rest.slice(0, 4).includes(id));
+  fans = many.filter((id) => !rest.slice(0, 4).includes(id)).slice(0, 41); // one of the four can be somebody who was there before the crowd
   await says(rest[0], false);
   put('UPDATE crm_people SET do_not_contact = 1, dnc_at = ?2 WHERE email = ?1', rest[1] + '@example.com', iso());
   await call('/api/application-service/deletion', { data: { confirm: true }, who: rest[2] }, 202);
