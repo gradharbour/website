@@ -8,7 +8,8 @@ import { staffReads } from '../scripts/staff-reads.mjs';
 import { MARKED, WORDS, day, inside, iso, makeWorld, worker } from '../scripts/data-world.mjs';
 
 const RealDate = Date;
-let clock = RealDate.now(), running = '';
+// Always late in the evening: what is "today" for a page is then the same at every hour this check runs (30 December 2026: it failed after 21:00 only).
+let clock = RealDate.parse(new RealDate().toISOString().slice(0, 10) + 'T22:00:00Z'), running = '';
 globalThis.Date = class extends RealDate { constructor(...args) { if (args.length) super(...args); else super(clock); } static now() { return clock; } };
 const names = ['use', 'del', 'arc'], sites = {}, emails = { use: [], del: [], arc: [] }, questions = { use: [], del: [], arc: [] }; // what leaves each site
 globalThis.fetch = async (url, init) => {
@@ -40,6 +41,8 @@ const OWN = [/^\/api\/support$/, /^\/api\/progress$/];
 const mine = ['/api/session', '/api/progress', '/api/support', '/api/sessions', '/api/application-service', '/api/me/details', '/api/me/reports', '/api/me/addresses', '/api/changes'];
 // Numbers that are drawn anew each time say nothing.
 const calm = (text) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'uuid').replace(/T\d{6}-[0-9A-Z]{8}/g, 'T');
+// What somebody did today stays done when it is put away later: the numbers of today and the column "Done".
+const withoutDone = (one) => { delete one.counts?.done; delete one.columns?.done; for (const person of Object.values(one.people || {})) delete person.done; };
 function apart(a, b, path = '') {
   if (Object.is(a, b)) return '';
   if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
@@ -58,7 +61,9 @@ for (const [who, paths] of [['owner', reads], ['admin', reads], ['desk', reads],
     if (path === '/api/staff/jobs-found' && plain.version) for (const one of [plain, gone, kept]) delete one.version; // the list of jobs is another one when a job was taken out
     if (path === '/api/staff/activity' && plain.activity) for (const one of [plain, gone, kept]) for (const line of one.activity) if (line.details) delete line.details.rows; // how long the exports above were
     if (path === '/api/staff/crm/people' && kept.people) { const n = kept.people.length; kept.people = kept.people.filter(({ email }) => email !== 'account-arc@example.net'); known += n - kept.people.length; for (const [name, number] of Object.entries(kept.counts)) if (number === plain.counts[name] + 1) kept.counts[name] -= 1; }
-    const first = apart(plain, gone), second = apart(plain, kept);
+    const first = apart(plain, gone);
+    if (/^\/api\/staff\/work(\/|$)/.test(path) && !/done=30/.test(path)) for (const one of [plain, kept]) withoutDone(one);
+    const second = apart(plain, kept);
     if (first || del.includes(WORDS.del)) wrong.push(`deleted, ${who} ${path} ${first || 'names one'}`);
     const why = who === 'ada' ? OWN.find((address) => address.test(path)) : KEPT.find(([address]) => address.test(path));
     if (why && second) counted.add(why); else if (second || JSON.stringify(kept).includes(WORDS.arc)) wrong.push(`archived, ${who} ${path} ${second || 'names one'}`);
