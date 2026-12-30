@@ -54,7 +54,7 @@
       "about": "The main answers of the customer’s form as columns, so that lists and searches can read them. A copy: the full form is profile_json in onboarding_drafts or application_permissions.",
       "row": "one customer who saved the form",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "name": "The full name.",
@@ -71,7 +71,7 @@
       "about": "What kind of job a customer wants and until when they may work: more answers of the form as columns, and the weekly goal the team set.",
       "row": "one customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "role_family": "The field of work from the older form. Not filled any more, still shown where it is there.",
@@ -89,7 +89,7 @@
       "about": "The customer’s LinkedIn page. The same link stands in the form (profile_json); this row says who set it last.",
       "row": "one customer whose link was set at least once",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "linkedin_url": "The address of the page. Empty: it was taken out.",
@@ -102,7 +102,7 @@
       "about": "Two more email addresses of a customer beside the one they sign in with: the one made only for applying, and an own one that gets a copy of the reports.",
       "row": "one customer who gave at least one of them",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "jobs_email": "The address made only for applying. It stands on the CVs and in the forms of employers. Empty: none.",
@@ -122,7 +122,7 @@
       "about": "What is true about a customer’s work life, as plain text. An agent drafts it from their own CV, a teammate checks and confirms it. Only the confirmed text is used to write CVs.",
       "row": "one customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "draft_text": "The newest draft, from an agent or typed by a teammate.",
@@ -141,7 +141,7 @@
       "about": "What the team set up for a customer, and how the customer said yes to it: by phone, WhatsApp, email or in person.",
       "row": "one step the team did for a customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "Its number.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -171,7 +171,7 @@
       "about": "May we apply for this customer? The switch, and the form with everything an application needs. There is no row until it was switched on once.",
       "row": "one customer who switched applications on",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "mode": { "about": "How the switch stands.", "values": { "active": "On: roles are looked for and applications sent.", "paused": "Paused by the customer or the team: nothing new is sent.", "withdrawn": "Stopped. It can be switched on again." } },
@@ -186,7 +186,7 @@
       "about": "Every change of the switch and the form, so that it can be shown what the customer allowed on which day.",
       "row": "one revision of a customer’s switch",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "revision": "The number of the change, as in application_permissions.",
@@ -528,7 +528,7 @@
       "about": "Emails the team sent by hand to people who hire before December 2026. Nothing new is written here: today they stand in outreach_mails.",
       "row": "one email that was sent",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "Its number.",
         "email": { "about": "Whom it went to. When that person was erased: deleted contact and the number.", "link": "hiring_contacts.email" },
@@ -571,7 +571,7 @@
       "about": "A message of a customer, from their page or by email. The team can begin one too: then message is the headline and reply is what we wrote.",
       "row": "one message, with all answers to it in support_replies",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account. From the bin of the Database page after 30 days.",
+      "kept": "As long as the account. When the account is deleted, this goes too. From the bin of the Database page after 30 days.",
       "page": ["support"],
       "columns": {
         "id": "The number of the message.",
@@ -743,7 +743,7 @@
       "about": "Emails the site sends to customers by itself: the welcome, reports, news about a service, and the link for the job mailbox. The row stays, so the same email never goes twice.",
       "row": "one email",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "page": ["report"],
       "columns": {
         "id": "What it is, in words: such as welcome- and the number of the customer, or weekly-, the customer and the day.",
@@ -891,7 +891,7 @@
       "about": "The Gmail a customer connected, so that we see what employers answer.",
       "row": "one customer who connected a Gmail",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "address": "The Gmail address. It belongs to one customer only.",
@@ -919,7 +919,7 @@
       "about": "The other way to see what employers answer: the customer’s job mailbox sends its mail on to a secret address of ours, and a small helper in that mailbox can send for them.",
       "row": "one customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "secret_hash": "The hash of the secret part of our address (jobs+...@gradharbour.com). A mail finds its customer by it.",
@@ -981,7 +981,7 @@
       "about": "Jobs that were chosen for one customer. The pages call one a role. A teammate approves it or not, and an approved role goes on to applying (applydesk_queue).",
       "row": "one job for one customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "page": ["role"],
       "columns": {
         "id": "The number of the role. Other tables call it match_id. In the older service delegated_work and applications have the same number.",
@@ -1010,7 +1010,7 @@
       "about": "The history of the decisions about roles. The database writes it by itself (trigger match_decision_event), no code does.",
       "row": "one decision",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "Counts up.",
         "match_id": { "about": "The role.", "link": "matches.id" },
@@ -1024,7 +1024,7 @@
       "about": "Roles that were applied for, and how each application stands.",
       "row": "one application, at most one for each role",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "page": ["application"],
       "columns": {
         "id": "The number of the application.",
@@ -1052,7 +1052,7 @@
       "about": "The history of every application: each change of its status. The database writes it by itself (trigger application_status_event), no code does.",
       "row": "one change of status",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "Counts up.",
         "application_id": { "about": "The application.", "link": "applications.id" },
@@ -1065,7 +1065,7 @@
       "about": "What an employer said about an application, as a short entry. Read from the customer’s job mailbox, or typed by the team.",
       "row": "one answer or piece of news",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "page": ["update"],
       "columns": {
         "id": "The number of the entry.",
@@ -1609,7 +1609,7 @@
       "about": "Accounts with a password of their own. Who signs in with Google has no row here.",
       "row": "one address with a password",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "email": "The address they sign in with.",
         "name": "Their name.",
@@ -1636,7 +1636,7 @@
       "about": "What a customer bought, and from which day to which. An owner gives it, changes it and takes it away. The price and the payment are not stored on the site.",
       "row": "one purchase of one service",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account. A purchase that was taken away stays, with removed_at.",
+      "kept": "As long as the account. When the account is deleted, this goes too. A purchase that was taken away stays, with removed_at.",
       "columns": {
         "id": "The number of the purchase.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -1657,7 +1657,7 @@
       "about": "How far a piece of work is that belongs to a service: a base CV, a LinkedIn profile, a cover letter, preparing an interview. The customer sees it on their page.",
       "row": "one piece of work of one customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "service": { "about": "Which piece of work.", "values": { "cv": "A new base CV.", "linkedin": "The LinkedIn profile.", "cover-letter": "A cover letter.", "interview": "Preparing an interview." } },
@@ -1676,7 +1676,7 @@
       "about": "The Apply queue: how far the work on a role is, and who has it in hand. A role comes here once there is something to decide, and its row stays after we applied.",
       "row": "one role",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "match_id": { "about": "The role.", "link": "matches.id" },
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -1704,7 +1704,7 @@
       "about": "Whether ApplyJet works for a customer, how much a day, and what was agreed about emails to people who hire.",
       "row": "one customer for whom ApplyJet was ever set",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "running": { "about": "Does it work?", "values": { "0": "Paused, or never started.", "1": "Started." } },
@@ -1730,7 +1730,7 @@
       "about": "A browser in the cloud that fills in the form of one role. A teammate sees it live and presses Approve and submit. The live link, passwords and codes are never stored.",
       "row": "one browser session for one role",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account. The picture goes after a year.",
+      "kept": "As long as the account. When the account is deleted, this goes too. The picture goes after a year.",
       "columns": {
         "id": "The number of the session.",
         "match_id": { "about": "The role. Only one session at a time is open for it.", "link": "matches.id" },
@@ -1757,7 +1757,7 @@
       "about": "What the cloud browser put into a form, field by field, so that everybody can see later what was said. Never a password or a code.",
       "row": "one field of one form",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "The number of the entry.",
         "session_id": { "about": "The browser session.", "link": "applydesk_cloud_sessions.id" },
@@ -1803,7 +1803,7 @@
       "about": "Links with which a customer types a log-in straight into the vault, so that no password goes through an email or a chat.",
       "row": "one link",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account. The link itself works for 48 hours, and once.",
+      "kept": "As long as the account. When the account is deleted, this goes too. The link itself works for 48 hours, and once.",
       "columns": {
         "id": "The number of the link.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -1823,7 +1823,7 @@
       "about": "The report at the end of a run: what a computer or agent found and made for one customer.",
       "row": "one finished run",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "The number of the report.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -1905,7 +1905,7 @@
       "about": "What computers and agents already sent, so that the same thing sent twice is taken once.",
       "row": "one record that was taken",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "key": "The mark of the record, 32 letters. The program makes the same one each time it sends the same thing.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -1920,7 +1920,7 @@
       "about": "The same as agent_records, for two kinds that came later. A mark stands in only one of the two tables.",
       "row": "one record that was taken",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "key": "The mark of the record, 32 letters. The program makes the same one each time it sends the same thing.",
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -1935,7 +1935,7 @@
       "about": "How the tool works for one customer. Only what differs from the settings for everybody (crm_settings, key engine). The list of settings is in server/engine-settings.mjs.",
       "row": "one customer with settings of their own",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "settings_json": { "about": "Their own settings.", "json": "The name of a setting and its value, such as schedule.min_fit: 80." },
@@ -2395,7 +2395,7 @@
       "about": "The jobs the older application service found for a customer, and how far each one is. Once its CV is written, the job is also a role of the customer, with the same number.",
       "row": "one job for one customer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": { "about": "The number of the job. The role made from it (matches) and its application have the same one.", "link": "matches.id" },
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -2428,7 +2428,7 @@
       "about": "What a customer said about a job the older service found. Nothing writes it any more. The older service still leaves out what was marked, and the customer’s download shows it.",
       "row": "one job",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "work_id": { "about": "The job.", "link": "delegated_work.id" },
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
@@ -2441,7 +2441,7 @@
       "about": "What employers wrote about jobs of the older service, found in the customer’s mailbox or told by the partner.",
       "row": "one message about one job",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "work_id": { "about": "The job.", "link": "delegated_work.id" },
         "provider_id": "The number of the message at Google or at the partner. It is read once.",
@@ -2457,7 +2457,7 @@
       "about": "Answers with the customer’s free times that the older service sends by itself when an employer asks. Only for customers who allowed it.",
       "row": "one answer",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "The number of the answer.",
         "work_id": { "about": "The job.", "link": "delegated_work.id" },
@@ -2477,7 +2477,7 @@
       "about": "Which job was applied for already, so a job that two sources list is applied for once.",
       "row": "one name of a job for one customer",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "identity_key": "What the job is known by: req: with the employer and the number of the job, or url: with its address.",
@@ -2489,7 +2489,7 @@
       "about": "Which email belongs to which job, so one email never counts for two. ApplyJet looks here too, and leaves these emails alone.",
       "row": "one email",
       "personal": "some",
-      "kept": "As long as the account. It goes when an owner deletes the account. One that could not be understood is taken out again at once.",
+      "kept": "As long as the account. When the account is deleted, this goes too. One that could not be understood is taken out again at once.",
       "columns": {
         "candidate_id": { "about": "The customer.", "link": "candidates.id" },
         "message_id": "The number Google gave the email.",
@@ -2501,7 +2501,7 @@
       "about": "Emails of the test phase to our test persons. The script in our own Google account fetches and sends them. Only used while the site runs with its test settings.",
       "row": "one email to one person",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. When the account is deleted, this goes too.",
       "columns": {
         "id": "The number of the email, a line and the address.",
         "mail_id": { "about": "The email it is a copy of.", "link": "service_mail.id" },

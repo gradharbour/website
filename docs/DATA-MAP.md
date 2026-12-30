@@ -95,7 +95,7 @@ The main answers of the customer’s form as columns, so that lists and searches
 
 - One row: one customer who saved the form.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -115,7 +115,7 @@ What kind of job a customer wants and until when they may work: more answers of 
 
 - One row: one customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -136,7 +136,7 @@ The customer’s LinkedIn page. The same link stands in the form (profile_json);
 
 - One row: one customer whose link was set at least once.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -152,7 +152,7 @@ Two more email addresses of a customer beside the one they sign in with: the one
 
 - One row: one customer who gave at least one of them.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -175,7 +175,7 @@ What is true about a customer’s work life, as plain text. An agent drafts it f
 
 - One row: one customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -197,7 +197,7 @@ What the team set up for a customer, and how the customer said yes to it: by pho
 
 - One row: one step the team did for a customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -233,7 +233,7 @@ May we apply for this customer? The switch, and the form with everything an appl
 
 - One row: one customer who switched applications on.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -251,7 +251,7 @@ Every change of the switch and the form, so that it can be shown what the custom
 
 - One row: one revision of a customer’s switch.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -628,7 +628,7 @@ Emails the team sent by hand to people who hire before December 2026. Nothing ne
 
 - One row: one email that was sent.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -678,7 +678,7 @@ A message of a customer, from their page or by email. The team can begin one too
 
 - One row: one message, with all answers to it in support_replies.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account. From the bin of the Database page after 30 days.
+- Kept: As long as the account. When the account is deleted, this goes too. From the bin of the Database page after 30 days.
 - On the Database page: Customers’ messages.
 
 | Column | Type | Must be filled | What it holds |
@@ -866,7 +866,7 @@ Emails the site sends to customers by itself: the welcome, reports, news about a
 
 - One row: one email.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: Emails to customers.
 
 | Column | Type | Must be filled | What it holds |
@@ -1029,7 +1029,7 @@ The Gmail a customer connected, so that we see what employers answer.
 
 - One row: one customer who connected a Gmail.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1063,7 +1063,7 @@ The other way to see what employers answer: the customer’s job mailbox sends i
 
 - One row: one customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1136,7 +1136,7 @@ Jobs that were chosen for one customer. The pages call one a role. A teammate ap
 
 - One row: one job for one customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: Roles for customers.
 
 | Column | Type | Must be filled | What it holds |
@@ -1167,7 +1167,7 @@ The history of the decisions about roles. The database writes it by itself (trig
 
 - One row: one decision.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1184,7 +1184,7 @@ Roles that were applied for, and how each application stands.
 
 - One row: one application, at most one for each role.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: Applications.
 
 | Column | Type | Must be filled | What it holds |
@@ -1214,7 +1214,7 @@ The history of every application: each change of its status. The database writes
 
 - One row: one change of status.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1230,7 +1230,7 @@ What an employer said about an application, as a short entry. Read from the cust
 
 - One row: one answer or piece of news.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: Employer updates.
 
 | Column | Type | Must be filled | What it holds |
@@ -1854,7 +1854,7 @@ Accounts with a password of their own. Who signs in with Google has no row here.
 
 - One row: one address with a password.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1889,7 +1889,7 @@ What a customer bought, and from which day to which. An owner gives it, changes 
 
 - One row: one purchase of one service.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account. A purchase that was taken away stays, with removed_at.
+- Kept: As long as the account. When the account is deleted, this goes too. A purchase that was taken away stays, with removed_at.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1913,7 +1913,7 @@ How far a piece of work is that belongs to a service: a base CV, a LinkedIn prof
 
 - One row: one piece of work of one customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1937,7 +1937,7 @@ The Apply queue: how far the work on a role is, and who has it in hand. A role c
 
 - One row: one role.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1968,7 +1968,7 @@ Whether ApplyJet works for a customer, how much a day, and what was agreed about
 
 - One row: one customer for whom ApplyJet was ever set.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -1997,7 +1997,7 @@ A browser in the cloud that fills in the form of one role. A teammate sees it li
 
 - One row: one browser session for one role.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account. The picture goes after a year.
+- Kept: As long as the account. When the account is deleted, this goes too. The picture goes after a year.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2027,7 +2027,7 @@ What the cloud browser put into a form, field by field, so that everybody can se
 
 - One row: one field of one form.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2079,7 +2079,7 @@ Links with which a customer types a log-in straight into the vault, so that no p
 
 - One row: one link.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account. The link itself works for 48 hours, and once.
+- Kept: As long as the account. When the account is deleted, this goes too. The link itself works for 48 hours, and once.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2102,7 +2102,7 @@ The report at the end of a run: what a computer or agent found and made for one 
 
 - One row: one finished run.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2196,7 +2196,7 @@ What computers and agents already sent, so that the same thing sent twice is tak
 
 - One row: one record that was taken.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2214,7 +2214,7 @@ The same as agent_records, for two kinds that came later. A mark stands in only 
 
 - One row: one record that was taken.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2232,7 +2232,7 @@ How the tool works for one customer. Only what differs from the settings for eve
 
 - One row: one customer with settings of their own.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2779,7 +2779,7 @@ The jobs the older application service found for a customer, and how far each on
 
 - One row: one job for one customer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2815,7 +2815,7 @@ What a customer said about a job the older service found. Nothing writes it any 
 
 - One row: one job.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2831,7 +2831,7 @@ What employers wrote about jobs of the older service, found in the customer’s 
 
 - One row: one message about one job.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2850,7 +2850,7 @@ Answers with the customer’s free times that the older service sends by itself 
 
 - One row: one answer.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2873,7 +2873,7 @@ Which job was applied for already, so a job that two sources list is applied for
 
 - One row: one name of a job for one customer.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2888,7 +2888,7 @@ Which email belongs to which job, so one email never counts for two. ApplyJet lo
 
 - One row: one email.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: As long as the account. It goes when an owner deletes the account. One that could not be understood is taken out again at once.
+- Kept: As long as the account. When the account is deleted, this goes too. One that could not be understood is taken out again at once.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
@@ -2903,7 +2903,7 @@ Emails of the test phase to our test persons. The script in our own Google accou
 
 - One row: one email to one person.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. When the account is deleted, this goes too.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
