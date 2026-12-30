@@ -120,7 +120,7 @@ function follow(down, target, { from, move, end }) {
   if (drop && !down.isPrimary) return; // a second finger: one thing at a time
   drop?.(); // the end of the drag before never came
   let held = false;
-  const wide = innerWidth, low = small.matches;
+  const wide = innerWidth, low = small.matches, other = () => innerWidth !== wide || small.matches !== low;
   const go = (event) => {
     if (event.pointerId !== down.pointerId) return;
     if (!event.buttons) { finish(false); letGo(); return; } // it was let go where the page did not hear it
@@ -137,10 +137,10 @@ function follow(down, target, { from, move, end }) {
   const stop = (event) => {
     if (event.pointerId !== down.pointerId) return;
     if (held) letGo();
-    finish(event.type === 'pointerup');
+    finish(event.type === 'pointerup' && !other()); // it may be let go before the page hears that the window has another shape
   };
   const key = (event) => { if (event.key === 'Escape' && held) { event.preventDefault(); event.stopImmediatePropagation(); drop(); } };
-  const turned = () => { if (innerWidth !== wide || small.matches !== low) drop(); }; // not when only the address bar of a phone goes away
+  const turned = () => { if (other()) drop(); }; // not when only the address bar of a phone goes away
   const heard = [['pointermove', go], ['pointerup', stop], ['pointercancel', stop], ['keydown', key, true], ['resize', turned]];
   const finish = (keep) => {
     for (const one of heard) removeEventListener(...one);

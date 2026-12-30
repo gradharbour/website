@@ -9,6 +9,9 @@ const world = await makeWorld(['use', 'arc', 'del']), { env, row, rows } = world
 // Enough leads for two parts of the list, newest first: "Many 0" came a minute ago, and those after "Many 39" stand below the leads of the made-up site.
 for (let n = 0; n < 60; n += 1) world.add('funnel_leads', { id: 'many-' + n, name: 'Many ' + n, email: `many${n}@example.net`, phone: '+3538755510' + (10 + n), target_role: 'Data analyst', country: 'IE', blocker: 'no_replies', visa_type: 'Stamp 1G', recommended_service: 'application-support', score: 60,
   consent_version: '1', status: ['new', 'contacted', 'closed'][n % 3], source: 'fit-check', created_at: iso(n < 40 ? -(n * 10 + 1) / 1440 : -20 - n), updated_at: iso(-1) });
+// What is stored: three files as the daily backup found them, one of them gone since, and the backup of an hour ago.
+for (const [key, size, gone_at] of [['a', 5242880, null], ['b', 2097152, null], ['c', 9437184, iso(-1)]]) world.add('ops_backup_files', { key, etag: key, size, copied_at: iso(-2), gone_at });
+world.add('ops_runs', { id: 'saved', job: 'backup', status: 'ok', started_at: iso(-1 / 24), finished_at: iso(-1 / 24), detail: '{}' });
 const browser = await openBrowser('database page', { worker, env, people: { owner: as('owner'), admin: as('admin'), desk: as('desk') } });
 if (!browser) { console.log('database page: no local Chrome, skipped.'); process.exit(0); }
 
@@ -33,18 +36,25 @@ try {
   await page.sees('.dp-kind', 'Leads');
   await page.quiet();
   assert.equal(await page.run("document.querySelector('#staff-tabs a[aria-current]')?.hash"), PAGE, 'the menu shows where one is');
-  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-group > h3')].map((one) => one.textContent)"), ['People', 'Storage', 'Messages', 'Emails', 'Jobs', 'Files', 'Team']);
+  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-group > h3')].map((one) => one.textContent)"), ['People', 'Files', 'Messages', 'Emails', 'Jobs', 'Team', 'Storage']);
   const { groups } = await world.call('/api/staff/data'), kinds = groups.flatMap((group) => group.kinds);
   for (const kind of kinds) assert.equal(await number(page, kind.kind), kind.n, kind.name);
   assert.match(await page.text('#dp-status'), /^\d+ records$/);
-  assert.equal(await page.text('.dp-space p'), '7 MB of 500 MB used');
+  assert.match(await page.text('.dp-space ul'), /^Records 7 MB of 500 MB 2 files 7 MB Last backup (\d\d:\d\d|\d+ [A-Z][a-z]+)$/);
   // Compact: the head is one row, all groups are in sight on a laptop, and no column ends far above the longest one.
-  const { top, ends, low } = await page.run(`(() => { const bottom = (one) => one.getBoundingClientRect().bottom, first = document.querySelector('.dp-group').getBoundingClientRect().top;
-    return { top: first - document.getElementById('dp-root').getBoundingClientRect().top, ends: [...document.querySelectorAll('.dp-column')].map((one) => bottom(one)), low: bottom(document.getElementById('dp-root')) }; })()`);
-  assert.ok(top < 90, `the groups begin ${top} px under the edge of the page`);
-  assert.ok(Math.max(...ends) - Math.min(...ends) < 24, 'a column that is much shorter leaves a hole: ' + ends.map(Math.round));
-  assert.ok(low < 768, `the first page ends at ${low} px`);
   await steady(page, 'the first page');
+  for (const [width, columns, head, most] of [[1440, 3, 90, 768], [1600, 4, 90, 640], [1024, 2, 140, 960]]) {
+    await page.ask('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.until(`document.querySelectorAll('.dp-column').length === ${columns}`, columns + ' columns in a window of ' + width + ' px');
+    const { top, ends, low } = await page.run(`(() => { const bottom = (one) => one.getBoundingClientRect().bottom, first = document.querySelector('.dp-group').getBoundingClientRect().top;
+      return { top: first - document.getElementById('dp-root').getBoundingClientRect().top, ends: [...document.querySelectorAll('.dp-column')].map((one) => bottom(one)), low: bottom(document.getElementById('dp-root')) }; })()`);
+    assert.ok(top < head, `the groups begin ${top} px under the edge of a page of ${width} px`);
+    assert.ok(Math.max(...ends) - Math.min(...ends) < 24, `a column that is much shorter leaves a hole in a page of ${width} px: ` + ends.map(Math.round));
+    assert.ok(low < most, `the first page ends at ${low} px in a window of ${width} px`);
+  }
+  await page.ask('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.until("document.querySelectorAll('.dp-column').length === 3", 'three columns again');
+  await steady(page, 'a window that changes'); await page.quiet();
 
   const leads = kinds.find((kind) => kind.kind === 'lead');
   await page.click('.dp-kind', 'Leads');
@@ -227,7 +237,7 @@ try {
   assert.deepEqual(await buttons(page, '.dp-places button'), ['In use', 'Churned1', 'Deleted1', 'All']);
   assert.equal(await page.text('.dp-note'), 'Nothing goes by itself: your team decides.');
   await tick('Ben Customer');
-  assert.deepEqual(await buttons(page, '.dp-bar button'), ['Keep 1', 'Churn 1', 'Delete 1']);
+  assert.deepEqual(await buttons(page, '.dp-bar button'), ['Email 1', 'Keep 1', 'Churn 1', 'Delete 1']);
   await page.click('.dp-bar button', 'Keep 1');
   await toast(page, '“Ben Customer” kept.');
   await page.sees('.dp-kind-list .dp-marks', 'Kept');
@@ -282,7 +292,7 @@ try {
   assert.equal(stands(), 'churned');
   // Deleted, it has 28 days, and can be kept: from the message, and from the record under Deleted. The list that was open a moment ago has it at once.
   await tick('Ben Customer');
-  assert.deepEqual(await buttons(page, '.dp-bar button'), ['Keep 1', 'Delete 1']);
+  assert.deepEqual(await buttons(page, '.dp-bar button'), ['Email 1', 'Keep 1', 'Delete 1']);
   await page.click('.dp-bar button', 'Delete 1');
   await toast(page, '“Ben Customer” deleted. It goes in 28 days, and they get an email.');
   assert.deepEqual([leaves(), await titles(page)], [{ how: 'team', day: day(28) }, ['Account Archword']]);
@@ -371,7 +381,7 @@ try {
   await slow.run(`addEventListener('popstate', () => { location.hash = '${PAGE}?kind=account&place=archived'; }, { once: true }); 1`);
   await slow.press('Escape');
   await slow.click('.dp-kind-list input[aria-label="Choose Account Archword"]');
-  assert.deepEqual(await buttons(slow, '.dp-bar button'), ['Keep 1']);
+  assert.deepEqual(await buttons(slow, '.dp-bar button'), ['Email 1', 'Keep 1']);
   assert.deepEqual(slow.problems.filter((one) => !one.includes('500')), []);
   await slow.close();
   const desk = await browser.open('desk', '/staff' + PAGE);
@@ -417,14 +427,16 @@ try {
   await phone.sideways(async (name) => { assert.equal(await phone.run('document.documentElement.scrollWidth <= innerWidth'), true, name + ' scrolls sideways'); await phone.sees('.dp-bar button', 'Archive 1'); });
   await phone.click('.dp-bar button', 'Archive 1');
   await toast(phone, 'archived.');
-  // Three things to do stand in one row, beside the tick.
+  // Four things to do stand in two rows, the email beside the tick. Three stand in one row with it.
   world.sql.exec("DELETE FROM service_deletion_requests WHERE candidate_id = 'acc-del'");
-  await phone.run(`location.hash = '${PAGE}?kind=account'; 1`);
-  await phone.click('.dp-kind-list input[aria-label="Choose Account Deleword"]');
-  assert.deepEqual(await buttons(phone, '.dp-bar button'), ['Keep 1', 'Churn 1', 'Delete 1']);
-  const bar = await phone.run("[...document.querySelectorAll('.dp-bar > *')].filter((one) => one.checkVisibility()).map((one) => { const { top, height, width } = one.getBoundingClientRect(); return [Math.round(top + height / 2), width >= 40 && height >= 40]; })");
-  assert.deepEqual([new Set(bar.map(([middle]) => middle)).size, bar.map(([, large]) => large)], [1, [true, true, true, true]], 'the bar on a phone: ' + JSON.stringify(bar));
-  await wide('the bar with three things to do');
+  for (const [place, name, texts, rows_] of [['use', 'Account Deleword', ['Email 1', 'Keep 1', 'Churn 1', 'Delete 1'], [2, 3]], ['archived', 'Account Archword', ['Email 1', 'Keep 1', 'Delete 1'], [4]]]) {
+    await phone.run(`location.hash = '${PAGE}?kind=account&place=${place}'; 1`);
+    await phone.click(`.dp-kind-list input[aria-label="Choose ${name}"]`);
+    assert.deepEqual(await buttons(phone, '.dp-bar button'), texts);
+    const bar = await phone.run("[...document.querySelectorAll('.dp-bar > *')].filter((one) => one.checkVisibility()).map((one) => { const { top, height, width } = one.getBoundingClientRect(); return [Math.round(top + height / 2), width >= 40 && height >= 40]; })");
+    assert.deepEqual([[...new Set(bar.map(([middle]) => middle))].map((middle) => bar.filter(([other]) => other === middle).length), bar.every(([, large]) => large)], [rows_, true], 'the bar on a phone: ' + JSON.stringify(bar));
+    await wide('the bar with ' + texts.length + ' things to do');
+  }
   assert.deepEqual(phone.problems, []);
   assert.ok(rows("SELECT id FROM funnel_leads WHERE shelf = 'archived' AND id LIKE 'many-%'").length, 'the one that was ticked is archived');
   // The name of every list stands on the page as a whole, beside Refresh, also on a small phone.

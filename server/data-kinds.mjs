@@ -60,9 +60,10 @@ const DP_KINDS = {
       self: ['They deleted it', 'bad'], team: ['Our team deleted it', 'bad'], asked: ['Asked us to delete it', 'bad'] },
     find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
     more: `(SELECT location FROM candidate_profiles WHERE candidate_id = r.id) AS location, (SELECT target_roles FROM candidate_profiles WHERE candidate_id = r.id) AS roles, (SELECT filename FROM candidate_cvs WHERE candidate_id = r.id) AS cv,
+      CASE WHEN ${mailTipsAgreed('r.email')} THEN 'agreed' WHEN r.tips = 'no' THEN 'said-no' ELSE 'no-answer-yet' END AS tips_say,
       COALESCE(${dpLeaves('x.requested_at')}, r.standing_at) AS shelf_at, CASE WHEN ${DP_LEAVING} THEN ${dpLeaves('x.by_email')} ELSE r.standing_by END AS shelf_by, ${dpLeaves('x.goes_on')} AS goes_on,
       CASE WHEN ${DP_LEAVING} THEN COALESCE(${dpLeaves('x.how')}, 'asked') WHEN r.standing_by = 'self' THEN 'left' ELSE 'churned' END AS how, CASE WHEN ${DP_KEPT} THEN r.standing_by END AS kept_by, CASE WHEN ${DP_KEPT} THEN r.standing_at END AS kept_at`,
-    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last used', 'used_on', 'day'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff'], ['Kept by', 'kept_by', 'staff'], ['Kept on', 'kept_at', 'when']],
+    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last used', 'used_on', 'day'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Tips and offers by email', 'tips_say', 'words'], ['Responsible', 'lead_email', 'staff'], ['Kept by', 'kept_by', 'staff'], ['Kept on', 'kept_at', 'when']],
     shelf: 'churn', leave: true, days: ACCOUNT_DAYS, mark: `CASE WHEN ${DP_LEAVING} THEN 'deleted' WHEN ${DP_CHURNED} THEN 'archived' END`, put: accountDecides,
     guard: async (env) => { const team = await teamAccounts(env); return ({ email }) => (team.has(String(email).toLowerCase()) ? DP_TEAMMATE : ''); },
     stop: [[`${dpLeaves('x.how')} = 'self'`, 'They deleted the account themselves. Only they can keep it, in their own dashboard.', ['keep', 'restore']],
@@ -93,7 +94,8 @@ const DP_KINDS = {
       ['r.do_not_contact = 1', 'Nobody may write to this person, and the record keeps that promise. Archive it instead.', 'delete']],
     gone: async (db, ids, { user, at }) => {
       const rows = await all(stmt(db, `SELECT email FROM crm_people WHERE merged_into ${dpIn} OR (id ${dpIn} AND shelf = 'deleted')`, ids));
-      return [stmt(db, `DELETE FROM crm_people WHERE merged_into ${dpIn}`, ids), dpBin(db, 'crm_people', ids), // an import does not bring them back (crm-records.mjs)
+      return [stmt(db, `DELETE FROM mailing_sends WHERE person_id IN (SELECT id FROM crm_people WHERE id ${dpIn} AND shelf = 'deleted')`, ids), // which marketing email they got
+        stmt(db, `DELETE FROM crm_people WHERE merged_into ${dpIn}`, ids), dpBin(db, 'crm_people', ids), // an import does not bring them back (crm-records.mjs)
         stmt(db, "INSERT OR IGNORE INTO crm_suppressions (email_hash, reason, created_by, created_at) SELECT value, 'erased', ?2, ?3 FROM json_each(?1)", JSON.stringify(await Promise.all(rows.map((row) => recHash(row.email.toLowerCase())))), user, at)];
     } },
   company: { group: 'people', name: 'Companies', one: 'company', area: 'other', table: 'crm_companies', at: 'r.created_at', base: 'r.merged_into IS NULL', title: 'r.name', sub: "concat_ws(' · ', r.domain, r.industry, r.city)",
@@ -179,6 +181,11 @@ const DP_KINDS = {
     links: { hr: 'r.email = (SELECT email FROM outreach_mails WHERE id = ?1) COLLATE NOCASE', role: 'r.id = (SELECT match_id FROM outreach_mails WHERE id = ?1)', job: 'r.id = (SELECT job_id FROM outreach_mails WHERE id = ?1)' }, shelf: 'archive',
     fixed: 'It says what we wrote to whom, so it cannot be deleted or changed here. Its text is changed in its round, under Hiring contacts.',
     stop: [["r.state NOT IN ('sent', 'bounced', 'stopped')", 'This email still belongs to a round. Stop the round first, under Hiring contacts.']] },
+  offer: { group: 'emails', name: 'Marketing emails', one: 'marketing email', table: 'mailing_sends', join: 'JOIN mailings g ON g.id = r.mailing_id', by: dpOf('r.email'), email: 'r.email', at: 'COALESCE(r.sent_at, r.made_at)', title: 'g.subject',
+    sub: "concat_ws(' · ', NULLIF(r.first_name, ''), r.email)", state: "CASE WHEN r.left_at IS NOT NULL THEN 'left' WHEN r.state = 'waiting' AND g.state = 'stopped' THEN 'stopped' ELSE r.state END",
+    states: { waiting: ['Waits', 'info'], sending: ['On its way', 'info'], sent: ['Sent', 'good'], left: ['Unsubscribed', 'warn'], failed: ['Not sent', 'bad'], skipped: ['Took it back', 'muted'], stopped: ['Stopped', 'muted'] }, find: ['g.subject', 'r.email', 'r.first_name'],
+    more: '(SELECT body FROM mailings WHERE id = r.mailing_id) AS body, (SELECT by_email FROM mailings WHERE id = r.mailing_id) AS by_email', fields: [['To', 'email', 'email'], ['Sent', 'sent_at', 'when'], ['Unsubscribed', 'left_at', 'when'], ['Written by', 'by_email', 'staff']], text: 'body',
+    keeps: `Deleted ${dpLong(MAILING_KEEP_DAYS)} after everybody had it.`, fixed: 'It says what we wrote to whom. An email is written, stopped and sent on under Growth, Email marketing.' },
   auto: { group: 'emails', name: 'Automatic emails', one: 'automatic email', table: 'crm_jobs', base: "r.kind = 'mail'", by: dpOf('r.recipient'), email: 'r.recipient', at: 'r.created_at', title: "r.topic || ' ' || r.dedupe",
     titles: (text) => crmJobLabel(text.split(' ')[0], text.slice(text.indexOf(' ') + 1)), sub: "COALESCE(r.recipient, 'The team')",
     state: "CASE WHEN r.done_at IS NULL THEN 'waits' WHEN r.error IS NOT NULL THEN 'failed' ELSE 'sent' END", states: { sent: ['Done', 'good'], waits: ['Waits', 'info'], failed: ['Failed', 'bad'] }, find: ['r.topic', 'r.recipient'], keeps: 'Deleted 30 days after it went.',

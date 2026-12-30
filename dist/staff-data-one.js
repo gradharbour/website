@@ -27,6 +27,7 @@ const WHERE = {
   website: ['Open in Messages', ({ id, title }) => openWork({ kind: 'website', id, who: title })],
   support: ['Open in Messages', ({ id }) => openWork({ kind: 'support', id })],
   reply: ['Open in Messages', ({ id }) => { location.hash = '#messages?email=' + encodeURIComponent(id); }],
+  offer: ['Open in Growth', page('#mailings')],
   chat: ['Open in WhatsApp', ({ id }) => openWork({ kind: 'chat', id })],
   draft: ['Open in Messages', ({ id }) => openWork({ kind: 'draft', id })],
   report: ['Open customer', ({ customer }) => openCustomer({ id: customer, tab: 'emails' })],

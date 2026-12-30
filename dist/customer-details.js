@@ -2,7 +2,7 @@
 // the email addresses, the job-search mailbox, and the account's data. Each part of the form is saved on its own (PUT /api/me/details saves what is sent). Saving is
 // all the customer does: our team decides on every role and every CV. The save that completes the details turns applications on.
 import { api, byId, dateLabel, own, run, tell, viewing } from '/portal-shared.js';
-import { chip, el, have, me, plural, problem, read, set, sure, toast, use, weApply } from '/customer-kit.js';
+import { chip, el, have, me, plural, problem, read, saveTips, set, sure, toast, use, weApply } from '/customer-kit.js';
 
 const view = byId('profile');
 const DATELESS = ['citizen', 'eu-eea-uk', 'stamp-4']; // a status without an end date
@@ -296,6 +296,19 @@ byId('personal-again').addEventListener('click', async ({ target }) => {
   target.disabled = false;
 });
 
+// Tips and offers by email: saved with the tick itself, so it stands under the Save of the addresses.
+const tips = byId('tips-on');
+tips.addEventListener('change', async () => {
+  tips.disabled = true;
+  try { await saveTips(tips.checked); } catch (error) { tips.checked = !tips.checked; tell(addressesSaid, error.message, true); }
+  tips.disabled = false;
+  tips.focus();
+});
+function showTips(details) {
+  byId('tips-line').hidden = details.deletion;
+  tips.checked = details.tips.on;
+}
+
 const boxSaid = byId('mailbox-said');
 const connect = byId('mailbox-connect');
 const disconnect = byId('mailbox-disconnect');
@@ -429,6 +442,7 @@ use('details', (details) => {
   byId('details-parts').hidden = false;
   showCv(details);
   showState();
+  showTips(details);
   showMailbox(details);
   showData(details);
   if (me.fixed) for (const control of view.querySelectorAll('input, select, textarea, button:not(.cp-link)')) control.disabled = true;

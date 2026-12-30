@@ -15,6 +15,7 @@
 // tells the page with gh:work-changed: { changed: [{ kind, id, own, person, due, customer }], leads: [{ id, lead, person }], refused }.
 // teamChanged() (staff-crm-kit.js) says with the same event, and team: true in it, that somebody is away or back, has another limit or left.
 import { api } from '/portal-shared.js';
+import { sheetIsOpen } from '/dash-detail.js';
 import { dayLabel, el, whenStaffReady } from '/staff-crm-kit.js';
 import { hang } from '/staff-customer-kit.js';
 import { personFace } from '/staff-animals.js';
@@ -116,7 +117,7 @@ const change = (from, to, count = 1) => known?.then(({ people }) => {
 
 // ---------- The message ----------
 // Its words are read out. It stays longer than other messages, because Undo here takes back what is saved, and it goes with its ×.
-// In a window that is open over the page (a customer), nothing behind it can be pressed: there the message is in the window.
+// In a window that is open over the page (a customer), nothing behind it can be pressed: there the message is in the window. About something that was done in an open sheet it stands over that sheet.
 const region = () => {
   const over = [...document.querySelectorAll('dialog[open]')].at(-1);
   return (over ? over.querySelector('.d-toasts') : document.querySelector('body > .d-toasts')) || (over || document.body).appendChild(el('div', { class: 'd-toasts', role: 'status', 'aria-live': 'polite' }));
@@ -124,7 +125,7 @@ const region = () => {
 export function workToast(text, { undo = null, bad = false, seconds = undo ? 30 : 8 } = {}) {
   const back = undo ? el('button', { type: 'button', class: 'wk-undo', text: 'Undo' }) : null;
   const kept = seconds > 60; // what was shared out can be taken back for ten minutes, also when something else is done meanwhile
-  const toast = el('div', { class: 'd-toast wk-toast' + (bad ? ' is-error' : '') + (kept ? ' is-kept' : '') }, el('span', { text }), back,
+  const toast = el('div', { class: 'd-toast wk-toast' + (bad ? ' is-error' : '') + (kept ? ' is-kept' : '') + (sheetIsOpen() ? ' is-over' : '') }, el('span', { text }), back,
     el('button', { type: 'button', class: 'wk-toast-x', 'aria-label': 'Close this message', text: '×', onclick: () => toast.remove() }));
   const box = region();
   document.querySelectorAll(kept ? '.wk-toast' : '.wk-toast:not(.is-kept)').forEach((other) => other.remove()); // the newest one only: its Undo is about what was pressed last

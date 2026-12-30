@@ -5,10 +5,10 @@
 // What is on screen stands in the address, so Back, Forward and a link do what one expects. A page that was open a moment ago is drawn at once from what is kept
 // here, and is read again when it is old.
 import { api, byId } from '/portal-shared.js';
-import { action, number } from '/staff-jobs-rows.js';
+import { action, number, words } from '/staff-jobs-rows.js';
 import { helpButton } from '/staff-help.js';
 import { icon } from '/staff-icons.js';
-import { inUse, onNews, onScreen, onTabOpen, pause, whenFree } from '/staff-desk.js';
+import { inUse, onNews, onScreen, onTabOpen, pause, time, whenFree } from '/staff-desk.js';
 import { el, say, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 import { PLACES, keyOf, kindList, lineOf, mover, placeOf, recordRow, records, shift } from '/staff-data-list.js';
 import { openedRecord } from '/staff-data-one.js';
@@ -20,13 +20,13 @@ const LETTERS = 2;    // a search begins with so many
 const NONE = { kind: '', place: 'use', state: '', q: '', of: '', with: '', open: '' };
 // The colour of a group and the picture of a kind (staff-icons.js).
 const TONES = { people: null, messages: 'good', emails: 'violet', jobs: 'warn', files: 'teal', team: 'muted' };
-const PICTURES = { customer: 'people', account: 'person', lead: 'growth', contact: 'person', company: 'building', hr: 'persons', call: 'phone', signup: 'star', website: 'globe', support: 'chat', mail: 'mail', chat: 'phonechat', reply: 'reply', draft: 'pen', report: 'mail', hrmail: 'plane', auto: 'clock',
+const PICTURES = { customer: 'people', account: 'person', lead: 'growth', contact: 'person', company: 'building', hr: 'persons', call: 'phone', signup: 'star', website: 'globe', support: 'chat', mail: 'mail', chat: 'phonechat', reply: 'reply', draft: 'pen', report: 'mail', hrmail: 'plane', offer: 'mail', auto: 'clock',
   job: 'briefcase', role: 'star', application: 'sent', update: 'bell', cv: 'file', version: 'pen', task: 'task', log: 'list' };
 // The columns of the first page, about as long as each other, so that no corner stays empty: four, two or one of them where the window has room for that, else three.
-// 'space' says how much of the storage is used.
+// 'space' says how much is stored, and when it was last copied.
 const WINDOWS = [['(min-width: 1560px)', [['people'], ['messages', 'files'], ['emails', 'team'], ['jobs', 'space']]], ['(max-width: 720px)', [['people', 'messages', 'emails', 'jobs', 'files', 'team', 'space']]],
-  ['(max-width: 1100px)', [['people', 'messages', 'space'], ['emails', 'jobs', 'files', 'team']]]].map(([size, columns]) => ({ at: matchMedia(size), columns }));
-const columnsNow = () => WINDOWS.find(({ at }) => at.matches)?.columns || [['people', 'space'], ['messages', 'emails'], ['jobs', 'files', 'team']];
+  ['(max-width: 1100px)', [['people', 'messages', 'files'], ['emails', 'jobs', 'team', 'space']]]].map(([size, columns]) => ({ at: matchMedia(size), columns }));
+const columnsNow = () => WINDOWS.find(({ at }) => at.matches)?.columns || [['people', 'files'], ['messages', 'emails'], ['jobs', 'team', 'space']];
 const here = () => location.hash.split('?')[0] === PLACE;
 const viewOf = ({ kind, q, of }) => (kind ? 'list' : of || q.length >= LETTERS ? 'found' : 'start');
 
@@ -131,9 +131,11 @@ function start(session) {
     })));
     const parts = new Map(groups.map((one) => [one[0].group, card(one)]));
     if (at.place === 'use' && store.space) {
-      const { used, most } = store.space, bar = el('span', { class: 'dp-meter' });
+      const { used, most, files, held, saved } = store.space, bar = el('span', { class: 'dp-meter' });
+      const fact = (picture, name, value, more) => el('li', {}, el('div', { class: 'dp-kind dp-fact' }, icon(picture, 'muted'), el('span', { class: 'dp-kind-name', text: name }), el('span', { class: 'dp-kind-n' }, value), more));
       bar.style.setProperty('--used', Math.min(100, Math.max(1, used / most * 100)) + '%');
-      parts.set('space', el('section', { class: 'dp-group dp-space' }, el('h3', { text: 'Storage' }), el('p', {}, el('span', { text: size(used) + ' of ' + size(most) + ' used' }), bar)));
+      parts.set('space', el('section', { class: 'dp-group dp-space' }, el('h3', { text: 'Storage' }), el('ul', {}, fact('database', 'Records', size(used) + ' of ' + size(most), bar),
+        fact('file', words(files, 'file', 'files'), size(held)), fact('clock', 'Last backup', time(saved) || 'none yet'))));
     }
     cards.replaceChildren(...columnsNow().map((names) => names.map((group) => parts.get(group)).filter(Boolean)).filter((some) => some.length).map((some) => el('div', { class: 'dp-column' }, some)));
     return groups.length ? cards : none;

@@ -98,6 +98,9 @@ export async function makeWorld(marks = ['use']) {
   add('crm_jobs', { id: 'cj-1', kind: 'mail', topic: 'booking-reminder', ref_id: 'i-use', recipient: 'lead-use@example.net', dedupe: 'booking-reminder:i-use', not_before: iso(-2), created_at: iso(-3), done_at: iso(-2) });
   add('outreach_rounds', { id: 'round-1', name: 'First round', state: 'done', choice_json: '{}', made_by: 'owner@example.com', made_at: iso(-12), started_by: 'owner@example.com', started_at: iso(-12) });
 
+  // One email with tips, and below it goes to a contact and to an account of each mark (server/mailings.mjs).
+  add('mailings', { id: 'm-1', subject: 'Three tips ' + WORDS.use, body: 'Read the advert twice. ' + WORDS.use, link: 'call', audience: '["accounts","contacts"]', state: 'done', people: 9, sent: 9, by_email: 'owner@example.com', created_at: iso(-12), over_at: iso(-12) });
+
   // ---------- The same records, once for each mark ----------
   for (const [turn, mark] of marks.entries()) {
     const word = WORDS[mark], put_away = MARKS[mark] ? { shelf: MARKS[mark], shelf_at: iso(-2), shelf_by: 'owner@example.com' } : {}, hour = (days, n = 0) => iso(days + (turn * 3 + n) / 24);
@@ -130,6 +133,7 @@ export async function makeWorld(marks = ['use']) {
     add('crm_companies', { id: 'co-' + mark, name: 'Company ' + word, domain: mark + '.example', kind: 'employer', industry: 'Ships', city: 'Cork', source: 'manual', created_by: 'owner@example.com', created_at: hour(-15), updated_by: 'owner@example.com', updated_at: hour(-15), ...put_away });
     add('crm_people', { id: 'p-' + mark, email: guest('person'), first_name: 'Person', last_name: word, phone: '+353 85 200 30' + (10 + turn), job_title: 'Buyer', company_id: 'co-' + mark, city: 'Cork', kind: 'employer', source: 'manual', created_by: 'owner@example.com', created_at: hour(-14),
       updated_by: 'owner@example.com', updated_at: hour(-14), last_activity_at: hour(-13), tags: JSON.stringify(['tag-' + word.toLowerCase()]), needs_review: 1, review_reason: 'Two ' + word, owner_email: 'admin@example.com', ...put_away });
+    for (const [n, of] of ['person', 'account'].entries()) add('mailing_sends', { id: `m-1.${n}-${mark}`, mailing_id: 'm-1', person_id: n ? 'pa-' + mark : 'p-' + mark, email: guest(of), first_name: 'Person', state: 'sent', sent_at: hour(-12), made_at: hour(-12) });
     add('crm_activities', { id: 'act-' + mark, kind: 'note', subject: 'Note', body: 'We spoke. ' + word, occurred_at: hour(-13), source: 'manual', person_id: 'p-' + mark, created_by: 'admin@example.com', created_at: hour(-13) });
     add('hiring_contacts', { id: 'h-' + mark, email: 'hr-' + mark + '@acme.ie', full_name: 'Nora ' + word, title: 'HR Manager', company: 'Acme', company_domain: 'acme.ie', company_key: 'acme', kind: 'hr', verification: 'printed', source: 'Upload', country: 'IE', note: 'Note ' + word, tag: 'tag ' + word,
       source_url: 'https://www.acme.ie/team', source_on: day(-3), synced_by: 'owner@example.com', created_at: hour(-10), updated_at: hour(-10), ...put_away });

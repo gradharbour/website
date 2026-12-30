@@ -854,6 +854,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('crm_jobs',{id:'job-'+tag,kind:'mail',topic:'booking-reminder',ref_id:'call-'+tag,recipient:email,dedupe:'ending:'+tag});
     put('pilot_notice_deliveries',{id:'notice-'+tag,mail_id:'mail-'+tag,recipient:email});
     put('crm_people',{id:'contact-'+tag,email,first_name:name.split(' ')[0],last_name:name.split(' ')[1],phone:person.phone,source:'manual',candidate_id:c});
+    put('mailings',{id:team,subject:'Three tips',audience:'[]',state:'done'});
+    put('mailing_sends',{id:team,mailing_id:team,person_id:'contact-'+tag,email});
     put('crm_activities',{id:'act-'+tag,person_id:'contact-'+tag,kind:'note',body:note});
     put('crm_deals',{id:team,name:'Deal with '+name,person_id:'contact-'+tag});
     put('wa_chats',{id:'chat-'+tag,wa_id:person.digits,name});

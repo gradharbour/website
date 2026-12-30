@@ -124,8 +124,12 @@ html:root[data-theme] body.customer-page.dash #customer-home .c-next-item { min-
 .customer-page #customer-home .c-next-text strong { font: 620 15px/1.35 var(--font); }
 .customer-page #customer-home .c-next-text span { color: var(--muted); font-size: 13.5px; }
 .customer-page #customer-home .c-next-item.is-key .cp-ico { background: var(--k); color: var(--k-ink); }
+/* The question about tips by email, with its two answers under it. */
+html:root[data-theme] body.customer-page.dash #customer-home .c-next-item.is-ask { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
+.customer-page .c-next-answers { display: flex; grid-column: 2; gap: 8px; }
+.customer-page .c-next-answers > .button { margin: 0; }
 .customer-page #customer-home .cp-line { min-height: 54px; padding: 8px; margin-inline: -8px; width: calc(100% + 16px); border-radius: 14px; }
-@media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash #customer-home :is(.c-next-item, .cp-line):hover { background: var(--cg-row); } }
+@media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash #customer-home :is(.c-next-item:not(.is-ask), .cp-line):hover { background: var(--cg-row); } }
 .customer-page .cp-line > .cp-ico { flex: none; }
 /* The subject of an email can be long: one line of it, the rest stands in the history of the role. */
 .customer-page .is-reply .cp-row-main > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

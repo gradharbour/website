@@ -359,6 +359,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
 - Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
 - HR emails (`OUTREACH_KEEP`, `server/outreach-keep.mjs`): sent ones and their answers 365 days, ones that never left 30 days after the round, rounds 365 days. A first email that still waits 45 days after Start, and a second one 10 days after its day, is stopped. A named person from an upload to whom nobody wrote: 30 days, also when an email still waits for them. A person who got an email: 365 days after the last one.
+- Which marketing email went to whom: 90 days after everybody had it (`MAILING_KEEP_DAYS`, [EMAIL-MARKETING.md](EMAIL-MARKETING.md)). The numbers of the email stay.
 - Jobs from Scrape Studio: 7 days after their employer last showed them, or the days the team chose under Operations > Jobs found > Requests (5 to 90). Finished requests to it: the same days. The employers it reads stay; one is only switched off.
 - What somebody deleted on the Database page, or a website message, a task or a company on its own page: 30 days, so that it can be put back (`DP_DAYS`, [DATABASE-PAGE.md](DATABASE-PAGE.md)).
 - The lines of the bell, and the news for the team: 60 days.

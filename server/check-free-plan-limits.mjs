@@ -85,6 +85,8 @@ for (let n = 0; n < CUSTOMERS; n++) {
 }
 put("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-limits-0000', 'c0', 'desk-older', ?, ?)", iso(0.01), iso(0.01));
 put(`INSERT INTO job_finds (id, link, studio_id, title, company, url, title_words, more_words, status, fresh_on, sent_by, received_at, updated_at) VALUES (1, 'https://jobs.example.com/1', 'x:1', 'Analyst', 'Company 1', 'https://jobs.example.com/1', ' analyst ', '', 'open', ?, 'Scrape Studio', ?, ?)`, day(), iso(), iso());
+put("INSERT INTO mailings (id, subject, body, audience, state, people, by_email, created_at) VALUES ('m-1', 'Three tips', 'Read the advert twice.', '[\"accounts\"]', 'done', 1, 'owner@example.com', ?)", iso(9));
+put("INSERT INTO mailing_sends (id, mailing_id, person_id, email, first_name, state, sent_at, made_at) VALUES ('m-1.p', 'm-1', 'p', 'customer0@example.net', '', 'sent', ?1, ?1)", iso(9));
 put("INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, done_at) VALUES (1, 'search', 'Analyst', 'done', 'owner@example.com', ?, ?)", iso(), iso());
 sql.exec('COMMIT');
 

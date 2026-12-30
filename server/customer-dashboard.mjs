@@ -7,6 +7,7 @@
 //   GET  /api/me/details             Details: the answers, what is still missing, the CV, the setting, the job-search mailbox
 //   PUT  /api/me/details             body { values: { <answer>: … } }: one part of the form or all of it. An answer that is not sent stays as it is
 //   POST /api/me/details/tick        body { item, done }: the ticks of the checklist that are the customer's (details-checklist.mjs)
+//   PUT  /api/me/tips                body { yes }: may we send tips and offers by email? (mailings.mjs)
 //   POST /api/me/applications/stop   body { matchId }: "Stop this application"
 //   PUT  /api/staff/candidates/:id/weekly-goal   body { weeklyGoal: 1 to 250, or null }: the team sets it, the customer sees it
 // The save that completes the details turns applications on, and so does a CV that comes last. Nobody approves anything.
@@ -161,13 +162,16 @@ async function customerDetails(env, user) {
       .then(async (row) => row && { ...row, setBy: await setupSetBy(reads, user.id, row.revision) }),
     getCv(reads, user.id),
     // An account that the team deleted stays from the moment they are here (accountUsed), and this may be read a moment earlier.
-    stmt(reads, `SELECT ${accountServed('?1')} AS served, d.candidate_id AS leaves, d.goes_on AS goesOn FROM (SELECT 1) LEFT JOIN service_deletion_requests d ON d.candidate_id = ?1 AND d.how IS NOT 'team'`, user.id).first(),
+    stmt(reads, `SELECT ${accountServed('?1')} AS served, d.candidate_id AS leaves, d.goes_on AS goesOn, ${mailTipsAgreed('?2')} AS agreed, (SELECT tips FROM candidates WHERE id = ?1) AS tips
+      FROM (SELECT 1) LEFT JOIN service_deletion_requests d ON d.candidate_id = ?1 AND d.how IS NOT 'team'`, user.id, user.email).first(),
     jobMailboxRow(reads, user.id),
   ]);
   const answers = Object.fromEntries(DETAILS_FORM.filter(([key]) => list.answers[key] !== undefined).map(([key]) => [key, list.answers[key]]));
   if (workRightOurs(String(answers.workRight || ''))) answers.workRight = '';
   // served: they have or had a service, so our team deletes the account when they ask. Everybody else's goes by itself on goesOn, and until then they can keep it (accounts.mjs).
+  // tips: whether they get tips and offers by email, and whether the first page still asks (mailings.mjs): once, and only somebody without a service.
   return { answers, items: list.items, open: list.open, complete: list.complete, cv, deletion: Boolean(deletion.leaves), goesOn: deletion.goesOn, served: Boolean(deletion.served),
+    tips: { on: Boolean(deletion.agreed), ask: !deletion.agreed && !deletion.tips && !deletion.served },
     service: permission || { mode: null, revision: 0, updatedAt: null, setBy: null },
     mailbox: { available: jobMailboxOffered(env, user), address: mailbox?.address || null, connected: Boolean(mailbox && !mailbox.disconnected_at) },
     visaMax: permissionEndMax() };
@@ -332,6 +336,7 @@ async function customerDashboardRoute(request, env, url, user) {
     return method === 'PUT' ? addressesSave(request, env, user.id, { kind: 'customer', user }) : json(addressesView(await customerAddresses(env.DB, user.id)));
   }
   if (pathname === '/api/me/addresses/again') { only('POST'); return personalProofAgain(env, user.id, { kind: 'customer', user }); }
+  if (pathname === '/api/me/tips') { only('PUT'); return tipsAnswer(request, env, user); }
   if (pathname === '/api/me/details/tick') {
     only('POST');
     await detailsTick(request, env, user, user.id, false);

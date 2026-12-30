@@ -35,7 +35,8 @@ const LIVE_AREAS = [
     'Published knowledge entry', 'Rolled back knowledge entry', 'Archived knowledge entry', 'Acknowledged changed code facts', 'Loaded starter library', 'Copied reply templates', 'Saved workflow layout', 'CV cleanup run',
     'Granted admin access', 'Granted applications access', 'Granted booking access', 'Removed admin access', 'Removed applications access', 'Removed booking access', 'Account deleted on its day'],
     page: ['Account kept', 'Account left for now', 'Account in use again', 'CV uploaded', 'CV deleted', 'Session booked', 'Application service', 'Data deletion requested', 'Account data deletion approved', 'Job mailbox', 'Email for applications', 'Personal email', 'Deliverable saved', 'Details saved', 'Customer set-up', 'Customer marked',
-      'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers'] },
+      'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers', 'Said yes to tips and offers', 'Said no to tips and offers'] },
+  { area: 'mailings', words: ['Marketing email'] },
   { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Cover letter downloaded',
     'Base CV read', 'Employer email opened', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown', 'Turned alerts'] },
 ];

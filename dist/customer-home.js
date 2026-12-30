@@ -5,7 +5,7 @@
 import { byId, dateLabel, viewing } from '/portal-shared.js';
 import { clickable, closeSheet, openSheet } from '/dash-detail.js';
 import { boardNumbers, ring } from '/board-parts.js';
-import { chip, el, go, have, icon, me, moment, plural, problem, time, use, weApply, zone } from '/customer-kit.js';
+import { chip, el, go, have, icon, me, moment, plural, problem, saveTips, time, toast, use, weApply, zone } from '/customer-kit.js';
 import { ahead, firstReach, jobRow, jobSheet, stepText, stepsOf, toPrepare } from '/customer-job.js';
 
 const DAY = 86400000;
@@ -147,8 +147,24 @@ function nextSteps() {
   return steps;
 }
 
+// One question, once, to somebody without a service: may we write to them? Both answers weigh the same. It is no step, so it is not counted, and it goes with the answer.
+function tipsQuestion() {
+  const { tips, deletion } = have('details') || {};
+  if (!tips?.ask || deletion || me.fixed) return null;
+  const answer = (text, yes) => el('button', { type: 'button', class: 'button secondary compact', text, 'aria-describedby': 'tips-question', onclick: async ({ currentTarget }) => {
+    const both = [...currentTarget.parentElement.children];
+    for (const button of both) button.disabled = true;
+    try { await saveTips(yes); byId('home-title').focus({ preventScroll: true }); } catch (error) {
+      for (const button of both) button.disabled = false;
+      toast(error.message, false);
+    }
+  } });
+  return el('li', {}, el('div', { class: 'c-next-item is-ask' }, icon('mail', 'info'),
+    el('span', { class: 'c-next-text' }, el('strong', { id: 'tips-question', text: 'Career tips and offers by email?' }), el('span', { text: 'You can stop at any time.' })),
+    el('span', { class: 'c-next-answers' }, answer('Yes', true), answer('No, thanks', false))));
+}
 function nextCard() {
-  const steps = nextSteps();
+  const steps = nextSteps(), question = tipsQuestion();
   const line = ({ picture, title, text, target, tone }) => {
     const inside = [icon(picture, tone === 'is-warn' ? 'warn' : picture === 'day' ? 'violet' : 'info'), el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })), go()];
     const css = ['c-next-item', tone].filter(Boolean).join(' ');
@@ -156,7 +172,7 @@ function nextCard() {
   };
   return el('section', { class: 'd-card c-next', 'aria-labelledby': 'next-title' },
     el('div', { class: 'd-card-head' }, el('h2', { id: 'next-title', text: 'Next for you' }), steps.length ? el('span', { class: 'c-next-count', text: String(steps.length) }) : null),
-    steps.length ? el('ul', { class: 'c-next-list' }, steps.map(line)) : el('p', { class: 'cp-calm', text: 'Nothing needs you right now.' }));
+    steps.length || question ? el('ul', { class: 'c-next-list' }, steps.map(line), question) : el('p', { class: 'cp-calm', text: 'Nothing needs you right now.' }));
 }
 // What an employer wrote stands in Inbox replies, so it is not said here again.
 function latestCard(events) {

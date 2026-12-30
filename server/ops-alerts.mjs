@@ -358,6 +358,8 @@ async function opsHourly(env, scheduledTime) {
   } catch (error) {
     console.error('Founder run failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
   }
+  // The rest of a marketing email, a lot an hour in the daytime (mailings.mjs).
+  await opsJob(env, 'mailings', () => mailingsHourly(env, at), { recordOk: false, label: 'Marketing emails' });
   // What each teammate has to do today, on working days (team-work.mjs).
   try {
     await workMorning(env, at);

@@ -505,6 +505,13 @@
       "when": 1802361600000,
       "tag": "0074_accounts_leave",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1802448000000,
+      "tag": "0075_email_marketing",
+      "breakpoints": true
     }
   ]
 }

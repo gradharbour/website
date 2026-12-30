@@ -53,6 +53,12 @@ function openTeamMail() {
     .catch(() => tell(byId('team-email-feedback'), 'This part did not open. Reload the page.', true)));
 }
 
+// The marketing emails, a part of Growth (staff-mailings.js), for owners and admins.
+function openMarketing() {
+  whenViewOpens(byId('mailings'), () => import('/staff-mailings.js').then(({ openMailings }) => openMailings())
+    .catch(() => tell(byId('mailings-feedback'), 'This part did not open. Reload the page.', true)));
+}
+
 const accessForm = byId('booking-access-form');
 const accessFeedback = byId('access-feedback');
 const membersList = byId('booking-members');
@@ -268,6 +274,7 @@ async function init() {
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
   // The bookings role sees only the older engine in Control, and no script of the rest is asked for.
   for (const name of Object.keys(LATER)) if (!byId(name).hidden && (name !== 'control' || can.has('ops'))) whenViewOpens(byId(name), () => openScreen(name));
+  if (can.has('ops')) openMarketing();
   // Who has access and the activity log are only on the Team tab, so they are read when it opens.
   whenViewOpens(byId('access'), () => {
     if (can.has('team')) openStaffAccess();

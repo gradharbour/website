@@ -113,6 +113,13 @@ export function toast(text, done = true) {
   toastEnds = setTimeout(() => box.replaceChildren(), 6000);
 }
 
+// Tips and offers by email. The question on the first page and the box under Details save the same answer (server/mailings.mjs).
+export async function saveTips(yes) {
+  const { on } = await api('/api/me/tips', { method: 'PUT', data: { yes } });
+  set('details', { ...have('details'), tips: { on, ask: false } });
+  toast(on ? 'Thank you. You can stop at any time, here or with the link in each email.' : 'We send you no tips or offers.');
+}
+
 // A second step before something that is not undone with one click: a question, yes and no. ask: the button that opens it.
 export function sure(ask, { question, text, yes, no, run }) {
   const close = () => { box.hidden = true; ask.setAttribute('aria-expanded', 'false'); };

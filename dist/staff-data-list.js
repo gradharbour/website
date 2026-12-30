@@ -123,7 +123,14 @@ export function kindList({ kinds, owner, go, open, near, put, more, say }) {
   });
   const every = el('input', { type: 'checkbox', onchange: () => { for (const row of data.rows) if (every.checked) ticked.add(keyOf(row)); else ticked.delete(keyOf(row)); paint(); } });
   const buttons = Object.entries(ACTS).map(([act, [name]]) => Object.assign(action(name, () => run(act)), { act }));
-  const bar = el('div', { class: 'dp-bar g-float', role: 'group', 'aria-label': 'What is ticked', hidden: true }, el('label', { class: 'crm-check' }, every, el('span', { text: 'All shown' })), buttons);
+  // A marketing email to the accounts that are ticked: those of them who agreed get it (staff-mailing-write.js).
+  const mail = action('Email', async () => {
+    const accounts = data.rows.filter((row) => ticked.has(keyOf(row))).map(({ id }) => id);
+    mail.disabled = true;
+    try { (await import('/staff-mailing-write.js')).writeMailing({ opener: mail, accounts }); } catch { workToast('This part did not open. Reload the page.', { bad: true }); }
+    mail.disabled = false;
+  });
+  const bar = el('div', { class: 'dp-bar g-float', role: 'group', 'aria-label': 'What is ticked', hidden: true }, el('label', { class: 'crm-check' }, every, el('span', { text: 'All shown' })), mail, buttons);
   const box = el('div', { class: 'dp-kind-list' }, el('div', { class: 'dp-about' }, filters, note), list, nothing, el('div', { class: 'dp-further' }, further), bar);
 
   async function run(act) {
@@ -153,7 +160,12 @@ export function kindList({ kinds, owner, go, open, near, put, more, say }) {
     bar.hidden = !n;
     every.checked = n > 0 && n >= data.rows.length;
     every.indeterminate = n > 0 && n < data.rows.length;
-    bar.classList.toggle('is-full', buttons.filter((button) => acts.includes(button.act)).length > 2);
+    mail.hidden = !churns(kinds.get(at.kind)) || at.place === 'deleted';
+    const does = buttons.filter((button) => acts.includes(button.act)).length + (mail.hidden ? 0 : 1);
+    bar.classList.toggle('is-full', does === 3);
+    bar.classList.toggle('is-two', does > 3);
+    mail.textContent = 'Email ' + number(n);
+    mail.setAttribute('aria-label', 'Write a marketing email to ' + (one ? '1 account' : number(n) + ' accounts'));
     for (const button of buttons) {
       const [name] = wordsOf(kinds.get(at.kind), button.act);
       button.hidden = !acts.includes(button.act);

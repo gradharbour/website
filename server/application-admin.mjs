@@ -21,7 +21,7 @@ async function servicePrivateRoute(request, env, url, user) {
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
       enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, applicationSupport, applicationSessions, workRuns, setups, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails, formEntries, formAnswers, applicationNotes, facts, employerEmails, addresses, interviewPages, emailsToEmployers, employerWords, connectEmail] = await Promise.all([
+      contactRecord, activity, checklist, statusEvents, emails, formEntries, formAnswers, applicationNotes, facts, employerEmails, addresses, interviewPages, emailsToEmployers, employerWords, connectEmail, marketingEmails, tipsAndOffers] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
@@ -90,6 +90,9 @@ async function servicePrivateRoute(request, env, url, user) {
       all(outreachDownload(reads,user.id)),outreachDownloadWords(reads,user.id).first(),
       // Our last email with the button that connects their Gmail.
       stmt(reads,'SELECT asked_at AS askedAt,opened_at AS openedAt,used_at AS connectedAt,ended_at AS endedAt FROM connect_links WHERE candidate_id=?',user.id).first(),
+      // Emails with tips and offers that went to them, and what they answered when we asked whether we may send them.
+      byEmail('SELECT g.subject,g.body,s.sent_at AS sentAt,s.left_at AS unsubscribedAt FROM mailing_sends s JOIN mailings g ON g.id=s.mailing_id WHERE s.email=? AND s.sent_at IS NOT NULL ORDER BY s.sent_at'),
+      stmt(reads,'SELECT tips AS answer,tips_at AS answeredAt FROM candidates WHERE id=? AND tips IS NOT NULL',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},addresses,profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs:cvs.map(row=>({...row,atsKind:row.atsKind==='ats-hound' ? 'cv-check' : row.atsKind})),matches,decisionEvents,work,
@@ -97,7 +100,7 @@ async function servicePrivateRoute(request, env, url, user) {
       applications:applications.map(({recorded_by,followed_up_by,offer_terms,offer_until,...row})=>row),statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,added_by,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,formAnswers,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,formAnswers,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),marketingEmails,tipsAndOffers,
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});

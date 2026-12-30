@@ -94,7 +94,7 @@ for (const name of ['confirmed', 'tailor', 'apply', 'consent']) {
   assert.ok(!dashboard.includes('name="' + name + '"'), 'the details have no "' + name + '" tick');
   assert.ok(!new RegExp('elements\\.' + name + '\\b|[{,] *' + name + ':').test(page), 'the page sends no "' + name + '"');
 }
-assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)].map(([, id]) => id), ['delete-sure'], 'the one tick on the page belongs to deleting the account');
+assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)].map(([, id]) => id), ['tips-on', 'delete-sure'], 'two ticks on the page: whether they want tips and offers by email, and deleting the account');
 assert.equal((dashboard.match(/data-group="/g) || []).length, 5, 'five parts of details');
 assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 6, 'and each is only saved, like the two email addresses');
 const teamForm = await read('dist/staff-customer-setup.js');
@@ -260,7 +260,7 @@ const ASKS = [/withdr(?:aw|ew|awn|awing|awal)[^.<>\n]{0,30}\b(?:permission|appro
   /\b(?:customer|client|your)(?:'s|s)? (?:approval|consent|say-so|permission to apply)\b(?! to marketing)/i, /\bwait(?:s|ing)? for the (?:client|customer) to (?:approve|agree|confirm)\b/i,
   /\bsend our team a log-in code\b/i, /\bneeds a log-in code\b/i, /\bcode box\b/i, /\bneeds? reconfirmation\b/i, /\bconfirm your (?:replacement|new) cv\b/i];
 // Said on purpose: the contract, the law's right to withdraw consent to marketing, and that the customer approves nothing.
-const FINE = [/withdraw consent(?=\. Not happy| or request removal)/gi, /marketing emails only with your consent/gi, /your agreed (?:application support |support )?period/gi,
+const FINE = [/because you agreed to career tips and offers/gi, /withdraw consent(?=\. Not happy| or request removal)/gi, /marketing emails only with your consent/gi, /your agreed (?:application support |support )?period/gi,
   /you agree to the service/gi, /(?:client|customer) approves no(?:thing| role)/gi];
 const PAGES = [...(await readdir(new URL('../dist/', import.meta.url))).filter((name) => (name.endsWith('.html') || /^(?:portal|customer|application-service|staff)[\w-]*\.js$/.test(name) || name === 'llms.txt')).map((name) => 'dist/' + name),
   ...['service-access', 'customer-setup', 'customer-dashboard', 'customer-view', 'job-updates', 'funnel-emails', 'candidates', 'activity', 'knowledge-seed',

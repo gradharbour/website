@@ -74,7 +74,7 @@ const VALUES = {
   'data-page.mjs dpLogWords(k) + dpDone(k, act)': lines(Object.values(made.DP_KINDS).filter((kind) => kind.shelf && kind.shelf !== 'leave').flatMap((kind) => Object.keys(made.DP_ACTS).map((act) => made.dpLogWords(kind) + made.dpDone(kind, act)))),
   'accounts.mjs action': lines(['Account kept', 'Account in use again', 'Account left for now']),
   'team-work.mjs action': [], 'team-work.mjs WORK_GIVEN[kind]': lines(made.WORK_ACTIONS), // workLog itself, and one line for each kind of work
-  'team-email.mjs action': lines(['Team email sent', 'Team email test sent']),
+  'team-email.mjs action': lines(['Team email sent', 'Team email test sent']), 'mailings.mjs MAILING_TESTED': lines(['Marketing email test sent']),
   'details-checklist.mjs action': lines([...made.DETAILS_STAFF_TICKS.values()].flatMap((text) => ['Marked ' + text, 'Cleared ' + text]).concat([...made.DETAILS_CUSTOMER_TICKS.values()].flatMap((text) => ['Customer marked ' + text, 'Customer cleared ' + text]))),
   'service-access.mjs': lines([...made.SERVICE_ACCESS.values()].flatMap((name) => ['Gave ' + name + ' access (bought', 'Changed ' + name + ' access (bought', 'Removed ' + name + ' access'])),
   'customer-services.mjs': lines([...made.DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to delivered')),
@@ -130,7 +130,7 @@ const general = /^(POST|PUT|PATCH|DELETE) \/|^(Apply Desk|ApplyJet)$|^\*/;
 const unused = table.filter(({ start }) => !general.test(start) && !start.includes('Apply Desk') && ![...expected.values()].some(({ words }) => words.startsWith(start) || start.startsWith(words)));
 assert.deepEqual(unused.map(({ start }) => start), [], 'words in LIVE_AREAS that no action starts with');
 assert.equal(new Set(table.map(({ start }) => start)).size, table.length, 'each beginning stands in one area');
-assert(LIVE_AREAS.every(({ area }) => ['queue', 'engine', 'jobs', 'messages', 'tasks', 'work', 'other', null].includes(area)));
+assert(LIVE_AREAS.every(({ area }) => ['queue', 'engine', 'jobs', 'messages', 'mailings', 'tasks', 'work', 'other', null].includes(area)));
 
 // ---------- A small copy of the site ----------
 const sql = new DatabaseSync(':memory:');

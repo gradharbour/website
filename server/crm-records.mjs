@@ -458,13 +458,15 @@ async function recUpdatePerson(request, env, user, id) {
   if (!changed.length) return json({ person: current });
   const at = now();
   const columns = Object.keys(input);
-  // Opt-in taken away: the ticks on their fit checks go too, because marketing drafts are written from those.
+  // Opt-in taken away: the ticks on their fit checks go too, because marketing drafts are written from those, and what they answered in their dashboard.
   const withdrawn = current.consent === 'opt_in' && ['none', 'customer'].includes(input.consent);
   const result = await batch(db, [
     stmt(db, `UPDATE crm_people SET ${columns.map((key) => key + ' = ?').join(', ')}, updated_by = ?, updated_at = ? WHERE id = ? AND updated_at = ?`,
       ...columns.map((key) => input[key]), user.email, at, id, current.updatedAt),
     ...(withdrawn ? [stmt(db, `UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ?2 WHERE marketing_opt_in = 1
       AND lower(email) IN (SELECT email FROM crm_people WHERE id = ?1 OR merged_into = ?1)
+      AND EXISTS (SELECT 1 FROM crm_people WHERE id = ?1 AND updated_at = ?2 AND consent <> 'opt_in')`, id, at),
+      stmt(db, `UPDATE candidates SET tips = 'no', tips_at = ?2 WHERE tips = 'yes' AND lower(email) IN (SELECT email FROM crm_people WHERE id = ?1 OR merged_into = ?1)
       AND EXISTS (SELECT 1 FROM crm_people WHERE id = ?1 AND updated_at = ?2 AND consent <> 'opt_in')`, id, at)] : []),
     recLog(db, { kind: changed.includes('lifecycle') ? 'stage' : 'edit', personId: id, user, at,
       subject: changed.includes('lifecycle') ? 'Stage: ' + REC_STAGE_LABELS[current.lifecycle] + ' to ' + REC_STAGE_LABELS[input.lifecycle] : 'Edited',

@@ -50,7 +50,9 @@
         "used_on": "The day somebody last opened the dashboard of this account. Where it is empty, the nightly look writes the day they last did something, else the day they signed up.",
         "standing": { "about": "What was decided about an account that never had a service. Empty: nobody decided anything yet, or it is a customer.", "values": { "kept": "A teammate looked at it, and it stays.", "churned": "It is gone for now: in no list and no number of the daily work, and without automatic emails. Nothing of it is lost, and logging in brings it back." } },
         "standing_at": "When standing was set.",
-        "standing_by": "Who set standing: the email of the teammate, or self when the person pressed “Leave for now” in their dashboard."
+        "standing_by": "Who set standing: the email of the teammate, or self when the person pressed “Leave for now” in their dashboard.",
+        "tips": { "about": "What they answered in their dashboard to “Career tips and offers by email?”. Empty: not answered. Whether they may get one stands in crm_people.consent, whatever way they said it.", "values": { "yes": "They want them.", "no": "They do not want them, or took their yes back." } },
+        "tips_at": "When they said it."
       }
     },
     "candidate_profiles": {
@@ -743,6 +745,51 @@
         "shelf": { "about": "Where the row stands on the Database page. Empty: in use.", "values": { "archived": "Kept, but left out of the lists the team works with.", "deleted": "In the bin: out of every list. It can be put back for 30 days, then it is removed." } },
         "shelf_at": "When it was archived or deleted.",
         "shelf_by": "The teammate who archived or deleted it."
+      }
+    },
+    "mailings": {
+      "group": "emails",
+      "about": "Emails with tips or an offer that the team wrote for many people. They go only to people who agreed. docs/EMAIL-MARKETING.md is the guide.",
+      "row": "one email",
+      "personal": "no",
+      "kept": "For ever.",
+      "columns": {
+        "id": "The number of the email. The page makes it, so a second press on Send is known as the same one.",
+        "subject": "The subject.",
+        "body": "The text as the team wrote it. The greeting, the unsubscribe link and our address are added when it goes out.",
+        "link": { "about": "The button under the text. Empty: none.", "values": { "services": "See our services.", "call": "Book a call.", "check": "Take the fit check.", "dashboard": "Open my dashboard." } },
+        "audience": "JSON: who it is for, a list of accounts (without a service), contacts, customers, or chosen (accounts somebody ticked).",
+        "state": { "about": "How far it is.", "values": { "going": "Some still wait for it.", "stopped": "A teammate stopped it.", "done": "Everybody had their turn." } },
+        "people": "For how many people it was made.",
+        "sent": "How many got it.",
+        "failed": "How many it could not be sent to.",
+        "skipped": "How many took their yes back before it was their turn.",
+        "unsubscribed": "How many pressed Unsubscribe in this email.",
+        "note": "Why it waits, in words for the team. Empty: it does not.",
+        "by_email": "The teammate who sent it.",
+        "created_at": "When Send was pressed.",
+        "over_at": "When it was over or stopped."
+      }
+    },
+    "mailing_sends": {
+      "group": "emails",
+      "about": "Who gets a marketing email, and how far it is for each of them.",
+      "row": "one person of one email",
+      "personal": "yes",
+      "kept": "90 days after everybody had the email. Sooner when the account or the contact is deleted.",
+      "page": ["offer"],
+      "columns": {
+        "id": "The number of the email, a dot and the number of the person.",
+        "mailing_id": { "about": "The email.", "link": "mailings.id" },
+        "person_id": { "about": "The person in Contacts.", "link": "crm_people.id" },
+        "email": "The address it goes to, in small letters.",
+        "first_name": "The name in the greeting. An empty text: Hi there.",
+        "state": { "about": "How far it is.", "values": { "waiting": "Not yet their turn.", "sending": "It was given to the sender, and the answer is not known yet.", "sent": "It went out.", "failed": "It could not be sent.", "skipped": "They took their yes back before it was their turn." } },
+        "lot": "The ones that went to the sender in one call share this number, so the call can be made again without a second email.",
+        "tried_at": "When it was given to the sender.",
+        "sent_at": "When it went out.",
+        "left_at": "When they pressed Unsubscribe in this email.",
+        "made_at": "When the row was made."
       }
     },
     "service_mail": {
