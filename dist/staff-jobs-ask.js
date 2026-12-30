@@ -19,7 +19,7 @@ const KINDS = { search: ['Search for jobs', '', 'Job search: '], employer: ['Rea
 const named = (names) => (list) => list.map((one) => names[one] || one).join(', ');
 const plain = (list) => list.join(', ');
 const PARTS = [['titles', 'Job titles', plain], ['roles', 'Job titles', plain], ['companies', 'Websites', plain], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAYS)],
-  ['days', 'Posted', (days) => (days ? 'in the last ' + (days === 1 ? 'day' : days + ' days') : 'any time')], ['languages', 'Languages', plain], ['skip', 'Never titles with', plain], ['employers', 'Also these employers', plain],];
+  ['days', 'Posted', (days) => (days ? 'in the last ' + (days === 1 ? 'day' : days + ' days') : 'any time')], ['languages', 'Languages', plain], ['skip', 'Never titles with', plain], ['employers', 'Also these employers', plain]];
 const number = (value) => Number(value || 0).toLocaleString('en-IE');
 const splitList = (text) => String(text || '').split(',').map((one) => one.trim()).filter(Boolean);
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }));
@@ -30,7 +30,7 @@ export const askName = (ask) => {
   const titles = ask.ask?.titles || (ask.kind === 'people' ? ask.ask.roles || ask.ask.companies || [] : [ask.value]), places = ask.ask?.places || [ask.place].filter(Boolean), some = (list) => list.slice(0, 2).join(', ') + (list.length > 2 ? ' and ' + (list.length - 2) + ' more' : '');
   return KINDS[ask.kind][2] + (ask.kind === 'project' ? '' : some(titles)) + (places.length ? ' in ' + some(places) : '');
 };
-export const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key], ask) })]));
+const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key], ask) })]));
 
 // onDone: something that ran is over. onShow(ask): the jobs it found are wanted.
 export function jobRequests({ onDone = () => {}, onShow = () => {} } = {}) {

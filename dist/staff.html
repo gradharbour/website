@@ -465,11 +465,11 @@
   <button class="button primary compact" id="computer-add" type="button">Add a computer</button>
 </section>
 <section class="portal-panel" id="agents" data-need="audit" hidden>
-  <h2>Keys for ApplyJet and Scrape Studio</h2>
+  <h2>Keys for ApplyJet</h2>
   <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
   <button class="button secondary lk-refresh" id="refresh-agents" type="button">Refresh agents</button>
   <div class="s-agent-key" id="agent-key" hidden>
-    <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. <span id="agent-key-where"></span></p>
+    <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. It goes in the agent computer’s agent.env file.</p>
     <div class="portal-actions"><input id="agent-key-value" readonly aria-label="New agent key"><button class="button primary" id="agent-key-copy" type="button">Copy</button><button class="button secondary" id="agent-key-done" type="button">Done</button></div>
   </div>
   <p class="portal-feedback" id="agent-feedback" role="status" tabindex="-1" hidden></p>
@@ -477,8 +477,6 @@
   <details class="s-fold" data-need="team" hidden><summary>Make a key for a new agent</summary>
   <form class="portal-form s-agent-form" id="agent-form">
     <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
-    <label>What it opens<select name="scope"><option value="all" selected>Customers’ job work</option><option value="scraper">Scrape Studio only: jobs and HR emails, no customers</option></select></label>
-    <label id="agent-code" hidden>Code of its own key, when Scrape Studio shows one<input name="code" autocomplete="off" maxlength="64" pattern="[0-9A-Fa-f]{64}"></label>
     <button class="button primary" type="submit">Create key</button>
   </form>
   </details>

@@ -477,8 +477,7 @@ body.staff-page .s-member .portal-actions { margin-top: 6px; }
 
 /* Agents: one-line key form; a new key shows once in a wide monospace field. Activity log: one-line search. */
 @media (min-width: 700px) {
-  body.staff-page .s-agent-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; }
-  body.staff-page .s-agent-form #agent-code { grid-column: 1 / 3; }
+  body.staff-page .s-agent-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
   body.staff-page .s-activity-form { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
   body.staff-page .s-activity-form > button { justify-self: start; }
 }
