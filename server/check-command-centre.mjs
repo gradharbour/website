@@ -426,10 +426,10 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   assert.deepEqual([dan.appliedTotal, dan.interviews, dan.offers, dan.lastUpdate], [2, 0, 0, at]);
   assert.ok(asked.some((statement) => /FROM candidates c/.test(statement.query)));
   for (const statement of asked.filter((item) => /FROM candidates c/.test(item.query))) {
-    // The only look-up per row is a waiting role's own line in the Apply queue, by its key.
+    // The only look-ups per row, each by its key: a waiting role's own line in the Apply queue, and whether the account is on its way out.
     const steps = plan(statement);
     const again = steps.filter((step, index) => /CORRELATED/.test(steps[index - 1] || ''));
-    assert.ok(again.every((step) => /^SEARCH q USING .*match_id=\?/.test(step)), steps.join('\n'));
+    assert.ok(again.every((step) => /^SEARCH (q USING .*match_id|gone USING .*candidate_id)=\?/.test(step)), steps.join('\n'));
   }
 
   // Over 200 accounts: paying customers and customers with a role waiting are never the ones left out (A4, B6).

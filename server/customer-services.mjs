@@ -521,10 +521,10 @@ async function founderProgress(db, reading) {
   const dayEnd = dublinToUtc(today, 23, 59).toISOString();
   const [team, customers, accounts, calls, followUps, deliverables, leads] = await Promise.all([
     reading,
-    list(customerRowQuery(`ORDER BY c.id IN (SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1) DESC,
+    list(customerRowQuery(`WHERE ${accountShown('c.id')} ORDER BY c.id IN (SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1) DESC,
         c.id IN (SELECT m.candidate_id FROM matches m WHERE ${matchWaitingSql('m')}) DESC,
         ap.candidate_id IS NOT NULL DESC, c.created_at DESC, c.id LIMIT ${FOUNDER_ACCOUNTS}`), today),
-    one('SELECT COUNT(*) AS total FROM candidates'),
+    one(`SELECT COUNT(*) AS total FROM candidates c WHERE ${accountShown('c.id')}`),
     list(`SELECT kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at <= ? AND shelf IS NULL ORDER BY starts_at`, dayStart, dayEnd),
     // Due today or overdue, oldest first: the same rule as the "due" filter of the Pipeline.
     list(`SELECT c.email, m.role, m.company FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id

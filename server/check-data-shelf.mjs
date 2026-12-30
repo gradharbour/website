@@ -156,6 +156,8 @@ await use.call('/api/staff/crm/companies/co-use', {}, 404);
 assert.equal(shelf(use, 'crm_companies', 'co-use'), 'deleted');
 clock = at(33, 3, 15);
 await everySite((site) => timed(site, '15 * * * *', clock));
+clock = at(33, 4, 15);
+await everySite((site) => timed(site, '*/5 * * * *', clock)); // an account goes in hours of its own (server/accounts.mjs)
 const left = (site) => Object.fromEntries(Object.entries(split(all(site), true)).map(([table, list]) => [table, list.map((one) => { const { id, email, message_id: to } = JSON.parse(one); return String(id === undefined ? email : to?.startsWith('s-') ? to : id); }).sort()]));
 assert.deepEqual(left(del), { crm_activities: ['act-del'], crm_people: ['p-del'], job_finds: ['2'], public_enquiries: ['e-again'], wa_chats: ['w-bot-del'], wa_messages: ['uuid', 'wm-w-bot-del'] },
   'only who wrote again is still there, and the last job, taken out: no number may ever mean two jobs');

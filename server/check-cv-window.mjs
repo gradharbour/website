@@ -263,7 +263,7 @@ const noPaper = async (id, person, key) => { const { error } = await agent('/ord
   assert.equal((await askTool({ customers: ['aoife'], kind: 'score', link: 'https://jobs.example.com/5' }, 200)).refused[0].code, 'ended');
   await answer(fourth, last, 409);
   put("UPDATE customer_services SET expires_on = '2099-12-31' WHERE candidate_id = 'aoife'");
-  put("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", minutes(0));
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', ?)", minutes(0));
   assert.equal((await askTool({ customers: ['aoife'], kind: 'score', link: 'https://jobs.example.com/5' }, 200)).refused[0].code, 'deleting');
   await answer(fourth, last, 409);
   assert.deepEqual(await scores(), [], 'nothing of somebody who is being deleted');
@@ -353,7 +353,7 @@ console.log('Passed a pasted link: scored for one customer, only by the key that
   put("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'brian'");
   await again({}, 409);
   put("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'brian'");
-  put("INSERT INTO service_deletion_requests VALUES ('brian', ?)", minutes(0));
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('brian', ?)", minutes(0));
   await again({ preview: true }, 409);
   put('DELETE FROM service_deletion_requests');
   put("UPDATE engine_orders SET state = 'cancelled' WHERE state IN ('waiting', 'taken')");
@@ -451,7 +451,7 @@ console.log('Passed every waiting CV again: counted first, within the limit of t
   await no("UPDATE matches SET decision = 'declined' WHERE id = 'e1'", "UPDATE matches SET decision = 'pending' WHERE id = 'e1'", 'declined');
   await no("UPDATE matches SET closed_at = '2026-12-01' WHERE id = 'e1'", "UPDATE matches SET closed_at = NULL WHERE id = 'e1'", 'closed');
   await no("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'", "UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'", get("SELECT 1") && 'paused');
-  put("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", minutes(0));
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', ?)", minutes(0));
   await edit([{ n: 1, text: 'Again' }], { id: made.id }, 404);
   put('DELETE FROM service_deletion_requests');
   applied('e1', made.id);
@@ -567,7 +567,7 @@ console.log('Passed the changed words of a CV: only lines of words, one person a
   // Paused, ended, being deleted: nobody acts for them.
   for (const [off, on, why] of [["UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'", "UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'", 'paused'],
     ["UPDATE customer_services SET expires_on = '2025-02-01' WHERE candidate_id = 'aoife'", "UPDATE customer_services SET expires_on = '2099-12-31' WHERE candidate_id = 'aoife'", 'ended'],
-    ["INSERT INTO service_deletion_requests VALUES ('aoife', '2026-12-01')", 'DELETE FROM service_deletion_requests', 'deleting']]) {
+    ["INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', '2026-12-01')", 'DELETE FROM service_deletion_requests', 'deleting']]) {
     put(off);
     assert((await look()).no, why);
     assert.equal((await ask(200)).refused[0].code, why);

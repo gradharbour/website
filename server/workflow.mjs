@@ -103,7 +103,7 @@ const WORKFLOW_SQL = {
     FROM intro_calls WHERE shelf IS NOT 'deleted'`,
   'sign-ups': `SELECT COUNT(*) AS rows, SUM(c.created_at >= ?2) AS week, SUM(v.id IS NULL) AS waiting,
     MIN(CASE WHEN v.id IS NULL THEN c.created_at END) AS oldestAt, MAX(c.created_at) AS lastAt, 0 AS errors
-    FROM candidates c LEFT JOIN candidate_cvs v ON v.candidate_id = c.id`,
+    FROM candidates c LEFT JOIN candidate_cvs v ON v.candidate_id = c.id WHERE ${accountShown('c.id')}`,
   'cv-uploads': `SELECT (SELECT COUNT(*) FROM candidate_cvs) + (SELECT COUNT(*) FROM cv_cleanup) AS rows,
     (SELECT COUNT(*) FROM candidate_cvs WHERE created_at >= ?2) AS week, (SELECT COUNT(*) FROM cv_cleanup) AS waiting,
     (SELECT MIN(created_at) FROM cv_cleanup) AS oldestAt, (SELECT MAX(created_at) FROM candidate_cvs) AS lastAt, 0 AS errors

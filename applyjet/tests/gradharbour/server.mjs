@@ -114,7 +114,7 @@ const OPS = {
   // The customer takes back the approval of a role (POST /api/matches/:id/decision).
   async withdraw({ id, email, match }) { await site('POST', `/api/matches/${match}/decision`, as(id, email), { decision: 'withdraw' }); },
   mode({ id, mode }) { sql.prepare('UPDATE application_permissions SET mode = ? WHERE candidate_id = ?').run(mode, id); },
-  deletion({ id }) { sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run(id, now()); },
+  deletion({ id }) { sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run(id, now()); },
   // The team's button Start or Pause ApplyJet for one customer.
   desk({ id, on }) { sql.prepare('UPDATE applydesk_autopilot SET running = ?, version = version + 1 WHERE candidate_id = ?').run(on ? 1 : 0, id); },
   cap({ id, dailyCap }) { sql.prepare('UPDATE applydesk_autopilot SET daily_cap = ?, version = version + 1 WHERE candidate_id = ?').run(dailyCap, id); },

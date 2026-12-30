@@ -256,7 +256,7 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connect
   write('UPDATE job_mailbox_states SET created_at = ?', iso(-16 / 1440));
   assert.match((await raw(callback(slow.state, 'jobs'), { cookie: slow.cookie })).text, /<h1>This page is over<\/h1>.*15 minutes/);
   const late = await press(again);
-  write("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", iso(0));
+  write("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', ?)", iso(0));
   assert.match((await raw(callback(late.state, 'jobs'), { cookie: late.cookie })).text, DEAD);
   write('DELETE FROM service_deletion_requests');
   assert.equal(connected('aoife'), undefined);
@@ -292,7 +292,7 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connect
   assert.equal((await raw(place(alive))).status, 200);
   for (const [why, off, on] of [['ended', "UPDATE connect_links SET ended_at = 'x'", 'UPDATE connect_links SET ended_at = NULL'], ['stopped', "UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'aoife'", "UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'"],
     ['without a service', `UPDATE customer_services SET expires_on = '${day(-5)}' WHERE candidate_id = 'aoife'`, `UPDATE customer_services SET expires_on = '${day(60)}' WHERE candidate_id = 'aoife'`],
-    ['being deleted', `INSERT INTO service_deletion_requests VALUES ('aoife', '${iso(0)}')`, 'DELETE FROM service_deletion_requests']]) { sql.exec(off); texts.push(await dead(alive, why)); sql.exec(on); }
+    ['being deleted', `INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', '${iso(0)}')`, 'DELETE FROM service_deletion_requests']]) { sql.exec(off); texts.push(await dead(alive, why)); sql.exec(on); }
   assert.equal(new Set(texts).size, 1);
   // A pause is no reason: employers go on writing to somebody who is paused, by the team or by the customer.
   sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'");
@@ -380,7 +380,7 @@ const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
   await customer('gail', { jobs: 'gail@gail.example' });
   const left = async (id) => (await call('/api/staff/candidates/' + id + '/connect-email')).left;
   assert.deepEqual([await left('dora'), await left('eve'), await left('finn'), await left('gail')], ["This customer's service has ended.", 'This address is not at Gmail. Use forwarding.', 'This address belongs to the team or the company.', null]);
-  write("INSERT INTO service_deletion_requests VALUES ('gail', ?)", iso(0));
+  write("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('gail', ?)", iso(0));
   assert.equal(await left('gail'), 'This customer asked for their data to be deleted.');
   for (const id of ['dora', 'eve', 'finn', 'gail']) await call('/api/staff/candidates/' + id + '/connect-email', { method: 'POST' }, 409);
   assert.match((await call(path, { method: 'POST', using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_SECRET: '' } }, 503)).error, /^Google connection is not set up yet/);
@@ -657,7 +657,7 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   running('sam', 0);
   await mailbox('sid', 'sid.jobs@gmail.com'); write("UPDATE job_mailboxes SET disconnected_at = ? WHERE candidate_id = 'sid'", iso(-14)); // the way of a mailbox that stopped
   write("INSERT INTO job_inboxes (candidate_id, secret_hash, heard_at) VALUES ('sue', 'h', ?)", iso(-14)); // forwards already
-  write("INSERT INTO service_deletion_requests VALUES ('stan', ?)", iso(-14));
+  write("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('stan', ?)", iso(-14));
   const sven = await call('/api/staff/candidates/sven/connect-email', { method: 'POST' }); // asked by a person
   assert.equal(sven.connect.state, 'sent');
   write("UPDATE connect_links SET asked_at = ? WHERE candidate_id = 'sven'", when(-1, 13));

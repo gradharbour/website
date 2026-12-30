@@ -409,7 +409,7 @@ const work = (who, runId, more = {}) => ({ runId, ...who, startedAt: minutes(-5)
   assert(!(await beat({ orders: roles.slice(0, 5).map((id) => ({ id, state: 'done' })) })).orders.some((item) => item.id === taken));
   assert((await beat({}, { key: key2 })).orders.some((item) => item.id === taken));
   // Deleting, ended and withdrawn customers: no order is given, one that was given is taken back, and the reason is said.
-  for (const [why, off, on] of [['deleting', () => put('INSERT INTO service_deletion_requests VALUES (?, ?)', 'brian', minutes(0)), () => put('DELETE FROM service_deletion_requests')],
+  for (const [why, off, on] of [['deleting', () => put('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)', 'brian', minutes(0)), () => put('DELETE FROM service_deletion_requests')],
     ['ended', () => put("UPDATE customer_services SET expires_on = '2026-01-01' WHERE candidate_id = 'brian'"), () => put("UPDATE customer_services SET expires_on = '2099-12-31' WHERE candidate_id = 'brian'")],
     ['stopped', () => put("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'brian'"), () => put("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'brian'")]]) {
     off();

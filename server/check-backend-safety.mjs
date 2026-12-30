@@ -269,6 +269,9 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   const chat = (id, wa) => { ins('wa_chats', { id, wa_id: wa, name: 'Somebody', created_at: stamp, updated_at: stamp }); ins('wa_messages', { id: id + '-1', chat_id: id, direction: 'in', author: wa, body: 'Hi', created_at: stamp }); };
   const chats = (...ids) => ids.map((id) => count('SELECT COUNT(*) AS n FROM wa_messages WHERE chat_id = ?', id));
   const ask = (person) => call('/api/application-service/deletion', { method: 'POST', headers: who(person), data: { confirm: true } }, 202);
+  // Whoever had a service is a customer, and an owner answers their request. Everybody else's account goes by itself (accounts.mjs).
+  const hadService = (person) => ins('customer_services', { id: person.id + '-service', candidate_id: person.id, service: 'application-support', purchased_on: '2026-01-01',
+    expires_on: '2026-02-01', granted_by: 'owner@example.com', granted_at: stamp, updated_by: 'owner@example.com', updated_at: stamp });
   const remove = async (person) => { await ask(person); return call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: person.id } }); };
   const details = (table, person, form) => ins(table, { candidate_id: person.id, cv_id: '', profile_json: JSON.stringify(form), updated_at: stamp, ...(table === 'application_permissions' ? { mode: 'active', revision: 1 } : {}) });
   const call1 = (id, email, name, phone, more = {}) => ins('intro_calls', { id, name, email, phone, starts_at: '2026-01-' + String(10 + count('SELECT COUNT(*) AS n FROM intro_calls')).padStart(2, '0') + 'T10:00:00.000Z', created_at: stamp, ...more });
@@ -343,6 +346,7 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   contact('jane-new', jane.email, 'Jane New', { merged_into: 'jane-c' });
   contact('jane-work', 'jane.work@example.net', '', { merged_into: 'jane-c' });
   ins('public_enquiries', { id: 'jane-e', reply_email: 'jane.older@example.net', message: 'Hello', created_at: stamp, customer_name: 'Jane Older' });
+  hadService(jane);
   await ask(jane);
   const waiting = (await call('/api/staff/application-service', { headers: owner })).deletions.find((item) => item.id === jane.id);
   assert.deepEqual(waiting.also, [{ email: 'jane.older@example.net', name: 'Jane Older' }, { email: 'jane.work@example.net', name: '' }]);
@@ -407,6 +411,7 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   const list = (id, name, filter) => ins('crm_lists', { id, name, object: 'people', filter: JSON.stringify(filter), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   list('l-1', 'Follow up', { q: 'RÓSA REST acme' }); list('l-2', 'Leads in May', { q: 'rest' });
   for (const name of ['Rosa Rest: employers', 'Rosa Restall', 'Leads in May']) ins('staff_activity', { actor_id: 'x', actor_email: 'mate@example.com', action: 'Saved a Contacts list', subject_id: name, occurred_at: stamp });
+  hadService(rosa);
   await ask(rosa);
   assert.deepEqual((await call('/api/staff/application-service', { headers: owner })).deletions.find((item) => item.id === rosa.id).also, [{ email: 'rosa.jobs@example.net', name: 'Rosa Rest' }]);
   assert.deepEqual(await remove(rosa), { removed: true, pendingFiles: 0, stays: ['lists', 'list'], textsLeft: 0 });

@@ -313,7 +313,7 @@ const AUTOMATION_SOURCES = {
   'call.booked': [['intro_calls'], `SELECT id, created_at AS ts, candidate_id AS candidate, kind FROM intro_calls
     WHERE created_at >= ?1 AND moved_from IS NULL AND shelf IS NULL ORDER BY created_at, id LIMIT 100`],
   'signup.created': [['candidates'], `SELECT id, created_at AS ts, id AS candidate FROM candidates
-    WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND ${accountShown('candidates.id')} ORDER BY created_at, id LIMIT 100`],
   'service.granted': [['customer_services'], `SELECT id, granted_at AS ts, candidate_id AS candidate, service FROM customer_services
     WHERE granted_at >= ?1 AND removed_at IS NULL ORDER BY granted_at, id LIMIT 100`],
   'resume.created': [['application_cv_versions'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_cv_versions

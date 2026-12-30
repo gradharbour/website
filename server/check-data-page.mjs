@@ -1,7 +1,7 @@
 // Operations > Database (server/data-page.mjs, server/data-kinds.mjs): what its routes answer and do, tried on every kind with the made-up site of
 // scripts/data-world.mjs. That everything else on the site leaves out what was put away is check-data-shelf.mjs; the page in a browser is check-data-screens.mjs.
 import assert from 'node:assert/strict';
-import { WORDS, inside, iso, makeWorld } from '../scripts/data-world.mjs';
+import { WORDS, day, inside, iso, makeWorld } from '../scripts/data-world.mjs';
 
 const { kinds: KINDS } = inside, names = Object.keys(KINDS), PLACES = { use: 'use', archived: 'arc', deleted: 'del' };
 const can = (kind, act) => KINDS[kind].shelf === true || KINDS[kind].shelf === act;
@@ -10,7 +10,15 @@ globalThis.fetch = async (url) => assert.fail('No outside service is called: ' +
 const site = await makeWorld(['use', 'arc', 'del']), { call, row, rows, put, add, count } = site;
 const get = (path, status, who) => call('/api/staff/data' + path, { who }, status), send = (path, data, status, who) => call('/api/staff/data/' + path, { data, who }, status);
 const list = async (kind, more = '') => get(`/list?kind=${kind}${more}`), one = async (kind, id, status) => (await get(`/one?kind=${kind}&id=${encodeURIComponent(id)}`, status)).record;
-const marked = (kind, id) => row(`SELECT shelf, shelf_at, shelf_by FROM ${KINDS[kind].table} WHERE ${KINDS[kind].id} = ?`, KINDS[kind].number ? Number(id) : id);
+// Where a record stands, and back to there. An account has its mark in another table (server/accounts.mjs).
+const marked = (kind, id) => { const k = KINDS[kind]; return k.mark ? row("SELECT 'deleted' AS shelf, requested_at AS shelf_at, by_email AS shelf_by FROM service_deletion_requests WHERE candidate_id = ?", id) || { shelf: null, shelf_at: null, shelf_by: null }
+  : row(`SELECT shelf, shelf_at, shelf_by FROM ${k.table} WHERE ${k.id} = ?`, k.number ? Number(id) : id); };
+function asBefore(kind, id, { shelf, shelf_at, shelf_by }) {
+  const k = KINDS[kind];
+  if (!k.mark) return void put(`UPDATE ${k.table} SET shelf = ?, shelf_at = ?, shelf_by = ? WHERE ${k.id} = ?`, shelf, shelf_at, shelf_by, k.number ? Number(id) : id);
+  put('DELETE FROM service_deletion_requests WHERE candidate_id = ?', id);
+  if (shelf) add('service_deletion_requests', { candidate_id: id, requested_at: shelf_at, how: 'team', goes_on: day(26), by_email: shelf_by });
+}
 const lines = (words) => rows('SELECT action, subject_id, candidate_id, actor_email, details FROM staff_activity WHERE action LIKE ? ORDER BY id', words);
 
 // ---------- The first page, and one kind ----------
@@ -113,7 +121,7 @@ for (const [kind, id, place] of records) {
     const whole = await list(link.kind, `&place=all&with=${kind}:${encodeURIComponent(id)}`);
     assert.deepEqual([whole.total, whole.rows.slice(0, 4).map((item) => item.id), whole.with.id], [link.total, link.rows.map((item) => item.id), id], `${kind}: its ${link.kind} as a list`); }
   assert.equal(Boolean(record.put), place !== 'use');
-  assert.equal(Boolean(record.put?.until), place === 'deleted' && k.shelf === true);
+  assert.equal(Boolean(record.put?.until), place === 'deleted' && (k.shelf === true || Boolean(k.mark)));
   for (const act of ['archive', 'delete', 'restore', 'erase']) {
     const says = record.acts[act], before = k.shelf && k.shelf !== 'leave' ? marked(kind, id) : null;
     if (act === 'erase' && says === true) continue; // below
@@ -124,7 +132,7 @@ for (const [kind, id, place] of records) {
       const now = marked(kind, id);
       assert.deepEqual([now.shelf, now.shelf_by, Boolean(now.shelf_at)], act === 'restore' ? [null, null, false] : [act === 'archive' ? 'archived' : 'deleted', 'owner@example.com', true]);
       assert.equal(lines(inside.logWords(k) + '%').at(-1).action, inside.logWords(k) + { archive: 'archived', delete: 'deleted', restore: 'put back' }[act]);
-      put(`UPDATE ${k.table} SET shelf = ?, shelf_at = ?, shelf_by = ? WHERE ${k.id} = ?`, before.shelf, before.shelf_at, before.shelf_by, k.number ? Number(id) : id);
+      asBefore(kind, id, before);
     } else {
       assert.ok(typeof says === 'string' && /[.]$/.test(says), `${act} ${kind}: ${says}`);
       assert.deepEqual(answer, { done: 0, left: [{ kind, id, why: says }] }, `${act} ${kind} ${id}`);
@@ -231,7 +239,7 @@ assert.match((await send('leave', { id: 'desk', email: 'desk@example.com' }, 409
 add('public_enquiries', { id: 'e-ben', message: 'A call with Ben', reply_email: 'ben@example.com', created_at: iso(-1) });
 add('intro_calls', { id: 'i-ben', enquiry_id: 'e-ben', candidate_id: 'ben', name: 'Ben Customer', email: 'ben@example.com', starts_at: iso(2), status: 'booked', created_at: iso(-1) });
 assert.match((await send('leave', { id: 'ben', email: 'ben@example.com' }, 409)).error, /^Cancel their call/);
-assert.equal(rows('SELECT candidate_id FROM service_deletion_requests').length, 0, 'whoever stays does not stand as somebody who is being deleted');
+assert.equal(rows("SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = 'ben'").length, 0, 'whoever stays does not stand as somebody who is being deleted');
 put("UPDATE intro_calls SET status = 'cancelled' WHERE id = 'i-ben'");
 await send('leave', { id: 'ben', email: ' Ben@Example.com ' });
 put("UPDATE customer_services SET removed_at = ?, removed_by = 'owner@example.com' WHERE candidate_id = 'ada'", iso(-1));

@@ -162,15 +162,16 @@ function start(session) {
     edited: (record) => { edited(record); }, left: (record) => { gone([record]); },
     all: (key) => go({ ...NONE, of: key }, 'page'), hanging: (kind, key) => go({ ...NONE, kind, place: 'all', with: key }, 'page') });
   function open(row, link) { one.show(keyOf(row), { row, opener: link }).catch((error) => say(feedback, error.message, true)); }
-  // The record was closed on the page: its step goes too, as if somebody had pressed Back. run comes when the browser is there.
+  // The record was closed on the page: its step goes too, as if somebody had pressed Back. run comes when the browser is there. passed: another address has come
+  // since, by a link that was pressed at once. It stays, and is followed next.
   let leaving = null;
   function stepBack(run = null) {
     const y = scrollY, stay = () => { if (here()) window.scrollTo(0, y); }; // the browser goes to the top
-    const there = () => {
+    const there = (passed = false) => {
       if (leaving !== there) return;
       leaving = null;
       at = { ...at, open: '' };
-      if (location.hash !== write(at)) history.replaceState(history.state, '', write(at));
+      if (!passed && here() && location.hash !== write(at)) history.replaceState(history.state, '', write(at));
       stay();
       requestAnimationFrame(stay);
       run?.();
@@ -320,10 +321,10 @@ function start(session) {
   }
 
   // The address says something else: Back, Forward, a link or the menu.
-  function follow() {
+  function follow(event) {
     if (!ready) return;
     if (!here()) { one.leave(); at = { ...at, open: '' }; return; } // Back opens it again
-    if (leaving) { leaving(); return; }
+    if (leaving) { leaving(location.href !== event.newURL); return; }
     const was = at, y = history.state?.y ?? null;
     at = read();
     const same = write({ ...at, open: '' }) === write({ ...was, open: '' });

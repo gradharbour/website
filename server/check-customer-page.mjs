@@ -321,7 +321,7 @@ const background = { experience: 'Two years of analytics work.', facts: 'Analyst
 
 customer('new1');
 const fresh = await get('new1');
-assert.deepEqual(Object.keys(fresh).sort(), ['answers', 'complete', 'cv', 'deletion', 'items', 'mailbox', 'open', 'service', 'visaMax']);
+assert.deepEqual(Object.keys(fresh).sort(), ['answers', 'complete', 'cv', 'deletion', 'goesOn', 'items', 'mailbox', 'open', 'served', 'service', 'visaMax']);
 assert.deepEqual([fresh.cv, fresh.complete, fresh.deletion, fresh.service], [null, false, false, { mode: null, revision: 0, updatedAt: null, setBy: null }]);
 assert.deepEqual(fresh.mailbox, { available: false, address: null, connected: false });
 assert.match(fresh.visaMax, /^20\d\d-\d\d-\d\d$/);
@@ -487,7 +487,7 @@ assert.deepEqual(await call('/api/me/details/tick', { method: 'POST', headers: p
 assert.equal(one("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'details-tick:new2:linkedin-forwarded'").n, 1);
 await call('/api/application-service/deletion', { method: 'POST', headers: person('new3'), data: { confirm: true } }, 202);
 assert.equal((await get('new3')).deletion, true);
-assert.match(msg(await put('new3', { city: 'Cork' }, 409)), /requested deletion/);
+assert.match(msg(await put('new3', { city: 'Cork' }, 409)), /being deleted/);
 assert.equal((await get('empty')).answers.name ?? '', '', 'an account sees its own details only');
 await call(DETAILS, {}, 401);
 // The form on the page: the same answers in the same parts under the same names as the server's list, and what is needed there is needed here.

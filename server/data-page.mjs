@@ -134,7 +134,7 @@ const dpStops = (k) => ['archive', 'delete', 'restore'].map((act) => `${(k.stop 
 const dpCan = (k, act) => k.shelf === true || (act === 'archive' || act === 'delete' ? k.shelf === act : act === 'restore' ? k.shelf && k.shelf !== 'leave' : false);
 // What one act answers for a record: true, or why not.
 function dpMay(k, act, { place, ...row }) {
-  if (!dpCan(k, act)) return act === 'erase' && k.shelf ? k.keeps || 'This goes by itself.' : k.fixed || 'This is not done here.';
+  if (!dpCan(k, act)) return act === 'erase' && k.leave ? 'Open the account and press “Delete account for good…”.' : act === 'erase' && k.shelf ? k.keeps || 'This goes by itself.' : k.fixed || 'This is not done here.';
   if (act === 'restore') return !place ? 'It is in use already.' : row.no_restore === null ? true : k.stop[row.no_restore][1];
   if (act === 'erase') return place === 'deleted' ? true : 'Delete it first. Then it can go for good.';
   if (place === 'deleted') return act === 'delete' ? 'It is deleted already.' : 'Put it back first.';

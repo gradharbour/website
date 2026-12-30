@@ -154,7 +154,7 @@ async function serviceOperations(env,user,role) {
     canReview ? serviceInterviewQueue(db,pilot) : [],
     stmt(db,FILES_WAITING).first(),
     jobSwitches(db),
-    stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first(),
+    stmt(db,`SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND ${accountShown('c.id')}`).first(),
     pilotHealth(env),
     role==='owner' ? forgetOurs(env) : null,
   ]);

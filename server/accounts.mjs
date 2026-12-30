@@ -22,6 +22,8 @@ const accountUsedOn = (c) => `COALESCE(${c}.used_on, substr(${c}.created_at, 1, 
 const ACCOUNT_IDLE = `NOT ${accountServed('c.id')} AND lower(c.email) NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM intro_calls i WHERE i.status = 'booked' AND i.starts_at > ?1 AND (i.candidate_id = c.id OR lower(i.email) = lower(c.email)))`;
+// For the lists and the numbers of the team: an account that has its day is in none of them, like anything else that was deleted. Only the Database page has it. Whoever opens it by a link still sees it.
+function accountShown(id) { return `NOT EXISTS (SELECT 1 FROM service_deletion_requests gone WHERE gone.candidate_id = ${id} AND gone.goes_on IS NOT NULL)`; }
 const accountTeam = async (env) => JSON.stringify([...await teamAccounts(env)]);
 
 // ---------- Leaving and staying ----------

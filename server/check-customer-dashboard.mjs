@@ -224,7 +224,7 @@ console.log('Passed links: ' + [...places].sort().map((place) => '#' + place).jo
 }
 
 // ---------- The page in a real Chrome ----------
-// ada has had us work for her for a month. cat's service is over, her CV is still being written. ben has just joined. dan filled in everything
+// ada has had us work for her for a month. cat never had a service, her CV is still being written. ben has just joined. dan filled in everything
 // on the page of before 23 Dec 2026 and never turned applications on there.
 customer('ada');
 customer('dan');
@@ -626,22 +626,54 @@ try {
     await page.sees('#details-state', '1 thing still needed before we can apply.');
     await page.upload('#cv-upload', 'back.pdf', myCv);
     await page.sees('#mode-now', 'On');
-    // Deletion needs the tick, stops everything and asks for nothing any more.
+    // Deletion needs the tick. A customer's request waits for our team. It stops everything and asks for nothing any more.
     await page.click('#your-data summary');
+    await page.sees('#delete-press', 'Request deletion');
     await page.click('#delete-account button');
     await page.sees('#delete-said', 'Tick the box first.');
     assert.equal((await details('ada')).deletion, false);
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
-    const leaving = await show('cat', '/dashboard#your-data');
-    await leaving.click('#delete-sure');
-    await leaving.click('#delete-account button');
-    await leaving.sees('#details-state', 'You asked us to delete your account data.');
-    await leaving.sees('#delete-asked', 'Applications are stopped.');
-    assert.equal(await leaving.text('#mode-now'), 'Stopped');
-    assert.equal((await details('cat')).deletion, true);
-    await leaving.close();
+    const asks = await show('dan', '/dashboard#your-data');
+    await asks.click('#delete-sure');
+    await asks.click('#delete-account button');
+    await asks.sees('#details-state', 'You asked us to delete your account data.');
+    await asks.sees('#delete-asked', 'Applications are stopped.');
+    assert.equal(await asks.text('#mode-now'), 'Stopped');
+    await asks.gone('#delete-keep');
+    assert.deepEqual([(await details('dan')).deletion, permission('dan').mode], [true, 'withdrawn']);
+    assert.deepEqual(asks.problems, [], DOWN);
+    await asks.close();
     console.log('Passed Details: pause, stop and start, nothing typed is lost, no CV, the deletion request.');
+    // Whoever never had a service deletes the account themselves. It goes four weeks later, they are told by email, and one press keeps it.
+    mails.length = 0;
+    const leaving = await show('cat', '/dashboard#your-data', { width: 390, height: 844 });
+    await leaving.sees('#delete-press', 'Delete my account');
+    await leaving.click('#delete-press');
+    await leaving.sees('#delete-said', 'Tick the box first.');
+    await leaving.click('#delete-sure');
+    await leaving.click('#delete-press');
+    await leaving.sees('#delete-now', 'Your account will be deleted on ');
+    const goes = (await leaving.text('#delete-now')).replace(/, with your CV.*/s, '');
+    assert.match(goes, /^Your account will be deleted on \d{1,2} \p{L}+ \d{4}$/u);
+    assert.deepEqual([(await details('cat')).goesOn, mails.map((mail) => [mail.to, mail.subject.replace(/ on .*/, '')])], [day(28), [['cat@example.com', 'Your GradHarbour account will be deleted']]]);
+    assert.equal(await leaving.run("document.activeElement.id"), 'delete-asked', 'the keyboard is where the news stands');
+    assert.deepEqual([await leaving.text('#details-state'), await leaving.text('#mode-now')], [goes + '.', 'Stopped']);
+    await leaving.gone('#delete-account');
+    // The first page says it as well, and leads to the button.
+    await leaving.goto('/dashboard');
+    await leaving.click('.c-next-item', goes);
+    await leaving.sees('#delete-keep', 'Keep my account');
+    assert.equal(await leaving.run('document.documentElement.scrollWidth <= innerWidth'), true, 'nothing runs out of a phone');
+    await leaving.click('#delete-keep');
+    await leaving.sees('#delete-press', 'Delete my account');
+    assert.deepEqual([(await details('cat')).deletion, await leaving.run("document.getElementById('delete-sure').checked"), await leaving.run("document.activeElement.closest('details')?.id")], [false, false, 'your-data']);
+    await leaving.gone('#delete-asked');
+    await leaving.goto('/dashboard');
+    await leaving.gone('.c-next-item', 'will be deleted');
+    assert.deepEqual(leaving.problems, [], DOWN);
+    await leaving.close();
+    console.log('Passed Details: an account without a service is deleted by the person: a day, an email, and one press keeps it.');
   }
 
   // ---------- 9. Support and booking ----------
