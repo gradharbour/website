@@ -60,7 +60,7 @@ function kpPlace(place) {
   const parts = whole.split(/\s*[;|•\n]\s*|\s+\/\s+/).map((one) => {
     const swap = /^([\p{L} .]{4,30}?)\s*(?:,|\s[-–—])\s*([\p{L}\d .'’()&-]+)$/u.exec(one.trim()), land = swap && jpLandOf(swap[1]) && !jpLandOf(swap[2]) && !/\b(?:remote|hybrid|home|office|hq|on-?site|field)\b/i.test(swap[2]);
     const bits = [];
-    for (const bit of (land ? [swap[2], swap[1]] : one.split(',')).map((text) => text.trim().replace(/^[\s,–—-]+|[\s,–—-]+$/g, ''))) if (bit && !bits.some((had) => had.toLowerCase() === bit.toLowerCase())) bits.push(bit);
+    for (const bit of (land ? [swap[2], swap[1]] : one.split(',')).map((text) => text.trim().replace(/^[\s,–—-]+|[\s,–—-]+$/g, ''))) if (bit && !bits.some((had) => [bit, bit.replace(/^(?:County|Co\.?) +/i, '')].some((name) => name.toLowerCase() === had.toLowerCase()))) bits.push(bit); // "Cork, County Cork" is Cork
     // "Dublin, IRL" and "Dublin, IE": the country as a word, when nothing else could be meant.
     const last = bits.at(-1), code = bits.length > 1 && /^(?:IRL|IE|GBR|GB|UK)$/.test(last) ? (/^I/.test(last) ? 'Ireland' : 'United Kingdom') : '';
     if (code) bits.splice(-1, 1, ...(bits.some((bit) => bit === code) ? [] : [code]));
