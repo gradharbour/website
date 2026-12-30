@@ -4,7 +4,10 @@
 //   cut       words that are longer than their button, tab or title and end without "…"
 //   covered   two things to press that lie on each other
 //   outside   something to press that stands beyond the edge of the window, where nothing scrolls sideways
+//   empty     a place of the page with nothing in it: under a panel while the next one stands far below, or at the end of a panel (docs/LOOK.md, rule 9)
+const ROOM = 100;
 export const faultsOf = (page) => `(() => {
+  const ROOM = ${ROOM};
   const root = document.getElementById(${JSON.stringify(page)}), said = [], name = (one) => '"' + (one.textContent.trim() || one.getAttribute('aria-label') || one.className || one.tagName).replace(/\\s+/g, ' ').slice(0, 40) + '"';
   if (!root) return ['no page ' + ${JSON.stringify(page)}];
   const seen = (one) => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && one.offsetWidth > 1 && one.offsetHeight > 1;
@@ -34,6 +37,16 @@ export const faultsOf = (page) => `(() => {
   for (const [n, a] of boxes.entries()) {
     for (const b of boxes.slice(n + 1)) if (!a.one.contains(b.one) && !b.one.contains(a.one) && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4 && getComputedStyle(a.one).position !== 'fixed' && getComputedStyle(b.one).position !== 'fixed'
       && ![a.one, b.one].some((one) => one.matches('input[type=checkbox], input[type=radio], input[type=file]') || one.closest('.is-sticky'))) said.push(name(a.one) + ' and ' + name(b.one) + ' lie on each other');
+  }
+  // The panels as one sees them: a box in a box belongs to the outer one. What a box ends with is the lowest thing in it that has words, a line or a colour of its own.
+  const panels = [...root.querySelectorAll('.portal-panel, .d-card, .lk-folds, .s-band')].filter((one) => seen(one) && getComputedStyle(one).position !== 'fixed' && !one.parentElement.closest('.portal-panel, .d-card, .lk-folds, .s-band')).map((one) => ({ one, at: one.getBoundingClientRect() }));
+  const called = (one) => name(one.querySelector('h2, h3') || one);
+  for (const { one, at } of panels) {
+    const under = panels.filter((two) => two.at.top >= at.bottom - 2 && Math.min(two.at.right, at.right) - Math.max(two.at.left, at.left) > 40).map((two) => two.at.top), next = Math.min(...under);
+    if (under.length && next - at.bottom > ROOM) said.push('under ' + called(one) + ' stand ' + Math.round(next - at.bottom) + ' points of nothing');
+    let end = at.top;
+    for (const part of one.querySelectorAll('*')) if (part.childElementCount === 0 || part.matches('button, a, svg, ul, ol, table')) { const box = part.getBoundingClientRect(); if (box.height && box.width && part.checkVisibility({ opacityProperty: true, visibilityProperty: true })) end = Math.max(end, Math.min(box.bottom, at.bottom)); }
+    if (at.bottom - end > ROOM) said.push(called(one) + ' ends with ' + Math.round(at.bottom - end) + ' points of nothing');
   }
   return said.slice(0, 12);
 })()`;
