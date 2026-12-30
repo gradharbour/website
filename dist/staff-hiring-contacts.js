@@ -6,6 +6,7 @@
 import { api, byId, link, plainText, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerButtons, isOld, keepFocus, onTabOpen, pause, shortList, time } from '/staff-desk.js';
+import { whenShown } from '/staff-views.js';
 
 const root = byId('hc-root');
 // Every contact as it was last drawn, by role and contact. One that did not change stays as it is, with its email open, so a change
@@ -117,7 +118,7 @@ function start(session) {
     paint();
     const details = found.row.querySelector('details');
     details.open = true;
-    found.row.scrollIntoView({ block: 'center' });
+    whenShown(() => found.row.scrollIntoView({ block: 'center' }));
     details.querySelector('summary').focus({ preventScroll: true });
   }
   async function reload() {

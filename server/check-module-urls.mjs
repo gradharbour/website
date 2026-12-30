@@ -93,13 +93,13 @@ assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, i
 {
   const { openPage } = await import('../scripts/page-probe.mjs');
   const page = await openPage({ html: ['contacts', 'settings'], modules: ['portal-shared.js'], fetch: async () => Response.json({ user: null }) });
-  const { byId, node, tell, button, api } = page.modules.portalShared;
+  const { byId, node, tell, button, api, underWay } = page.modules.portalShared;
   const source = (await readFile(new URL('dist/staff.js', root), 'utf8')).replace(/\r/g, '');
   const part = source.slice(source.indexOf('const LATER = {'), source.indexOf('async function init()')).replace(/\bimport\(/g, 'load(');
   let [lost, reloads] = [true, 0];
   const read = [];
   const load = async (name) => { if (lost) throw new TypeError('Failed to fetch dynamically imported module: ' + name); read.push(name); };
-  const openScreen = new Function('byId', 'node', 'tell', 'button', 'api', 'location', 'load', part + ';return openScreen;')(byId, node, tell, button, api, { reload: () => { reloads += 1; } }, load);
+  const openScreen = new Function('byId', 'node', 'tell', 'button', 'api', 'underWay', 'location', 'load', part + ';return openScreen;')(byId, node, tell, button, api, underWay, { reload: () => { reloads += 1; } }, load);
   const said = (name) => page.document.getElementById(name).querySelectorAll('.portal-feedback').filter((item) => !item.hidden).map((item) => item.textContent.trim());
   const asked = [];
   page.document.addEventListener('gh:open-contact', (event) => asked.push(event.detail.email));

@@ -6,6 +6,7 @@ import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, roleAddress, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerNames, dashboardLink, forget, isOld, keepTyped, longText, onNews, onScreen, onTabOpen, panelCount, pause, redraw, shared } from '/staff-desk.js';
 import { workBadge, workMenu } from '/staff-give.js';
+import { whenShown } from '/staff-views.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
@@ -232,7 +233,7 @@ whenStaffReady((session) => {
     for (let pages = 0; pages < 10 && !inbox.rows.has(detail.id) && inbox.next; pages += 1) await loadInbox({ append: true });
     const row = inbox.rows.get(detail.id)?.row;
     if (!row) { say(inbox.feedback, 'This message is not in the list any more.', true); return; }
-    row.scrollIntoView({ block: 'center' });
+    whenShown(() => row.scrollIntoView({ block: 'center' }));
     const reply = row.querySelector('.portal-actions button[aria-controls]');
     if (reply.getAttribute('aria-expanded') !== 'true') reply.click(); else row.querySelector('textarea').focus();
   });

@@ -87,7 +87,8 @@ const inBar = (page) => page.run(`[...document.querySelectorAll('${BAR} a')].map
 const up = (name) => `${ROW} button[aria-label="Move ${name} up"]`;
 const order = (page) => page.run(`[...document.querySelectorAll('${LINK}:not([hidden])')].map((link) => link.hash.slice(1))`);
 const inSheet = (page) => page.run(`[...document.querySelectorAll('${ROW}')].map((row) => row.dataset.page)`);
-const open = (page) => page.run("document.querySelector('.s-view.is-active').id");
+// The page before stays until the new one is drawn (staff-views.js): then there is one alone.
+const open = async (page) => { await page.until("document.querySelectorAll('.s-view.is-active').length === 1", 'one page alone'); return page.run("document.querySelector('.s-view.is-active').id"); };
 const box = (page, css) => page.run(`(({ left, top, right, bottom, width, height }) => ({ left, top, right, bottom, width, height }))(sight(${JSON.stringify(css)}).getBoundingClientRect())`);
 const moved = (from, to, list = STANDARD) => { const next = list.filter((page) => page !== from); next.splice(to, 0, from); return next; };
 const saved = async (page, who, expected, what) => {

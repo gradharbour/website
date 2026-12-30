@@ -15,6 +15,7 @@ import { letterLinks } from '/staff-cv-view.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
+import { whenShown } from '/staff-views.js';
 import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 let STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
@@ -1057,7 +1058,7 @@ async function show({ state, match, narrow = false }) {
 async function paintLinked(gone) {
   paint();
   tell(gone ? 'This role is no longer in the Apply queue.' : '', gone);
-  (parts.list.querySelector('.is-focus') || (linkedCustomer() && parts.list.querySelector('.aq-row')))?.scrollIntoView({ block: 'center' });
+  whenShown(() => (parts.list.querySelector('.is-focus') || (linkedCustomer() && parts.list.querySelector('.aq-row')))?.scrollIntoView({ block: 'center' }));
   await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
   paintRows();
   // What was pressed to come here is gone: the keyboard goes on at the role, not at the top of the page.
@@ -1115,7 +1116,7 @@ whenStaffReady((session) => {
     started.then(async () => {
       if (!match && whose !== (person || '')) { chooseWhose(person || ''); readAt = 0; }
       const gone = await show({ state, match: match ? String(match) : null, narrow: true });
-      root.scrollIntoView({ block: 'start' });
+      whenShown(() => root.scrollIntoView({ block: 'start' }));
       await paintLinked(gone);
     }).catch(() => {});
   });

@@ -76,6 +76,16 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   await view.until(`${names.active} === 'contacts' && ${names.marked} === 'contacts'`, 'the last of three pages');
   await view.quiet();
   assert.equal(await view.run(names.active), 'contacts', 'one page is open');
+  // The page before gives the keyboard up at once, so the new one can take it. Who turns back before the new one is there has it where it was.
+  await view.goto('/staff');
+  await view.goto('/staff#today');
+  await view.quiet();
+  browser.late('owner', 'GET /api/staff/data', 1500);
+  assert.deepEqual(await view.run(`(async () => { const one = [...document.querySelectorAll('#today button')].find((node) => node.checkVisibility()), told = []; one.focus();
+    for (const page of ['today', 'database', 'today']) { if (location.hash !== '#' + page) location.hash = '#' + page; await new Promise((done) => setTimeout(done, 70)); told.push(document.activeElement === one ? 'the button' : document.activeElement.tagName); }
+    return told; })()`), ['the button', 'BODY', 'the button'], 'the keyboard, on the way to a page and back again');
+  browser.late('owner', 'GET /api/staff/data');
+  await view.quiet();
   // Overview, opened from a page that belongs to it as well (Pipeline), draws what it asked for.
   await view.goto('/staff#pipeline');
   await view.quiet();

@@ -26,7 +26,7 @@ export class Element extends EventTarget {
     this.nodes = [];
     this.attributes = new Map();
     this.parentNode = null;
-    this.style = {};
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.dataset = new Proxy({}, {
       get: (_, key) => this.attributes.get('data-' + String(key).replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase())),
       set: (_, key, value) => { this.attributes.set('data-' + key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase()), String(value)); return true; },
@@ -118,6 +118,7 @@ export class Element extends EventTarget {
   }
   set value(value) { this.own = String(value ?? ''); }
   focus() { if (this.isConnected) this.page.activeElement = this; }
+  blur() { if (this.page.activeElement === this) this.page.activeElement = this.page.body; }
   // As in a browser: a control that is switched off loses the keyboard focus to the page.
   get disabled() { return this.hasAttribute('disabled'); }
   set disabled(on) {
@@ -197,7 +198,7 @@ export async function openPage({ views = {}, html = [], modules, late = [], open
   const store = new Map();
   const globals = { document: page, Element, HTMLElement: Element, location: { hash: '', origin: 'https://gradharbour.example' }, scrollTo() {},
     history: { replaceState(state, title, address) { if (address.startsWith('#')) location.hash = address; } }, addEventListener() {}, innerWidth: 1200,
-    localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) },
+    localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) }, requestAnimationFrame: (run) => setTimeout(run, 16),
     MutationObserver: class { constructor(run) { this.run = run; } observe(target, options) { observers.push({ target, options, run: this.run }); }
       disconnect() { observers = observers.filter((watch) => watch.run !== this.run); } },
     fetch: (path, init = {}) => { requests.push((init.method || 'GET') + ' ' + path); return fetch(path, init); } };

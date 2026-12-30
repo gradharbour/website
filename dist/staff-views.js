@@ -24,21 +24,26 @@ let ready = false;
 // piece before one's eyes. The new page is there all the while, unseen (is-coming, staff-premium.css), so its parts can load, measure and take the keyboard. It has the width it will
 // have and no place in the page: Chrome goes to the part that an address names, and would take the page before along to where the new one lies.
 const PATIENCE = 450, seen = new WeakSet();
-let change = null; // { from: the page that stays, to: the one that comes, then: what waits until that one is seen }
+let change = null; // { from: the page that stays, to: the one that comes, held: what had the keyboard there, then: what waits until the new one is seen }
 export const whenShown = (run) => { if (change) change.then.push(run); else run(); };
 
 export function showView(view) {
   if (!view || !usable(view)) return false;
   if (change?.to === view) return true; // It is coming already: a press on the menu is told twice (popstate and hashchange).
-  const all = views(), from = change?.from || all.find((item) => item.classList.contains('is-active')), waits = Boolean(from) && from !== view && !seen.has(view);
-  change = waits ? { from, to: view, then: [] } : null;
+  const all = views(), before = change, from = before?.from || all.find((item) => item.classList.contains('is-active')), waits = Boolean(from) && from !== view && !seen.has(view);
+  const held = from?.contains(document.activeElement) ? document.activeElement : before?.held;
+  change = waits ? { from, to: view, held, then: [] } : null;
   seen.add(view);
-  if (waits) view.style.setProperty('--coming', from.offsetWidth + 'px'); else view.style.removeProperty('--coming');
+  if (waits) view.style.setProperty('--coming', from.offsetWidth + 'px');
   const paint = () => { for (const item of all) {
     item.classList.toggle('is-active', item === view || Boolean(change) && item === from);
     item.classList.toggle('is-coming', Boolean(change) && item === view);
   } };
   paint();
+  // What was pressed to come here gives the keyboard up at once, as if its page were gone: the new one takes it. Who turns back before that has it where it was,
+  // now and in the next picture: Chrome takes it away when the address names a part of the page.
+  const back = () => { if (!change && document.activeElement === document.body) held?.focus({ preventScroll: true }); };
+  if (waits) held?.blur(); else if (before && view === from) { back(); requestAnimationFrame(back); }
   if (waits) { const mine = change; answered(PATIENCE, view).then(() => { if (change !== mine) return; change = null; paint(); for (const run of mine.then) run(); }); }
   for (const link of tabs?.querySelectorAll('a') || []) {
     if (link.getAttribute('href') === '#' + view.id) link.setAttribute('aria-current', 'page');

@@ -57,10 +57,10 @@ export const answered = (most, element) => new Promise((resolve) => {
   const look = () => {
     const time = performance.now();
     if (waiting) since = time;
-    if (time - since > (asked > before ? 60 : 90) || time >= end) done(); else requestAnimationFrame(look);
+    if (time - since > (asked > before ? 60 : 90) || time >= end) done(); else setTimeout(look, 16);
   };
-  requestAnimationFrame(look);
-  setTimeout(done, most + 50); // a window that nobody sees draws nothing
+  setTimeout(look, 16);
+  setTimeout(done, most + 50); // a window that nobody sees looks once a second
 });
 
 async function ask(path, { method = 'GET', data, body, headers = {}, timeout = 20000, keepalive = false, cache = 'no-store' } = {}) {

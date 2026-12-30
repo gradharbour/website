@@ -282,7 +282,7 @@ try {
   assert.equal(alert.url, '/staff#apply-queue?form=' + brindle);
   await page.goto('/staff'); await page.goto(alert.url);
   await page.until(`document.querySelector('${CARD}[data-form="${brindle}"]')?.open && [...document.querySelectorAll('${CARD}')].filter((one) => one.open).length === 1`, 'the form of the alert, open');
-  assert.ok(await page.run(`(({ top }) => top >= 0 && top < innerHeight / 2)(document.querySelector('${CARD}[data-form="${brindle}"]').getBoundingClientRect())`), 'and in sight');
+  await page.until(`!document.querySelector('.is-coming') && (({ top }) => top >= 0 && top < innerHeight / 2)(document.querySelector('${CARD}[data-form="${brindle}"]').getBoundingClientRect())`, 'and in sight');
   await picture(page, 'from-the-alert');
   step('alert');
 
