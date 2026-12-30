@@ -69,7 +69,6 @@ body.staff-page .crm-template-list { grid-template-columns: minmax(0, 1fr); }
 body.staff-page .crm-template > summary { overflow-wrap: anywhere; }
 body.staff-page .crm-template[open] { display: block; }
 body.staff-page .crm-template[open] > :not(summary) { margin-top: 12px; }
-@media (max-width: 720px) { body.staff-page .crm-toolbar > label:has(> #export-sheet) { grid-column: 1 / -1; } } /* "Service deliverables" was cut off */
 /* Support hours: a day and its two times on one line, also on a phone. */
 body.staff-page .set-day { display: grid; grid-template-columns: 76px minmax(0, 132px) auto minmax(0, 132px); justify-content: start; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
 body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
