@@ -258,6 +258,38 @@ class Words(unittest.TestCase):
         self.assertIn("without company, place and dates", " ".join(truth.titles(truth.sections_of(TRUE.replace("Example Software Ltd | Dublin", "Example Software Ltd, Dublin")), self.rec)))
         self.assertIn("no table of official titles", truth.titles(truth.sections_of(TRUE), truth.record("## Proof I can use\n\n- Example Software Ltd"))[0])
 
+    def test_titles_look_like_titles(self):
+        """capitals as a title has them, whatever the facts wrote; and the line under the name takes them from the CV"""
+        small = truth.record(FACTS.replace("Customer Success Associate", "customer success associate"))
+        self.assertEqual(truth.titles(truth.sections_of(TRUE), small), [])
+        self.assertEqual(truth.headline(truth.sections_of(TRUE), small), "Customer Success Associate")
+        for bad in ("customer success associate", "CUSTOMER SUCCESS ASSOCIATE"):
+            said = truth.titles(truth.sections_of(TRUE.replace("**Customer Success Associate**", f"**{bad}**")), self.rec)
+            self.assertIn("write it as a job title", " ".join(said), bad)
+        for title in ("CEO", "iOS developer", "HR Assistant", "\u00dcbersetzer"):
+            with self.subTest(title=title):
+                own = truth.record(FACTS.replace("Customer Success Associate", title))
+                self.assertEqual(truth.titles(truth.sections_of(TRUE.replace("Customer Success Associate", title)), own), [])
+
+    def test_what_stays_out(self):
+        """no wish, no plan, no interests; the last section has the driving licence and the languages, and nothing else"""
+        check = lambda more, old="": truth.outside(truth.sections_of(TRUE.replace(old, more) if old else TRUE + more))
+        self.assertEqual(check(""), [])
+        self.assertEqual(check("\n## Additional Information\n\n- **Driving licence:** full, clean, own transport\n- **Languages:** English (fluent), Irish (basic)\n"), [])
+        self.assertEqual(check("\n## Languages\n\n- English (fluent)\n"), [])
+        for more in ("## Additional Information\n\n- **Work pattern:** weekends", "## Additional Information\n\n- Loves football", "## Personal Details\n\n- **Languages:** English",
+                     "## Interests\n\n- Football", "## Hobbies and Interests\n\n- Chess", "## References\n\n- On request"):
+            with self.subTest(more=more):
+                self.assertTrue(check(f"\n{more}\n"))
+        for line in ("Willing to work toward the APA.", "Answers tickets. Looking for a new challenge.", "Available immediately.", "Notice period: 4 weeks", "Open to relocate.", "Hopes to become a manager.",
+                     "References available on request."):
+            with self.subTest(line=line):
+                self.assertIn("a wish or a plan", " ".join(check(f"- {line}\n- Built weekly", "- Built weekly")))
+        for line in ("Helped people who were looking for a job.", "Made stock available for the shop.", "Told tenants about their notice period.", "Plans the rota every week.", "ACCA, 9 of 13 exams passed.",
+                     "Wrote references for leavers.", "Kept the shop open to the public."):
+            with self.subTest(line=line):
+                self.assertEqual(check(f"- {line}\n- Built weekly", "- Built weekly"), [])
+
     def test_years(self):
         """years come from the dates of the jobs; months with two jobs count once"""
         self.assertAlmostEqual(self.rec.years, 58 / 12)
