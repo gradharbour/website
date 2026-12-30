@@ -330,16 +330,28 @@ for (const [event, spec] of Object.entries((await list()).events)) {
   everyType.push((await create({ name: 'Every ' + event, step: spec.step === '*' ? 'enquiries' : spec.step, event, action: 'task', config: { title: 'Every {id}', assignee: 'owner@example.com' }, enabled: true })).rule);
 }
 for (let i = 0; i < 6; i += 1) await tick();
-const unread = Object.keys((await list()).events).filter((event) => event !== 'step.stuck' && event !== 'scrape.finished'
+const unread = Object.keys((await list()).events).filter((event) => event !== 'step.stuck'
   && !sql.prepare('SELECT 1 FROM automation_state WHERE key = ?').get('cursor:' + event));
 assert.deepEqual(unread, [], 'every event type got its cursor');
 // With every cursor set, a scan reads only some types a tick; the types read last still come round within a few ticks.
 await later();
 const lateAt = new Date().toISOString();
 sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES ('j-every', 'mail', 'form-alert', 'x', 'd-every', ?1, ?1, 5, 'bridge answered 500', ?1)").run(lateAt);
+const asked = sql.prepare("INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, done_at) VALUES (?, ?, 'x', ?, 'owner@example.com', ?, ?)");
+asked.run(901, 'search', 'done', lateAt, lateAt);
+asked.run(902, 'employer', 'failed', lateAt, lateAt);
+asked.run(903, 'search', 'waiting', lateAt, null);
 for (let i = 0; i < 6; i += 1) await tick();
 const ranFor = (event, id) => sql.prepare('SELECT COUNT(*) AS n FROM automation_runs WHERE rule_id = ? AND event_id = ?').get(everyType.find((rule) => rule.event === event).id, event + ':' + id).n;
 assert.equal(ranFor('mail.failed', 'j-every'), 1, 'a type read late in the order is still read');
+assert.deepEqual([901, 902, 903].map((id) => ranFor('scrape.finished', id + '@' + lateAt)), [1, 1, 0], 'a request to Scrape Studio that ended is an event, one that waits is none');
+{
+  // The same request, done again on its next day, is a new event.
+  const again = new Date(Date.parse(lateAt) + 1).toISOString();
+  sql.prepare('UPDATE scrape_requests SET done_at = ? WHERE id = 901').run(again);
+  for (let i = 0; i < 6; i += 1) await tick();
+  assert.equal(ranFor('scrape.finished', '901@' + again), 1);
+}
 for (const rule of everyType) await edit(rule, { enabled: false });
 
 // G. Email goes through Resend to team members only; without Resend the run fails.
@@ -404,8 +416,15 @@ await later();
 const job = sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES (?, 'mail', 'form-alert', 'e-new', ?, ?, ?, 2, 'bridge answered 500', ?)");
 job.run('j-retry', 'd-retry', new Date().toISOString(), new Date().toISOString(), null);
 job.run('j-final', 'd-final', new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
+// A customer email counts from its last try on (SERVICE_MAIL_TRIES, customer-links.mjs), not from the first refusal.
+assert.match(await readFile(new URL('./customer-links.mjs', import.meta.url), 'utf8'), /const SERVICE_MAIL_TRIES = 5;/, 'the number written into the event');
+const refusedMail = sql.prepare("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, details) VALUES (?, 'system', 'mailer', 'mailer', 'Email not sent: weekly', ?, ?, ?)");
+for (const [mailId, attempt] of [['m-once', 1], ['m-last', 5]]) {
+  const when = new Date().toISOString();
+  refusedMail.run('T' + when.slice(2, 10).replaceAll('-', '') + '-' + mailId, mailId, when, JSON.stringify({ reason: 'refused', attempt, sender: 'resend' }));
+}
 await tick();
-assert.deepEqual(runsOf(failedR.id).map((run) => run.event_id), ['mail.failed:j-final']);
+assert.deepEqual(runsOf(failedR.id).map((run) => run.event_id).sort(), ['mail.failed:j-final', 'mail.failed:m-last']);
 
 // J. "Run test" queues and runs one made-up test event at once; admins may run it.
 const testHook = 'https://hooks.example.org/test';
@@ -455,12 +474,12 @@ assert.deepEqual(runsOf(appR.id).map((run) => run.event_id).sort(), ['applicatio
   'an old application edited after the rule was turned on makes no run');
 // The read runs every five minutes: it goes through the activity since the cursor's day, never through every application or a customer's
 // whole activity log (D1 Free allows 5 million rows a day for the whole site).
-const asked = [];
+const askedFor = [];
 const prepare = DB.prepare;
-DB.prepare = (query) => { asked.push(query); return prepare(query); };
+DB.prepare = (query) => { askedFor.push(query); return prepare(query); };
 await tick();
 DB.prepare = prepare;
-const sentQuery = asked.find((query) => query.includes('Application submitted by the engine'));
+const sentQuery = askedFor.find((query) => query.includes('Application submitted by the engine'));
 const sentPlan = sql.prepare('EXPLAIN QUERY PLAN ' + sentQuery.replaceAll('?1', "'2026-12-23T08:00:00.000Z'")).all().map((row) => row.detail).join('; ');
 assert.match(sentPlan, /SEARCH s USING INDEX staff_activity_tracking \(tracking_id>\?\)/, sentPlan);
 assert.doesNotMatch(sentPlan, /SCAN/, sentPlan);

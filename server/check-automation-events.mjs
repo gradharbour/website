@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
-// Automations, company audit 16 Dec 2026 item 93 (server/automations.mjs). Owners switch on ready-made starter rules (a step
+// Automations, company audit 16 Dec 2026 item 93 (server/automations.mjs). Rules for the events that are about our own work (a step
 // turns red, a deletion request nears its deadline, an email failed for good), and a rule can make a customer email draft from
 // a published library email template. That action only makes a draft in Emails to approve: an automation never emails a
 // customer. Every tick stays within the 50 calls of Workers Free. Synthetic people and addresses only.
@@ -79,25 +79,27 @@ async function tick() {
   return cost;
 }
 const runsOf = (id) => sql.prepare('SELECT * FROM automation_runs WHERE rule_id = ? ORDER BY created_at').all(id);
-const starter = (key, headers = owner, status = 201) => call('/api/staff/automations/starters', { method: 'POST', data: { key }, headers }, status);
+// The rules this check works with: made like any other, and on at once.
+const RULES = {
+  'red-step-email': { name: 'Any step turns red: email the owner', step: 'all-steps', event: 'step.stuck', action: 'email',
+    config: { to: ['owner@example.com'], subject: 'A workflow step turned red: {step}', text: 'The step "{step}" turned red on the Workflow map. Open the map to see what is waiting.' } },
+  'deletion-email': { name: 'Deletion request near its deadline: email the owner', step: 'sign-ups', event: 'deletion.due', action: 'email',
+    config: { to: ['owner@example.com'], subject: 'A deletion request has waited 21 days', text: 'Finish it in Operations > Control > Older engine > Needs attention.' } },
+  'mail-failed-task': { name: 'An email failed for good: task for the owner', step: 'mail', event: 'mail.failed', action: 'task', config: { title: 'An email failed for good ({id})', dueDays: 0, assignee: 'owner@example.com' } },
+};
+const starter = (key, headers = owner, status = 201) => call('/api/staff/automations', { method: 'POST', data: { ...RULES[key], enabled: true }, headers }, status);
 
 await call('/api/account', { method: 'POST', headers: owner });
 await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.com', role: 'admin', enabled: true } });
 take();
 
-// ---------- 1. Starter rules ----------
+// ---------- 1. Rules about our own work ----------
 let seen = await call('/api/staff/automations', { headers: admin });
-assert.deepEqual(seen.starters.map((item) => [item.key, item.added]), [['red-step-email', false], ['deletion-email', false], ['mail-failed-task', false]]);
 assert.ok('deletion.due' in seen.events && seen.events['deletion.due'].step === 'sign-ups');
 await starter('red-step-email', admin, 403);
-await call('/api/staff/automations/starters', { method: 'POST', data: { key: 'nope' } }, 404);
 const red = (await starter('red-step-email')).rule;
 assert.deepEqual([red.step, red.event, red.action, red.enabled, red.test], ['all-steps', 'step.stuck', 'email', true, true], 'on at once, in test mode like every new rule');
 assert.deepEqual(red.config.to, ['owner@example.com']);
-await starter('red-step-email', owner, 409);
-seen = await call('/api/staff/automations');
-assert.equal(seen.starters.find((item) => item.key === 'red-step-email').added, true);
-assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Starter automation switched on: red-step-email'").n, 1);
 
 // Any step that turns red: one email to the owner naming the step, once while it stays red.
 sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES ('e-old', 'old.enquiry@example.org', 'An old question', ?, 'Old Enquiry')").run(iso(72 * 60));

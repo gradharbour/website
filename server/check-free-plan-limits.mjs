@@ -201,9 +201,7 @@ async function tick() {
 // A rule for every event there is: the job reads them in one call, so its own steps still have room (22 Dec 2026: with three
 // automations on, the job emails were never read).
 const state = (key) => sql.prepare('SELECT value FROM automation_state WHERE key = ?').get(key)?.value ?? null;
-const automations = await call('/api/staff/automations');
-for (const starter of automations.starters) await call('/api/staff/automations/starters', { method: 'POST', data: { key: starter.key } }, 201);
-const steps = { 'enquiry.created': 'enquiries', 'fitcheck.created': 'fit-checks', 'call.booked': 'intro-calls', 'signup.created': 'sign-ups', 'service.granted': 'paid-services', 'scrape.finished': 'job-search',
+const steps = { 'step.stuck': 'all-steps', 'deletion.due': 'sign-ups', 'mail.failed': 'mail', 'enquiry.created': 'enquiries', 'fitcheck.created': 'fit-checks', 'call.booked': 'intro-calls', 'signup.created': 'sign-ups', 'service.granted': 'paid-services', 'scrape.finished': 'job-search',
   'resume.created': 'cv-tailoring', 'match.approved': 'matches', 'application.sent': 'applications', 'reply.received': 'replies', 'support.created': 'support', 'knowledge.published': 'knowledge' };
 for (const [index, [event, step]] of Object.entries(steps).entries()) {
   put(`INSERT INTO automation_rules (id, name, step, event, action, config, enabled, test, version, created_by, created_at, updated_by, updated_at)

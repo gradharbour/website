@@ -95,15 +95,28 @@ assert(step(failing, 'mail').errors >= 1);
 sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at, spam_status) VALUES ('e2', 'spam@example.com', 'spam', ?, 'spam')").run(ago(80));
 assert.equal(step(await steps(), 'enquiries').waiting, 0);
 
-// 5. The weekly job search: a run 10 days ago is overdue (amber); a run today whose discovery failed is red.
-sql.prepare("INSERT INTO service_control (key, value) VALUES ('last_run', ?)").run(JSON.stringify({ at: ago(240), discoveryFailure: null }));
-const overdue = step(await steps(), 'job-search');
-assert.equal(overdue.waiting, 1);
-assert.equal(overdue.light, 'amber');
-sql.prepare("UPDATE service_control SET value = ? WHERE key = 'last_run'").run(JSON.stringify({ at: ago(1), discoveryFailure: 'source down' }));
-const broken = step(await steps(), 'job-search');
-assert.equal(broken.errors, 1);
-assert.equal(broken.light, 'red');
+// 5. The job scraper is Scrape Studio: grey before it was ever asked, green with an answer, amber and red when a request waits, red when a reading of everybody failed.
+const studio = async () => { const { light, waiting, week, errors, lastAt } = step(await steps(), 'job-search'); return { light, waiting, week, errors, lastAt }; };
+assert.deepEqual(await studio(), { light: 'grey', waiting: 0, week: 0, errors: 0, lastAt: null });
+const asked = (id, kind, state, hours, done = null, repeat = null) => sql.prepare('INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, done_at, repeat) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  .run(id, kind, 'x', state, 'mia@example.com', ago(hours), done === null ? null : ago(done), repeat);
+const readAt = ago(3);
+sql.prepare("INSERT INTO scrape_sources (board, name, added_at, read_at, jobs) VALUES ('greenhouse:acme', 'Acme', ?, ?, 1)").run(ago(5), readAt);
+sql.prepare("INSERT INTO job_finds (link, studio_id, title, company, url, fresh_on, title_words, more_words, received_at, updated_at, sent_by) VALUES ('acme.example/1', 'greenhouse:acme:1', 'Data Analyst', 'Acme', 'https://acme.example/1', '2026-01-01', ' data analyst ', ' acme ', ?1, ?1, 'Scrape Studio')").run(ago(3));
+asked(1, 'search', 'done', 4, 3);
+asked(2, 'employer', 'failed', 4, 3); // a careers page made by hand: an answer, no fault
+assert.deepEqual(await studio(), { light: 'green', waiting: 0, week: 1, errors: 0, lastAt: readAt });
+asked(3, 'search', 'waiting', 400, null, 'morning'); // asked for weeks ago, due only now
+assert.deepEqual([(await studio()).light, (await studio()).waiting], ['green', 1]);
+asked(4, 'contacts', 'taken', 2);
+assert.equal((await studio()).light, 'amber');
+sql.prepare("UPDATE scrape_requests SET asked_at = ? WHERE id = 4").run(ago(8));
+assert.equal((await studio()).light, 'red');
+sql.prepare("UPDATE scrape_requests SET state = 'done', done_at = ? WHERE id IN (3, 4)").run(ago(1));
+asked(5, 'project', 'failed', 3, 2);
+assert.deepEqual([(await studio()).light, (await studio()).errors], ['red', 1], 'reading everybody failed');
+sql.prepare("DELETE FROM scrape_requests WHERE id = 5").run();
+assert.equal((await studio()).light, 'green');
 
 // 6. Mail held back today (daily caps, mail_held_counts from migration 0030) counts as failed mail.
 sql.prepare("UPDATE crm_jobs SET done_at = ?, error = NULL WHERE id = 'j1'").run(ago(0.5));

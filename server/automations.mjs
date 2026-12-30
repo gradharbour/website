@@ -3,7 +3,7 @@
 // customer email draft. Owners make and change rules; admins see them and run tests. No action may reach a customer on its
 // own: the customer email draft action only makes a draft from a published library email template, which waits in
 // Operations > Messages > Emails to approve until a team member sends it (company audit item 93). Events carry ids and
-// plain categories only (never names, emails, messages or CV text). Owners can also switch on ready-made starter rules.
+// plain categories only (never names, emails, messages or CV text).
 
 // Every event a rule can start from: its step on the canvas and the fields a filter may compare. step.stuck fits every
 // step (step '*') and matches only its own step, so it has no filter.
@@ -46,17 +46,6 @@ const AUTOMATION_ACTIONS = ['task', 'email', 'webhook'];
 const AUTOMATION_ALL_STEPS = 'all-steps';
 // The events a customer email draft may follow: each one is about one customer (the run keeps their id).
 const AUTOMATION_CUSTOMER_EVENTS = ['signup.created', 'service.granted', 'resume.created', 'match.approved', 'application.sent', 'reply.received', 'support.created'];
-// Ready-made rules an owner switches on in one press (Operations > Workflow > Starter automations). Each starts in test mode
-// like every new rule; their emails and tasks go to the first owner either way. The place in the deletion email is DELETION_PLACE
-// (retention.mjs), written out because that module comes later in the bundle; check-automation-starters.mjs checks they agree.
-const AUTOMATION_STARTERS = Object.freeze([
-  { key: 'red-step-email', name: 'Any step turns red: email the owner', step: AUTOMATION_ALL_STEPS, event: 'step.stuck', action: 'email',
-    config: { subject: 'A workflow step turned red: {step}', text: 'The step "{step}" turned red on the Workflow map: something has waited too long or failed. Open the map to see what is waiting.' } },
-  { key: 'deletion-email', name: 'Deletion request near its deadline: email the owner', step: 'sign-ups', event: 'deletion.due', action: 'email',
-    config: { subject: 'A deletion request has waited 21 days', text: 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Control > Older engine > Needs attention.' } },
-  { key: 'mail-failed-task', name: 'An email failed for good: task for the owner', step: 'mail', event: 'mail.failed', action: 'task',
-    config: { title: 'An email failed for good ({id})', dueDays: 0 } },
-]);
 const AUTOMATION_RULE_ID = /^r[0-9a-f]{20}$/;
 const AUTOMATION_STALE = 'Someone else changed this automation. Reload to see it.';
 const AUTOMATION_WEBHOOK_BAD = 'Webhook: use an https address on a public host.';
@@ -165,7 +154,7 @@ async function automationTemplates(env) {
     .map(({ id, entry }) => ({ id, title: String(entry.title || id) }));
 }
 
-// The place the deletion starter named until 23 Dec 2026: the menu never had it. A rule switched on before that keeps it in its saved
+// The place a ready-made rule named until 23 Dec 2026: the menu never had it. A rule switched on before that keeps it in its saved
 // text, so it is put right wherever a rule is read (the page, the email and a test run).
 const AUTOMATION_OLD_PLACE = 'Operations > Application service > Deletion requests';
 
@@ -353,19 +342,23 @@ const AUTOMATION_SOURCES = {
   // A role entering Needs a person (needs_person_at is stamped by a trigger, whichever code moved it); entering again is a new event.
   'applydesk.needs_person': [['applydesk_queue'], `SELECT match_id || '@' || needs_person_at AS id, needs_person_at AS ts, candidate_id AS candidate, reason FROM applydesk_queue
     WHERE needs_person_at >= ?1 ORDER BY needs_person_at, match_id LIMIT 100`],
-  // Final failures only: a job still being retried has no done_at.
-  'mail.failed': [['crm_jobs'], `SELECT id, done_at AS ts, NULL AS candidate, topic FROM crm_jobs
-    WHERE done_at >= ?1 AND error IS NOT NULL ORDER BY done_at, id LIMIT 100`],
+  // Final failures only. The company Gmail bridge: a job still being retried has no done_at. Customer emails: the activity of the last try (SERVICE_MAIL_TRIES,
+  // customer-links.mjs, which comes later in the bundle; check-automations.mjs checks they agree), found by the day as in application.sent.
+  'mail.failed': [['crm_jobs', 'staff_activity'], `SELECT id, done_at AS ts, NULL AS candidate FROM crm_jobs WHERE done_at >= ?1 AND error IS NOT NULL
+    UNION ALL SELECT subject_id, occurred_at, NULL FROM staff_activity WHERE tracking_id >= 'T' || substr(replace(?1, '-', ''), 3, 6) AND occurred_at >= ?1
+      AND action LIKE 'Email not sent: %' AND details ->> 'attempt' >= 5
+    ORDER BY ts, id LIMIT 100`],
   'knowledge.published': [['kb_versions'], `SELECT entry_id || ':' || version AS id, at AS ts, NULL AS candidate FROM kb_versions
     WHERE action = 'publish' AND at >= ?1 ORDER BY at, entry_id LIMIT 100`],
   // Day 21 of a deletion request (21 = RETENTION.deletionTaskDays; RETENTION is defined later in the bundle, so the number is
-  // written here and check-automation-starters.mjs checks they agree). Only days that have come: the cursor never runs ahead.
+  // written here and check-automation-events.mjs checks they agree). Only days that have come: the cursor never runs ahead.
   'deletion.due': [['service_deletion_requests'], `SELECT candidate_id || '@' || requested_at AS id, strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') AS ts,
       candidate_id AS candidate FROM service_deletion_requests
     WHERE strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') >= ?1 AND strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     ORDER BY ts, candidate_id LIMIT 100`],
-  // The job scraper keeps only its latest run, in service_control last_run.
-  'scrape.finished': [['service_control'], "SELECT value FROM service_control WHERE key = 'last_run'"],
+  // A request to Scrape Studio that came to its end. One that repeats ends again and again, each time a new event.
+  'scrape.finished': [['scrape_requests'], `SELECT id || '@' || done_at AS id, done_at AS ts, NULL AS candidate, CASE state WHEN 'failed' THEN 'failed' ELSE 'ok' END AS result
+    FROM scrape_requests WHERE state IN ('done', 'failed') AND done_at >= ?1 ORDER BY done_at, id LIMIT 100`],
 };
 
 const automationOrigin = (env) => {
@@ -383,17 +376,6 @@ function automationEvent(env, type, step, row, at) {
 const automationStateSet = (db, key, value, at, onlyLater = false) => stmt(db, `INSERT INTO automation_state (key, value, updated_at)
   VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   ${onlyLater ? 'WHERE excluded.value > automation_state.value' : ''}`, key, value, at);
-
-// One event type's rows since its cursor. read is readTogether's list, so the types asked about together are one database call.
-async function automationSourceRows(read, type, cursor) {
-  const [, query] = AUTOMATION_SOURCES[type];
-  if (type !== 'scrape.finished') return read(query, cursor);
-  const [row] = await read(query);
-  let last = null;
-  try { last = row ? JSON.parse(row.value) : null; } catch { last = null; }
-  if (!last?.at || last.at < cursor) return [];
-  return [{ id: last.at, ts: last.at, candidate: null, result: last.discoveryFailure ? 'failed' : 'ok' }];
-}
 
 // step.stuck: a step whose light turned red since the last look. The light of every step is kept (state: the scan's own read of
 // automation_state), so a step that stays red fires once. It looks once an hour (stuck_at): a step turns red after hours or days, and
@@ -451,7 +433,7 @@ async function automationScan(env, at) {
   const types = Object.keys(AUTOMATION_EVENTS).filter((type) => listened.has(type));
   const ready = (type) => type !== 'step.stuck' && AUTOMATION_SOURCES[type][0].every((name) => tables.has(name));
   const found = new Map(await Promise.all(types.filter((type) => ready(type) && state.get('cursor:' + type))
-    .map(async (type) => [type, await automationSourceRows(list, type, state.get('cursor:' + type))])));
+    .map(async (type) => [type, await list(AUTOMATION_SOURCES[type][1], state.get('cursor:' + type))])));
   // Start where the last scan stopped, so every type gets its turn however busy the others are.
   const first = Math.max(0, types.indexOf(state.get('scan_next')));
   let read = 0;
@@ -772,32 +754,6 @@ async function automationTest(env, user, id) {
   return json({ run: automationRunOut(await stmt(env.DB, 'SELECT * FROM automation_runs WHERE id = ?', runId).first()) });
 }
 
-// Switch on one starter rule: made like any new rule (checked by automationRuleInput, test mode on) and on at once, with
-// its email or task for the first owner. A starter already added (a rule with its name) is not made twice.
-async function automationStarter(request, env, user) {
-  const { key } = await readJson(request, 256);
-  const starter = AUTOMATION_STARTERS.find((item) => item.key === key);
-  if (!starter) fail(404, 'This starter automation was not found.');
-  if (await stmt(env.DB, 'SELECT 1 AS found FROM automation_rules WHERE name = ?', starter.name).first()) fail(409, 'This starter automation is already added.');
-  const owner = ownerEmails(env)[0];
-  if (!owner) fail(409, 'Set an owner email (GRADHARBOUR_OWNER_EMAIL) first: starter automations email the owner.');
-  const config = starter.action === 'task' ? { ...starter.config, assignee: owner } : { ...starter.config, to: [owner] };
-  const rule = await automationRuleInput(env, { name: starter.name, step: starter.step, event: starter.event, action: starter.action, config });
-  const id = automationId();
-  const at = now();
-  await batch(env.DB, [
-    stmt(env.DB, `INSERT INTO automation_rules (id, name, step, event, filter_field, filter_value, action, config, enabled, test, version,
-        created_by, created_at, updated_by, updated_at) SELECT ?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, 1, 1, 1, ?7, ?8, ?7, ?8
-      WHERE NOT EXISTS (SELECT 1 FROM automation_rules WHERE name = ?2)`,
-    id, rule.name, rule.step, rule.event, rule.action, JSON.stringify(rule.config), user.email, at),
-    auditStaff(env.DB, user, 'Starter automation switched on: ' + starter.key, id, at, true),
-    automationCursorStart(env.DB, rule.event, id, 1, at),
-  ]);
-  const made = await automationRule(env, id);
-  if (!made) fail(409, 'This starter automation is already added.');
-  return json({ rule: made }, 201);
-}
-
 async function automationsRoute(request, env, user, url) {
   const { pathname } = url;
   const method = request.method;
@@ -807,21 +763,15 @@ async function automationsRoute(request, env, user, url) {
       const rows = await all(stmt(env.DB, `${AUTOMATION_RULE_SQL} ORDER BY r.created_at, r.id`));
       const rules = rows.map(automationRuleOut);
       // team: who a task or email may go to (the same list the server checks on save). templates: what a customer email draft
-      // may use. starters: the ready-made rules, and whether one with that name is already there.
+      // may use.
       return json({ rules, events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id),
         team: (await crmTeam(env)).map((person) => person.email), templates: await automationTemplates(env),
         customerEvents: AUTOMATION_CUSTOMER_EVENTS, allSteps: AUTOMATION_ALL_STEPS,
         // filterValues: what a filter field with a fixed list may be ({ event: { field: [{ value, label }] } }). neverRed: no step.stuck there.
-        filterValues: automationFilterValues(), neverRed: AUTOMATION_NEVER_RED,
-        starters: AUTOMATION_STARTERS.map(({ key, name, step, event, action }) => ({ key, name, step, event, action,
-          added: rules.some((rule) => rule.name === name) })) });
+        filterValues: automationFilterValues(), neverRed: AUTOMATION_NEVER_RED });
     }
     if (method === 'POST') return automationCreate(request, env, user);
     fail(405, 'Use GET or POST for automations.');
-  }
-  if (pathname === '/api/staff/automations/starters') {
-    if (method === 'POST') return automationStarter(request, env, user);
-    fail(405, 'Use POST to switch on a starter automation.');
   }
   const match = pathname.match(/^\/api\/staff\/automations\/([^/]+)(?:\/(runs|test))?$/);
   if (!match) return null;

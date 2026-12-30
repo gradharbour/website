@@ -341,7 +341,23 @@ await cron(t5 + 2 * HOUR + 10 * 60000, withBackups);
 assert.equal(alertOf('job:automation-steps')?.level, 'amber');
 assert.match(alertOf('job:automation-steps').detail, /^Customer email step \(3\)\. The other steps kept running\./);
 assert(!openKeys().some((key) => key === 'late:automation-steps'), 'the steps record is not a scheduled job');
-assert.equal((await call('/api/staff/alerts', { headers: owner, useEnv: withBackups })).runs.find((run) => run.job === 'automation-steps').label, 'Steps of the 5-minute job');
+// The list of jobs has one line for the 5-minute job: when it finished last, and what failed in it in the last 24 hours. An older failure is over.
+{
+  const often = async () => (await call('/api/staff/alerts', { headers: owner, useEnv: withBackups })).runs.filter((run) => /^automation|^studio/.test(run.job));
+  const hoursBack = (hours) => new Date(Date.now() - hours * HOUR).toISOString();
+  const kept = rows("SELECT * FROM ops_runs WHERE job = 'automation-steps'"), beat = rows("SELECT value, updated_at FROM automation_state WHERE key = 'tick_done'")[0];
+  sql.prepare("UPDATE automation_state SET updated_at = ?1 WHERE key = 'tick_done'").run(hoursBack(0.05));
+  sql.prepare("UPDATE ops_runs SET started_at = ?1 WHERE job = 'automation-steps'").run(hoursBack(120));
+  let list = await often();
+  assert.deepEqual(list.map(({ job, label, status, failed }) => ({ job, label, status, failed })), [{ job: 'automations', label: 'The 5-minute job', status: 'ok', failed: [] }], 'a failure of five days ago is over');
+  sql.prepare("UPDATE ops_runs SET started_at = ?1 WHERE id IN ('step-1', 'step-2')").run(hoursBack(2));
+  [list] = [await often()];
+  assert.deepEqual([list.length, list[0].status, list[0].failed.sort()], [1, 'part', ['Customer email step', 'Email drafts step']], 'what failed today is named once');
+  sql.prepare("UPDATE automation_state SET updated_at = ?1 WHERE key = 'tick_done'").run(hoursBack(1));
+  assert.equal((await often())[0].status, 'failed', 'a job that stopped is not OK');
+  sql.prepare("UPDATE automation_state SET updated_at = ?1 WHERE key = 'tick_done'").run(beat.updated_at);
+  for (const row of kept) sql.prepare('UPDATE ops_runs SET started_at = ?1 WHERE id = ?2').run(row.started_at, row.id);
+}
 // A scheduled job that never ran, once it was due, is an alert (G16); its first run closes it.
 assert(openKeys().includes('never:service-emails'), 'a job that never ran is an alert');
 assert.equal(alertOf('never:service-emails').title, 'Service emails has never run');
