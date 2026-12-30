@@ -1,16 +1,30 @@
 // Operations > Database (server/data-page.mjs, server/data-kinds.mjs): what its routes answer and do, tried on every kind with the made-up site of
 // scripts/data-world.mjs. That everything else on the site leaves out what was put away is check-data-shelf.mjs; the page in a browser is check-data-screens.mjs.
 import assert from 'node:assert/strict';
-import { WORDS, inside, iso, makeWorld } from '../scripts/data-world.mjs';
+import { WORDS, day, inside, iso, makeWorld } from '../scripts/data-world.mjs';
 
 const { kinds: KINDS } = inside, names = Object.keys(KINDS), PLACES = { use: 'use', archived: 'arc', deleted: 'del' };
-const can = (kind, act) => KINDS[kind].shelf === true || KINDS[kind].shelf === act;
+const can = (kind, act) => [true, 'churn', act].includes(KINDS[kind].shelf);
 globalThis.fetch = async (url) => assert.fail('No outside service is called: ' + url);
 
 const site = await makeWorld(['use', 'arc', 'del']), { call, row, rows, put, add, count } = site;
 const get = (path, status, who) => call('/api/staff/data' + path, { who }, status), send = (path, data, status, who) => call('/api/staff/data/' + path, { data, who }, status);
 const list = async (kind, more = '') => get(`/list?kind=${kind}${more}`), one = async (kind, id, status) => (await get(`/one?kind=${kind}&id=${encodeURIComponent(id)}`, status)).record;
-const marked = (kind, id) => row(`SELECT shelf, shelf_at, shelf_by FROM ${KINDS[kind].table} WHERE ${KINDS[kind].id} = ?`, KINDS[kind].number ? Number(id) : id);
+// Where a record stands, and back to there. An account has its marks in tables of its own (server/accounts.mjs).
+function marked(kind, id) {
+  const k = KINDS[kind];
+  if (!k.mark) return row(`SELECT shelf, shelf_at, shelf_by FROM ${k.table} WHERE ${k.id} = ?`, k.number ? Number(id) : id);
+  const stands = row('SELECT standing, standing_at, standing_by FROM candidates WHERE id = ?', id), goes = row('SELECT requested_at, how, goes_on, by_email FROM service_deletion_requests WHERE candidate_id = ?', id);
+  const [shelf, shelf_at, shelf_by] = goes ? ['deleted', goes.requested_at, goes.by_email] : stands.standing === 'churned' ? ['archived', stands.standing_at, stands.standing_by] : [null, null, null];
+  return { shelf, shelf_at, shelf_by, stands, goes };
+}
+function asBefore(kind, id, { shelf, shelf_at, shelf_by, stands, goes }) {
+  const k = KINDS[kind];
+  if (!k.mark) return void put(`UPDATE ${k.table} SET shelf = ?, shelf_at = ?, shelf_by = ? WHERE ${k.id} = ?`, shelf, shelf_at, shelf_by, k.number ? Number(id) : id);
+  put('UPDATE candidates SET standing = ?, standing_at = ?, standing_by = ? WHERE id = ?', stands.standing, stands.standing_at, stands.standing_by, id);
+  put('DELETE FROM service_deletion_requests WHERE candidate_id = ?', id);
+  if (goes) add('service_deletion_requests', { candidate_id: id, ...goes });
+}
 const lines = (words) => rows('SELECT action, subject_id, candidate_id, actor_email, details FROM staff_activity WHERE action LIKE ? ORDER BY id', words);
 
 // ---------- The first page, and one kind ----------
@@ -113,18 +127,20 @@ for (const [kind, id, place] of records) {
     const whole = await list(link.kind, `&place=all&with=${kind}:${encodeURIComponent(id)}`);
     assert.deepEqual([whole.total, whole.rows.slice(0, 4).map((item) => item.id), whole.with.id], [link.total, link.rows.map((item) => item.id), id], `${kind}: its ${link.kind} as a list`); }
   assert.equal(Boolean(record.put), place !== 'use');
-  assert.equal(Boolean(record.put?.until), place === 'deleted' && k.shelf === true);
-  for (const act of ['archive', 'delete', 'restore', 'erase']) {
+  assert.equal(Boolean(record.put?.until), place === 'deleted' && (k.shelf === true || Boolean(k.mark)));
+  for (const act of ['archive', 'delete', 'restore', 'erase', 'keep']) {
     const says = record.acts[act], before = k.shelf && k.shelf !== 'leave' ? marked(kind, id) : null;
     if (act === 'erase' && says === true) continue; // below
-    const answer = await send(act, { items: [{ kind, id }] });
+    const { rows: told, ...answer } = await send(act, { items: [{ kind, id }] });
     tried += 1;
     if (says === true) {
       assert.deepEqual(answer, { done: 1, left: [] }, `${act} ${kind} ${id}`);
       const now = marked(kind, id);
-      assert.deepEqual([now.shelf, now.shelf_by, Boolean(now.shelf_at)], act === 'restore' ? [null, null, false] : [act === 'archive' ? 'archived' : 'deleted', 'owner@example.com', true]);
-      assert.equal(lines(inside.logWords(k) + '%').at(-1).action, inside.logWords(k) + { archive: 'archived', delete: 'deleted', restore: 'put back' }[act]);
-      put(`UPDATE ${k.table} SET shelf = ?, shelf_at = ?, shelf_by = ? WHERE ${k.id} = ?`, before.shelf, before.shelf_at, before.shelf_by, k.number ? Number(id) : id);
+      assert.deepEqual([now.shelf, now.shelf_by, Boolean(now.shelf_at)], ['restore', 'keep'].includes(act) ? [null, null, false] : [act === 'archive' ? 'archived' : 'deleted', 'owner@example.com', true]);
+      assert.equal(lines(inside.logWords(k) + '%').at(-1).action, inside.logWords(k) + { archive: k.mark ? 'churned' : 'archived', delete: 'deleted', restore: 'put back', keep: 'kept' }[act]);
+      if (k.mark) assert.deepEqual([now.stands.standing, told], [{ archive: 'churned', keep: 'kept' }[act] ?? (act === 'delete' ? before.stands.standing : null), (await list(kind, '&place=all')).rows.filter((item) => item.id === id)], 'the page is told how it stands now');
+      else assert.equal(told, undefined);
+      asBefore(kind, id, before);
     } else {
       assert.ok(typeof says === 'string' && /[.]$/.test(says), `${act} ${kind}: ${says}`);
       assert.deepEqual(answer, { done: 0, left: [{ kind, id, why: says }] }, `${act} ${kind} ${id}`);
@@ -178,7 +194,7 @@ console.log(`PASS ${fields} fields are changed, and nobody writes over what some
 
 // ---------- Who may do what ----------
 for (const who of ['desk', 'ada', null]) for (const path of ['', '/list?kind=lead', '/find?q=word', '/one?kind=lead&id=l-use']) await get(path, who === null ? 401 : 403, who);
-for (const [act, status] of [['archive', 200], ['restore', 200], ['delete', 403], ['erase', 403], ['leave', 403]]) for (const who of ['admin', 'desk']) await send(act, act === 'leave' ? { id: 'ben', email: 'ben@example.com' } : { items: [{ kind: 'lead', id: 'l-old-use' }] }, who === 'desk' ? 403 : status, who);
+for (const [act, status] of [['archive', 200], ['restore', 200], ['keep', 200], ['delete', 403], ['erase', 403], ['leave', 403]]) for (const who of ['admin', 'desk']) await send(act, act === 'leave' ? { id: 'ben', email: 'ben@example.com' } : { items: [{ kind: 'lead', id: 'l-old-use' }] }, who === 'desk' ? 403 : status, who);
 await change('lead', 'l-old-use', {}, { name: 'x' }, 403, 'desk');
 for (const items of [undefined, [], Array(101).fill({ kind: 'lead', id: 'l-use' }), 'l-use', [null], [{ kind: 'lead' }], [{ kind: 'nothing', id: '1' }]]) await send('archive', { items }, 422);
 await send('publish', { items: [] }, 404);
@@ -189,7 +205,7 @@ const some = await send('delete', { items: [{ kind: 'task', id: 't-c-use' }, { k
 assert.deepEqual([some.done, some.left.map(({ kind, why }) => [kind, why.slice(0, 24)])], [2, [['reply', 'Nobody has decided yet w'], ['hrmail', 'It says what we wrote to'], ['task', 'This is not there any mo']].sort((a, b) => 'task reply hrmail'.indexOf(a[0]) - 'task reply hrmail'.indexOf(b[0]))]);
 assert.deepEqual(lines('Database: customer message deleted').at(-1), { action: 'Database: customer message deleted', subject_id: 's-ok-use', candidate_id: 'ada', actor_email: 'owner@example.com', details: '{"n":1,"ids":["s-ok-use"]}' }, 'it stands in the history of the customer too');
 assert.equal((await send('restore', { items: [{ kind: 'task', id: 't-c-use' }, { kind: 'support', id: 's-ok-use' }] })).done, 2);
-console.log('PASS admins archive and put back, owners delete, nobody else gets anything');
+console.log('PASS admins archive, keep and put back, owners delete, nobody else gets anything');
 
 // ---------- For good ----------
 const everything = () => Object.fromEntries(rows("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map(({ name }) => [name, row(`SELECT COUNT(*) AS n FROM ${name}`).n]));
@@ -231,7 +247,7 @@ assert.match((await send('leave', { id: 'desk', email: 'desk@example.com' }, 409
 add('public_enquiries', { id: 'e-ben', message: 'A call with Ben', reply_email: 'ben@example.com', created_at: iso(-1) });
 add('intro_calls', { id: 'i-ben', enquiry_id: 'e-ben', candidate_id: 'ben', name: 'Ben Customer', email: 'ben@example.com', starts_at: iso(2), status: 'booked', created_at: iso(-1) });
 assert.match((await send('leave', { id: 'ben', email: 'ben@example.com' }, 409)).error, /^Cancel their call/);
-assert.equal(rows('SELECT candidate_id FROM service_deletion_requests').length, 0, 'whoever stays does not stand as somebody who is being deleted');
+assert.equal(rows("SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = 'ben'").length, 0, 'whoever stays does not stand as somebody who is being deleted');
 put("UPDATE intro_calls SET status = 'cancelled' WHERE id = 'i-ben'");
 await send('leave', { id: 'ben', email: ' Ben@Example.com ' });
 put("UPDATE customer_services SET removed_at = ?, removed_by = 'owner@example.com' WHERE candidate_id = 'ada'", iso(-1));

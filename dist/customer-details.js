@@ -232,13 +232,14 @@ for (const [button, mode] of [[pause, 'paused'], [start, 'active']]) {
 const stopSure = sure(stop, { question: 'Stop all applications?', text: 'We stop applying for you. You can start again here at any time.', yes: 'Yes, stop', no: 'Keep going', run: () => setMode('withdrawn', 'Applications are stopped.') });
 byId('mode-actions').after(stopSure);
 
-function showMode({ service, deletion, cv, complete }) {
+const goes = ({ goesOn }) => 'Your account will be deleted on ' + dateLabel(goesOn);
+function showMode({ service, deletion, goesOn, cv, complete }) {
   const services = have('progress')?.services;
   const support = services?.filter((item) => item.service === 'application-support') || [];
   const running = !services || support.some((item) => item.state === 'active');
   const ended = support.find((item) => item.state !== 'active');
   const { mode } = service;
-  const [label, tone, text] = deletion ? ['Stopped', 'muted', 'You asked us to delete your account data, so we stopped applying.']
+  const [label, tone, text] = deletion ? ['Stopped', 'muted', goesOn ? goes({ goesOn }) + '.' : 'You asked us to delete your account data, so we stopped applying.']
     : !running ? ['Not running', 'muted', ended ? 'Your Application Support ended on ' + dateLabel(ended.endedOn) + '.' : 'You have no active Application Support.']
       : mode === 'active' && !cv ? ['Waiting', 'warn', 'We go on as soon as your CV is here.']
         : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and sends your applications.']
@@ -350,7 +351,19 @@ if (came) {
   byId('mailbox').open = true;
 }
 
-const deletion = byId('delete-account');
+// Whoever never had a service can leave for now: nothing is lost, and logging in brings the account back. They are logged out, and the page after that says so (site-v3.js).
+const leave = byId('leave-account');
+leave.addEventListener('submit', (event) => {
+  event.preventDefault();
+  run(leave, byId('leave-said'), async () => {
+    await api('/api/application-service/deletion', { method: 'POST', data: { leave: true } });
+    try { sessionStorage.setItem('left-for-now', '1'); } catch {} // a browser without storage says only that they are logged out
+    byId('signout').requestSubmit();
+  });
+});
+
+// Whoever has or had a service asks our team, which deletes the account. Everybody else's goes by itself on a day four weeks later, and can be kept until then.
+const deletion = byId('delete-account'), asked = byId('delete-asked'), keep = byId('delete-keep');
 deletion.addEventListener('submit', (event) => {
   event.preventDefault();
   const said = byId('delete-said');
@@ -358,9 +371,34 @@ deletion.addEventListener('submit', (event) => {
   run(deletion, said, async () => {
     await api('/api/application-service/deletion', { method: 'POST', data: { confirm: true } });
     await read('details', { fresh: true });
-    tell(said, 'We have your request. Applications are stopped.');
+    byId('delete-sure').checked = false;
+    asked.focus();
   });
 });
+keep.addEventListener('click', async () => {
+  const said = byId('keep-said');
+  keep.disabled = true;
+  said.hidden = true;
+  try {
+    await api('/api/application-service/deletion', { method: 'POST', data: { keep: true } });
+    await read('details', { fresh: true });
+    toast('Your account stays.');
+    byId('your-data').querySelector('summary').focus();
+  } catch (error) { tell(said, error.message, true); }
+  keep.disabled = false;
+});
+function showData(details) {
+  const { goesOn, served } = details;
+  deletion.hidden = details.deletion || Boolean(viewing);
+  leave.hidden = served || deletion.hidden;
+  byId('delete-words').textContent = served ? 'I want GradHarbour to delete my account data.' : 'Delete my account, with my CV, my details and my messages. I have four weeks to change my mind.';
+  byId('delete-press').textContent = served ? 'Request deletion' : 'Delete my account';
+  asked.hidden = !details.deletion;
+  byId('delete-now').textContent = goesOn ? goes(details) + ', with your CV, your details and your messages.' : 'You asked us to delete your account data. Applications are stopped.';
+  byId('your-data-now').textContent = goesOn ? 'Goes on ' + dateLabel(goesOn) : '';
+  keep.hidden = !goesOn || Boolean(viewing);
+  byId('data-export').hidden = Boolean(viewing);
+}
 
 // ---------- Painting ----------
 // How much is still missing, here and on the tab, and whether applications are on. Both depend on the services too.
@@ -368,7 +406,7 @@ function showState() {
   const details = have('details');
   if (!details) return;
   const open = !details.deletion && weApply() ? details.open : 0;
-  byId('details-state').textContent = details.deletion ? 'You asked us to delete your account data.'
+  byId('details-state').textContent = details.deletion ? (details.goesOn ? goes(details) + '.' : 'You asked us to delete your account data.')
     : !open ? 'We have what we need. Update anything that changes.'
       : details.service.mode === 'active' && details.cv ? plural(open, 'answer') + ' to add or update. Employers ask for them.'
         : plural(open, 'thing') + ' still needed before we can apply.';
@@ -392,9 +430,7 @@ use('details', (details) => {
   showCv(details);
   showState();
   showMailbox(details);
-  deletion.hidden = details.deletion || Boolean(viewing);
-  byId('data-export').hidden = Boolean(viewing);
-  byId('delete-asked').hidden = !details.deletion;
+  showData(details);
   if (me.fixed) for (const control of view.querySelectorAll('input, select, textarea, button:not(.cp-link)')) control.disabled = true;
   // A new customer starts with the first part that is not finished.
   if (first && !details.complete && !me.fixed && details.cv) groups.find((group) => openItems(group).length)?.box.setAttribute('open', '');

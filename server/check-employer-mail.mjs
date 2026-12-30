@@ -664,7 +664,7 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   await whole(long, 403, aoife); await whole(long, 403, bookings);
   await call('/api/staff/employer-emails/' + row(long).id + '/whole', { headers: mate, data: { a: 1 } }, 405);
   await call('/api/staff/employer-emails/' + 'f'.repeat(32) + '/whole', { headers: mate }, 404);
-  write("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", iso(0));
+  write("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', ?)", iso(0));
   assert.ok((await whole(long, 409)).error);
   write('DELETE FROM service_deletion_requests');
   assert.equal(everything().includes('purple umbrella'), false);

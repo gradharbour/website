@@ -160,12 +160,14 @@ async function customerDetails(env, user) {
     stmt(reads, 'SELECT mode, revision, updated_at AS updatedAt FROM application_permissions WHERE candidate_id = ?', user.id).first()
       .then(async (row) => row && { ...row, setBy: await setupSetBy(reads, user.id, row.revision) }),
     getCv(reads, user.id),
-    stmt(reads, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', user.id).first(),
+    // An account that the team deleted stays from the moment they are here (accountUsed), and this may be read a moment earlier.
+    stmt(reads, `SELECT ${accountServed('?1')} AS served, d.candidate_id AS leaves, d.goes_on AS goesOn FROM (SELECT 1) LEFT JOIN service_deletion_requests d ON d.candidate_id = ?1 AND d.how IS NOT 'team'`, user.id).first(),
     jobMailboxRow(reads, user.id),
   ]);
   const answers = Object.fromEntries(DETAILS_FORM.filter(([key]) => list.answers[key] !== undefined).map(([key]) => [key, list.answers[key]]));
   if (workRightOurs(String(answers.workRight || ''))) answers.workRight = '';
-  return { answers, items: list.items, open: list.open, complete: list.complete, cv, deletion: Boolean(deletion),
+  // served: they have or had a service, so our team deletes the account when they ask. Everybody else's goes by itself on goesOn, and until then they can keep it (accounts.mjs).
+  return { answers, items: list.items, open: list.open, complete: list.complete, cv, deletion: Boolean(deletion.leaves), goesOn: deletion.goesOn, served: Boolean(deletion.served),
     service: permission || { mode: null, revision: 0, updatedAt: null, setBy: null },
     mailbox: { available: jobMailboxOffered(env, user), address: mailbox?.address || null, connected: Boolean(mailbox && !mailbox.disconnected_at) },
     visaMax: permissionEndMax() };
@@ -192,7 +194,7 @@ async function detailsSaveOnce(env, user, origin, sent, linkedinWas, by = null) 
   const db = env.DB;
   const record = await detailsRecord(db, user.id);
   const { permission, draft, cv, known } = record;
-  if (record.deletion) fail(409, 'This account has requested deletion.');
+  if (record.deletion) fail(409, ACCOUNT_LEAVING);
   const has = (...keys) => keys.some((key) => sent[key] !== undefined);
   // linkedinWas: the link the page was filled with. The same link sent back was not changed by the customer, so a newer one that the team saved
   // meanwhile stays (as linkedinInForm does for the team's form).

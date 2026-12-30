@@ -46,7 +46,7 @@ async function call(path, headers, status = 200) {
 // The 5-minute check asks for the light alone, with its own shorter queries (WORKFLOW_LIGHT_SQL). After every look at the page both must
 // say the same: what waits, since when, and whether there is anything at all.
 const workflowSource = (await Promise.all(['services', 'workflow'].map((name) => readFile(new URL('./' + name + '.mjs', import.meta.url), 'utf8')))).join('\n');
-const { workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL } = runInNewContext(workflowSource + '\n;({ workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL });', { firstReachSql: () => 'NULL' });
+const { workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL } = runInNewContext(workflowSource + '\n;({ workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL });', { firstReachSql: () => 'NULL', accountThere: () => '1' });
 let compared = 0;
 const sameLights = () => {
   if (!sql.prepare("SELECT 1 FROM sqlite_master WHERE name = 'applydesk_queue'").get()) return;

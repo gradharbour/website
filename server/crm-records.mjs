@@ -36,6 +36,8 @@ const REC_PEOPLE = `WITH paid AS (SELECT candidate_id, MAX(expires_on >= ?1) AS 
       WHEN p.kind IN ('employer', 'partner') THEN 'employers' WHEN p.lifecycle = 'prospect' THEN 'prospects'
       WHEN p.lifecycle = 'other' THEN 'other' ELSE 'leads' END AS segment
     FROM crm_people p LEFT JOIN paid ON paid.candidate_id = p.candidate_id WHERE p.merged_into IS NULL)`;
+// Who stands in the lists and the numbers of Contacts: nobody who was archived or deleted, and nobody whose account was deleted (accounts.mjs). Whoever churned is still somebody we know.
+function recShown(x) { return `${x}.shelf IS NULL AND ${accountThere(x + '.candidate_id')}`; }
 const REC_PERSON_FIELDS = `x.id, x.email, x.first_name AS firstName, x.last_name AS lastName, x.phone, x.job_title AS jobTitle,
   x.company_id AS companyId, c.name AS companyName, x.linkedin_url AS linkedinUrl, x.city, x.kind, x.lifecycle, x.segment,
   x.lead_status AS leadStatus, x.owner_email AS owner, x.source, x.source_detail AS sourceDetail, x.latest_source AS latestSource,
@@ -288,7 +290,7 @@ async function recPeople(env, query) {
   const today = todayInDublin();
   const [rows, counts, tags] = await Promise.all([
     all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
-      WHERE x.shelf IS NULL AND (?2 = '' OR x.segment = ?2)
+      WHERE ${recShown('x')} AND (?2 = '' OR x.segment = ?2)
         AND (?4 = '' OR x.owner_email = ?4 OR (?4 = '-' AND x.owner_email IS NULL))
         AND (?5 = 0 OR x.needs_review = 1) AND (?6 = 0 OR x.do_not_contact = 1) AND (?7 = '' OR x.lifecycle = ?7)
         AND (?8 = '' OR EXISTS (SELECT 1 FROM json_each(x.tags) t WHERE t.value = ?8)) AND (?9 = '' OR x.source = ?9)
@@ -297,8 +299,8 @@ async function recPeople(env, query) {
           OR ${searchIn("concat_ws(' ', x.email, x.first_name, x.last_name, c.name, x.job_title, x.phone)", '?3')})
       ORDER BY ${REC_SORTS[filter.sort]} LIMIT ?11 OFFSET ?12`, today, filter.segment, searchWays(filter.q), filter.owner, filter.review, filter.dnc,
     filter.stage, filter.tag, filter.source, filter.company, REC_PAGE + 1, page * REC_PAGE)),
-    all(stmt(db, `${REC_PEOPLE} SELECT segment, COUNT(*) AS total, SUM(needs_review) AS review, SUM(do_not_contact) AS dnc FROM people WHERE shelf IS NULL GROUP BY segment`, today)),
-    all(stmt(db, `SELECT t.value AS tag, COUNT(*) AS total FROM crm_people p, json_each(p.tags) t WHERE p.merged_into IS NULL AND p.shelf IS NULL
+    all(stmt(db, `${REC_PEOPLE} SELECT segment, COUNT(*) AS total, SUM(needs_review) AS review, SUM(do_not_contact) AS dnc FROM people x WHERE ${recShown('x')} GROUP BY segment`, today)),
+    all(stmt(db, `SELECT t.value AS tag, COUNT(*) AS total FROM crm_people p, json_each(p.tags) t WHERE p.merged_into IS NULL AND ${recShown('p')}
       GROUP BY t.value ORDER BY total DESC, tag LIMIT 40`)),
   ]);
   const count = { all: 0, review: 0, dnc: 0, ...Object.fromEntries(REC_SEGMENTS.map((segment) => [segment, 0])) };
@@ -684,7 +686,7 @@ async function recDeleteActivity(env, user, id) {
 // ---------- Companies ----------
 const REC_COMPANY_FIELDS = `c.id, c.name, c.domain, c.website, c.linkedin_url AS linkedinUrl, c.kind, c.industry, c.size, c.city,
   c.owner_email AS owner, c.source, c.source_detail AS sourceDetail, c.created_at AS createdAt, c.updated_at AS updatedAt,
-  (SELECT COUNT(*) FROM crm_people p WHERE p.company_id = c.id AND p.merged_into IS NULL AND p.shelf IS NULL) AS people`;
+  (SELECT COUNT(*) FROM crm_people p WHERE p.company_id = c.id AND p.merged_into IS NULL AND ${recShown('p')}) AS people`;
 
 async function recCompanies(env, query) {
   const kind = query.get('kind') || '';
@@ -771,7 +773,7 @@ async function recCompany(env, id) {
   const company = await recCompanyRow(db, id);
   const today = todayInDublin();
   const [people, activities] = await Promise.all([
-    all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id WHERE x.company_id = ?2 AND x.shelf IS NULL
+    all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id WHERE x.company_id = ?2 AND ${recShown('x')}
       ORDER BY lower(x.first_name || x.last_name || x.email) LIMIT 200`, today, id)),
     all(stmt(db, `SELECT id, kind, direction, subject, body, occurred_at AS at, source, created_by AS createdBy FROM crm_activities
       WHERE company_id = ? ORDER BY occurred_at DESC LIMIT 100`, id)),

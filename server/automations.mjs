@@ -313,7 +313,7 @@ const AUTOMATION_SOURCES = {
   'call.booked': [['intro_calls'], `SELECT id, created_at AS ts, candidate_id AS candidate, kind FROM intro_calls
     WHERE created_at >= ?1 AND moved_from IS NULL AND shelf IS NULL ORDER BY created_at, id LIMIT 100`],
   'signup.created': [['candidates'], `SELECT id, created_at AS ts, id AS candidate FROM candidates
-    WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND ${accountShown('candidates.id')} ORDER BY created_at, id LIMIT 100`],
   'service.granted': [['customer_services'], `SELECT id, granted_at AS ts, candidate_id AS candidate, service FROM customer_services
     WHERE granted_at >= ?1 AND removed_at IS NULL ORDER BY granted_at, id LIMIT 100`],
   'resume.created': [['application_cv_versions'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_cv_versions
@@ -353,10 +353,10 @@ const AUTOMATION_SOURCES = {
   'knowledge.published': [['kb_versions'], `SELECT entry_id || ':' || version AS id, at AS ts, NULL AS candidate FROM kb_versions
     WHERE action = 'publish' AND at >= ?1 ORDER BY at, entry_id LIMIT 100`],
   // Day 21 of a deletion request (21 = RETENTION.deletionTaskDays; RETENTION is defined later in the bundle, so the number is
-  // written here and check-automation-events.mjs checks they agree). Only days that have come: the cursor never runs ahead.
+  // written here and check-automation-events.mjs checks they agree). Only days that have come: the cursor never runs ahead. An account that goes by itself (goes_on, accounts.mjs) is nobody's to do.
   'deletion.due': [['service_deletion_requests'], `SELECT candidate_id || '@' || requested_at AS id, strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') AS ts,
       candidate_id AS candidate FROM service_deletion_requests
-    WHERE strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') >= ?1 AND strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE goes_on IS NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') >= ?1 AND strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     ORDER BY ts, candidate_id LIMIT 100`],
   // A request to Scrape Studio that came to its end. One that repeats ends again and again, each time a new event.
   'scrape.finished': [['scrape_requests'], `SELECT id || '@' || done_at AS id, done_at AS ts, NULL AS candidate, CASE state WHEN 'failed' THEN 'failed' ELSE 'ok' END AS result
@@ -530,10 +530,10 @@ async function automationCustomerDraft(env, rule, event, candidateId) {
     person = { email: owner, name: '' };
   } else {
     if (!candidateId) return { ok: false, final: true, note: 'This event has no customer' };
-    person = await stmt(env.DB, `SELECT c.email, ${CUSTOMER_NAME} AS name, EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id) AS leaving
+    person = await stmt(env.DB, `SELECT c.email, ${CUSTOMER_NAME} AS name, (c.standing IS 'churned' OR EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)) AS leaving
       FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?`, candidateId).first();
     if (!person?.email) return { ok: false, final: true, note: 'The customer was not found' };
-    if (person.leaving) return { ok: false, final: true, note: 'The customer asked for their account to be deleted' };
+    if (person.leaving) return { ok: false, final: true, note: 'The account is churned or being deleted' };
   }
   const text = String(entry.subject || '') + '\n' + String(entry.answer || '');
   const live = /\{(?!(?:first_name|name|email)\})[a-z_]+\}/.test(text) ? (await knowledgeLive(env)).values : {};

@@ -49,20 +49,23 @@ function apart(a, b, path = '') {
   return `${path}: ${JSON.stringify(a)?.slice(0, 90)} and ${JSON.stringify(b)?.slice(0, 90)}`;
 }
 const wrong = [], counted = new Set();
+let known = 0; // Contacts is the address book: whoever churned is still somebody we know, and stands there
 for (const [who, paths] of [['owner', reads], ['admin', reads], ['desk', reads], ['ada', mine]]) {
   for (const path of paths) {
     const { use, del, arc } = await everySite(async (site) => { try { return calm(JSON.stringify(await site.call(path, { who }))); } catch (error) { return JSON.stringify(calm(String(error.message))); } });
     const [plain, gone, kept] = [use, del, arc].map((text) => JSON.parse(text));
     if (path === '/api/staff/jobs-found' && plain.version) for (const one of [plain, gone, kept]) delete one.version; // the list of jobs is another one when a job was taken out
     if (path === '/api/staff/activity' && plain.activity) for (const one of [plain, gone, kept]) for (const line of one.activity) if (line.details) delete line.details.rows; // how long the exports above were
+    if (path === '/api/staff/crm/people' && kept.people) { const n = kept.people.length; kept.people = kept.people.filter(({ email }) => email !== 'account-arc@example.net'); known += n - kept.people.length; for (const [name, number] of Object.entries(kept.counts)) if (number === plain.counts[name] + 1) kept.counts[name] -= 1; }
     const first = apart(plain, gone), second = apart(plain, kept);
     if (first || del.includes(WORDS.del)) wrong.push(`deleted, ${who} ${path} ${first || 'names one'}`);
     const why = who === 'ada' ? OWN.find((address) => address.test(path)) : KEPT.find(([address]) => address.test(path));
-    if (why && second) counted.add(why); else if (second || arc.includes(WORDS.arc)) wrong.push(`archived, ${who} ${path} ${second || 'names one'}`);
+    if (why && second) counted.add(why); else if (second || JSON.stringify(kept).includes(WORDS.arc)) wrong.push(`archived, ${who} ${path} ${second || 'names one'}`);
   }
 }
 assert.deepEqual(wrong, [], 'a page shows or counts a record that was put away: its query needs "shelf IS NULL", or for what happened "shelf IS NOT \'deleted\'"');
 assert.equal(counted.size, KEPT.length + OWN.length, 'each of these still has the archived ones, or its line is not needed any more');
+assert.equal(known, 2, 'an owner and an admin find somebody who churned in Contacts');
 console.log('PASS ' + reads.length + ' addresses of the team, asked by three roles, and ' + mine.length + ' of a customer answer without what was deleted; archived records are only in histories, statistics and what a customer sees of their own');
 
 // ---------- The timed runs ----------
@@ -154,8 +157,12 @@ use.put("UPDATE crm_people SET company_id = NULL WHERE company_id = 'co-use'");
 await use.call('/api/staff/crm/companies/co-use', { method: 'DELETE' }, 204);
 await use.call('/api/staff/crm/companies/co-use', {}, 404);
 assert.equal(shelf(use, 'crm_companies', 'co-use'), 'deleted');
+// The email about the account went: nobody goes without having been told.
+del.put("INSERT INTO service_mail (id, candidate_id, kind, next_at, sent_at, attempts, payload_json) SELECT 'going-acc-del', candidate_id, 'going', requested_at, requested_at, 1, '{}' FROM service_deletion_requests WHERE candidate_id = 'acc-del'");
 clock = at(33, 3, 15);
 await everySite((site) => timed(site, '15 * * * *', clock));
+clock = at(33, 4, 15);
+await everySite((site) => timed(site, '*/5 * * * *', clock)); // an account goes in hours of its own (server/accounts.mjs)
 const left = (site) => Object.fromEntries(Object.entries(split(all(site), true)).map(([table, list]) => [table, list.map((one) => { const { id, email, message_id: to } = JSON.parse(one); return String(id === undefined ? email : to?.startsWith('s-') ? to : id); }).sort()]));
 assert.deepEqual(left(del), { crm_activities: ['act-del'], crm_people: ['p-del'], job_finds: ['2'], public_enquiries: ['e-again'], wa_chats: ['w-bot-del'], wa_messages: ['uuid', 'wm-w-bot-del'] },
   'only who wrote again is still there, and the last job, taken out: no number may ever mean two jobs');

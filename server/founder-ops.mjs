@@ -207,7 +207,7 @@ async function founderDigestData(env, at) {
       (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND shelf IS NULL) AS tasks,
       (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND due_on < ?1 AND shelf IS NULL) AS overdue,
       (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?2 AND shelf IS NULL) AS refunds,
-      (SELECT COUNT(*) FROM service_deletion_requests) AS deletions`, today, REFUND_TITLE),
+      (SELECT COUNT(*) FROM service_deletion_requests WHERE goes_on IS NULL) AS deletions`, today, REFUND_TITLE),
     stmt(db, `SELECT job, COUNT(*) AS n FROM ops_runs WHERE status = 'failed' AND started_at >= ? GROUP BY job ORDER BY job`, since),
     stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', since),
     stmt(db, 'SELECT COALESCE(SUM(total), 0) AS n FROM ops_error_counts WHERE last_at >= ?', since),

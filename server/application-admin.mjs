@@ -102,18 +102,7 @@ async function servicePrivateRoute(request, env, url, user) {
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
   }
-  if (path === '/api/application-service/deletion' && request.method === 'POST') {
-    const data = await readJson(request);
-    if (data.confirm !== true) fail(422,'Confirm that you want to request deletion.');
-    const at = now();
-    await batch(db,[
-      ensureCandidate(db,user),
-      stmt(db,"UPDATE application_permissions SET mode='withdrawn',revision=revision+1,updated_at=? WHERE candidate_id=? AND mode<>'withdrawn'",at,user.id),
-      stmt(db,'INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions WHERE candidate_id=? AND updated_at=?',user.id,at),
-      stmt(db,'INSERT OR IGNORE INTO service_deletion_requests(candidate_id,requested_at) VALUES (?,?)',user.id,at),
-    ]);
-    return json({requested:true},202);
-  }
+  if (path === '/api/application-service/deletion' && request.method === 'POST') return accountDeletion(request,env,user,url.origin);
   const calendar=path.match(/^\/api\/application-service\/([^/]+)\/interview\.ics$/);
   if(calendar && request.method==='GET') return interviewCalendarRoute(env,user,decodePath(calendar[1]));
   const prep = path.match(/^\/api\/application-service\/([^/]+)\/interview-prep$/);
@@ -157,14 +146,15 @@ async function serviceOperations(env,user,role) {
       (d.state IN ('checking','issue','action') OR (d.attempts>0 AND d.state='matched')
        OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=d.id AND e.category='review'))
       ORDER BY d.next_at LIMIT 30`,pilotCandidate,pilotCandidate)) : [],
-    role === 'owner' ? all(stmt(db,'SELECT c.id,c.email,d.requested_at AS requestedAt FROM service_deletion_requests d JOIN candidates c ON c.id=d.candidate_id ORDER BY d.requested_at LIMIT 30')) : [],
+    // An account that goes by itself needs nobody, unless it should be gone by now (accounts.mjs).
+    role === 'owner' ? all(stmt(db,'SELECT c.id,c.email,d.requested_at AS requestedAt FROM service_deletion_requests d JOIN candidates c ON c.id=d.candidate_id WHERE d.goes_on IS NULL OR d.requested_at<? ORDER BY d.requested_at LIMIT 30',retentionBefore(now(),ACCOUNT_LATE))) : [],
     canReview ? all(stmt(db,`SELECT c.email,m.address,m.disconnected_at FROM job_mailboxes m
       JOIN candidates c ON c.id=m.candidate_id WHERE m.disconnected_at IS NOT NULL AND (? IS NULL OR c.email=?)
       ORDER BY m.disconnected_at DESC LIMIT 20`,pilotCandidate,pilotCandidate)) : [],
     canReview ? serviceInterviewQueue(db,pilot) : [],
     stmt(db,FILES_WAITING).first(),
     jobSwitches(db),
-    stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first(),
+    stmt(db,`SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND ${accountShown('c.id')}`).first(),
     pilotHealth(env),
     role==='owner' ? forgetOurs(env) : null,
   ]);

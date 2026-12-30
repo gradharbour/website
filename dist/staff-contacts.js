@@ -755,7 +755,7 @@ function erasePanel(person) {
   // Addresses the team merged into this person go too, so they stand in the question: a wrong merge can be seen here.
   const merged = person.emails.slice(1).join(', ');
   const panel = fold('Erase (owner)', ...person.candidateId
-    ? [el('p', { class: 'crm-meta', text: 'This person is a customer, so the record goes with their account. They ask for it on their dashboard, and you complete it in Operations > Control > Older engine.' })]
+    ? [el('p', { class: 'crm-meta', text: 'This person has an account, and the record goes with it. Press “All data”, open the account and delete it there.' })]
     : [el('p', { class: 'crm-meta', text: 'For a request to be forgotten.' }), sureButton('Erase this person', 'Erase ' + person.email + ' for good?', note, async () => {
       const result = await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'DELETE' });
       state.chosen.delete(person.id);

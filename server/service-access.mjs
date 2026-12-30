@@ -201,6 +201,7 @@ async function grantServiceAccess(request, env, origin, user, candidateId) {
     // A past purchase recorded after it ended is history, not a change the customer needs to hear about.
     ...(expiresOn >= today ? [accessNotice(db, 'access-' + id + '-given', candidateId, at, { event: 'given', service, purchasedOn, expiresOn },
       'SELECT 1 FROM customer_services WHERE id = ?', id)] : []),
+    ...accountGetsService(db, candidateId),
   ]);
   if (!await stmt(db, 'SELECT 1 FROM customer_services WHERE id = ?', id).first()) {
     accessTaken(label, await liveAccess(db, candidateId, service, today) || { expiresOn });

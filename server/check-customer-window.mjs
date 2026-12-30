@@ -203,7 +203,7 @@ console.log('Passed one customer from the server: the same row as in the list, b
   assert.equal((await save('nobody', { phone: '+353 87 000 0009' }, 404)).error, 'This customer was not found.');
   assert.equal((await call(path, { headers: owner }, 405)).error, 'Use PUT to save the details.');
   put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('ada', ?)", at(-1));
-  assert.equal((await save('ada', { phone: '+353 87 000 0009' }, 409)).error, 'This account has requested deletion.');
+  assert.equal((await save('ada', { phone: '+353 87 000 0009' }, 409)).error, 'This account is being deleted, so nothing is changed any more.');
   put("DELETE FROM service_deletion_requests WHERE candidate_id = 'ada'");
 
   // ben has no form yet: the first answers become a draft, and the last one starts applications once there is a CV.

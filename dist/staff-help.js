@@ -26,7 +26,7 @@ export const HELP = {
   'team-email': ['Email the team', 'Write one update for the people on the team. The right side shows how it will look. Send yourself a test first, then press Send. It never goes to customers, only to people in Team access.'],
   computers: ['Computers', 'A computer of the team finds roles and writes CVs while it is on. It never sends an application, a person does. Needs you means that something stops it, and the line says what. An owner allows new ones.'],
   settings: ['Settings', 'What counts for the whole firm, such as company details, booking hours and emails. Each row says what is set now. Only owners see this page, and most changes count at once for everybody.'],
-  database: ['Database', 'Everything we keep, sorted into groups. Press a line to see its records, and a record to read, change, archive or delete it. Archive takes it out of the way. What you delete can be put back for 30 days.'],
+  database: ['Database', 'Everything we keep. Press a line for its records, and a record to read, change, archive or delete it. Deleting can be undone for four weeks. Accounts without a service: Keep, Churn (no automatic emails, the data stays) or Delete.'],
   control: ['Control', 'Here ApplyJet is started and paused, for one customer or for many. Runs shows what it did. Defaults holds the values for every customer without their own. A pause stops all new work, until a day if you choose one.'],
   'job-mailbox': ['Job mailbox', 'Employers answer to the email address on the CV. Connect that mailbox once, and their answers come to us by themselves. The email with the button goes out by itself when applying starts. We never need its password.'],
 };

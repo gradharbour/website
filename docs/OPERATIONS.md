@@ -317,7 +317,7 @@ No binding or secret is needed to receive mail.
 - the tool that finds roles and writes CVs, while at least one customer is running and may be worked for (`engineLife`, `server/engine-link.mjs`): no sign of it for 6 hours is a red alert and one owner task. A sign is any call of a key that has sent a beat, the beat of a run, the end of a run or a Start. When its last beat said when it starts again, the alarm waits until an hour after that time (a day at most), so a night off is no alarm. What to do: check that the computer it runs on is on and online, open the tool there and start it. A run that was not heard of for an hour while the tool still answers is an amber alert: start the run for that customer again;
 - daily backups off (no `BACKUPS` binding);
 - 5 or more server errors in 24 hours (counted per route in `ops_error_counts`);
-- a deletion request 28 or more days old (red; GDPR gives one month);
+- a deletion request 28 or more days old (red; GDPR gives one month), and an account that should have gone by itself and is still there after 31 days;
 - an agent key that ends within 14 days, or has ended;
 - a Scrape Studio outside has sent nothing for 3 days (only while there is a live key for one; the one inside needs none);
 - deleted CV files still in storage after a day, failed emails about forms and calls, no way to email alerts;
@@ -332,7 +332,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 **Daily at 03:15 UTC (before the self-check).** The clean-up and the reminders run first, so a backup that fails never stops them; the self-check of the same hour records and alerts the failure.
 
 1. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
-2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
+2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above. An account without a service has a day of its own, so it gets no task (see "Accounts without a service" below).
 3. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
    - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states, rate-limit rows and the jobs of Scrape Studio (they are read again) are left out.
    - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
@@ -363,8 +363,11 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - What somebody deleted on the Database page, or a website message, a task or a company on its own page: 30 days, so that it can be put back (`DP_DAYS`, [DATABASE-PAGE.md](DATABASE-PAGE.md)).
 - The lines of the bell, and the news for the team: 60 days.
 - Job runs, error counts and resolved alerts: 90 days.
+- Accounts that never had a service: 28 days after an owner deleted them on the Database page, or after the person did in their dashboard. Both get an email that says the day. No account goes because of its age.
 - What the team asked the tool that finds roles, and its runs: 90 days after they ended (one that never ended: after its last sign of life). The report of a run stays with the customer.
 - Backups: 30 days (above).
+
+**Accounts without a service** (`server/accounts.mjs`; what it means for the team is in [DATABASE-PAGE.md](DATABASE-PAGE.md), "Accounts without a service"). The team keeps, churns or deletes them; nothing goes by itself. Two hours of the night belong to those that were deleted, inside the 5-minute job. At 04:05 UTC it notes when older accounts were last used, and gives a new day to an account whose email could not be sent. That run is recorded as "Accounts that leave" and is missed when it does not come. From 04:15 to 05:55, every ten minutes, one account whose day has come is deleted, whoever asked for it first. The automations keep every second run in these two hours.
 
 **Deleting a customer** (a request of theirs: Operations > Control > Older engine > Needs attention, `/staff#service-operations`; without one: Operations > Database; owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, their own settings, facts, orders and runs of the tool that finds roles, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, email drafts and queued emails to them, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). What they sent from another address goes too, when the team merged that contact into theirs in Contacts or when it is the job mailbox they connected. The row and the question name those addresses. Read them first: after a wrong merge they are somebody else's. An address that has an account of its own stays, and so does a job mailbox that stands in Contacts for another customer.
 

@@ -188,6 +188,11 @@ body.staff-page .dp-thread .crm-text { margin: 0; }
   html body.customer-page.dash.staff-page .dp-acts { gap: 6px; }
   html body.customer-page.dash.staff-page .dp-acts .button { padding-inline: 11px; font-size: 14px; }
   body.staff-page .dp-bar .button { flex: 1 1 auto; padding: 0 12px; white-space: nowrap; }
+  /* Three things to do stand in one row too: the tick in front of them needs no words then. */
+  body.staff-page .dp-bar.is-full { gap: 6px; }
+  html body.customer-page.dash.staff-page .dp-bar.is-full .button { min-width: 0; padding: 0 6px; font-size: 14px; }
+  body.staff-page .dp-bar.is-full .crm-check { position: relative; justify-content: center; min-width: 40px; margin: 0 0 0 -8px; }
+  body.staff-page .dp-bar.is-full .crm-check > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* A phone on its side: the round button of the menu lies over the lower right corner. */
 @media (max-height: 500px) and (pointer: coarse) { body.staff-page .dp-bar { padding-right: 78px; } }

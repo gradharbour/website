@@ -10,7 +10,7 @@ import { helpButton } from '/staff-help.js';
 import { icon } from '/staff-icons.js';
 import { inUse, onNews, onScreen, onTabOpen, pause, whenFree } from '/staff-desk.js';
 import { el, say, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
-import { PLACES, keyOf, kindList, mover, recordRow, records, shift } from '/staff-data-list.js';
+import { PLACES, keyOf, kindList, lineOf, mover, placeOf, recordRow, records, shift } from '/staff-data-list.js';
 import { openedRecord } from '/staff-data-one.js';
 
 const PLACE = '#database', START = '/api/staff/data';
@@ -33,7 +33,7 @@ const viewOf = ({ kind, q, of }) => (kind ? 'list' : of || q.length >= LETTERS ?
 function start(session) {
   const root = byId('dp-root');
   if (!root || !session.can.has('ops')) return;
-  const owner = session.can.has('delete'), store = { groups: [], kinds: new Map(), days: 30, space: null };
+  const owner = session.can.has('delete'), store = { groups: [], kinds: new Map(), space: null };
   let at = { ...NONE }, ready = false;
 
   // ---------- The address ----------
@@ -64,11 +64,14 @@ function start(session) {
 
   // ---------- What was asked ----------
   const kept = new Map(); // address -> { at, asked, answer }
+  let acted = 0; // how often something was archived, deleted or put back
   function ask(path, { fresh = false } = {}) {
     const had = kept.get(path);
     if (had && !fresh && Date.now() - had.at < FRESH) return had.asked;
     const one = { at: Date.now(), answer: had?.answer || null };
-    one.asked = api(path).then((answer) => (one.answer = answer), (error) => { if (kept.get(path) === one) kept.delete(path); throw error; });
+    // An answer that was on its way while something was archived or deleted may be older than that: it is asked for once more.
+    const get = (since) => api(path).then((answer) => (since === acted ? (one.answer = answer) : get(acted)));
+    one.asked = get(acted).catch((error) => { if (kept.get(path) === one) kept.delete(path); throw error; });
     kept.delete(path);
     kept.set(path, one);
     if (kept.size > 30) kept.delete(kept.keys().next().value);
@@ -116,7 +119,7 @@ function start(session) {
   const shownIn = (kind) => (at.place === 'use' ? kind.n : kind[at.place]);
   const count = (kind) => number(shownIn(kind)) + (at.place === 'use' && kind.more ? '+' : '');
   function drawStart() {
-    const none = el('p', { class: 'dp-nothing', text: at.place === 'archived' ? 'Nothing is archived. Open a list, tick what is done with and press Archive.' : 'Nothing is deleted. What somebody deletes waits here for ' + store.days + ' days, so it can be put back.' });
+    const none = el('p', { class: 'dp-nothing', text: at.place === 'archived' ? 'Nothing is archived. Open a list, tick what is done with and press Archive.' : 'Nothing is deleted. What somebody deletes waits here for about four weeks, so it can be put back.' });
     const groups = store.groups.map((group) => [group, group.kinds.filter((kind) => at.place === 'use' || kind[at.place])]).filter(([, kinds]) => kinds.length);
     const card = ([group, kinds]) => el('section', { class: 'dp-group', 'data-group': group.group }, el('h3', { text: group.name }), el('ul', {}, kinds.map((kind) => {
       const next = { ...NONE, kind: kind.kind, place: at.place }, ready_ = () => soon(pathOf(next));
@@ -159,18 +162,19 @@ function start(session) {
   const one = openedRecord({ store, owner, put: (...what) => act(...what), read: (key, how) => ask(recordPath(key), how),
     opened: (key) => { if (at.open !== key) put({ ...at, open: key }, at.open ? '' : 'one'); },
     shut: (run) => { if (!at.open) { run?.(); return; } if (history.state?.dp === 'one') stepBack(run); else { put({ ...at, open: '' }); run?.(); } },
-    edited: (record) => { edited(record); }, left: (record) => { gone([record]); },
+    edited, left: (record) => gone(record),
     all: (key) => go({ ...NONE, of: key }, 'page'), hanging: (kind, key) => go({ ...NONE, kind, place: 'all', with: key }, 'page') });
   function open(row, link) { one.show(keyOf(row), { row, opener: link }).catch((error) => say(feedback, error.message, true)); }
-  // The record was closed on the page: its step goes too, as if somebody had pressed Back. run comes when the browser is there.
+  // The record was closed on the page: its step goes too, as if somebody had pressed Back. run comes when the browser is there. passed: another address has come
+  // since, by a link that was pressed at once. It stays, and is followed next.
   let leaving = null;
   function stepBack(run = null) {
     const y = scrollY, stay = () => { if (here()) window.scrollTo(0, y); }; // the browser goes to the top
-    const there = () => {
+    const there = (passed = false) => {
       if (leaving !== there) return;
       leaving = null;
       at = { ...at, open: '' };
-      if (location.hash !== write(at)) history.replaceState(history.state, '', write(at));
+      if (!passed && here() && location.hash !== write(at)) history.replaceState(history.state, '', write(at));
       stay();
       requestAnimationFrame(stay);
       run?.();
@@ -181,25 +185,26 @@ function start(session) {
   }
 
   // ---------- What is done with records ----------
-  const act = mover({ owner, days: () => store.days, kinds: store.kinds, moved });
-  // They stand somewhere else now. The numbers and the lists that are kept follow at once; what a search found, and a record that was opened, are read again.
-  function moved(rows, to) {
-    for (const { kind: code, place } of rows) {
-      const kind = store.kinds.get(code), step = (where, n) => { if (where === 'gone') return; if (where) kind[where] += n; else if (!kind.more) kind.n += n; };
-      step(place, -1);
-      step(to, 1);
+  const act = mover({ owner, kinds: store.kinds, moved });
+  // They stand somewhere else now. The numbers, the lists and what a search found follow at once; a record that was opened is read again.
+  function moved(moves) {
+    acted++;
+    for (const { was, now } of moves) {
+      const kind = store.kinds.get(was.kind), step = (where, n) => { if (where === 'gone') return; if (where) kind[where] += n; else if (!kind.more) kind.n += n; };
+      step(was.place, -1);
+      step(now.place, 1);
     }
     for (const [path, { answer }] of kept) {
-      const [what, said] = path.slice(START.length).split('?');
-      if (what === '/list' && answer) { const query = Object.fromEntries(new URLSearchParams(said)); shift({ place: 'use', ...query }, answer, rows.filter((row) => row.kind === query.kind), to); }
-      else if (what === '/find' && answer) for (const part of answer.kinds) shift({ place: 'all' }, part, rows.filter((row) => row.kind === part.kind), to);
+      const [what, said] = path.slice(START.length).split('?'), of = (kind) => moves.filter(({ was }) => was.kind === kind);
+      if (what === '/list' && answer) { const query = Object.fromEntries(new URLSearchParams(said)); shift({ place: 'use', ...query }, answer, of(query.kind)); }
+      else if (what === '/find' && answer) for (const part of answer.kinds) shift({ place: 'all', q: '…' }, part, of(part.kind));
       else if (what === '/one') kept.delete(path);
     }
     again();
   }
-  const gone = (rows) => moved(rows, 'gone');
+  const gone = (record) => moved([{ was: record, now: { ...lineOf(record), place: 'gone' } }]);
   function edited(record) {
-    const row = Object.fromEntries(['kind', 'id', 'at', 'title', 'sub', 'state', 'place', 'customer', 'person'].map((name) => [name, record[name]])), key = keyOf(row);
+    const row = lineOf(record), key = keyOf(row);
     for (const [path, { answer }] of kept) {
       if (path === recordPath(key)) kept.delete(path);
       for (const { rows } of answer?.kinds?.[0]?.rows ? answer.kinds : answer?.rows ? [answer] : []) { const index = rows.findIndex((one) => keyOf(one) === key); if (index >= 0) rows[index] = row; }
@@ -224,6 +229,7 @@ function start(session) {
       const place = button.dataset.place, n = place === 'archived' || place === 'deleted' ? (kind ? kind[place] : sum(place)) : 0;
       button.hidden = (place === 'all' && !kind) || (shelf === 'archive' && place === 'deleted') || (shelf === 'delete' && place === 'archived');
       button.setAttribute('aria-pressed', String(place === at.place));
+      button.firstChild.textContent = placeOf(kind, place);
       button.lastChild.textContent = number(n);
       button.lastChild.hidden = !n || filtered;
     }
@@ -305,7 +311,7 @@ function start(session) {
   function take(answer) {
     const known = store.kinds;
     store.groups = answer.groups.map((group) => ({ ...group, kinds: group.kinds.map((kind) => { const same = known.get(kind.kind); if (same) return Object.assign(same, kind); known.set(kind.kind, kind); return kind; }) }));
-    [store.days, store.space] = [answer.days, answer.space];
+    store.space = answer.space;
   }
   // The browser goes to the top of the page by itself, and takes the keyboard when the address is the name of the page: both are given back, now and in the next picture.
   function stand(y) { const go_ = () => { if (here()) window.scrollTo(0, y); }; go_(); requestAnimationFrame(go_); }
@@ -320,10 +326,10 @@ function start(session) {
   }
 
   // The address says something else: Back, Forward, a link or the menu.
-  function follow() {
+  function follow(event) {
     if (!ready) return;
     if (!here()) { one.leave(); at = { ...at, open: '' }; return; } // Back opens it again
-    if (leaving) { leaving(); return; }
+    if (leaving) { leaving(location.href !== event.newURL); return; }
     const was = at, y = history.state?.y ?? null;
     at = read();
     const same = write({ ...at, open: '' }) === write({ ...was, open: '' });

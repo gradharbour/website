@@ -125,12 +125,14 @@ A marker in `automation_state` needs no migration. Its key is a name, a colon, a
 | Path | Who | What it does |
 | --- | --- | --- |
 | `GET /api/application-service/export` | The customer | Their copy of their data, `GradHarbour-account.json` |
-| `POST /api/application-service/deletion` with `{confirm:true}` | The customer | Stops the service (`withdrawn`) and adds a row to `service_deletion_requests`. Nothing is deleted yet |
+| `POST /api/application-service/deletion` with `{confirm:true}` | The customer | Stops the service (`withdrawn`) and adds a row to `service_deletion_requests`, which waits for an owner. Who never had a service gets a day in that row (`goes_on`, 28 days later) and an email. `{keep:true}` takes the day away again |
 | `POST /api/staff/application-service/deletion` with `{candidateId}` | An owner | Completes the request (`serviceDeleteAccount`). `{retryFiles:true}` tries again to remove files that are still there |
 | `POST /api/staff/data/leave` with `{id, email}` | An owner | The same from Operations > Database, also without a request. The owner types the address of the account. A service that still runs has to be taken away first, and the account of a teammate is refused |
 | `DELETE /api/staff/crm/people/:id` | An owner | Erases somebody in Contacts who has no account (`recErase`, `server/crm-records.mjs`). For a customer it answers 409 |
 | `POST /api/staff/data/delete`, `/erase` | An owner | One record on the Database page: into the bin, and from the bin away for good. Without the second step it goes after 30 days (`dpNightly`). `/archive` and `/restore` are open to admins too |
 | `POST /api/staff/cv-cleanup` | An owner | Tries again to remove the files of CVs that were replaced |
+| `/api/staff/data/keep`, `/archive`, `/delete`, `/restore` for an account without a service | The team; deleting is for owners | Keeps it, churns it, gives it a day on which it goes, or takes the last of these back |
+| `accountsTurn` (from 04:05 to 05:59 UTC, `server/accounts.mjs`) | Every night | Deletes the accounts without a service whose day has come, one every ten minutes. Gives a new day to one whose email could not be sent |
 | `retentionRun` (03:15 UTC), `publicCleanup` (08:00 UTC) | Every day | Remove what is older than its time. The map says at each table how long it is kept |
 
 The steps, one after the other: [WORKFLOWS.md](WORKFLOWS.md), part (f).
@@ -264,3 +266,4 @@ What each file in `drizzle/` added, in the order in which they run. The numbers 
 | `0071_studio_inside` | Scrape Studio runs inside the site: `scrape_sources`; `jobs_json` on `scrape_requests`. With an older version of the site, requests wait |
 | `0072_job_search` | `job_searches`; on `job_finds` the countries, the way of working, the kind of contract, the first day, the day it was posted again, the languages in groups, and the pay as numbers. An older version of the site leaves them empty |
 | `0073_database_page` | Operations > Database: `shelf`, `shelf_at` and `shelf_by` on the 15 tables whose rows can be archived or deleted there. An older version of the site does not know the mark, and shows these rows as before |
+| `0074_accounts_leave` | An account that never had a service can go by itself on a day: `how`, `goes_on` and `by_email` on `service_deletion_requests`, `used_on` on `candidates`. An older version of the site shows such an account as a request that waits for an owner |

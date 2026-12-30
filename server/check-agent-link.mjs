@@ -88,7 +88,7 @@ for (const [headers, name] of [[alice, 'Alice'], [bob, 'Bob'], [carol, 'Carol'],
 }
 const permit = sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, ?, 1, 'cv', '{}', ?)");
 for (const [id, mode] of [['alice', 'active'], ['bob', 'active'], ['carol', 'paused'], ['dave', 'active']]) permit.run(id, mode, new Date().toISOString());
-sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('dave', new Date().toISOString());
+sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run('dave', new Date().toISOString());
 // Paid services (migration 0025): everyone bought Application Support; Alice and Bob also the Career Launch Package.
 const grantService = sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
   VALUES (?, ?, ?, '2025-01-01', '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`);
@@ -929,7 +929,7 @@ assert(sql.prepare("SELECT tracking_id FROM staff_activity WHERE action = 'Fille
 
 // Deleting a person removes their agent records and leases and takes their identity out of the log.
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidate_links WHERE candidate_id = 'bob'").get().n, 1);
-sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('bob', new Date().toISOString());
+sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run('bob', new Date().toISOString());
 await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'bob' } });
 for (const table of ['agent_records', 'agent_records_extra', 'agent_leases', 'matches', 'service_deliverables', 'candidate_links', 'application_updates']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'bob'`).get().n, 0, table);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'bob@example.com' OR candidate_id = 'bob' OR actor_id = 'bob' OR subject_id = 'bob'").get().n, 0);
@@ -1253,7 +1253,7 @@ console.log('Passed autopilot agent link: roster fields and parallel, base CV re
   sql.prepare("INSERT INTO engine_orders (candidate_id, kind, asked_by, asked_at, expires_at) VALUES ('gina', 'run', 'o', ?1, ?1)").run(at);
   sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-gina-0001', 'gina', 'desk', ?1, ?1)").run(at);
   sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-start-mail:gina', '1', ?)").run(at);
-  sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('gina', new Date().toISOString());
+  sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run('gina', new Date().toISOString());
   await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'gina' } });
   for (const table of ['applydesk_queue', 'applydesk_runs', 'applydesk_autopilot', 'matches', 'engine_settings', 'customer_facts', 'engine_orders', 'engine_runs']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'gina'`).get().n, 0, table);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE '%:gina'").get().n, 0);

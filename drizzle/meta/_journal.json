@@ -498,6 +498,13 @@
       "when": 1802275200000,
       "tag": "0073_database_page",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1802361600000,
+      "tag": "0074_accounts_leave",
+      "breakpoints": true
     }
   ]
 }

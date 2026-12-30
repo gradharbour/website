@@ -1,6 +1,7 @@
 // Operations > Database (docs/DATABASE-PAGE.md): everything the site keeps, sorted by kind, to find, change, put away and delete. The kinds stand in data-kinds.mjs.
 // A record that is put away stays in its own table with a mark (drizzle/0073_database_page.sql): its shelf is empty (in use), 'archived' or 'deleted'. So it comes back
 // exactly as it was, and no automation sends, reads or makes something twice because a row is missing. What was deleted goes for good after DP_DAYS days (dpNightly).
+// An account without a service is kept, churned or deleted by the team, and has its marks in tables of its own (accounts.mjs).
 // Routes, team ('ops'); delete, erase and leave: owners ('delete', staffNeed in staff.mjs):
 //   GET   /api/staff/data                                                -> { groups, days, space }: every kind with its numbers
 //   GET   /api/staff/data/list ?kind= &place= &state= &of= &with= &q= &after= -> { rows, next, states?, total?, person?, with? }: one kind, the newest first. of=<kind>:<id>: about the
@@ -8,8 +9,9 @@
 //   GET   /api/staff/data/find ?q= | &of=                                -> { person, kinds: [{ kind, total, rows }] }: every kind, a few of each
 //   GET   /api/staff/data/one ?kind= &id=                                -> { record }: its fields, its text, what hangs on it and what can be done
 //   PATCH /api/staff/data/one { kind, id, was, change }                  -> { record }
-//   POST  /api/staff/data/archive | restore | delete | erase { items: [{ kind, id }] } -> { done, left: [{ kind, id, why }] }
-//   POST  /api/staff/data/leave { id, email }                            a customer with everything of theirs, the way a request for deletion is completed
+//   POST  /api/staff/data/archive | restore | delete | erase | keep { items: [{ kind, id }] } -> { done, left: [{ kind, id, why }], rows? }. rows: how accounts stand now, as in a list.
+//                                                                           keep is for accounts, and "archive" is "churn" there
+//   POST  /api/staff/data/leave { id, email }                            a customer or an account with everything of theirs, now: the way a request for deletion is completed
 const DP_PAGE = 50;
 const DP_ITEMS = 100;    // records of one act
 const DP_SOME = 4;       // of each kind, in a search through all of them
@@ -18,12 +20,12 @@ const DP_DAYS = 30;      // what was deleted can be put back for so long
 const DP_COUNT = 10000;  // a number is counted up to here: a table of a million rows must not cost a million reads each time the page opens
 const DP_GONE = 'This is not there any more. Refresh the list.';
 const DP_PLACES = { use: 'IS NULL', archived: "= 'archived'", deleted: "= 'deleted'" };
-const dpMark = (k) => (k.shelf && k.shelf !== 'leave' ? 'r.shelf' : 'NULL');
+const dpMark = (k) => k.mark || (k.shelf && k.shelf !== 'leave' ? 'r.shelf' : 'NULL');
 
 // ---------- Words ----------
 const DP_WORDS = { hr: 'HR', none: 'No', weekly: 'Weekly report', monthly: 'Monthly report', access: 'A service began or changed', 'service-mode': 'Applications on or off', 'account-setup': 'Account set-up', onboarding: 'Reminder to finish the set-up',
   connect: 'Connect your Gmail', reconnect: 'Connect the mailbox again', application: 'Application sent', action: 'Something to do', 'sent-email': 'An email we sent for them', recruiter: 'Answer from an employer', 'interview-staff': 'Interview',
-  'pilot-source-failure': 'A job source failed', opt_in: 'Agreed to marketing emails', legitimate_interest: 'As a business contact', 'support-answer': 'Answer to a support email', active: 'On', withdrawn: 'Stopped',
+  leaving: 'They deleted their account', going: 'We delete their account', 'pilot-source-failure': 'A job source failed', opt_in: 'Agreed to marketing emails', legitimate_interest: 'As a business contact', 'support-answer': 'Answer to a support email', active: 'On', withdrawn: 'Stopped',
   resume: 'CV not getting through', attempting: 'Trying to reach', connected: 'Talking', bad_timing: 'Bad timing', unqualified: 'Not a fit', account: 'Customer account', scraper: 'Scraper feed', manual: 'Added by hand' };
 const dpWords = (code) => { const text = String(code ?? '').trim(); return Object.hasOwn(DP_WORDS, text) ? DP_WORDS[text] : (text && text[0].toUpperCase() + text.slice(1).replace(/[-_]+/g, ' ')).replace(/\b(?:cv|hr|ats|1g)\b/gi, (word) => word.toUpperCase()); };
 const dpParts = (text) => String(text ?? '').split(/[|,]/).map((part) => part.trim()).filter(Boolean);
@@ -86,11 +88,11 @@ async function dpStart(env) {
   const { one, size } = readTogether(env.DB), kinds = Object.entries(DP_KINDS);
   const [used, ...counts] = await Promise.all([size('SELECT 1'), ...kinds.map(([, k]) => {
     const rows = `FROM ${k.table} r WHERE ${k.base ? `(${k.base})` : '1'}`, marked = dpMark(k) !== 'NULL';
-    const put = (place) => (marked ? `(SELECT COUNT(*) ${rows} AND r.shelf = '${place}')` : '0');
-    return one(`SELECT ${k.many || `(SELECT COUNT(*) FROM (SELECT 1 ${rows}${marked ? ' AND r.shelf IS NULL' : ''} LIMIT ${DP_COUNT + 1}))`} AS n, ${put('archived')} AS archived, ${put('deleted')} AS deleted`);
+    const put = (place) => (marked ? `(SELECT COUNT(*) ${rows} AND ${dpMark(k)} = '${place}')` : '0');
+    return one(`SELECT ${k.many || `(SELECT COUNT(*) FROM (SELECT 1 ${rows}${marked ? ` AND ${dpMark(k)} IS NULL` : ''} LIMIT ${DP_COUNT + 1}))`} AS n, ${put('archived')} AS archived, ${put('deleted')} AS deleted`);
   })]);
   const out = kinds.map(([kind, k], i) => ({ kind, group: k.group, name: k.name, one: k.one, states: k.states ? Object.entries(k.states).map(([code, [words, tone]]) => [code, words, tone]) : [], shelf: k.shelf || false, person: Boolean(k.by || k.email || k.phone),
-    keeps: k.keeps || '', fixed: k.fixed || '', n: Math.min(counts[i].n || 0, DP_COUNT), more: counts[i].n > DP_COUNT, archived: counts[i].archived, deleted: counts[i].deleted }));
+    leave: k.shelf === 'leave' || Boolean(k.leave), days: k.days || DP_DAYS, keeps: k.keeps || '', fixed: k.fixed || '', n: Math.min(counts[i].n || 0, DP_COUNT), more: counts[i].n > DP_COUNT, archived: counts[i].archived, deleted: counts[i].deleted }));
   return json({ groups: DP_GROUPS.map(([group, name]) => ({ group, name, kinds: out.filter((one) => one.group === group) })), days: DP_DAYS, space: { used, most: SR_SPACE } });
 }
 
@@ -125,17 +127,18 @@ async function dpFind(env, url) {
   return json({ person: dpPersonOut(person), kinds: asked.map(([kind], i) => ({ kind, total: found[i][0]?.total || 0, rows: found[i].map((row) => dpRow(kind, row)) })).filter(({ total }) => total) });
 }
 
-// Why a record has to stay where it is, for "archive" and "delete": the number of the condition in stop, or null.
-const dpStops = (k) => ['archive', 'delete'].map((act) => `${(k.stop || []).some(([, , only]) => !only || only === act)
-  ? `CASE ${k.stop.map(([when, , only], n) => (!only || only === act ? `WHEN ${when} THEN ${n} ` : '')).join('')}END` : 'NULL'} AS no_${act}`).join(', ');
-const dpCan = (k, act) => k.shelf === true || (act === 'archive' || act === 'delete' ? k.shelf === act : act === 'restore' ? k.shelf && k.shelf !== 'leave' : false);
+// Why a record has to stay where it is, for each act: the number of the condition in stop, or null. A condition that names no act is one for "archive" and "delete".
+const dpStopsAct = ([, , only], act) => (only ? [only].flat().includes(act) : act === 'archive' || act === 'delete');
+const dpStops = (k) => ['archive', 'delete', 'restore', 'keep'].map((act) => `${(k.stop || []).some((stop) => dpStopsAct(stop, act))
+  ? `CASE ${k.stop.map((stop, n) => (dpStopsAct(stop, act) ? `WHEN ${stop[0]} THEN ${n} ` : '')).join('')}END` : 'NULL'} AS no_${act}`).join(', ');
+const dpCan = (k, act) => (k.shelf === true ? act !== 'keep' : k.shelf === 'churn' ? act !== 'erase' : act === 'archive' || act === 'delete' ? k.shelf === act : act === 'restore' && Boolean(k.shelf) && k.shelf !== 'leave');
 // What one act answers for a record: true, or why not.
 function dpMay(k, act, { place, ...row }) {
-  if (!dpCan(k, act)) return act === 'erase' && k.shelf ? k.keeps || 'This goes by itself.' : k.fixed || 'This is not done here.';
-  if (act === 'restore') return place ? true : 'It is in use already.';
+  if (!dpCan(k, act)) return act === 'erase' && k.leave ? 'Open the account and press “Delete account for good…”.' : act === 'erase' && k.shelf ? k.keeps || 'This goes by itself.' : k.fixed || 'This is not done here.';
+  if (act === 'restore' && !place && k.shelf !== 'churn') return 'It is in use already.';
   if (act === 'erase') return place === 'deleted' ? true : 'Delete it first. Then it can go for good.';
-  if (place === 'deleted') return act === 'delete' ? 'It is deleted already.' : 'Put it back first.';
-  if (act === 'archive' && place) return 'It is archived already.';
+  if (act === 'delete' && place === 'deleted') return 'It is deleted already.';
+  if (act === 'archive' && place) return place === 'deleted' ? (k.shelf === 'churn' ? 'Keep it first.' : 'Put it back first.') : k.shelf === 'churn' ? 'It is churned already.' : 'It is archived already.';
   return row['no_' + act] === null ? true : k.stop[row['no_' + act]][1];
 }
 
@@ -148,11 +151,12 @@ async function dpOne(env, kind, typed) {
     ...links.map(([other, link]) => { const { sql, args } = dpRows(DP_KINDS[other], { link: [link, id], most: DP_SOME, total: true }); return list(sql, ...args); }),
   ]);
   if (!head || !row) fail(404, DP_GONE);
+  const never = k.guard && !head.place ? (await k.guard(env))(row) : '';
   const edit = k.edit && (row.may_edit ? Object.entries(k.edit).map(([name, [label, as, most, needed]]) => ({ name, label, as, most: most || null, needed: Boolean(needed), value: row[name] ?? '' })) : null);
   return { ...dpRow(kind, head), about: Boolean(head.customer || (k.email && row[k.email.slice(2)]) || k.phone), fields: dpFields(k, row), text: (k.text && row[k.text]) || '', thread: thread.reverse(),
-    ...(row.shelf ? { put: { at: row.shelf_at, by: row.shelf_by, until: row.shelf === 'deleted' && k.shelf === true ? retentionBefore(row.shelf_at, -DP_DAYS) : null } } : {}),
+    ...(head.place ? { put: { at: row.shelf_at, by: row.shelf_by || '', how: k.mark ? row.how : '', until: k.mark ? row.goes_on : row.shelf === 'deleted' && k.shelf === true ? retentionBefore(row.shelf_at, -DP_DAYS) : null } } : {}),
     links: links.map(([other], i) => ({ kind: other, total: linked[i][0]?.total || 0, rows: linked[i].map((item) => dpRow(other, item)) })).filter(({ total }) => total),
-    edit: edit || null, editWhy: edit ? '' : k.edit ? k.editIf[1] : k.fixed || 'What somebody else wrote is not changed.', acts: Object.fromEntries(['archive', 'delete', 'restore', 'erase'].map((act) => [act, dpMay(k, act, { ...row, place: head.place })])) };
+    edit: edit || null, editWhy: edit ? '' : k.edit ? k.editIf[1] : k.fixed || 'What somebody else wrote is not changed.', acts: Object.fromEntries(Object.keys(DP_ACTS).map((act) => [act, (act === 'delete' && never) || dpMay(k, act, { ...row, place: head.place })])) };
 }
 
 // ---------- Changing ----------
@@ -186,39 +190,50 @@ async function dpChange(request, env, user) {
   return json({ record: await dpOne(env, kind, id) });
 }
 
-// ---------- Archive, put back, delete, delete for good ----------
-const DP_ACTS = { archive: ['archived', 'r.shelf IS NULL'], delete: ['deleted', "r.shelf IS NOT 'deleted'"], restore: ['put back', 'r.shelf IS NOT NULL'], erase: ['deleted for good'] };
+// ---------- Archive, put back, delete, delete for good, keep ----------
+const DP_ACTS = { archive: ['archived', 'r.shelf IS NULL'], delete: ['deleted', "r.shelf IS NOT 'deleted'"], restore: ['put back', 'r.shelf IS NOT NULL'], erase: ['deleted for good'], keep: ['kept'] };
+const dpDone = (k, act) => (act === 'archive' && k.shelf === 'churn' ? 'churned' : DP_ACTS[act][0]); // the word of the log
 async function dpPut(request, env, user, act) {
   const { items } = await readJson(request, 65536), db = env.DB, at = now(), { list } = readTogether(db), [word, still] = DP_ACTS[act];
   if (!Array.isArray(items) || !items.length || items.length > DP_ITEMS) fail(422, `Choose 1 to ${DP_ITEMS} records.`);
   const asked = new Map();
   for (const item of items) { const k = dpKind(item?.kind); asked.set(item.kind, (asked.get(item.kind) || new Set()).add(dpId(k, item.id))); }
-  const found = await Promise.all([...asked].map(([kind, ids]) => { const k = DP_KINDS[kind]; return list(`SELECT r.${k.id} AS id, ${dpMark(k)} AS place, ${k.by ? 'c.id' : 'NULL'} AS customer, ${dpStops(k)} ${dpFrom(k)} WHERE r.${k.id} ${dpIn}${k.base ? ` AND (${k.base})` : ''}`, JSON.stringify([...ids])); }));
-  const left = [], writes = [], counted = [];
+  const never = await Promise.all([...asked.keys()].map((kind) => (act === 'delete' && DP_KINDS[kind].guard ? DP_KINDS[kind].guard(env) : null)));
+  const found = await Promise.all([...asked].map(([kind, ids]) => { const k = DP_KINDS[kind]; return list(`SELECT r.${k.id} AS id, ${dpMark(k)} AS place, ${k.by ? 'c.id' : 'NULL'} AS customer, ${k.email || 'NULL'} AS email, ${dpStops(k)} ${dpFrom(k)} WHERE r.${k.id} ${dpIn}${k.base ? ` AND (${k.base})` : ''}`, JSON.stringify([...ids])); }));
+  const left = [], writes = [], counted = [], told = [];
   let done = 0;
   for (const [i, [kind, ids]] of [...asked].entries()) {
-    const k = DP_KINDS[kind], rows = new Map(found[i].map((row) => [row.id, row])), go = [];
+    const k = DP_KINDS[kind], rows = new Map(found[i].map((row) => [row.id, row])), go = [], after = [];
     for (const id of ids) {
-      const may = rows.has(id) ? dpMay(k, act, rows.get(id)) : DP_GONE;
+      const may = rows.has(id) ? never[i]?.(rows.get(id)) || dpMay(k, act, rows.get(id)) : DP_GONE;
       if (may === true) go.push(rows.get(id)); else left.push({ kind, id: String(id), why: may });
     }
     if (!go.length) continue;
     const list = JSON.stringify(go.map((row) => row.id));
-    if (act === 'erase') { writes.push(...await dpErase(k, db, list, { user: user.email, at })); done += go.length; } else {
+    if (act === 'erase') { writes.push(...await dpErase(k, db, list, { user: user.email, at })); done += go.length; } else if (k.put) {
+      const steps = k.put(db, list, act, user, at);
+      writes.push(...steps.before || []);
+      counted.push(writes.push(steps.count) - 1); // the lines of the log go by this one
+      after.push(...steps.after || []);
+      told.push([kind, list]);
+    } else {
       if (k.out && act !== 'restore') writes.push(...k.out(db, list));
-      const stop = (k.stop || []).filter(([, , only]) => act !== 'restore' && (!only || only === act)).map(([when]) => ` AND NOT (${when})`).join('');
+      const stop = (k.stop || []).filter((one) => dpStopsAct(one, act)).map(([when]) => ` AND NOT (${when})`).join('');
       counted.push(writes.push(stmt(db, `UPDATE ${k.table} AS r SET shelf = ?2, shelf_at = ?3, shelf_by = ?4${k.moves ? ', updated_at = ?5' : ''} WHERE r.${k.id} ${dpIn} AND ${still}${stop}`, list, act === 'restore' ? null : word, act === 'restore' ? null : at,
         act === 'restore' ? null : user.email, ...(k.moves ? [at] : []))) - 1);
     }
     // One line for each customer they belong to, so it stands in that customer's own history too.
     for (const customer of new Set(go.map((row) => row.customer))) {
       const theirs = go.filter((row) => row.customer === customer).map((row) => row.id);
-      writes.push(trackActivity(db, 'staff', user, dpLogWords(k) + word, theirs.length === 1 ? theirs[0] : '', at, { candidateId: customer, afterWrite: act !== 'erase', details: { n: theirs.length, ids: theirs.slice(0, 60) } }));
+      writes.push(trackActivity(db, 'staff', user, dpLogWords(k) + dpDone(k, act), theirs.length === 1 ? theirs[0] : '', at, { candidateId: customer, afterWrite: act !== 'erase', details: { n: theirs.length, ids: theirs.slice(0, 60) } }));
     }
+    writes.push(...after);
   }
   const results = writes.length ? await batch(db, writes) : [];
   user.tracked = true; // an act that changed nothing is no news
-  return json({ done: done + counted.reduce((sum, n) => sum + (results[n].meta?.changes || 0), 0), left });
+  // What an account stands at follows from more than its mark, so the page is told how it stands now.
+  const now_ = await Promise.all(told.map(([kind, ids]) => list(`SELECT ${dpHead(DP_KINDS[kind])} ${dpFrom(DP_KINDS[kind])} WHERE r.id ${dpIn}`, ids)));
+  return json({ done: done + counted.reduce((sum, n) => sum + (results[n].meta?.changes || 0), 0), left, ...(told.length ? { rows: told.flatMap(([kind], i) => now_[i].map((row) => dpRow(kind, row))) } : {}) });
 }
 // The bell of a teammate says nothing about a record in the bin (noticeUsed, notices.mjs), so its lines go with it.
 async function dpErase(k, db, ids, about) {
@@ -243,7 +258,7 @@ async function dpNightly(db, at) {
   return n;
 }
 
-// A customer with everything of theirs. The owner types the address of the account, and a service that still runs is ended first, so no paying customer goes by a slip.
+// A customer, or an account without a service, with everything of theirs and at once. The owner types the address of the account, and a service that still runs is ended first, so no paying customer goes by a slip.
 // While it runs the account stands as one that is being deleted: nothing is sent for them any more. If something is in the way, they are as they were.
 async function dpLeave(request, env, user) {
   const data = await readJson(request), id = field(data.id, 'Customer', 200, true), db = env.DB, at = now();
@@ -251,7 +266,7 @@ async function dpLeave(request, env, user) {
     EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS asked FROM candidates c WHERE c.id = ?`, id).first();
   if (!row) fail(404, DP_GONE);
   if (cleanEmail(data.email) !== cleanEmail(row.email)) fail(422, 'Type the email address of this account to delete it.');
-  if ((await teamAccounts(env)).has(row.email.toLowerCase())) fail(409, 'This is the account of a teammate, so it is not deleted here.');
+  if ((await teamAccounts(env)).has(row.email.toLowerCase())) fail(409, DP_TEAMMATE);
   if (!row.asked && row.until && row.until >= todayInDublin()) fail(409, 'This customer has a service until ' + accessDayWords(row.until) + '. Take it away first, under Services in their window.');
   if (!row.asked) await run(stmt(db, 'INSERT OR IGNORE INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)', id, at));
   try {

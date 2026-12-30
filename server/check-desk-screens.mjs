@@ -1213,9 +1213,9 @@ await section('Erase says before what goes, and after what stays because it may 
   assert.equal(words, 'gone@example.com was erased. The WhatsApp chat stays, because somebody else gave the same number. '
     + 'Their name still stands in 1 text of the team, maybe about somebody else: search Tasks and Contacts for it.');
   assert.equal(one("SELECT title FROM staff_tasks WHERE id = 'gone-task'").title, 'Ask Gone Person about the flat');
-  // The record of a customer goes with the account, so there is no button that can only be refused.
+  // The record of somebody with an account goes with it, so there is no button that can only be refused.
   await page.open('Person 03');
-  assert.match(page.sheet().querySelector('.ct-erase').textContent, /customer.*Operations > Control > Older engine/);
+  assert.match(page.sheet().querySelector('.ct-erase').textContent, /has an account.*Press “All data”/);
   assert.ok(!page.button('Erase this person', page.sheet()));
   page.close();
   run("DELETE FROM staff_tasks WHERE id = 'gone-task'");

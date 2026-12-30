@@ -155,6 +155,13 @@ body.customer-page.dash .customer-content .cp-tools { padding: 8px 0 14px; borde
 body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .customer-page .cp-file:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .customer-page .cp-fold > form.portal-form { gap: 14px; }
+.customer-page .cp-fold > form.portal-form > p { margin: 0; font-size: 15px; line-height: 1.5; }
+.customer-page .cp-fold > form.portal-form > label.cp-tick { margin: 0; }
+.customer-page #leave-account:not([hidden]), .customer-page #leave-account:not([hidden]) + form.portal-form { border-top: 1px solid var(--line); padding-top: 14px; }
+.customer-page .cp-leaves { display: grid; gap: 12px; }
+.customer-page .cp-leaves[hidden], .customer-page .cp-leaves > .cp-actions:has(> [hidden]) { display: none; }
+.customer-page .cp-leaves:focus { outline: none; }
+.customer-page .cp-leaves > p { margin: 0; font-size: 15px; line-height: 1.5; }
 .customer-page .cp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
 .customer-page .cp-fields .is-wide { grid-column: 1 / -1; }
 .customer-page .portal-form label { display: block; font: 600 14px/1.35 var(--font); }

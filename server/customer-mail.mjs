@@ -364,12 +364,20 @@ function mailLinkPage(request, status, title, lines) {
     + '<h1>' + title + '</h1>' + lines.join('') + '</body></html>\n', { status, headers });
 }
 
+// No more tips and offers to this address: the tick on every fit check made with it, the drafts that wait, and the consent on its Contacts record (QA 23 Dec 2026, C5), so nobody uses
+// it for another mailing. by and note: why, as the draft and Contacts say it. The first statement changes something only when a fit check had the tick.
+function mailTipsEnd(db, email, by, note, at) {
+  const address = String(email || '').toLowerCase();
+  return [stmt(db, 'UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ?2 WHERE marketing_opt_in = 1 AND lower(email) = ?1', address, at),
+    stmt(db, "UPDATE mail_drafts SET state = 'discarded', decided_by = ?3, decided_at = ?2 WHERE marketing = 1 AND state IN ('draft', 'failed') AND (lower(to_email) = ?1 OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) = ?1))", address, at, by),
+    stmt(db, `UPDATE crm_people SET consent = 'none', consent_at = NULL, consent_note = ?3, updated_at = ?2 WHERE consent = 'opt_in'
+      AND id IN (SELECT COALESCE(merged_into, id) FROM crm_people WHERE email = ?1)`, address, at, note)];
+}
+
 // The unsubscribe link of a marketing email: no log-in, the signed link is the key. QA 17 Dec 2026 (H9): opening the link
 // (GET or HEAD) only shows a page with one button, because mail scanners open every link in an email. The button posts to
 // the same link, and so does a mail app's one-click unsubscribe (RFC 8058, no Origin). The post stops tips and offers for
-// the lead's email address, every fit check made with it (H2), discards their waiting marketing drafts and takes the opt-in
-// off their Contacts record (QA 23 Dec 2026, C5), so nobody uses the address for another mailing. A repeat
-// changes nothing and logs nothing more. Emails about a booking or an account still come.
+// the lead's email address (mailTipsEnd). A repeat changes nothing and logs nothing more. Emails about a booking or an account still come.
 async function mailUnsubscribe(request, env, url) {
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) fail(405, 'Use GET or POST.');
   const lead = String(url.searchParams.get('lead') || '').slice(0, 80);
@@ -386,14 +394,8 @@ async function mailUnsubscribe(request, env, url) {
     '<form method="post" action="' + action + '"><button type="submit">Unsubscribe</button></form>');
   }
   const at = now();
-  const email = `(SELECT lower(email) FROM funnel_leads WHERE id = ?)`;
-  await batch(env.DB, [
-    stmt(env.DB, `UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ? WHERE marketing_opt_in = 1 AND lower(email) = ${email}`, at, lead),
-    systemActivity(env.DB, ACTIVITY_MAILER, 'Unsubscribed from tips and offers', lead, null, at),
-    stmt(env.DB, `UPDATE mail_drafts SET state = 'discarded', decided_by = 'unsubscribe link', decided_at = ? WHERE marketing = 1 AND state IN ('draft', 'failed')
-      AND (lead_id = ? OR lower(to_email) = ${email})`, at, lead, lead),
-    stmt(env.DB, `UPDATE crm_people SET consent = 'none', consent_at = NULL, consent_note = 'Unsubscribed by link', updated_at = ? WHERE consent = 'opt_in'
-      AND id IN (SELECT COALESCE(merged_into, id) FROM crm_people WHERE email = ${email})`, at, lead),
-  ]);
+  const known = await stmt(env.DB, 'SELECT email FROM funnel_leads WHERE id = ?', lead).first();
+  const [ticks, ...rest] = mailTipsEnd(env.DB, known?.email, 'unsubscribe link', 'Unsubscribed by link', at);
+  await batch(env.DB, [ticks, systemActivity(env.DB, ACTIVITY_MAILER, 'Unsubscribed from tips and offers', lead, null, at), ...rest]);
   return page(200, 'You are unsubscribed', '<p>GradHarbour will send you no more tips or offers. Emails about a booking or an account you have with us still come.</p>');
 }

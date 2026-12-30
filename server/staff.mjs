@@ -386,7 +386,7 @@ async function staffCandidates(db, query) {
   if (!Number.isSafeInteger(offset) || offset < 0) fail(422, 'Choose a valid candidate page.');
   const size = 50;
   const rows = await all(stmt(db, `${staffCandidateQuery()}
-    WHERE ?1 IS NULL OR ${searchIn(`concat_ws(' ', c.email, ${CUSTOMER_NAME})`, '?1')}
+    WHERE ${accountShown('c.id')} AND (?1 IS NULL OR ${searchIn(`concat_ws(' ', c.email, ${CUSTOMER_NAME})`, '?1')})
     ORDER BY c.created_at DESC, c.id LIMIT ?2 OFFSET ?3`, keyword, size + 1, offset));
   return json({ candidates: rows.slice(0, size).map(staffCandidateRecord), nextOffset: rows.length > size ? offset + size : null });
 }

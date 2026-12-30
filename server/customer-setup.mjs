@@ -34,7 +34,7 @@ async function setupCandidate(db, id) {
 }
 
 async function setupNotDeleted(db, id) {
-  if (await stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', id).first()) fail(409, 'This customer has asked for their account to be deleted.');
+  if (await stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', id).first()) fail(409, ACCOUNT_LEAVING);
 }
 
 async function setupCreate(request, env, user) {

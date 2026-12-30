@@ -28,7 +28,7 @@ const OPS_JOBS = {
   'founder-digest': ['Founder digest', 30],
 };
 // Records that are not scheduled jobs of their own: the 5-minute tick (recorded only when it fails) and its steps that failed.
-const OPS_LABELS = { automations: 'The 5-minute job', 'automation-steps': 'Steps of the 5-minute job', studio: 'Scrape Studio' };
+const OPS_LABELS = { automations: 'The 5-minute job', 'automation-steps': 'Steps of the 5-minute job', studio: 'Scrape Studio', accounts: 'Accounts that leave' };
 const opsLabel = (job) => OPS_JOBS[job]?.[0] || OPS_LABELS[job] || job;
 // QA 17 Dec 2026: the 5-minute job's heartbeat (automations.mjs) may be this old before a red alert; a step failing this
 // often in 24 hours opens an amber one; a customer email due this many hours ago and still not sent opens an amber one; and
@@ -113,7 +113,8 @@ async function opsProblems(env, at) {
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
     all(stmt(db, 'SELECT route, SUM(total) AS n FROM ops_error_counts WHERE last_at >= ? GROUP BY route ORDER BY n DESC', opsHoursAgo(at, 24))),
-    stmt(db, 'SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM service_deletion_requests WHERE requested_at <= ?', opsHoursAgo(at, RETENTION.deletionAlertDays * 24)).first(),
+    // One that waits for an owner, and one that should have gone by itself (accounts.mjs).
+    stmt(db, 'SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM service_deletion_requests WHERE requested_at <= CASE WHEN goes_on IS NULL THEN ? ELSE ? END', opsHoursAgo(at, RETENTION.deletionAlertDays * 24), opsHoursAgo(at, ACCOUNT_LATE * 24)).first(),
     all(stmt(db, 'SELECT name, scope, created_at AS createdAt, holder FROM agent_keys WHERE revoked_at IS NULL')),
     stmt(db, 'SELECT COUNT(*) AS n FROM service_file_deletions WHERE requested_at < ?', opsHoursAgo(at, 24)).first(),
     stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', opsHoursAgo(at, 24)).first(),
@@ -141,7 +142,7 @@ async function opsProblems(env, at) {
   for (const row of computers) add('computer:' + row.id, 'amber', workName(row.holder) + ' wants to add a computer: ' + row.label, 'Allow or refuse it in Operations > Team > Computers (' + automationOrigin(env) + '/staff#team).');
   const ran = new Set(latest.map((row) => row.job));
   for (const row of latest) {
-    const [label, lateHours] = OPS_JOBS[row.job] || [row.job, 30];
+    const [label, lateHours] = OPS_JOBS[row.job] || [opsLabel(row.job), 30];
     if (row.status === 'failed') {
       let reason = '';
       try { reason = JSON.parse(row.detail).error || ''; } catch { reason = ''; }

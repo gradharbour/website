@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 124 tables with 1,335 columns, after the migration `0073_database_page`.
+State: 124 tables with 1,342 columns, after the migration `0074_accounts_leave`.
 
 ## How to read this page
 
@@ -79,7 +79,7 @@ Everybody with an account. Who has, or had, a paid service (customer_services) i
 
 - One row: one account.
 - Personal data: yes.
-- Kept: As long as the account. An owner deletes it after a request or on the Database page, and everything that hangs on it goes too.
+- Kept: Until the account is deleted. For a customer an owner does that, after a request or on the Database page. An account that never had a service goes on its day (service_deletion_requests). Everything that hangs on it goes too.
 - On the Database page: Customers, Accounts without a service.
 
 | Column | Type | Must be filled | What it holds |
@@ -88,6 +88,10 @@ Everybody with an account. Who has, or had, a paid service (customer_services) i
 | `email` | text | yes | The address the customer signs in with. No two accounts have the same one, whatever the capitals. |
 | `created_at` | text | yes | When the account was made. |
 | `lead_email` | text | no | The teammate who looks after this customer. Work without a teammate of its own counts as theirs. Empty: nobody yet. |
+| `used_on` | text | no | The day somebody last opened the dashboard of this account. Where it is empty, the nightly look writes the day they last did something, else the day they signed up. |
+| `standing` | text | no | What was decided about an account that never had a service. Empty: nobody decided anything yet, or it is a customer. <br>`kept`: A teammate looked at it, and it stays.<br>`churned`: It is gone for now: in no list and no number of the daily work, and without automatic emails. Nothing of it is lost, and logging in brings it back. |
+| `standing_at` | text | no | When standing was set. |
+| `standing_by` | text | no | Who set standing: the email of the teammate, or self when the person pressed “Leave for now” in their dashboard. |
 
 ### candidate_profiles
 
@@ -263,17 +267,20 @@ Every change of the switch and the form, so that it can be shown what the custom
 
 ### service_deletion_requests
 
-Customers who asked us to delete their account. From then on nothing more is sent for them or to them. After 21 days the owner gets a task, from day 28 the site shows an alert.
+Accounts that will be deleted. With a day (goes_on) the account goes on that day. Without one it waits for an owner, who gets a task after 21 days and an alert from day 28. Nothing is sent for them any more, only the email about it.
 
-- One row: one customer who asked.
+- One row: one account that will be deleted.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: Until an owner deletes the account. There is no way to take the request back on the site.
+- Kept: Until the account is deleted. A row with a day also goes when the account stays: the person or the team keeps it, or the person logs in to one that the team deleted.
 - On the Database page: not shown.
 
 | Column | Type | Must be filled | What it holds |
 | --- | --- | --- | --- |
 | `candidate_id` | text, key | yes | The customer. Points to [candidates](#candidates).id. |
-| `requested_at` | text | yes | When they asked. |
+| `requested_at` | text | yes | When it began: they asked, or an owner deleted the account. |
+| `how` | text | no | Who wants it gone. Empty: a customer asked, and an owner deletes the account. <br>`self`: The person deleted their account in their dashboard. Only they can keep it.<br>`team`: An owner deleted it on the Database page. The team can keep it there, and logging in keeps it too. |
+| `goes_on` | text | no | The day on which the account goes by itself, 28 days after it began. It moves on by a day while something is in the way, such as a call that is still to come. Empty: it waits for an owner. |
+| `by_email` | text | no | The owner who deleted the account, when how is team. |
 
 ### funnel_leads
 
@@ -873,12 +880,12 @@ Emails the site sends to customers by itself: the welcome, reports, news about a
 | --- | --- | --- | --- |
 | `id` | text, key | yes | What it is, in words: such as welcome- and the number of the customer, or weekly-, the customer and the day. |
 | `candidate_id` | text | yes | The customer. Points to [candidates](#candidates).id. |
-| `kind` | text | yes | What sort of email. <br>`welcome`: The welcome after the first log-in.<br>`onboarding`: A reminder to finish the form.<br>`weekly`: The weekly report.<br>`monthly`: The monthly report.<br>`access`: A service was given, changed, renewed, removed or ended, or we answered a message.<br>`service-mode`: Applying was turned on, paused or stopped.<br>`account-setup`: The team made the account.<br>`connect`: The link to connect the job mailbox.<br>`reconnect`: The job mailbox stopped, with a new link.<br>`application`: Older service: an application was sent.<br>`action`: Older service: an application needs them.<br>`sent-email`: Older service: an application went by email.<br>`recruiter`: Older service: an employer wrote.<br>`interview-staff`: Older service: an interview, for the team.<br>`pilot-source-failure`: Older service: a source of jobs failed, for the team. |
+| `kind` | text | yes | What sort of email. <br>`welcome`: The welcome after the first log-in.<br>`onboarding`: A reminder to finish the form.<br>`weekly`: The weekly report.<br>`monthly`: The monthly report.<br>`access`: A service was given, changed, renewed, removed or ended, or we answered a message.<br>`service-mode`: Applying was turned on, paused or stopped.<br>`account-setup`: The team made the account.<br>`connect`: The link to connect the job mailbox.<br>`reconnect`: The job mailbox stopped, with a new link.<br>`leaving`: They deleted their account: the day on which it goes, and how to keep it.<br>`going`: An owner deleted their account: the day on which it goes, and that logging in keeps it.<br>`application`: Older service: an application was sent.<br>`action`: Older service: an application needs them.<br>`sent-email`: Older service: an application went by email.<br>`recruiter`: Older service: an employer wrote.<br>`interview-staff`: Older service: an interview, for the team.<br>`pilot-source-failure`: Older service: a source of jobs failed, for the team. |
 | `work_id` | text | no | The application of the older service it is about. Points to [delegated_work](#delegated_work).id. |
 | `next_at` | text | yes | Not before this time. After a failed try it moves on. |
 | `sent_at` | text | no | When it went out. Empty: not yet, or never. |
 | `attempts` | integer | yes, else `0` | How often it was tried. After 5 it is given up. |
-| `payload_json` | text | no | What the text is made from. Holds: Depends on the kind. access: event, service, purchasedOn, expiresOn. service-mode: mode, by, channel, day. Reports: the numbers of the week or month. |
+| `payload_json` | text | no | What the text is made from. Holds: Depends on the kind. access: event, service, purchasedOn, expiresOn. service-mode: mode, by, channel, day. leaving and going: goesOn. Reports: the numbers of the week or month. |
 | `bridge_job` | text | no | Its number at the company Gmail, when that sends it. |
 | `bridge_lease` | text | no | Which hand-out to the company Gmail this is. |
 | `bridge_until` | text | no | Until when this try holds the email. After that another try may take it. |
@@ -2653,7 +2660,7 @@ When a job that the site does by itself was run, and how it went. The job that r
 | Column | Type | Must be filled | What it holds |
 | --- | --- | --- | --- |
 | `id` | text, key | yes | The number of the run. |
-| `job` | text | yes | Which job. <br>`self-check`: The look at the site itself, every hour.<br>`backup`: The daily backup.<br>`retention`: Removing what is older than it may be, daily.<br>`deletion-reminders`: Tasks about requests to delete an account, daily.<br>`cleanup`: Removing old records of the website, daily.<br>`service-emails`: The daily emails about services.<br>`weekly`: The weekly reports for customers.<br>`monthly`: The monthly reports for customers.<br>`founder-digest`: The daily email to the owners.<br>`automations`: The job that runs every 5 minutes: it failed as a whole.<br>`automation-steps`: Parts of that job failed.<br>`studio`: Waking up Scrape Studio failed. |
+| `job` | text | yes | Which job. <br>`self-check`: The look at the site itself, every hour.<br>`backup`: The daily backup.<br>`retention`: Removing what is older than it may be, daily.<br>`deletion-reminders`: Tasks about requests to delete an account, daily.<br>`cleanup`: Removing old records of the website, daily.<br>`service-emails`: The daily emails about services.<br>`weekly`: The weekly reports for customers.<br>`monthly`: The monthly reports for customers.<br>`founder-digest`: The daily email to the owners.<br>`automations`: The job that runs every 5 minutes: it failed as a whole.<br>`automation-steps`: Parts of that job failed.<br>`studio`: Waking up Scrape Studio failed.<br>`accounts`: The nightly look for accounts that nobody uses. Deleting an account on its day is written down only when it failed. |
 | `status` | text | yes | How it went. <br>`ok`: It worked.<br>`failed`: It failed.<br>`skipped`: There was nothing to do, or it is switched off. |
 | `started_at` | text | yes | When it began. |
 | `finished_at` | text | yes | When it ended. |
