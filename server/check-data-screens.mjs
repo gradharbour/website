@@ -312,6 +312,9 @@ try {
   await page.sees(...deleted);
   assert.deepEqual([await titles(page), await marks(page)], [['Account Deleword', 'Ben Customer'], ['Our team deleted it', 'Our team deleted it']]);
   assert.equal(await page.text('.dp-note'), 'Each goes for good after 28 days, with an email before.');
+  await tick('Account Deleword');
+  assert.deepEqual((await buttons(page, '.dp-bar button')).map((one) => one.split(' ')[0]), ['Keep'], 'who is being deleted gets no email with tips');
+  await tick('Account Deleword');
   await page.click(...ben);
   await opened(page, 'Ben Customer');
   assert.deepEqual(await buttons(page, '.dp-acts button'), ['Open account', 'Keep', 'Delete account for good…']);
