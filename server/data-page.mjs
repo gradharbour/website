@@ -86,14 +86,15 @@ const dpPersonOut = (person) => person && { name: person.name, customer: person.
 
 async function dpStart(env) {
   const { one, size } = readTogether(env.DB), kinds = Object.entries(DP_KINDS);
-  const [used, ...counts] = await Promise.all([size('SELECT 1'), ...kinds.map(([, k]) => {
+  const [used, files, ...counts] = await Promise.all([size('SELECT 1'),
+    one("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS size, (SELECT MAX(started_at) FROM ops_runs WHERE job = 'backup' AND status = 'ok') AS saved FROM ops_backup_files WHERE gone_at IS NULL"), ...kinds.map(([, k]) => {
     const rows = `FROM ${k.table} r WHERE ${k.base ? `(${k.base})` : '1'}`, marked = dpMark(k) !== 'NULL';
     const put = (place) => (marked ? `(SELECT COUNT(*) ${rows} AND ${dpMark(k)} = '${place}')` : '0');
     return one(`SELECT ${k.many || `(SELECT COUNT(*) FROM (SELECT 1 ${rows}${marked ? ` AND ${dpMark(k)} IS NULL` : ''} LIMIT ${DP_COUNT + 1}))`} AS n, ${put('archived')} AS archived, ${put('deleted')} AS deleted`);
   })]);
   const out = kinds.map(([kind, k], i) => ({ kind, group: k.group, name: k.name, one: k.one, states: k.states ? Object.entries(k.states).map(([code, [words, tone]]) => [code, words, tone]) : [], shelf: k.shelf || false, person: Boolean(k.by || k.email || k.phone),
     leave: k.shelf === 'leave' || Boolean(k.leave), days: k.days || DP_DAYS, keeps: k.keeps || '', fixed: k.fixed || '', n: Math.min(counts[i].n || 0, DP_COUNT), more: counts[i].n > DP_COUNT, archived: counts[i].archived, deleted: counts[i].deleted }));
-  return json({ groups: DP_GROUPS.map(([group, name]) => ({ group, name, kinds: out.filter((one) => one.group === group) })), days: DP_DAYS, space: { used, most: SR_SPACE } });
+  return json({ groups: DP_GROUPS.map(([group, name]) => ({ group, name, kinds: out.filter((one) => one.group === group) })), days: DP_DAYS, space: { used, most: SR_SPACE, files: files.n, held: files.size, saved: files.saved } });
 }
 
 async function dpList(env, url) {

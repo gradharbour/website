@@ -28,11 +28,15 @@ function asBefore(kind, id, { shelf, shelf_at, shelf_by, stands, goes }) {
 const lines = (words) => rows('SELECT action, subject_id, candidate_id, actor_email, details FROM staff_activity WHERE action LIKE ? ORDER BY id', words);
 
 // ---------- The first page, and one kind ----------
+// Two files are there and one is gone; the last backup that worked is the one of yesterday, not the one of today that failed.
+for (const [key, size, gone_at] of [['one', 3000, null], ['two', 500, null], ['three', 9000, iso(-3)]]) add('ops_backup_files', { key, etag: key, size, copied_at: iso(-4), gone_at });
+const saved = iso(-1);
+for (const [id, status, at] of [['old', 'ok', iso(-2)], ['good', 'ok', saved], ['bad', 'failed', iso(-0.1)]]) add('ops_runs', { id, job: 'backup', status, started_at: at, finished_at: at, detail: '{}' });
 const start = await get('');
 assert.ok(count.calls <= 5, 'the first page asked the database ' + count.calls + ' times');
 assert.deepEqual(start.groups.map((group) => group.name), ['People', 'Messages', 'Emails', 'Jobs', 'Files', 'Team']);
 assert.deepEqual(start.groups.flatMap((group) => group.kinds.map((kind) => kind.kind)).sort(), [...names].sort());
-assert.deepEqual([start.days, start.space.used], [30, 7340032]);
+assert.deepEqual([start.days, start.space], [30, { used: 7340032, most: 524288000, files: 2, held: 3500, saved }]);
 const numbers = Object.fromEntries(start.groups.flatMap((group) => group.kinds).map((kind) => [kind.kind, kind])), records = [];
 for (const kind of names) {
   const k = KINDS[kind], said = numbers[kind];

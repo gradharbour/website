@@ -19,6 +19,7 @@ Operations > Company > Database, for owners and admins. It shows everything the 
 - **A record** opens at the side: its facts, its text, the messages under it, and what hangs on it. "Everything about ..." lists all we have about that person, by their account, every address and every phone number we know of them. "Open in ..." leads to the page where the work with it is done.
 - A customer's window (Account tab) and a person in Contacts have a button "All data" that leads here.
 - What is on screen stands in the address, so Back, Forward and a link do what one expects.
+- **Storage** says how much the records take of the 500 MB we have, how many files there are and how much they hold (as the last daily backup found them), and when the last backup was made.
 
 ## What can be done
 
