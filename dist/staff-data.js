@@ -20,7 +20,7 @@ const LETTERS = 2;    // a search begins with so many
 const NONE = { kind: '', place: 'use', state: '', q: '', of: '', with: '', open: '' };
 // The colour of a group and the picture of a kind (staff-icons.js).
 const TONES = { people: null, messages: 'good', emails: 'violet', jobs: 'warn', files: 'teal', team: 'muted' };
-const PICTURES = { customer: 'people', account: 'person', lead: 'growth', contact: 'person', company: 'building', hr: 'persons', call: 'phone', signup: 'star', website: 'globe', support: 'chat', mail: 'mail', chat: 'phonechat', reply: 'reply', draft: 'pen', report: 'mail', hrmail: 'plane', auto: 'clock',
+const PICTURES = { customer: 'people', account: 'person', lead: 'growth', contact: 'person', company: 'building', hr: 'persons', call: 'phone', signup: 'star', website: 'globe', support: 'chat', mail: 'mail', chat: 'phonechat', reply: 'reply', draft: 'pen', report: 'mail', hrmail: 'plane', offer: 'mail', auto: 'clock',
   job: 'briefcase', role: 'star', application: 'sent', update: 'bell', cv: 'file', version: 'pen', task: 'task', log: 'list' };
 // The columns of the first page, about as long as each other, so that no corner stays empty: four, two or one of them where the window has room for that, else three.
 // 'space' says how much of the storage is used.

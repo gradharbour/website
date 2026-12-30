@@ -128,7 +128,7 @@ body.staff-page .dp-acts[hidden], body.staff-page .dp-acts:empty { display: none
 body.staff-page .dp-rest { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-width: 0; }
 body.staff-page .dp-rest:empty { display: none; }
 body.staff-page .dp-rest > .button { justify-self: start; }
-body.staff-page .dp-rest .cd-facts > div { grid-template-columns: minmax(110px, 35%) minmax(0, 1fr); align-items: baseline; padding: 5px 0; }
+body.staff-page :is(.dp-rest, .mg-one) .cd-facts > div { grid-template-columns: minmax(110px, 35%) minmax(0, 1fr); align-items: baseline; padding: 5px 0; }
 body.staff-page .dp-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 body.staff-page .dp-part > h3 { margin: 0; }
 body.staff-page .dp-part > .button { justify-self: start; }
@@ -193,6 +193,11 @@ body.staff-page .dp-thread .crm-text { margin: 0; }
   html body.customer-page.dash.staff-page .dp-bar.is-full .button { min-width: 0; padding: 0 6px; font-size: 14px; }
   body.staff-page .dp-bar.is-full .crm-check { position: relative; justify-content: center; min-width: 40px; margin: 0 0 0 -8px; }
   body.staff-page .dp-bar.is-full .crm-check > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Four stand in two rows: Email beside the tick, the others under them. */
+  body.staff-page .dp-bar.is-two { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  body.staff-page .dp-bar.is-two[hidden] { display: none; }
+  body.staff-page .dp-bar.is-two > .crm-check { grid-column: span 2; margin: 0; }
+  html body.customer-page.dash.staff-page .dp-bar.is-two > .button { margin: 0; padding: 0 6px; font-size: 14px; }
 }
 /* A phone on its side: the round button of the menu lies over the lower right corner. */
 @media (max-height: 500px) and (pointer: coarse) { body.staff-page .dp-bar { padding-right: 78px; } }

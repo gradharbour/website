@@ -6,8 +6,8 @@
 //                 MAILING_DAY in 24 hours: the log-in codes and the emails of customers need what is left of the sender's day. Who takes the consent back before their turn is skipped
 //   never twice   a row is claimed before it goes, with the number of its lot. When the answer of the sender gets lost, the same lot goes again under the same key, and the sender knows it
 // Routes for owners and admins ('ops'), and one for the customer:
-//   GET  /api/staff/mailings          { missing, limit, groups: { accounts: { can, lately, ask, no, off }, contacts, customers }, mailings }
-//   POST /api/staff/mailings/who      { accounts: [ids] } -> { chosen: { can, … } }: the same numbers for accounts that were ticked on the Database page
+//   GET  /api/staff/mailings          { missing, foot, limit, lot, rest, links, groups: { accounts: { can, lately, ask, no, off }, contacts, customers }, mailings }
+//   POST /api/staff/mailings/who      { accounts: [ids] } -> the same without mailings, groups: { chosen: { can, … } }: for accounts that were ticked on the Database page
 //   POST /api/staff/mailings          { id, test, to: [groups] or accounts: [ids], again, subject, body, link } -> { test: true } or { mailing }
 //   GET  /api/staff/mailings/:id      { mailing, people, more }
 //   POST /api/staff/mailings/:id      { act: 'stop' or 'go' } -> { mailing }
@@ -40,6 +40,11 @@ const MAILING_PEOPLE = `WITH meant AS (
         ELSE 'can' END AS state
     FROM meant m LEFT JOIN crm_people o ON o.email = m.email LEFT JOIN crm_people p ON p.id = COALESCE(o.merged_into, o.id) WHERE m.email NOT IN (SELECT value FROM json_each(?1)))`;
 const mailingWho = async (env, accounts, at) => [JSON.stringify([...await teamAccounts(env)]), accounts && JSON.stringify(accounts), retentionBefore(at, MAILING_REST_DAYS)];
+// What somebody has to know who writes one: what is still missing, what stands at its foot, how many go out in a day, the buttons, and how many people it can go to.
+async function mailingFacts(env, accounts, at) {
+  const groups = await mailingNumbers(env, accounts, at), { missing, foot } = await mailingSender(env);
+  return { missing, foot, limit: MAILING_DAY, lot: MAILING_LOT, rest: MAILING_REST_DAYS, links: Object.fromEntries(Object.entries(MAILING_LINKS).map(([key, [label]]) => [key, label])), groups };
+}
 async function mailingNumbers(env, accounts, at) {
   await recSync(env); // a form that came a moment ago counts too
   const groups = Object.fromEntries((accounts ? ['chosen'] : MAILING_GROUPS).map((name) => [name, { can: 0, lately: 0, ask: 0, no: 0, off: 0 }]));
@@ -54,24 +59,24 @@ const MAILING_AGREED = `(EXISTS (SELECT 1 FROM crm_people o JOIN crm_people p ON
 // What has to be there before anything goes: the sender, the key that signs the unsubscribe links, and the postal address that stands under every such email.
 async function mailingSender(env) {
   const company = await companyDetails(env.DB), address = company.registeredAddress.trim(), key = serviceMailResendKey(env);
-  return { key, address, firm: company.legalName.trim() || 'GradHarbour', missing: [!key && 'No email sender is set up (docs/HOSTING.md, GRADHARBOUR_RESEND_KEY).',
+  return { key, foot: [company.legalName.trim() || 'GradHarbour', address].filter(Boolean).join(', '), missing: [!key && 'No email sender is set up (docs/HOSTING.md, GRADHARBOUR_RESEND_KEY).',
     !await crmSign(env, 'unsubscribe:check') && 'The key for the unsubscribe links is not set (docs/HOSTING.md, GRADHARBOUR_CONTACT_KEY).',
     !address && 'The company’s postal address has to stand under every such email, and it is empty: Settings, Company details.'].filter(Boolean) };
 }
 
 const mailingCampaign = (subject) => subject.normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 60).replace(/-+$/, '') || 'email';
 // The email as it arrives. Only the name and the unsubscribe link differ from one person to the next, so the rest is put together once.
-function mailingWriter({ subject: title, body: words, link }, { firm, address }, site) {
+function mailingWriter({ subject: title, body: words, link }, { foot }, site) {
   const safe = outreachHtml, subject = outsideWords(title), body = outsideWords(words).replace(/\r\n?/g, '\n').trim(), [label, page] = MAILING_LINKS[link] || [];
   const target = page && site + page + '?' + new URLSearchParams({ utm_source: 'email', utm_medium: 'email', utm_campaign: mailingCampaign(subject) });
-  const why = 'You get this email because you agreed to career tips and offers from GradHarbour.', from = firm + ', ' + address, line = (inside) => '<p style="margin:0 0 16px">' + inside + '</p>';
+  const why = 'You get this email because you agreed to career tips and offers from GradHarbour.', line = (inside) => '<p style="margin:0 0 16px">' + inside + '</p>';
   const middle = body.split(/\n{2,}/).map((part) => line(safe(part).replaceAll('\n', '<br>'))).join('')
     + (target ? '<p style="margin:24px 0"><a href="' + safe(target) + '" style="display:inline-block;background:#0066cc;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">' + safe(label) + '</a></p>' : '');
-  return (name, leave) => ({ subject, text: ['Hi ' + (name || 'there') + ',', body, target && label + ': ' + target, 'GradHarbour', '--\n' + why + '\nUnsubscribe: ' + leave + '\n' + from].filter(Boolean).join('\n\n'),
+  return (name, leave) => ({ subject, text: ['Hi ' + (name || 'there') + ',', body, target && label + ': ' + target, 'GradHarbour', '--\n' + why + '\nUnsubscribe: ' + leave + '\n' + foot].filter(Boolean).join('\n\n'),
     html: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + safe(subject) + '</title></head><body style="margin:0;background:#f2f3f7">'
       + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:20px;text-align:left;font:16px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:#1c1c1e">'
       + '<tr><td style="padding:28px 28px 12px"><p style="margin:0 0 16px;color:#0066cc;font-weight:700">GradHarbour</p>' + line('Hi ' + safe(name || 'there') + ',') + middle + '</td></tr>'
-      + '<tr><td style="padding:16px 28px 28px;border-top:1px solid #e5e5ea;font-size:13px;color:#6b6b70">' + safe(why) + ' <a href="' + safe(leave) + '" style="color:#6b6b70">Unsubscribe</a><br>' + safe(from) + '</td></tr></table></td></tr></table></body></html>' });
+      + '<tr><td style="padding:16px 28px 28px;border-top:1px solid #e5e5ea;font-size:13px;color:#6b6b70">' + safe(why) + ' <a href="' + safe(leave) + '" style="color:#6b6b70">Unsubscribe</a><br>' + safe(foot) + '</td></tr></table></td></tr></table></body></html>' });
 }
 // The link that takes the consent back. It names the person by the number of their contact, never by the address, and the mailing it stands in, for its number of people who left.
 const mailingLeave = async (env, person, mailing) => automationOrigin(env) + '/api/unsubscribe?who=' + encodeURIComponent(person) + '&from=' + encodeURIComponent(mailing) + '&t=' + await crmSign(env, 'unsubscribe:person:' + person + ':' + mailing);
@@ -223,15 +228,14 @@ async function mailingsRoute(request, env, url, user) {
   if (id === 'who' && method === 'POST') {
     const { accounts } = await readJson(request, 60000);
     if (!Array.isArray(accounts) || !accounts.length || accounts.length > 500 || !accounts.every((one) => typeof one === 'string')) fail(422, 'Choose at most 500 accounts at once.');
-    return json(await mailingNumbers(env, accounts, at));
+    return json(await mailingFacts(env, accounts, at));
   }
   if (id && method === 'GET') return mailingOpen(env, decodePath(id));
   if (id && method === 'POST') return mailingAct(env, user, decodePath(id), await readJson(request, 500));
   if (!id && method === 'POST') return mailingStart(env, user, await readJson(request, 80000));
   if (id || method !== 'GET') fail(405, 'Use GET or POST for marketing emails.');
-  const groups = await mailingNumbers(env, null, at);
-  const [{ missing }, mailings] = await Promise.all([mailingSender(env), all(stmt(env.DB, `SELECT ${MAILING_ROW} FROM mailings g ORDER BY g.created_at DESC, g.id LIMIT 100`))]);
-  return json({ missing, limit: MAILING_DAY, rest: MAILING_REST_DAYS, groups, links: Object.fromEntries(Object.entries(MAILING_LINKS).map(([key, [label]]) => [key, label])), mailings: mailings.map(mailingOut) });
+  const facts = await mailingFacts(env, null, at), mailings = await all(stmt(env.DB, `SELECT ${MAILING_ROW} FROM mailings g ORDER BY g.created_at DESC, g.id LIMIT 100`));
+  return json({ ...facts, mailings: mailings.map(mailingOut) });
 }
 
 // ---------- What the customer says ----------
