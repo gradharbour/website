@@ -13,7 +13,7 @@ body.staff-page .dp-back:focus-visible { outline: 2px solid var(--focus); outlin
 @media (hover: hover) { html body.customer-page.dash.staff-page .dp-back:hover { background: var(--hover-surface); } }
 
 body.staff-page .dp-tools { display: flex; flex: 1 1 auto; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
-body.staff-page .dp-search { flex: 1 1 auto; width: 296px; max-width: 560px; margin: 0; padding-left: 10px; }
+body.staff-page .dp-search { flex: 1 1 auto; width: 240px; max-width: 560px; margin: 0; padding-left: 10px; }
 body.staff-page .dp-tools > :not(.dp-search) { flex: none; }
 html body.customer-page.dash.staff-page .dp-search > label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 0; color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
 body.staff-page .dp-search .jf-what { position: relative; display: block; min-width: 0; }
@@ -157,19 +157,33 @@ body.staff-page .dp-thread .crm-text { margin: 0; }
   body.staff-page .dp-rest .cd-facts :is(.gh-link-button, a) { margin-block: -12px; } /* a finger has its 44 px, the line stays low */
 }
 @media (max-width: 720px) {
-  body.staff-page .dp-search, body.staff-page .dp-tools > .cd-seg { flex: 1 1 100%; }
+  /* The name, as long as it is, with its number under it and Refresh beside both. Then the search and the places, each as wide as the page. */
+  body.staff-page .dp-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+  body.staff-page .dp-head > *, body.staff-page .dp-tools > * { min-width: 0; }
+  body.staff-page .dp-tools::before { content: none; }
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content #dp-root .dp-name { grid-column: 1; font-size: 24px; line-height: 1.15; white-space: normal; }
+  body.staff-page .dp-head > .crm-counts { grid-column: 1; }
+  body.staff-page .dp-name:has(> .dp-back:not([hidden])) + .crm-counts { padding-left: 46px; }
+  body.staff-page .dp-tools > .lk-refresh { grid-column: 2; grid-row: 1 / span 2; }
+  body.staff-page .dp-search, body.staff-page .dp-tools > .cd-seg { grid-column: 1 / -1; justify-self: stretch; width: auto; margin-top: 10px; }
   body.staff-page .dp-tools > .cd-seg button { flex: 1 0 auto; min-height: 40px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
   body.staff-page .dp-tools > .cd-seg .jf-count { margin-left: 4px; }
-  body.staff-page .dp-list > .dp-row, body.staff-page .dp-list > .dp-row.has-tick { align-items: start; min-height: 0; padding: 8px 6px; }
-  /* Always two lines, however long the name is: the name and its day, then the state and what is said about it. */
-  body.staff-page .dp-main { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 8px; }
-  body.staff-page .dp-list .dp-line { display: contents; }
-  body.staff-page .dp-title { grid-column: 1 / -1; }
+  /* Always two lines, however long the name is: the name and its day, then the state and what is said about it, to the edge of the page. */
+  body.staff-page .dp-list > .dp-row { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 0; padding: 8px 6px; column-gap: 8px; }
+  body.staff-page .dp-list > .dp-row.has-tick { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  body.staff-page .dp-list :is(.dp-main, .dp-line) { display: contents; }
+  body.staff-page .dp-row > .dp-tick { grid-row: 1 / span 2; margin: -10px -2px -8px -10px; }
+  body.staff-page .dp-title { grid-column: 1 / span 2; }
+  body.staff-page .has-tick .dp-title { grid-column: 2 / span 2; }
+  body.staff-page .dp-row > time { grid-row: 1; grid-column: -2 / -1; font-size: 12.5px; }
   body.staff-page :is(.dp-marks, .dp-list .dp-sub) { grid-row: 2; }
-  body.staff-page .dp-main:has(.dp-marks:empty) > .dp-sub { grid-column: 1 / -1; }
+  body.staff-page .has-tick .dp-marks { grid-column: 2; }
+  body.staff-page .dp-list .dp-sub { grid-column: 2 / -1; }
+  body.staff-page .dp-list .has-tick .dp-sub { grid-column: 3 / -1; }
+  body.staff-page .dp-list .dp-row:has(.dp-marks:empty) .dp-sub { grid-column: 1 / -1; }
+  body.staff-page .dp-list .has-tick:has(.dp-marks:empty) .dp-sub { grid-column: 2 / -1; }
+  body.staff-page .dp-row > .dp-ghost { grid-column: 1 / -1; }
   body.staff-page .dp-marks > .d-chip { padding-block: 1px; }
-  body.staff-page .dp-row > time { padding-top: 2px; font-size: 12.5px; }
-  body.staff-page .dp-tick { margin: -10px -8px -8px -10px; }
   body.staff-page .dp-bar { gap: 4px 8px; padding: 6px 10px; }
   html body.customer-page.dash.staff-page .dp-acts { gap: 6px; }
   html body.customer-page.dash.staff-page .dp-acts .button { padding-inline: 11px; font-size: 14px; }

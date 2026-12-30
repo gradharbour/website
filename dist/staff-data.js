@@ -239,8 +239,15 @@ function start(session) {
     else { const n = at.place === 'all' ? kind.n + kind.archived + kind.deleted : shownIn(kind); status.textContent = records(n).replace(/^[\d,]+/, (words) => words + (kind.more && ['use', 'all'].includes(at.place) ? '+' : '')); }
   }
   const size = (n) => (n < 104857600 ? (n / 1048576).toFixed(1).replace(/\.0$/, '') : Math.round(n / 1048576)) + ' MB';
+  // A list counts its records itself, and the numbers of the first page may be older: they follow.
+  function learn(answer) {
+    const kind = store.kinds.get(at.kind);
+    if (!kind || !answer?.states || kind.more || at.place === 'all' || at.q || at.of || at.with) return;
+    kind[at.place === 'use' ? 'n' : at.place] = Object.values(answer.states).reduce((sum, n) => sum + n, 0);
+  }
   // answer: null while it is on its way.
   function paint(answer) {
+    learn(answer);
     const now = viewOf(at);
     view = now + ' ' + at.kind + ' ' + at.of;
     paintHead(answer);

@@ -285,9 +285,15 @@ try {
   await wide('the first page');
   await finger('.dp-kind, .dp-places button, .dp-tools input', 'the first page');
   await steady(phone, 'the first page on a phone');
+  // The first page is older than the list that is opened from it: the list knows better how many there are.
+  const known = await number(phone, 'lead');
+  world.add('funnel_leads', { ...row("SELECT * FROM funnel_leads WHERE id = 'many-0'"), id: 'many-new', name: 'Many new', email: 'manynew@example.net' });
   await phone.click('.dp-kind', 'Leads');
   await phone.sees(...row_('Many 0'));
+  assert.equal(await phone.text('#dp-status'), known + 1 + ' records');
   assert.ok(await tallest(phone) <= 64, 'a record is two lines on a phone');
+  const { line, under } = await phone.run("(() => { const box = (css) => document.querySelector('.dp-kind-list ' + css).getBoundingClientRect(); return { line: box('.dp-row').right, under: box('.dp-sub').right }; })()");
+  assert.ok(line - under < 12, `the second line of a record ends ${line - under} px before the edge, under the day`);
   await phone.run('window.scrollTo(0, 900)');
   const stood = await phone.run('scrollY');
   await phone.run("document.querySelector('.dp-list .dp-row:nth-child(14) .dp-title').click()");
@@ -306,5 +312,17 @@ try {
   await toast(phone, 'archived.');
   assert.deepEqual(phone.problems, []);
   assert.ok(rows("SELECT id FROM funnel_leads WHERE shelf = 'archived' AND id LIKE 'many-%'").length, 'the one that was ticked is archived');
+  // The name of every list stands on the page as a whole, beside Refresh, also on a small phone.
+  for (const width of [390, 340]) {
+    await phone.ask('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    const cut = [];
+    for (const { kind, name } of kinds) {
+      await phone.run(`location.hash = '${PAGE}?kind=${kind}'; 1`);
+      await phone.until(`document.querySelector('.dp-name > span').textContent === ${JSON.stringify(name)}`, name);
+      const [end, next] = await phone.run("(() => { const words = document.createRange(); words.selectNodeContents(document.querySelector('.dp-name > span')); return [Math.max(...[...words.getClientRects()].map((one) => one.right)), document.querySelector('#dp-root .lk-refresh').getBoundingClientRect().left]; })()");
+      if (end > next) cut.push(name);
+    }
+    assert.deepEqual(cut, [], 'names that run out of a page of ' + width + ' px');
+  }
   console.log('PASS on a phone: nothing scrolls sideways, everything is large enough for a finger, and the list stands where it stood');
 } finally { await browser.close(); }
