@@ -47,7 +47,7 @@ html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-sid
   border: 1px solid var(--cg-rim); border-radius: 26px; background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
 }
 html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side .s-tabs {
-  --row: clamp(30px, calc((100dvh - var(--s-top-h, 56px) - var(--below, 92px) - var(--heads)) / 16), 40px);
+  --row: clamp(30px, calc((100dvh - var(--s-top-h, 56px) - var(--below, 92px) - var(--heads)) / 17), 40px);
   padding: 0; border: 0; border-radius: 18px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 html:root[data-theme]:not(.s-side-off) body.staff-page .s-side .s-tabs:not(.has-groups) { --heads: 0px; }
@@ -248,7 +248,7 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
   html body.staff-page .lk-refresh::before { margin: 0; font-size: 21px; }
   /* What stands at the foot of the window stands over the bar of a phone. */
   body.staff-page { --lk-foot: calc(82px + env(safe-area-inset-bottom)); }
-  html body.staff-page :is(.ct-bulk, .aq-bar, .jf-bar, .wk-bar, .cvt-save:not(.cvt-dialog *), .s-pipeline .d-bulk, #cd-bar):not(.s-see-bar) { bottom: var(--lk-foot); }
+  html body.staff-page :is(.ct-bulk, .aq-bar, .jf-bar, .dp-bar, .wk-bar, .cvt-save:not(.cvt-dialog *), .s-pipeline .d-bulk, #cd-bar):not(.s-see-bar) { bottom: var(--lk-foot); }
   html body.staff-page .d-toasts { inset: auto 12px var(--lk-foot) 12px; max-width: none; }
   html body.staff-page .s-see-bar { bottom: var(--lk-foot); }
   html body.staff-page.is-seeing :is(.wk-bar:not(.s-see-bar), .aq-bar, .d-toasts) { bottom: calc(var(--lk-foot) + 66px); }

@@ -684,7 +684,8 @@ async function fillPerson(content, id, message = '') {
     const copyButton = button('Copy email', async () => { copyButton.textContent = await copy(person.email) ? 'Copied' : 'Copy did not work'; });
     const quick = el('div', { class: 'portal-actions crm-quick' }, person.dnc ? null : outside('Email in Gmail', gmailCompose(kit?.mailbox || '', person.email), 'primary'),
       person.dnc ? null : outside('WhatsApp', person.whatsapp), person.linkedinUrl ? outside('LinkedIn', person.linkedinUrl) : person.name ? outside('Find on LinkedIn', linkedinSearch(person.name)) : null,
-      copyButton, person.companyId ? button('Open company', () => openCompany(person.companyId)) : null);
+      copyButton, person.companyId ? button('Open company', () => openCompany(person.companyId)) : null,
+      me.can.has('ops') ? button('All data', () => { closeSheet(); location.hash = '#database?of=contact:' + encodeURIComponent(person.id); }) : null);
     const duplicates = mergePanel(person, refresh);
     const fine = button('It is fine', () => once(fine, note, () => orReload(note, refresh, async () => {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'PATCH', data: { updatedAt: person.updatedAt, needsReview: false } });

@@ -3,7 +3,8 @@
 // exactly as it was, and no automation sends, reads or makes something twice because a row is missing. What was deleted goes for good after DP_DAYS days (dpNightly).
 // Routes, team ('ops'); delete, erase and leave: owners ('delete', staffNeed in staff.mjs):
 //   GET   /api/staff/data                                                -> { groups, days, space }: every kind with its numbers
-//   GET   /api/staff/data/list ?kind= &place= &state= &of= &q= &after=   -> { rows, next, states?, total? }: one kind, the newest first. of=<kind>:<id>: about the same person
+//   GET   /api/staff/data/list ?kind= &place= &state= &of= &with= &q= &after= -> { rows, next, states?, total?, person?, with? }: one kind, the newest first. of=<kind>:<id>: about the
+//                                                                           same person; with=<kind>:<id>: what hangs on that record. place: use, archived, deleted or all
 //   GET   /api/staff/data/find ?q= | &of=                                -> { person, kinds: [{ kind, total, rows }] }: every kind, a few of each
 //   GET   /api/staff/data/one ?kind= &id=                                -> { record }: its fields, its text, what hangs on it and what can be done
 //   PATCH /api/staff/data/one { kind, id, was, change }                  -> { record }
@@ -22,8 +23,9 @@ const dpMark = (k) => (k.shelf && k.shelf !== 'leave' ? 'r.shelf' : 'NULL');
 // ---------- Words ----------
 const DP_WORDS = { hr: 'HR', none: 'No', weekly: 'Weekly report', monthly: 'Monthly report', access: 'A service began or changed', 'service-mode': 'Applications on or off', 'account-setup': 'Account set-up', onboarding: 'Reminder to finish the set-up',
   connect: 'Connect your Gmail', reconnect: 'Connect the mailbox again', application: 'Application sent', action: 'Something to do', 'sent-email': 'An email we sent for them', recruiter: 'Answer from an employer', 'interview-staff': 'Interview',
-  'pilot-source-failure': 'A job source failed', opt_in: 'Agreed to marketing emails', legitimate_interest: 'As a business contact', 'support-answer': 'Answer to a support email', active: 'On', withdrawn: 'Stopped' };
-const dpWords = (code) => { const text = String(code ?? '').trim(); return Object.hasOwn(DP_WORDS, text) ? DP_WORDS[text] : text && text[0].toUpperCase() + text.slice(1).replace(/[-_]+/g, ' '); };
+  'pilot-source-failure': 'A job source failed', opt_in: 'Agreed to marketing emails', legitimate_interest: 'As a business contact', 'support-answer': 'Answer to a support email', active: 'On', withdrawn: 'Stopped',
+  resume: 'CV not getting through', attempting: 'Trying to reach', connected: 'Talking', bad_timing: 'Bad timing', unqualified: 'Not a fit', account: 'Customer account', scraper: 'Scraper feed', manual: 'Added by hand' };
+const dpWords = (code) => { const text = String(code ?? '').trim(); return Object.hasOwn(DP_WORDS, text) ? DP_WORDS[text] : (text && text[0].toUpperCase() + text.slice(1).replace(/[-_]+/g, ' ')).replace(/\b(?:cv|hr|ats)\b/gi, (word) => word.toUpperCase()); };
 const dpParts = (text) => String(text ?? '').split(/[|,]/).map((part) => part.trim()).filter(Boolean);
 // A value as the page shows it. Without an entry it goes as it is; an empty one is left out.
 const DP_VALUES = { words: dpWords, some: (value) => Number(value) || '', yes: (value) => (Number(value) ? 'Yes' : ''), countries: dpParts, languages: dpParts, number: (value) => '+' + value,
@@ -34,6 +36,8 @@ const dpFields = (k, row) => k.fields.map(([label, column, kind = 'text']) => ({
 // ---------- Reading ----------
 const dpKind = (name) => (typeof name === 'string' && Object.hasOwn(DP_KINDS, name) ? DP_KINDS[name] : fail(422, 'Choose one of the lists on the Database page.'));
 const dpId = (k, id) => (!k.number ? field(id, 'Record', 200, true) : /^\d{1,15}$/.test(String(id ?? '')) ? Number(id) : fail(422, 'This is not the number of a record.'));
+// "<kind>:<id>", as an address names a record.
+const dpPoint = (typed) => { const cut = typed.indexOf(':'), kind = typed.slice(0, cut), k = dpKind(kind); return { kind, k, id: dpId(k, typed.slice(cut + 1)) }; };
 const dpFrom = (k) => `FROM ${k.table} r ${k.join || ''}${k.by ? ` LEFT JOIN candidates c ON ${k.by} ${CUSTOMER_NAME_JOINS}` : ''}`;
 const dpHead = (k) => `r.${k.id} AS id, ${k.at} AS at, substr(${k.title}, 1, 400) AS title, substr(${k.sub}, 1, 240) AS sub, ${k.state || 'NULL'} AS state, ${dpMark(k)} AS place, ${k.by ? `c.id AS customer, COALESCE(${CUSTOMER_NAME}, c.email) AS person` : 'NULL AS customer, NULL AS person'}`;
 const dpRow = (kind, { total: _total, title, id, ...row }) => ({ kind, id: String(id), ...row, title: (DP_KINDS[kind].titles ? DP_KINDS[kind].titles(String(title || '')) : title) || dpWords(DP_KINDS[kind].one), sub: row.sub || '' });
@@ -54,7 +58,7 @@ function dpRows(k, { place, state, about, link, after, words, most, total }) {
 // Whom a record is about: the customer it belongs to, if there is one, and every address and number we know of that person. An address a customer only typed and never
 // proved is not theirs yet (forgetContacts does the same).
 async function dpPerson(db, typed) {
-  const cut = typed.indexOf(':'), name = typed.slice(0, cut), k = dpKind(name), id = dpId(k, typed.slice(cut + 1));
+  const { k, id } = dpPoint(typed);
   if (!k.by && !k.email && !k.phone) fail(422, 'This is about nobody.');
   const row = await stmt(db, `SELECT ${dpHead(k)}, ${k.email ? `lower(${k.email})` : 'NULL'} AS email, ${k.phone || 'NULL'} AS phone, ${k.by ? 'lower(c.email)' : 'NULL'} AS account ${dpFrom(k)} WHERE r.${k.id} = ?1`, id).first();
   if (!row) fail(404, DP_GONE);
@@ -92,21 +96,24 @@ async function dpStart(env) {
 
 async function dpList(env, url) {
   const ask = (name) => url.searchParams.get(name) || '', kind = ask('kind'), k = dpKind(kind), place = ask('place') || 'use', state = ask('state'), after = ask('after');
-  if (!Object.hasOwn(DP_PLACES, place)) fail(422, 'Choose In use, Archived or Deleted.');
+  if (place !== 'all' && !Object.hasOwn(DP_PLACES, place)) fail(422, 'Choose In use, Archived, Deleted or All.');
   if (state && !Object.hasOwn(k.states || {}, state)) fail(422, 'Choose a state of this list.');
   const words = searchWays(field(ask('q'), 'Search', 120)), cut = after.indexOf('/');
   if (after && cut < 1) fail(422, 'after must be the "next" of the last answer.');
   const person = ask('of') ? await dpPerson(env.DB, field(ask('of'), 'Person', 240)) : null;
   if (person && !dpKnows(k, person)) return json({ rows: [], next: null, states: {}, total: 0, person: dpPersonOut(person) });
-  const about = person ? dpAbout(person) : null, { list } = readTogether(env.DB);
-  const page = dpRows(k, { place, state, about, words, after: after ? [after.slice(0, cut), dpId(k, after.slice(cut + 1))] : null, most: DP_PAGE + 1, total: Boolean(words) });
-  // The numbers beside the states, for the first part of a list. With a text or a person they are counted among those.
-  const all = !after && k.state && !words ? dpRows(k, { place, about, most: 1 }) : null;
-  const [rows, states] = await Promise.all([list(page.sql, ...page.args),
+  const root = ask('with') ? dpPoint(field(ask('with'), 'Record', 240)) : null, { list, one } = readTogether(env.DB);
+  if (root && !root.k.links?.[kind]) fail(422, 'These two do not hang together.');
+  const only = { place: place === 'all' ? '' : place, about: person ? dpAbout(person) : null, link: root && [root.k.links[kind], root.id], words };
+  const page = dpRows(k, { ...only, state, after: after ? [after.slice(0, cut), dpId(k, after.slice(cut + 1))] : null, most: DP_PAGE + 1, total: !after && Boolean(words || person || root) });
+  // The numbers beside the states, for the first part of a list. With a text, a person or a record they are counted among those.
+  const all = !after && k.state ? dpRows(k, { ...only, most: 1 }) : null;
+  const [rows, head, states] = await Promise.all([list(page.sql, ...page.args), root && !after ? one(`SELECT ${dpHead(root.k)} ${dpFrom(root.k)} WHERE r.${root.k.id} = ?1`, root.id) : null,
     all ? list(`SELECT state, COUNT(*) AS n FROM (SELECT ${k.state} AS state ${dpFrom(k)} WHERE ${all.where.join(' AND ')} LIMIT ${DP_COUNT}) GROUP BY state`, ...all.args) : null]);
+  if (root && !after && !head) fail(404, DP_GONE);
   const shown = rows.slice(0, DP_PAGE), last = shown.at(-1);
   return json({ rows: shown.map((row) => dpRow(kind, row)), next: rows.length > DP_PAGE ? last.at + '/' + last.id : null, ...(states ? { states: Object.fromEntries(states.map((row) => [row.state, row.n])) } : {}),
-    ...(words && !after ? { total: rows[0]?.total || 0 } : {}), ...(person ? { person: dpPersonOut(person) } : {}) });
+    ...(!after && (words || person || root) ? { total: rows[0]?.total || 0 } : {}), ...(person ? { person: dpPersonOut(person) } : {}), ...(head ? { with: dpRow(root.kind, head) } : {}) });
 }
 
 async function dpFind(env, url) {

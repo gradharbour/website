@@ -79,7 +79,7 @@ console.log('Passed the order of the menu on the server: each person their own, 
 const browser = await openBrowser('menu of Operations', { worker, env, people: { olga, anna, bea } });
 if (!browser) { console.log('menu of Operations: no local Chrome, skipped.'); process.exit(0); }
 const LINK = '#staff-tabs a', BUTTON = '#staff-menu-button', ROW = '.d-sheet .s-order li', SAVES = 'PUT ' + MENU;
-const GROUPS = { Today: ['my-work', 'today', 'messages', 'tasks', 'whatsapp'], Customers: ['customers', 'pipeline', 'contacts'], Jobs: ['jobs-found', 'apply-queue', 'hiring-contacts'], Company: ['growth', 'workflow', 'team', 'settings', 'control'] };
+const GROUPS = { Today: ['my-work', 'today', 'messages', 'tasks', 'whatsapp'], Customers: ['customers', 'pipeline', 'contacts'], Jobs: ['jobs-found', 'apply-queue', 'hiring-contacts'], Company: ['growth', 'workflow', 'team', 'database', 'settings', 'control'] };
 const STANDARD = Object.values(GROUPS).flat();
 const heads = (page) => page.run(`Object.fromEntries([...document.querySelectorAll('${LINK}[data-head]:not([hidden])')].map((link) => [link.dataset.head, link.hash.slice(1)]))`);
 const BAR = '.s-bar', MORE = '#staff-bar-more';

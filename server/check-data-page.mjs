@@ -47,9 +47,9 @@ for (const kind of names) {
     }
   }
 }
-for (const [path, status, words] of [['/list', 422, /Choose one of the lists/], ['/list?kind=constructor', 422, /Choose one of the lists/], ['/list?kind=lead&place=bin', 422, /In use, Archived or Deleted/], ['/list?kind=lead&state=toString', 422, /state of this list/],
+for (const [path, status, words] of [['/list', 422, /Choose one of the lists/], ['/list?kind=constructor', 422, /Choose one of the lists/], ['/list?kind=lead&place=bin', 422, /In use, Archived, Deleted or All/], ['/list?kind=lead&state=toString', 422, /state of this list/],
   ['/list?kind=lead&after=x', 422, /next/], ['/list?kind=job&after=2026-01-01/x', 422, /number/], ['/find?q=a', 422, /2 letters/], ['/find', 422, /2 letters/], ['/one?kind=lead&id=nobody', 404, /not there any more/], ['/one?kind=job&id=x', 422, /number/], ['/one?kind=lead', 422, /Record/],
-  ['/find?of=company:co-use', 422, /about nobody/], ['/find?of=lead:nobody', 404, /not there any more/], ['/nothing', 404, /not found/]]) assert.match((await get(path, status)).error, words, path);
+  ['/find?of=company:co-use', 422, /about nobody/], ['/find?of=lead:nobody', 404, /not there any more/], ['/list?kind=lead&with=company:co-use', 422, /do not hang together/], ['/list?kind=contact&with=company:nobody', 404, /not there any more/], ['/nothing', 404, /not found/]]) assert.match((await get(path, status)).error, words, path);
 
 // More than one page: nothing twice, nothing left out, also when many came in the same moment.
 const same = iso(-5);
@@ -59,6 +59,12 @@ let after = '', pages = 0;
 do { const page = await list('signup', after && '&after=' + encodeURIComponent(after)); seen.push(...page.rows.map((item) => item.id)); after = page.next; pages += 1; assert.ok(page.rows.length <= 50); } while (after && pages < 9);
 assert.deepEqual([seen.length, new Set(seen).size, pages], [121, 121, 3]);
 put("DELETE FROM early_access_signups WHERE email LIKE 'many%'");
+// All places in one list, as the search shows them: the numbers of the states say the same with a text.
+for (const [kind, k] of Object.entries(KINDS)) {
+  const whole = await list(kind, '&place=all'), some = await list(kind, '&place=all&q=' + WORDS.arc), sum = (states) => Object.values(states).reduce((n, one) => n + one, 0), n = numbers[kind];
+  assert.equal(whole.rows.length, Math.min(50, n.n + n.archived + n.deleted), kind + ' in all places');
+  if (k.states) assert.deepEqual([sum(whole.states), sum(some.states)], [n.n + n.archived + n.deleted, some.total], kind + ': the numbers of the states');
+}
 console.log(`PASS the first page and the lists: ${names.length} kinds, each number is the length of its list, in use, archived and deleted`);
 
 // ---------- Search ----------
@@ -98,7 +104,9 @@ for (const [kind, id, place] of records) {
   assert.ok(count.calls <= 6, `${kind} asked the database ${count.calls} times`);
   assert.deepEqual([record.kind, record.id, record.place || 'use'], [kind, id, place]);
   for (const field of record.fields) assert.ok(field.label && field.value !== null && field.value !== undefined && !/undefined|null|\[object/.test(String(field.value)), `${kind}: ${JSON.stringify(field)}`);
-  for (const link of record.links) { assert.ok(KINDS[link.kind] && link.total >= link.rows.length && link.rows.length, kind); for (const item of link.rows) await one(item.kind, item.id); }
+  for (const link of record.links) { assert.ok(KINDS[link.kind] && link.total >= link.rows.length && link.rows.length, kind); for (const item of link.rows) await one(item.kind, item.id);
+    const whole = await list(link.kind, `&place=all&with=${kind}:${encodeURIComponent(id)}`);
+    assert.deepEqual([whole.total, whole.rows.slice(0, 4).map((item) => item.id), whole.with.id], [link.total, link.rows.map((item) => item.id), id], `${kind}: its ${link.kind} as a list`); }
   assert.equal(Boolean(record.put), place !== 'use');
   assert.equal(Boolean(record.put?.until), place === 'deleted' && k.shelf === true);
   for (const act of ['archive', 'delete', 'restore', 'erase']) {

@@ -14,7 +14,7 @@
 //   links                what hangs on it: a kind and the condition on r there, with ?1 for the number of this record
 //   edit, editIf         what may be changed: column: [label, kind of value, most letters or the choices, needed, what stands there when it is empty]; and when
 //   touch, also, note    a change also moves updated_at; other columns that follow from it; more statements that belong to it
-//   shelf                true: it can be archived and deleted. 'delete': only deleted, 'archive': only archived. 'leave': a customer, who goes with everything
+//   shelf                true: it can be archived and deleted. 'delete': only deleted, 'archive': only archived. 'leave': an account, which goes with everything
 //   stop                 when that has to wait: [condition on r, what to do first, only for this act]
 //   fixed                why nothing can be changed, archived or deleted here
 //   moves                an act moves updated_at too: something else tells by it that the list is another one
@@ -23,6 +23,10 @@
 const DP_GROUPS = [['people', 'People'], ['messages', 'Messages'], ['emails', 'Emails'], ['jobs', 'Jobs'], ['files', 'Files'], ['team', 'Team']];
 
 const DP_CUSTOMER = 'c.id = r.candidate_id';
+// Who has a service, or had one, is a customer. An account that never had one stands in a list of its own.
+const DP_SERVED = 'EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = r.id AND s.removed_at IS NULL)';
+const DP_LEAVING = 'EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = r.id)';
+const dpAgo = (days) => `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${days} days')`;
 const DP_ROLE = 'LEFT JOIN matches m ON m.id = r.match_id';
 const DP_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const dpOf = (email) => `c.email = ${email} COLLATE NOCASE`;
@@ -33,16 +37,24 @@ const dpBin = (db, table, ids, id = 'id') => stmt(db, `DELETE FROM ${table} WHER
 
 const DP_KINDS = {
   // ---------- People ----------
-  customer: { group: 'people', name: 'Customers', one: 'customer', table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
+  customer: { group: 'people', name: 'Customers', one: 'customer', table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
     sub: "concat_ws(' · ', r.email, p.target_roles)",
-    state: `CASE WHEN EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = r.id) THEN 'leaving' WHEN EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = r.id
-      AND x.removed_at IS NULL AND x.expires_on >= date('now')) THEN 'service' ELSE 'none' END`,
-    states: { service: ['Has a service', 'good'], none: ['No service', 'muted'], leaving: ['Being deleted', 'bad'] },
+    state: `CASE WHEN ${DP_LEAVING} THEN 'leaving' WHEN EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = r.id AND x.removed_at IS NULL AND x.expires_on >= date('now')) THEN 'service' ELSE 'over' END`,
+    states: { service: ['Has a service', 'good'], over: ['Service over', 'muted'], leaving: ['Being deleted', 'bad'] },
     find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
     more: `(SELECT group_concat(DISTINCT service) FROM customer_services WHERE candidate_id = r.id AND removed_at IS NULL) AS services, (SELECT mode FROM application_permissions WHERE candidate_id = r.id) AS mode,
       (SELECT location FROM candidate_profiles WHERE candidate_id = r.id) AS location, (SELECT target_roles FROM candidate_profiles WHERE candidate_id = r.id) AS roles`,
     fields: [['Email', 'email', 'email'], ['Account since', 'created_at', 'when'], ['Lives in', 'location'], ['Looks for', 'roles'], ['Services', 'services', 'services'], ['Applications', 'mode', 'words'], ['Responsible', 'lead_email', 'staff']],
     shelf: 'leave', fixed: 'A customer is changed in their own window. An account cannot be archived: when it goes, everything of theirs goes with it.' },
+  account: { group: 'people', name: 'Accounts without a service', one: 'account', table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: 'NOT ' + DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
+    sub: "concat_ws(' · ', r.email, p.target_roles)",
+    state: `CASE WHEN ${DP_LEAVING} THEN 'leaving' WHEN r.created_at >= ${dpAgo(30)} THEN 'new' WHEN r.created_at >= ${dpAgo(182)} THEN 'month' ELSE 'half' END`,
+    states: { new: ['New', 'info'], month: ['Over a month', 'warn'], half: ['Over 6 months', 'muted'], leaving: ['Being deleted', 'bad'] },
+    find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
+    more: `(SELECT location FROM candidate_profiles WHERE candidate_id = r.id) AS location, (SELECT target_roles FROM candidate_profiles WHERE candidate_id = r.id) AS roles, (SELECT filename FROM candidate_cvs WHERE candidate_id = r.id) AS cv,
+      (SELECT MAX(occurred_at) FROM staff_activity WHERE candidate_id = r.id AND actor_kind = 'customer') AS seen`,
+    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last did something', 'seen', 'when'], ['Lives in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff']],
+    shelf: 'leave', fixed: 'They signed up and have no service yet. When an account goes, everything of theirs goes with it.' },
   lead: { group: 'people', name: 'Leads', one: 'lead', area: 'messages', need: 'bookings', table: 'funnel_leads', by: dpOf('r.email'), email: 'r.email', at: 'r.created_at', person: true, title: 'r.name', sub: "concat_ws(' · ', r.target_role, r.email)",
     state: 'r.status', states: { new: ['New', 'info'], contacted: ['Contacted', 'info'], call_booked: ['Call booked', 'warn'], converted: ['Customer', 'good'], closed: ['Closed', 'muted'] },
     find: ['r.name', 'r.email', 'r.phone', 'r.target_role'], keeps: `Deleted ${dpLong(KEEP_LEADS_DAYS)} after the last change, but for those who became customers.`,
