@@ -1,0 +1,25 @@
+-- The job search under Operations > Jobs found (docs/SCRAPE-STUDIO.md, "The job search"). Each thing the team filters by has a column of its own, worked out
+-- when a job comes in (server/job-places.mjs) and not when somebody searches. The words of the employer stay as they are in place, mode, type and posted_on.
+-- Only additions.
+-- The countries of a job as codes, "GB IE". EU: from home anywhere in Europe. WW: anywhere in the world. '': it does not say. NULL: not worked out yet.
+ALTER TABLE job_finds ADD COLUMN country TEXT CHECK (country IS NULL OR (length(country) <= 400 AND country NOT GLOB '*[^A-Z ]*'));
+--> statement-breakpoint
+-- '': the advert was read and does not say it. NULL: only its line on a list was read.
+ALTER TABLE job_finds ADD COLUMN way TEXT CHECK (way IS NULL OR way IN ('remote', 'hybrid', 'office', ''));
+--> statement-breakpoint
+-- The kind of contract as codes in this order: full, part, perm, contract, intern. '': it does not say.
+ALTER TABLE job_finds ADD COLUMN terms TEXT CHECK (terms IS NULL OR length(terms) <= 40);
+--> statement-breakpoint
+-- The first day the employer posted it. posted_on is the newest one.
+ALTER TABLE job_finds ADD COLUMN first_on TEXT;
+--> statement-breakpoint
+-- The day it was posted again: the same advert with a later day, or a new advert for the same job after the last one had closed. NULL: never.
+ALTER TABLE job_finds ADD COLUMN reposted_on TEXT;
+--> statement-breakpoint
+-- Searches the team keeps. query: the filters as they stand in the address, "q=sales&in=IE&way=remote". Never a customer.
+CREATE TABLE job_searches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  query TEXT NOT NULL UNIQUE CHECK (length(query) BETWEEN 1 AND 1000),
+  made_by TEXT NOT NULL,
+  made_at TEXT NOT NULL
+);

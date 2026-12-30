@@ -211,14 +211,13 @@ const sbFacets = (nodes) => (nodes || []).flatMap((node) => {
 // The filter for the wanted places: { ids: { field: [id] }, country, cut }. By country when every wanted place is one ("London" is none), else by every
 // office whose name fits or does not say. null: it offers no filter for places at all. No ids: no office fits. cut: it has more offices than can be asked for.
 const SB_OFFICES = 60;
-const sbLand = (word) => Object.values(SP_COUNTRIES).some((name) => name.toLowerCase() === spKey(word));
 function sbWorkdayFilter(facets, want) {
   let offices = null, cut = false;
   for (const [field, name, values] of sbFacets(facets)) {
     const words = (field + ' ' + name).toLowerCase();
     if (words.includes('country')) {
       const ids = values.filter(([label]) => ssFits(label, want) === true).map(([, id]) => id);
-      if (ids.length && want.every((word) => sbLand(word) || values.some(([label]) => ssFits(label, [word]) === true))) return { ids: { [field]: ids }, country: true, cut: false };
+      if (ids.length && want.every((word) => jpLandOf(word) || values.some(([label]) => ssFits(label, [word]) === true))) return { ids: { [field]: ids }, country: true, cut: false };
     } else if (/\blocations?\b/.test(words) && !words.includes('type')) {
       const said = values.map(([label, id]) => [ssFits(label, want), id]), ids = [...said.filter(([fits]) => fits === true), ...said.filter(([fits]) => fits === null)].map(([, id]) => id);
       cut ||= ids.length > SB_OFFICES;
@@ -233,7 +232,7 @@ function sbWorkdayDay(text) {
 }
 async function sbReadWorkday(name, net, want) {
   const { home, api } = sbWorkday(name), ask = (appliedFacets, offset) => net.json(api + '/jobs', { body: { appliedFacets, limit: 20, offset, searchText: '' } });
-  const everywhere = ssEverywhere(want), irish = !everywhere && want.every((word) => spKey(word) === 'ireland'), jobs = new Map();
+  const everywhere = ssEverywhere(want), irish = !everywhere && want.every((word) => jpLandOf(word) === 'IE'), jobs = new Map();
   let page = await ask({}, 0), filter = null;
   if (!everywhere) {
     filter = sbWorkdayFilter(page.facets, want);
@@ -260,7 +259,7 @@ async function sbReadWorkday(name, net, want) {
 async function sbFillWorkday(name, job, net) {
   const { home, api } = sbWorkday(name), said = (await net.json(api + job.url.slice(home.length)))?.jobPostingInfo;
   if (!said || said.posted === false || said.canApply === false) return null;
-  return { title: said.title, place: ssWithCountry(sbJoin([said.location, ...(said.additionalLocations || [])], ' / '), said.country?.descriptor), posted: sbDay(said.startDate), until: sbDay(said.endDate), text: ssPlain(said.jobDescription), type: String(said.timeType || '').toLowerCase(),
+  return { title: said.title, place: sbJoin([ssWithCountry(said.location, said.country?.descriptor), ...(said.additionalLocations || [])], ' / '), posted: sbDay(said.startDate), until: sbDay(said.endDate), text: ssPlain(said.jobDescription), type: String(said.timeType || '').toLowerCase(),
     mode: /hybrid|remote/i.exec(said.remoteType || '')?.[0].toLowerCase() || '' };
 }
 

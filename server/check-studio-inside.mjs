@@ -252,7 +252,7 @@ assert.match(about('personio:eps').problem, /not at this address/);
 assert.equal(about('greenhouse:acme').jobs, 2);
 assert.equal(about('greenhouse:acme').problem, null);
 assert.equal(kept.has('run'), false, 'nothing is left in its storage but robots.txt');
-assert.deepEqual([...kept.keys()].filter((name) => !name.startsWith('robots:')), []);
+assert.deepEqual([...kept.keys()].filter((name) => !name.startsWith('robots:')), ['came'], 'and how many jobs came new today');
 // One site is asked at most once a second.
 for (const host of new Set(asked.map((one) => one.host))) {
   const times = asked.filter((one) => one.host === host).map((one) => one.at);
@@ -326,7 +326,7 @@ made = await ask({ kind: 'employer', value: 'kappa.ie' });
 await works();
 done = await askState(made.id);
 assert.deepEqual([done.state, done.found, done.listed], ['done', 1, 1], done.message);
-assert.match(done.message, /Kappa Foods is on the list of employers now \(Lever\)\. 2 open jobs in all, 1 in Ireland/);
+assert.match(done.message, /Kappa Foods is on the list of employers now \(Lever\)\. 2 open jobs in all, 1 kept \(Ireland, United Kingdom, remote in Europe\)/);
 assert.deepEqual([about('lever:kappa').chosen, about('lever:kappa').site, about('lever:kappa').name], [1, 'kappa.ie', 'Kappa Foods']);
 assert.deepEqual(await jobsOf('?ask=' + made.id), ['Baker'], 'exactly the jobs of this request');
 // The address of a job is enough.
@@ -581,6 +581,8 @@ assert.equal(row("SELECT COUNT(*) AS n FROM job_finds WHERE status <> 'open'").n
 
 // Workday and places abroad. Only the jobs of the search are kept from there, a town is looked for by its offices, and a job abroad that nobody asks
 // for any more is not called "still there".
+const countries = (...keep) => sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('scrape-studio:countries', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ keep }), new Date().toISOString());
+countries('IE');
 const uk = [wdJob('I1', 'Account Executive', 'Ireland', 'Dublin'), wdJob('U1', 'Account Executive', 'United Kingdom', 'London'), wdJob('U2', 'Forklift Driver', 'United Kingdom', 'London'), wdJob('U3', 'Account Executive', 'United Kingdom', '2 Locations')];
 anew('workday:omega/wd1/Careers');
 workday(uk, ['Ireland', 'United Kingdom']);
@@ -601,6 +603,95 @@ anew('workday:omega/wd1/Careers');
 workday([wdJob('D1', 'Analyst', 'Dublin'), wdJob('H1', 'Nurse', 'Remote'), wdJob('H2', 'Baker', 'Remote')], ['Dublin', 'Remote'], { field: 'locations', name: 'Locations', where: { D1: 'Ireland', H1: 'United States of America', H2: 'Ireland' } });
 await read();
 assert.deepEqual(stand(), ['Analyst / Dublin, Ireland / open', 'Baker / Remote, Ireland / open']);
+
+// ---------- Which countries are kept, and what the search filters by ----------
+sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:countries'");
+const facts = (id) => { const { country, way, terms, first_on: first, posted_on: posted, reposted_on: again, fresh_on: fresh } = row('SELECT * FROM job_finds WHERE studio_id = ?', id); return { country, way, terms, first, posted, again, fresh }; };
+const post = (id, title, location, more = {}) => ({ id, text: title, hostedUrl: 'https://jobs.lever.co/omicron/' + id, categories: { location, ...more.categories }, createdAt: Date.parse(more.posted || '2027-10-01'), descriptionPlain: more.text || 'Sums.', ...(more.way ? { workplaceType: more.way } : {}) });
+const today = () => new Date(clock).toISOString().slice(0, 10), ago = (n) => new Date(clock - n * 86400000).toISOString().slice(0, 10);
+clock = Date.parse('2027-10-08T09:00:00Z');
+let posts = [post('a', 'Accountant', 'London, UK', { categories: { commitment: 'Full Time' } }), post('b', 'Baker', 'Berlin'), post('c', 'Cook', 'Remote, Worldwide', { way: 'remote' }), post('d', 'Driver', 'Dublin / London', { text: 'This is a hybrid role.', categories: { commitment: 'Fixed term contract' } }),
+  post('e', 'Editor', 'Remote - EMEA', { way: 'remote' }), post('f', 'Farmer', 'Remote', { way: 'remote' })];
+const omicron = () => { anew('lever:omicron'); site(list('omicron'), () => reply(posts)); };
+omicron();
+await read();
+assert.deepEqual(rows('SELECT studio_id, country, way, terms FROM job_finds ORDER BY studio_id').map((one) => Object.values(one).join('|')), ['lever:omicron:a|GB||full', 'lever:omicron:c|WW|remote|', 'lever:omicron:d|GB IE|hybrid|contract', 'lever:omicron:e|EU|remote|'],
+  'Ireland, the United Kingdom and from home in Europe or the world, each fact in a column of its own. Berlin and a "Remote" that does not say where are not kept');
+// A country more, and one taken off: its jobs go with the next reading, and those that are in another kept country too stay.
+countries('IE', 'GB', 'DE');
+await read();
+assert.equal(row("SELECT country FROM job_finds WHERE studio_id = 'lever:omicron:b'").country, 'DE');
+sql.prepare("UPDATE automation_state SET value = ? WHERE key = 'scrape-studio:countries'").run(JSON.stringify({ keep: ['IE'], off: ['GB', 'DE'] }));
+await read();
+assert.deepEqual(rows("SELECT studio_id AS id, status, closed_reason AS why FROM job_finds WHERE status <> 'open' ORDER BY studio_id").map((one) => one.id + ' ' + one.status + ' ' + one.why),
+  ['lever:omicron:a dropped Jobs in this country are not kept any more.', 'lever:omicron:b dropped Jobs in this country are not kept any more.']);
+await read(wants('Berlin').ask ? { kind: 'search', ask: { titles: ['Baker'], places: ['Berlin'], most: 10 } } : {});
+assert.equal(row("SELECT status FROM job_finds WHERE studio_id = 'lever:omicron:b'").status, 'open', 'a search abroad brings what it asks for all the same');
+sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:countries'");
+
+// Posted again. The employer has to say so: a later day on the same advert, or a new advert for the same job after the last one had gone.
+omicron();
+posts = [post('a', 'Accountant', 'Dublin', { posted: '2027-08-01' }), post('b', 'Baker', 'Cork', { posted: '2027-08-01' }), post('c', 'Cook', 'Galway', { posted: '2027-08-01' }), post('c2', 'Cook', 'Galway', { posted: '2027-08-02' }), post('d', 'Driver', 'Naas', { posted: '2027-10-01' })];
+await read();
+assert.deepEqual(facts('lever:omicron:a'), { country: 'IE', way: '', terms: '', first: '2027-08-01', posted: '2027-08-01', again: null, fresh: '2027-08-01' });
+posts[0].createdAt = Date.parse(ago(1));                                     // the same advert, posted again yesterday
+posts[1] = post('b2', 'Baker', 'Cork', { posted: ago(2) });                  // a new advert for the same job
+posts[2] = post('c3', 'Cook', 'Galway', { posted: ago(2) });                 // one of two: nobody can say that it is the same job
+posts[4].createdAt = Date.parse('2027-10-03');                               // two days are a correction
+await read();
+assert.deepEqual(facts('lever:omicron:a'), { country: 'IE', way: '', terms: '', first: '2027-08-01', posted: ago(1), again: ago(1), fresh: ago(1) });
+assert.deepEqual(facts('lever:omicron:b2'), { country: 'IE', way: '', terms: '', first: '2027-08-01', posted: ago(2), again: ago(2), fresh: ago(2) });
+assert.equal(facts('lever:omicron:c3').again, null);
+assert.deepEqual([facts('lever:omicron:d').again, facts('lever:omicron:d').first], [null, '2027-10-01']);
+await read();
+assert.deepEqual([facts('lever:omicron:a').again, facts('lever:omicron:a').first], [ago(1), '2027-08-01'], 'it stays with the next reading');
+// Workday says only "30+ days ago", which moves every day: that is no news. "Posted 2 days ago" on a job from last month is, and its advert is read again.
+anew('workday:omega/wd1/Careers');
+const old = [wdJob('W1', 'Welder', 'Ireland', 'Dublin'), wdJob('W2', 'Writer', 'Ireland', 'Dublin')];
+old.forEach((one) => { one.postedOn = 'Posted 30+ Days Ago'; });
+workday(old, ['Ireland']);
+await read();
+sql.exec("UPDATE job_finds SET posted_on = '2027-08-15', first_on = '2027-08-15', fresh_on = '2027-08-15'");
+clock += 20 * 86400000;
+await read();
+assert.deepEqual(rows('SELECT posted_on, reposted_on FROM job_finds').map((one) => Object.values(one).join('|')), ['2027-08-15|', '2027-08-15|']);
+old[0].postedOn = 'Posted 2 Days Ago';
+await read();
+assert.deepEqual([facts('workday:omega/wd1/Careers:W1').again, facts('workday:omega/wd1/Careers:W2').again], [ago(2), null]);
+// A list that never says a day: the job keeps the day it came with.
+anew('rippling:pi');
+const ripple = (name) => site('api.rippling.com/platform/api/ats/v1/board/pi/jobs', [{ uuid: 'r1', name, url: 'https://ats.rippling.com/pi/jobs/r1', workLocation: { label: 'Dublin, Ireland' } }]);
+ripple('Rigger');
+await read();
+const came = today();
+clock += 5 * 86400000;
+ripple('Rigger II');
+await read();
+assert.deepEqual([stand(), facts('rippling:pi:r1').fresh, facts('rippling:pi:r1').posted], [['Rigger II / Dublin, Ireland / open'], came, null]);
+
+// The database takes only so many new jobs a day: the others wait, nothing is lost, and what is here already is still looked at.
+omicron();
+posts = [post('a', 'Accountant', 'Dublin'), post('b', 'Baker', 'Cork'), post('c', 'Cook', 'Galway')];
+kept.set('came', { day: today(), n: 7998 });
+done = await read();
+assert.equal(opened(), 2);
+assert.match(done.message, /1 new job waits for tomorrow: the database takes 8,000 new ones a day/);
+clock += 86400000;
+await read();
+assert.equal(opened(), 3);
+
+// Jobs that were here before a rule: worked out once, in steps, and that is no news about them. What their advert said stays.
+sql.exec("UPDATE job_finds SET country = NULL, terms = NULL, first_on = NULL, way = NULL, level = NULL; UPDATE job_finds SET way = 'hybrid', title = 'Senior Accountant' WHERE studio_id = 'lever:omicron:a'; UPDATE job_finds SET place = 'Remote, Germany', type = 'contract' WHERE studio_id = 'lever:omicron:b'");
+sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:rules'");
+sql.exec("UPDATE job_finds SET place = '2 Locations' WHERE studio_id = 'lever:omicron:c'"); // it was kept because it is in Ireland, so there it is
+const stamp = rows('SELECT id, updated_at FROM job_finds ORDER BY id');
+await P.tick(env);
+await works();
+assert.deepEqual(rows('SELECT country, way, terms, level, first_on FROM job_finds ORDER BY studio_id').map((one) => Object.values(one).join('|')), ['IE|hybrid||senior|2027-10-01', 'DE|remote|contract||2027-10-01', 'IE||||2027-10-01']);
+assert.deepEqual(rows('SELECT id, updated_at FROM job_finds ORDER BY id'), stamp);
+const before = woken;
+await P.tick(env);
+assert.equal(woken, before, 'and then nobody wakes it for that again');
 
 // No statement of a reading goes through all open jobs: with every employer that would be more than the plan allows a day.
 const said = new Set();

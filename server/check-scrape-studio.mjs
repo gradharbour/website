@@ -23,7 +23,7 @@ const job = (extra = {}) => ({ change: 'new', id: 'greenhouse:acme:101', title: 
 const good = P.check(job(), today);
 assert.equal(good.ok, true, JSON.stringify(good));
 assert.deepEqual(good.row, { link: 'https://boards.greenhouse.io/acme/jobs/101', id: 'greenhouse:acme:101', title: 'Sales Development Representative', company: 'Acme',
-  site: 'acme.ie', place: 'Dublin, Ireland', mode: 'hybrid', type: 'full-time', pay: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
+  site: 'acme.ie', place: 'Dublin, Ireland', mode: 'hybrid', country: 'IE', way: 'hybrid', terms: 'full', titleLevel: null, firstOn: day(3), repostedOn: null, type: 'full-time', pay: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
   applyUrl: 'https://boards.greenhouse.io/acme/jobs/101', postedOn: day(3), validUntil: null, foundOn: 'Careers page', system: 'greenhouse', agency: 0,
   freshOn: day(3), checkedAt: '2026-12-23T10:00:00.000Z' });
 const why = (extra) => P.check(job(extra), today).reason;
@@ -231,7 +231,7 @@ assert.equal(page2.next, null);
 assert.equal(new Set([...page1.jobs, ...page2.jobs].map((j) => j.id)).size, 103, 'every open job once');
 const acme = [...page1.jobs, ...page2.jobs].find((j) => j.company === 'Acme' && j.title.startsWith('Sales'));
 assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'foundOn', 'freshOn', 'id', 'mode', 'pay', 'place',
-  'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil', 'level', 'needsLanguage', 'writtenIn', 'visa'].sort(), 'with what the advert says about itself');
+  'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil', 'country', 'way', 'terms', 'firstOn', 'repostedOn', 'level', 'needsLanguage', 'writtenIn', 'visa'].sort(), 'with what the advert says about itself');
 const everything = await agent('/api/agent/jobs?status=all&limit=300', { auth: agentKey });
 const board = everything.jobs.find((j) => j.company === 'Initech');
 assert.equal(board.status, 'dropped');

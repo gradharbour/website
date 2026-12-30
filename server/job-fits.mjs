@@ -180,14 +180,6 @@ function fitWherever(text) {
   return { places, moves: wishes.some(move) };
 }
 const FIT_REMOTE = / (?:fully )?(?:remote|remotely|work from home|wfh|telecommute|home based) /;
-function fitWay(mode, place, title) {
-  const said = jfWords(mode);
-  if (/ hybrid /.test(said)) return 'hybrid';
-  if (FIT_REMOTE.test(said)) return 'remote';
-  if (/ (?:office|on site|onsite|in person) /.test(said)) return 'office';
-  const near = jfWords(place, title);
-  return / hybrid /.test(near) ? 'hybrid' : FIT_REMOTE.test(near) ? 'remote' : / (?:on site|onsite) /.test(near) ? 'office' : '';
-}
 
 // ---------- The customer, once for all jobs ----------
 // profile: what they confirmed (application_permissions.profile_json). today: the Irish date. person.declined: fitDeclinedKeys.
@@ -241,7 +233,7 @@ function fitNeedles(person) {
 
 const FIT_MANY = / (?:multiple|various|several) (?:locations?|sites?|offices?|cities) | (?:nation|country)wide /;
 function fitPlace(job, person) {
-  const line = fitWhere(job.place), way = fitWay(job.mode, job.place, job.title);
+  const line = fitWhere(job.place), way = job.way ?? jpWay(job);
   const onlyRemote = person.ways.size === 1 && person.ways.has('remote');
   if (onlyRemote && way && way !== 'remote') return { stop: 'not remote' };
   const strange = onlyRemote && !way ? 'Remote not stated' : person.ways.size && way && !person.ways.has(way) ? { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' }[way] + ', not what they chose' : '';
@@ -337,7 +329,7 @@ const FIT_ROWS_A_DAY = 2000000;             // rows it may read in a day, of the
 const FIT_WAIT_MS = 60000;                   // a job is looked at when it is a minute old, so none that is just being saved is passed over
 const FIT_DECLINED_READ = 40;
 const FIT_SOURCE = 'Jobs found';
-const FIT_JOB = `j.id, j.title, j.company, j.place, j.mode, j.department, j.url, j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
+const FIT_JOB = `j.id, j.title, j.company, j.place, j.mode, j.way, j.department, j.url, j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
   j.updated_at AS updatedAt`;
 // How many other customers have this job on their list: a declined or stopped role does not count. job: its address.
 const fitOthers = (job, customer) => `(SELECT COUNT(DISTINCT o.candidate_id) FROM matches o WHERE o.url = ${job} AND o.candidate_id <> ${customer} AND o.decision <> 'declined' AND o.withdrawn_at IS NULL AND o.closed_at IS NULL)`;

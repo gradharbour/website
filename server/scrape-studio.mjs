@@ -88,11 +88,15 @@ const JF_LEVELS = ['intern', 'graduate', 'junior', 'mid', 'senior', 'lead', 'hea
 const jfCodes = (value) => { const text = String(value ?? '').slice(0, 60).trim().toLowerCase(); return /^[a-z]{2,3}(?: [a-z]{2,3}){0,9}$/.test(text) ? [...new Set(text.split(' ').map((code) => (code.length > 2 ? 'xx' : code)))].join(' ') : null; };
 const JF_FACTS = [['level', 'level', (value) => (JF_LEVELS.includes(value) ? value : null)], ['needs_language', 'needsLanguage', jfCodes], ['written_in', 'writtenIn', jfCodes],
   ['visa', 'visa', (value) => (['offers', 'refuses'].includes(value) ? value : null)]];
+// What the search filters by, worked out here from the words of the employer (job-places.mjs). "way" can be in the record too: then its advert was read,
+// and '' says that the advert does not tell.
+const JF_WAY = ['remote', 'hybrid', 'office', ''];
+const JF_AGAIN_DAYS = 3, JF_AGAIN_YOUNG = 29; // posted again: a day this much later, and not older than that ("30+ days ago" moves with every reading)
 
 // ---------- What we do not know yet ----------
 // The fields of a job in the contract, and those it has always sent that we do not need. Everything else is new.
 const JF_TOLD = new Set(['id', 'title', 'company', 'url', 'verdict', 'domain', 'place', 'mode', 'type', 'pay', 'department', 'apply_url', 'found_on', 'system', 'agency', 'posted', 'until', 'first_seen', 'checked_at',
-  ...JF_FACTS.map(([name]) => name), 'change', 'reason', 'job_id', 'last_seen', 'text', 'description']);
+  ...JF_FACTS.map(([name]) => name), 'way', 'here', 'first_posted', 'reposted', 'change', 'reason', 'job_id', 'last_seen', 'text', 'description']);
 const JF_NEWS_KINDS = ['field', 'language', 'board', 'level', 'visa'];
 const JF_NEWS_DAYS = 14;
 const JF_NEWS_MOST = 200; // names that are remembered, so a sender gone wrong fills nothing
@@ -164,10 +168,13 @@ function jfCheckJob(record, today) {
   if (!url) return no('no-link');
   const domain = hcDomain(record.domain);
   const site = domain && !hcWebmail(domain) && !HC_JOB_HOST.test(domain) ? hcSite(domain) : hcRoleDomain(url);
-  const postedOn = jfDay(record.posted);
-  const fresh = postedOn || jfDay(record.first_seen) || today;
-  return { ok: true, row: { link: agentUrlKey(url), id, title, company, site: site || null, place: jfText(record.place, 160), mode: jfText(record.mode, 40),
-    type: jfText(record.type, 40), pay: jfText(record.pay, 120), department: jfText(record.department, 120), url, applyUrl: jfLink(record.apply_url) || null,
+  const postedOn = jfDay(record.posted), repostedOn = jfDay(record.reposted);
+  const fresh = postedOn || repostedOn || jfDay(record.first_seen) || today;
+  const mode = jfText(record.mode, 40), type = jfText(record.type, 40), way = JF_WAY.includes(record.way) ? record.way : jpWay({ mode, type, place: record.place, title }) || undefined;
+  const lands = jpLands(record.place, way); // the whole place, before it is cut
+  return { ok: true, row: { link: agentUrlKey(url), id, title, company, site: site || null, place: jfText(record.place, 160), mode,
+    country: record.here === true && !lands.split(' ').includes('IE') ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands, way, terms: jpTerms(type, title), titleLevel: fitLevelOf(title) || null,
+    firstOn: jfDay(record.first_posted) || postedOn, repostedOn, type, pay: jfText(record.pay, 120), department: jfText(record.department, 120), url, applyUrl: jfLink(record.apply_url) || null,
     postedOn, validUntil: jfDay(record.until), foundOn: jfText(record.found_on, 60), system: jfText(record.system, 40), agency: record.agency === true ? 1 : 0,
     freshOn: fresh > today ? today : fresh, checkedAt: jfTime(record.checked_at),
     ...Object.fromEntries(JF_FACTS.filter(([name]) => record[name] !== undefined).map(([name, key, read]) => [key, read(record[name])])) } };
@@ -176,14 +183,23 @@ function jfCheckJob(record, today) {
 // ---------- Jobs in ----------
 const JF_FIELDS = [['title', 'title'], ['company', 'company'], ['company_site', 'site'], ['place', 'place'], ['mode', 'mode'], ['type', 'type'], ['pay', 'pay'],
   ['department', 'department'], ['url', 'url'], ['apply_url', 'applyUrl'], ['posted_on', 'postedOn'], ['valid_until', 'validUntil'], ['system', 'system'], ['agency', 'agency'],
-  ...JF_FACTS];
+  ['country', 'country'], ['way', 'way'], ['terms', 'terms'], ['reposted_on', 'repostedOn'], ...JF_FACTS];
 // Kept too, but a change in them alone is no news.
-const JF_MORE = [['studio_id', 'id'], ['found_on', 'foundOn'], ['fresh_on', 'freshOn'], ['checked_at', 'checkedAt'], ['title_words', 'titleWords'], ['more_words', 'moreWords'], ['more_json', 'more']];
+const JF_MORE = [['studio_id', 'id'], ['found_on', 'foundOn'], ['fresh_on', 'freshOn'], ['checked_at', 'checkedAt'], ['first_on', 'firstOn'], ['title_words', 'titleWords'], ['more_words', 'moreWords'], ['more_json', 'more']];
 const JF_COLUMNS = [...JF_FIELDS, ...JF_MORE];
+// What we know already counts where the record does not say it: what its advert told, and the days. The first day is the earliest we know, a job without a
+// day keeps the one it came with, and one that is posted with a later day was posted again.
+const JF_SAID = (key) => `json_extract(v.value, '$.${key}')`;
+const JF_KEEPS = {
+  ...Object.fromEntries([...JF_FACTS, ['way', 'way']].map(([column, key]) => [column, `CASE WHEN json_type(v.value, '$.${key}') IS NULL THEN o.${column} ELSE ${JF_SAID(key)} END`])),
+  level: `COALESCE(CASE WHEN json_type(v.value, '$.level') IS NULL THEN o.level ELSE ${JF_SAID('level')} END, ${JF_SAID('titleLevel')})`,
+  fresh_on: `CASE WHEN ${JF_SAID('postedOn')} IS NULL AND ${JF_SAID('repostedOn')} IS NULL THEN COALESCE(o.fresh_on, ${JF_SAID('freshOn')}) ELSE ${JF_SAID('freshOn')} END`,
+  first_on: `min(COALESCE(o.first_on, o.posted_on, ${JF_SAID('firstOn')}), COALESCE(${JF_SAID('firstOn')}, o.first_on, o.posted_on))`,
+  reposted_on: `CASE WHEN ${JF_SAID('postedOn')} >= date(o.posted_on, '+${JF_AGAIN_DAYS} days') AND ${JF_SAID('postedOn')} > date(?3, '-${JF_AGAIN_YOUNG} days') THEN ${JF_SAID('postedOn')} ELSE COALESCE(${JF_SAID('repostedOn')}, o.reposted_on) END`,
+};
 // The whole post is one statement over one JSON list, so fifty jobs cost one database call.
 const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => column).join(', ')}, sent_by, received_at, updated_at)
-  SELECT json_extract(value, '$.link'), ${JF_COLUMNS.map(([column, key]) => (JF_FACTS.some(([name]) => name === column)
-    ? `CASE WHEN json_type(value, '$.${key}') IS NULL THEN (SELECT o.${column} FROM job_finds o WHERE o.link = json_extract(value, '$.link')) ELSE json_extract(value, '$.${key}') END` : `json_extract(value, '$.${key}')`)).join(', ')}, ?2, ?3, ?3 FROM json_each(?1) WHERE true
+  SELECT ${JF_SAID('link')}, ${JF_COLUMNS.map(([column, key]) => JF_KEEPS[column] || JF_SAID(key)).join(', ')}, ?2, ?3, ?3 FROM json_each(?1) v LEFT JOIN job_finds o ON o.link = ${JF_SAID('link')} WHERE true
   ON CONFLICT(link) DO UPDATE SET ${JF_COLUMNS.map(([column]) => `${column} = excluded.${column}`).join(', ')}, status = 'open', closed_at = NULL, closed_reason = NULL,
     sent_by = excluded.sent_by, updated_at = excluded.updated_at
   WHERE job_finds.status <> 'open' OR (job_finds.more_json IS NULL AND excluded.more_json IS NOT NULL) OR (${JF_FIELDS.map(([column]) => 'job_finds.' + column).join(', ')}) IS NOT (${JF_FIELDS.map(([column]) => 'excluded.' + column).join(', ')})
@@ -291,7 +307,7 @@ async function jfReceive(request, env, agent) {
 // ---------- Jobs out, for the agents that prepare applications ----------
 const JF_SELECT = `j.id, j.title, j.company, j.company_site AS companySite, j.place, j.mode, j.type, j.pay, j.department, j.url, j.apply_url AS applyUrl,
   j.posted_on AS postedOn, j.valid_until AS validUntil, j.found_on AS foundOn, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
-  j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
+  j.country, j.way, j.terms, j.first_on AS firstOn, j.reposted_on AS repostedOn, j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
 const jfView = (row) => ({ ...row, agency: Boolean(row.agency), byHand: applydeskIsBoard(row.url, row.applyUrl) });
 
 async function jfAgentJobs(env, url) {
