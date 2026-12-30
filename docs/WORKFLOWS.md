@@ -136,7 +136,7 @@ Status: every step is live. For real employer submissions see the update at the 
 
 ## (d) ApplyJet autopilot: roster, prepare, agents, sync, queue
 
-The autopilot is a scheduled run that does steps 1 to 6 of workflow (c) for many customers in parallel, then stops at every step that needs a person. Design: `docs/superpowers/specs/2026-12-13-apply-desk-autopilot-design.md`. Plan: `docs/superpowers/plans/2026-12-13-apply-desk-autopilot.md` (Tasks 1 to 20). Progress ledger: `docs/superpowers/progress/2026-12-13-apply-desk-autopilot.md`. Status: `docs/superpowers/HANDOFF-apply-desk-autopilot.md`. What the agent does now: `applyjet/gradharbour/rules/RUN.md`.
+The autopilot is a scheduled run that does steps 1 to 6 of workflow (c) for many customers in parallel, then stops at every step that needs a person. Design: `docs/superpowers/specs/2026-12-13-apply-desk-autopilot-design.md`. What the agent does now: `applyjet/gradharbour/rules/RUN.md`.
 
 ```mermaid
 flowchart TD

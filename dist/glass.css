@@ -189,16 +189,16 @@ html body.customer-page.dash .c-top.is-scrolled { box-shadow: 0 .5px 0 var(--lin
 :root body.customer-page.dash .c-avatar, :root[data-theme] body.customer-page.dash .c-user .c-avatar {
   background: linear-gradient(180deg, #a5a5aa, #8e8e93); color: #fff;
 }
-html body.customer-page.dash :is(.c-icons, .c-user, .c-round, .c-top .wordmark) {
+html body.customer-page.dash :is(.c-icons, .c-user, .c-top .wordmark) {
   border: 0; background: var(--g-material); box-shadow: none; -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
 }
 
 /* ---------- Grouped cards: page card, then rows (two depths at most) ---------- */
-html body.customer-page.dash :is(.d-card, .d-kpi, .portal-panel, .c-stat, .c-tile) {
+html body.customer-page.dash :is(.d-card, .d-kpi, .portal-panel, .c-stat) {
   border: 1px solid var(--g-edge); background: var(--g-card); box-shadow: var(--g-shadow);
   -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--ink);
 }
-html body.customer-page.dash :is(.d-card, .portal-panel) :is(.d-card, .d-kpi, .c-tile, .portal-item) {
+html body.customer-page.dash :is(.d-card, .portal-panel) :is(.d-card, .d-kpi) {
   background: var(--g-card-2); border-color: transparent; box-shadow: none;
 }
 /* KPI tiles: one calm style instead of four colour fills; the lead tile is the accent */
@@ -206,7 +206,6 @@ html body.customer-page.dash :is(.c-stat, .s-hero .d-kpi, .d-kpi) { --edge: rgb(
 html body.customer-page.dash .c-stat::before, html body.customer-page.dash .c-stat::after { opacity: 0; }
 html body.customer-page.dash .c-stat.is-lead { background: var(--g-accent); color: #fff; border-color: transparent; }
 html body.customer-page.dash .c-stat.is-lead * { color: inherit; }
-html body.customer-page.dash .c-stat.is-lead .c-stat-go { background: #fff; color: #0066cc; }
 
 /* ---------- Tab bar: a segmented control with a sliding selected segment ---------- */
 html body.customer-page.dash .c-tabs {
@@ -252,8 +251,6 @@ html body.customer-page.dash :is(#session-days, #session-times) button[aria-pres
 /* ---------- Charts and workflow marks ---------- */
 html body.customer-page.dash.staff-page .wf-now-flag text { fill: #fff; }
 html body.customer-page.dash.staff-page .wf-done-mark path { stroke: #fff; }
-html body.customer-page.dash .d-chart .bar { fill: rgb(var(--p-teal) / .3); }
-html body.customer-page.dash .d-chart .bar.is-current { fill: var(--d-accent); filter: none; }
 
 /* ---------- Menus, dialogs and fields ---------- */
 html body.customer-page.dash :is(dialog, [role="dialog"], select, input, textarea) { background-color: var(--g-solid); color: var(--ink); }
@@ -304,13 +301,13 @@ html body.customer-page.dash :is(.s-view:not([hidden]), .customer-content > sect
 }
 /* The solid versions. A new part of glass joins these three lists. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side, .s-side .s-tabs, .c-icons, .c-user, .c-round, .c-top .wordmark, .d-sheet-head, .cd-ws-top,
+  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side, .s-side .s-tabs, .c-icons, .c-user, .c-top .wordmark, .d-sheet-head, .cd-ws-top,
     .g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .d-bulk, .ct-bulk, .d-toast, .d-tip, .wf-tip, .c-pull) {
     --g-hair: var(--control-line); background: var(--g-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side .s-tabs, .c-icons, .c-user, .c-round, .c-top .wordmark, .d-sheet-head, .cd-ws-top,
+  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side .s-tabs, .c-icons, .c-user, .c-top .wordmark, .d-sheet-head, .cd-ws-top,
     .g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .d-bulk, .ct-bulk, .d-toast, .d-tip, .wf-tip, .c-pull) {
     --g-hair: var(--control-line); background: var(--g-solid) !important;
   }

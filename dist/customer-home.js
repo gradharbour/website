@@ -1,7 +1,7 @@
 // Overview: one monitor, laid out as the dashboard of Operations (staff-board.js), with which it shares the ring and the counting
 // (board-parts.js). Week, Month and So far drive four numbers and the chart. "This week" is the goal. "Next for you" lists only what needs the
-// customer, each line pointing to the one place that holds it. Then the newest steps and the services. Everything comes from the answers the
-// page has read already (customer-kit.js).
+// customer, each line pointing to the one place that holds it. Then what employers wrote, the newest steps and the services. Everything comes
+// from the answers the page has read already (customer-kit.js).
 import { byId, viewing } from '/portal-shared.js';
 import { clickable, closeSheet, openSheet } from '/dash-detail.js';
 import { boardNumbers, ring } from '/board-parts.js';
@@ -30,7 +30,7 @@ function events() {
   const list = [];
   const progress = have('progress');
   for (const item of progress.applications) for (const step of stepsOf(item)) if (step.date && step.stage !== 'shortlisted') {
-    list.push({ key: item.id + ' ' + step.stage + ' ' + step.date, date: step.date, icon: STEP_ICON[step.stage], title: stepText(item, step), text: item.role + ' at ' + item.company,
+    list.push({ key: item.id + ' ' + step.stage + ' ' + step.date, date: step.date, icon: STEP_ICON[step.stage], title: stepText(item, step), text: item.role + ' at ' + item.company, mail: Boolean(step.kind),
       open: (from) => jobSheet(item, from) });
   }
   for (const item of progress.deliverables) if (item.updatedAt && item.status !== 'not_started') {
@@ -157,10 +157,40 @@ function nextCard() {
     el('div', { class: 'd-card-head' }, el('h2', { id: 'next-title', text: 'Next for you' }), steps.length ? el('span', { class: 'c-next-count', text: String(steps.length) }) : null),
     steps.length ? el('ul', { class: 'c-next-list' }, steps.map(line)) : el('p', { class: 'cp-calm', text: 'Nothing needs you right now.' }));
 }
-function latestCard(list) {
+// What an employer wrote stands in Inbox replies, so it is not said here again.
+function latestCard(events) {
+  const list = events.filter((event) => !event.mail);
   return el('section', { class: 'd-card c-latest', 'aria-labelledby': 'latest-title' },
     el('div', { class: 'd-card-head' }, el('h2', { id: 'latest-title', text: 'Latest' })),
     list.length ? el('ul', { class: 'cp-lines' }, list.slice(0, 3).map((event) => eventRow(event))) : el('p', { class: 'cp-calm', text: 'News about your applications appears here.' }));
+}
+
+// ---------- Inbox replies ----------
+// What employers wrote about an application, the newest first: what it says as a sign, the company, the kind in one word and the subject of the
+// email. A receipt that comes by itself is no reply, as in the number "Employer replies". The line opens the role.
+const REPLY = { interview: ['Interview', 'done', 'good'], 'interview-rescheduled': ['Interview time changed', 'day', 'violet'], 'interview-cancelled': ['Interview cancelled', 'no', 'bad'],
+  offer: ['Offer', 'done', 'good'], rejection: ['Rejection', 'no', 'bad'], rejected: ['Rejection', 'no', 'bad'], assessment: ['Assessment', 'paper', 'warn'] };
+const NAMED = { 'Interview time changed': 'interview-rescheduled', 'Interview cancelled': 'interview-cancelled' };
+const REPLIES_SHOWN = 4;
+function replies() {
+  return have('progress').applications.flatMap((item) => stepsOf(item).filter((step) => step.kind && step.kind !== 'received')
+    .map((step) => ({ item, step, says: REPLY[NAMED[step.note] || step.kind] || ['Update', 'mail', 'info'] })))
+    .sort((a, b) => (a.step.date < b.step.date ? 1 : a.step.date > b.step.date ? -1 : 0));
+}
+function replyRow({ item, step, says: [word, picture, tone] }, { opener, back } = {}) {
+  return el('li', {}, el('button', { type: 'button', class: 'cp-line is-event is-reply', onclick: (event) => jobSheet(item, { opener: opener || event.currentTarget, back }) }, icon(picture, tone),
+    el('span', { class: 'cp-row-main' }, el('strong', { text: item.company }), el('span', { text: word + ': ' + (step.subject || item.role) })), time(step.date), go()));
+}
+function repliesCard() {
+  const list = replies();
+  const more = el('button', { type: 'button', class: 'cp-link', text: 'Show all ' + list.length, onclick: () => {
+    const open = () => openSheet({ kicker: plural(list.length, 'message') + ' from employers', title: 'Inbox replies', opener: more,
+      body: el('ul', { class: 'cp-lines' }, list.map((row) => replyRow(row, { opener: more, back: { label: 'Inbox replies', open } }))) });
+    open();
+  } });
+  return el('section', { class: 'd-card c-replies', 'aria-labelledby': 'replies-title' },
+    el('div', { class: 'd-card-head' }, el('h2', { id: 'replies-title', text: 'Inbox replies' }), list.length > REPLIES_SHOWN ? more : null),
+    list.length ? el('ul', { class: 'cp-lines' }, list.slice(0, REPLIES_SHOWN).map((row) => replyRow(row))) : el('p', { class: 'cp-calm', text: 'Answers from employers appear here.' }));
 }
 
 // ---------- The numbers and the chart ----------
@@ -341,6 +371,7 @@ function paintWords() {
   weekLine();
   goalCard();
   byId('home-next').replaceChildren(nextCard());
+  byId('home-replies').replaceChildren(repliesCard());
   byId('home-latest').replaceChildren(latestCard(list));
 }
 function paint(progress) {

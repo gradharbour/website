@@ -347,7 +347,7 @@ body.staff-page .cd-drop.is-dots[popovertarget]::after, body.staff-page .cd-drop
   body.staff-page .harbour-inbox-thread > .crm-counts:only-child { max-width: 24ch; margin: 0; font-size: 15px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  body.staff-page .s-view.is-active :is(.d-kpi .d-num, .cb-kpi b) { display: inline-block; animation: lk-roll .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+  body.staff-page .s-view.is-active :is(.d-kpi .d-num) { display: inline-block; animation: lk-roll .5s cubic-bezier(.2, .8, .2, 1) backwards; }
 }
 @keyframes lk-roll { from { opacity: 0; transform: translateY(.55em); } }
 /* The main button stands at the right of the title. On a narrow phone it would cover the help beside the title, so there it has its own row. */

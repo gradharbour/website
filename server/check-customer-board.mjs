@@ -214,7 +214,7 @@ try {
     const page = await openAt('/staff#customers', shape);
     await page.sees(B + ' .cb-table', 'Ada Demo');
     assert.deepEqual(await tilesOf(page, B), tiles(all));
-    assert.deepEqual(await texts(page, B + ' .cb-grid h3'), ['Today', 'Reminders', 'Latest applications', 'Employers’ replies', 'Applications by week', 'Where we applied', 'Kind of job']);
+    assert.deepEqual(await texts(page, B + ' .cb-grid h3'), ['Today', 'Reminders', 'Latest applications', 'Inbox replies', 'Applications by week', 'Where we applied', 'Kind of job']);
     assert.equal(await page.run(`document.querySelector('${B} .cb-ring').getAttribute('aria-label')`), all.totals.today + ' of ' + all.goal.day + ' sent today');
     assert.equal(await page.run(`document.querySelectorAll('${B} .cb-week .ch-plot li').length`), 7);
     assert((await texts(page, B + ' .cb-line')).filter((text) => /Ada Demo|Ben Demo/.test(text)).length === all.reminders.length + all.newest.length + all.replies.length, 'every line says whose it is');
@@ -251,7 +251,7 @@ try {
     await page.click(B + ' .cb-table .cd-name', 'Ada Demo');
     await page.sees(W + ' .cb-grid', 'From found to offer');
     assert.deepEqual(await tilesOf(page, W), tiles(ada));
-    assert.deepEqual(await texts(page, W + ' .cb-grid h3'), ['Today', 'Reminders', 'Latest applications', 'Employers’ replies', 'Applications by week', 'Where we applied', 'Kind of job', 'From found to offer']);
+    assert.deepEqual(await texts(page, W + ' .cb-grid h3'), ['Today', 'Reminders', 'Latest applications', 'Inbox replies', 'Applications by week', 'Where we applied', 'Kind of job', 'From found to offer']);
     await page.pick(W + ' .cb-goal-pick', '20');
     await page.until(`document.querySelector('${W} .cb-ring').getAttribute('aria-label') === '${ada.totals.today} of 20 sent today'`, 'the goal in the window');
     assert.match(await page.text(W), /The tool makes at most 12 CVs a day/, 'a goal over the most CVs a day is told');
@@ -277,7 +277,7 @@ try {
     assert.deepEqual(await page.run(`[document.querySelector('${W}').open, ${card('Latest applications')}.contains(document.activeElement), document.activeElement.getAttribute('aria-label')]`), [true, true, 'Show large: Latest applications'], 'the window stays, and the keyboard is where it was');
     await large('Latest applications'); await page.click('dialog.lg .lg-button'); await page.gone('dialog.lg[open]');
     await large('Latest applications'); await page.click('dialog.lg .cb-line', 'Company a4'); await page.gone('dialog.lg[open]'); await page.sees(W + ' .cd-role[open]', 'Marketing Executive'); await back();
-    assert.deepEqual(await page.run(`[...document.querySelectorAll('${W} .cb-grid .lg-button')].map((node) => node.getAttribute('aria-label').slice(12))`), ['Reminders', 'Latest applications', 'Employers’ replies', 'Applications by week', 'Where we applied', 'Kind of job', 'From found to offer']);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('${W} .cb-grid .lg-button')].map((node) => node.getAttribute('aria-label').slice(12))`), ['Reminders', 'Latest applications', 'Inbox replies', 'Applications by week', 'Where we applied', 'Kind of job', 'From found to offer']);
     await large('Applications by week');
     await picture(page, 'large-graph-' + size); if (phone) await sideways(page, 'dialog.lg', 'large-graph');
     await page.click('dialog.lg .ch-key', 'sent'); await page.gone('dialog.lg[open]'); await roles(ada.weeks.reduce((sum, row) => sum + row.sent, 0), 'from the large graph'); await back();

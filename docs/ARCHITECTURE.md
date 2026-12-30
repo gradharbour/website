@@ -13,14 +13,14 @@ Related documents:
 | Topic | Document |
 | --- | --- |
 | Rules for every contributor | [AGENTS.md](../AGENTS.md) |
-| Project background and progress | [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md), [PROGRESS.md](../PROGRESS.md), [ROADMAP.md](../ROADMAP.md), [QA_TEST_PLAN.md](../QA_TEST_PLAN.md) |
+| Project background and progress | [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md), [PROGRESS.md](../PROGRESS.md), [QA_TEST_PLAN.md](../QA_TEST_PLAN.md) |
 | Hosting, secrets, moving host | [HOSTING.md](HOSTING.md) |
 | Release, rollback | [RELEASE.md](RELEASE.md) |
 | Security | [SECURITY.md](SECURITY.md) |
 | Where data lives | [DATA-STORAGE.md](DATA-STORAGE.md) |
 | Operations (CRM, team screens, automations) | [CRM.md](CRM.md), [OPERATIONS.md](OPERATIONS.md), [BOOKINGS.md](BOOKINGS.md), [FUNNEL.md](FUNNEL.md), [WHATSAPP.md](WHATSAPP.md) |
 | Application engine and agent link | [APPLICATION-SERVICE.md](APPLICATION-SERVICE.md), [AGENT-LINK.md](AGENT-LINK.md) |
-| ApplyJet autopilot | [superpowers/HANDOFF-apply-desk-autopilot.md](superpowers/HANDOFF-apply-desk-autopilot.md), [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
+| ApplyJet autopilot | [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
 
 ## 1. What GradHarbour is
 
@@ -118,11 +118,11 @@ Notes on the diagram:
 | `drizzle/` | D1 migrations `0000` to `0034`, add-only. |
 | `applyjet/` | ApplyJet: the team's Python tools and Claude Code agents. See section 3.2 and [APPLYJET.md](APPLYJET.md). |
 | `applyjet/` | GradHarbour's copy of ApplyJet, tools and agent guides that prepare applications and never send one. Not in use by the website yet. `scripts/update-applyjet.py` brings in a later version. See `docs/APPLYJET.md`. |
-| `docs/` | Operating docs. `docs/superpowers/` holds the autopilot spec, plan, progress ledger, HANDOFF and TESTING-GUIDE. `docs/design/` and `docs/qa/` hold design and QA notes. `docs/*.gs` are Google Apps Scripts (see section 9). |
+| `docs/` | Operating docs. `docs/superpowers/` holds the designs that the code names, and the TESTING-GUIDE. `docs/*.gs` are Google Apps Scripts (see section 9). |
 | `scripts/` | `run-checks.sh` (every check, here and in CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
 | `.github/` | `workflows/checks.yml` and `workflows/applyjet.yml` (CI), `CODEOWNERS` (both founders), `dependabot.yml`. |
 | `operations/` | Pilot-era files: `ireland-pilot.gs`, `ireland-pilot-cloudflare.gs`, `pilot-scheduler.mjs`, `pilot-schema.sql`, `cloudflare-test-wrapper.mjs`, `cloudflare-static/`. Legacy pilot tooling; its production relevance is unclear. |
-| Root files | `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `ROADMAP.md`, `QA_TEST_PLAN.md`, `wrangler.jsonc`, `.nvmrc` (Node 24). `.dev.vars` is local and git-ignored. |
+| Root files | `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `QA_TEST_PLAN.md`, `wrangler.jsonc`, `.nvmrc` (Node 24). `.dev.vars` is local and git-ignored. |
 
 Note: older notes mention `server/index.mjs`. It does not exist. The entry point is `server/worker.mjs`.
 
@@ -458,7 +458,7 @@ Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the
 
 ## 10. What is live and what is only on the branch
 
-The record of 15 December 2026, from `docs/superpowers/HANDOFF-apply-desk-autopilot.md` (13 December) and the branch of that day. The branch has since been merged into `main`:
+The record of 15 December 2026, from the handoff of 13 December (in the history of the repository) and the branch of that day. The branch has since been merged into `main`:
 
 | Task | Content | Status |
 | --- | --- | --- |

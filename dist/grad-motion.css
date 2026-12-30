@@ -42,10 +42,6 @@
   background: radial-gradient(ellipse at 87% 35%, var(--hero-glow), transparent 62%),
     color-mix(in srgb, var(--canvas) 55%, transparent);
 }
-.gh-home .preview-band {
-  background: radial-gradient(ellipse at 85% 30%, #424249ad, transparent 58%),
-    color-mix(in srgb, var(--navy) 94%, transparent);
-}
 @media (prefers-reduced-motion: no-preference) {
   :root[data-theme="dark"] .gh-public::before { animation: gh-galaxy-drift 19s ease-in-out infinite alternate; }
   :root[data-theme="dark"] .gh-public::after { animation: gh-galaxy-near 12s ease-in-out infinite alternate; }
@@ -546,11 +542,6 @@
 .gh-footer nav { display: grid; justify-items: start; gap: 7px; }
 .gh-footer nav a { min-height: 32px; display: inline-flex; gap: 5px; align-items: center; overflow-wrap: anywhere; }
 .gh-whatsapp { font-weight: 750; color: var(--blue); }
-
-.journey-panel p, .journey-panel li { font-size: 1rem; line-height: 1.55; }
-.journey-panel ul { margin-block: 10px 14px; padding-inline-start: 23px; }
-.journey-panel li + li { margin-top: 6px; }
-.journey-panel a { color: var(--blue-dark); font-weight: 750; overflow-wrap: anywhere; }
 .gh-cv-example { padding: 11px 13px; margin-block: 12px; border-left: 3px solid var(--blue); background: var(--panel-tint); }
 .gh-plan-links { display: flex; flex-wrap: wrap; gap: 7px 18px; }
 .gh-cv-art {
@@ -616,9 +607,7 @@
   }
 }
 @media (max-width: 360px) {
-  .preview-heading { flex-wrap: wrap; }
   .journey-tabs { gap: 4px; }
-  .journey-panel ul { padding-inline-start: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .gh-cv-stack { transform: none; }
@@ -731,11 +720,6 @@
   .gh-demo-rail span { transition: transform .48s cubic-bezier(.2, .75, .24, 1); }
   .gh-demo-panels [role="tabpanel"]:not([hidden]) { animation: gh-lift-in .3s ease-out backwards; }
   .gh-process-story.gh-entered::before { animation: gh-draw-rail .75s ease-out backwards; }
-  .gh-process-story .process-card.gh-entered { animation: gh-lift-in .58s ease-out var(--step-entry, 0s) backwards; }
-  @media (min-width: 721px) {
-    .gh-process-story .process-card:nth-child(2) { --step-entry: .12s; }
-    .gh-process-story .process-card:nth-child(3) { --step-entry: .24s; }
-  }
 }
 @keyframes gh-photo-intro {
   from { opacity: .76; scale: 1.065; }
@@ -832,9 +816,6 @@
 .gh-faq-search input { min-height: 48px; padding: 10px 14px; border: 1px solid var(--control-line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; }
 .gh-faq-search p { min-height: 1.2em; margin: 0; color: var(--muted); font-size: var(--text-sm, 14px); }
 .gh-card-meta { display: block; margin-top: 10px; color: var(--muted); font-size: 13px; }
-.process-grid.gh-steps-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@media (max-width: 1000px) { .process-grid.gh-steps-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 620px) { .process-grid.gh-steps-4 { grid-template-columns: minmax(0, 1fr); } }
 
 /* Scroll reveal, switched on by grad-motion.js: blocks and cards below the first screen rise in once. */
 @media (prefers-reduced-motion: no-preference) {

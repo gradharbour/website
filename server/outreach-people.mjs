@@ -6,7 +6,6 @@
 //   PATCH /api/staff/outreach/people             { ids (100), country, tag, sourceUrl, sourceOn, invites }: fills what is missing
 //   POST  /api/staff/outreach/never              { email } or { site }: nobody writes there any more, for every customer and for ever
 // Only Ireland is open: other countries have other laws about such emails, and nobody has looked them up yet.
-const OUTREACH_COUNTRIES = { IE: 'Ireland' };
 const OUTREACH_IRELAND = /^(?:ie|irl|ireland|republic of ireland|roi|eire|\u00e9ire)$/i;
 const OUTREACH_PART = 50;
 const OUTREACH_DAY_PEOPLE = 4000;

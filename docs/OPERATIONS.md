@@ -114,7 +114,7 @@ Owners and admins see how it goes in two places that look and count alike: **Ove
 - **Four numbers:** Applications sent, Interview stage (at an interview now), Offers, Awaiting reply. A press opens the applications a number counts.
 - **Today:** what was sent today against the goal of the day, this week against the weekly goal, the next and the last run, and the last seven days. The goal of a day is a fifth of the weekly goal. Without one it is the most CVs a day, while the tool is on for that customer. In the window Today also holds Start applying, Pause applying and Run now.
 - **Reminders:** interviews ahead or without a date, follow-up days that have come, and open tasks about the customer.
-- **Latest applications** and **Employers' replies:** the newest 40 of each. Six lines show, the rest comes with scrolling inside the box. The round button with two arrows shows a box or a graph large, and small again. "Not clear" opens the email that a person has to sort.
+- **Latest applications** and **Inbox replies:** the newest 40 of each. Six lines show, the rest comes with scrolling inside the box. The round button with two arrows shows a box or a graph large, and small again. "Not clear" opens the email that a person has to sort.
 - **Graphs:** six weeks, where we applied (from the address of the advert) and the kind of job (from words of the title). A bar opens its list.
 
 The customer's own Overview (`/dashboard`) has the same look and says the same numbers: sent, this week, awaiting reply, interviews and offers are counted by rules in `dist/board-parts.js`, and `server/check-customer-board.mjs` holds both sides against each other. Runs, tasks and emails that a person has to sort stay with the team.
@@ -159,7 +159,7 @@ Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work,
 
 ## ApplyJet autopilot
 
-ApplyJet finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application or solves a CAPTCHA. It types an emailed code only when an owner turned that on; it is off. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
+ApplyJet finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application or solves a CAPTCHA. It types an emailed code only when an owner turned that on; it is off. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). Its design: `docs/superpowers/specs/2026-12-13-apply-desk-autopilot-design.md`. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
 
 **Control** (Operations > Control, `/staff#control`; the old address `#engine` still leads there; owners and admins) is where the tool that finds roles and writes CVs is started, paused and set up. `server/engine-staff.mjs` answers it, `docs/AGENT-LINK.md` lists its routes.
 

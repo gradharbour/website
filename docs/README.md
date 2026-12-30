@@ -68,7 +68,7 @@ After a change, run the check of that line. It names every place that still says
 | `drizzle/` | The database, step by step. Files are only added |
 | `applyjet/` | The tool of the team that does the job work |
 | `operations/`, `scripts/` | Small tools: the old Ireland pilot, running all checks, the test browser |
-| `docs/` | These guides. `docs/superpowers/` holds old designs and plans: history, not rules |
+| `docs/` | These guides. `docs/superpowers/` holds old designs: history, not rules |
 | `_pc/` | Only on Akshay's computer, never on GitHub: backups, downloads, pictures. Its own `README.md` says what is where |
 
 ## Every guide

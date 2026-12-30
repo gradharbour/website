@@ -913,6 +913,57 @@ try {
     console.log('Passed one role in ten states: what happens next, its interview and "Next for you" say the same and what is true.');
   }
 
+  // Inbox replies: what employers wrote, the newest first, with a sign, the company, the kind and the subject. The four newest stand on the
+  // Overview, the rest behind one button, and each line opens its role. A receipt that comes by itself is no reply.
+  {
+    const real = await call('/api/progress', { headers: person('ada') });
+    const [role] = real.applications.filter((item) => item.id === 'j-6');
+    const [found, sent] = role.timeline;
+    const wrote = (kind, stage, days, note, subject) => ({ stage, date: iso(days), note, kind, ...(subject ? { subject } : {}) });
+    const from = (id, company, ...steps) => ({ ...role, id, company, interview: undefined, stage: steps.at(-1).stage, timeline: [found, sent, ...steps] });
+    const long = 'Your application for the position of Senior Reporting Analyst with our team in Dublin and what happens next';
+    const applications = [
+      from('r-1', 'North Bank', wrote('received', 'submitted', -9, 'Application received', 'Thank you'), wrote('rejection', 'reply', -6, 'Not progressing', long)),
+      from('r-2', 'Harbour Pay', wrote('interview', 'interview', -5, 'Interview invitation', 'Harbour Pay interview'), wrote('info', 'reply', -4, 'Interview cancelled', 'We have to cancel')),
+      from('r-3', 'Quay Foods', wrote('assessment', 'reply', -3, 'Assessment', 'Your test')),
+      from('r-4', 'River Data', wrote('interview', 'interview', -2.5, 'Interview time changed', 'A new time'), wrote('offer', 'offer', -2, 'Offer', 'Your offer'), wrote('employer', 'reply', -1, 'employer')),
+      from('r-5', 'Only a receipt', wrote('received', 'submitted', -0.5, 'Application received', 'We got it')),
+    ];
+    const lines = (page, scope) => page.run(`[...document.querySelectorAll('${scope} .is-reply')].map((line) => [line.querySelector('.cp-ico').dataset.tone, line.querySelector('strong').textContent, line.querySelector('.cp-row-main span').textContent])`);
+    const page = await show('ada', '/dashboard');
+    browser.answer('ada', 'GET /api/progress', 200, { ...real, applications });
+    await page.reload();
+    await page.sees('#replies-title', 'Inbox replies');
+    const all = [['info', 'River Data', 'Update: ' + role.role], ['good', 'River Data', 'Offer: Your offer'], ['violet', 'River Data', 'Interview time changed: A new time'], ['warn', 'Quay Foods', 'Assessment: Your test'],
+      ['bad', 'Harbour Pay', 'Interview cancelled: We have to cancel'], ['good', 'Harbour Pay', 'Interview: Harbour Pay interview'], ['bad', 'North Bank', 'Rejection: ' + long]];
+    assert.deepEqual(await lines(page, '.c-replies'), all.slice(0, 4));
+    assert.doesNotMatch(await page.text('.c-latest'), /Not progressing|Interview|Assessment|Application received/, 'what an employer wrote is not said twice');
+    await page.click('.c-replies .cp-link', 'Show all 7');
+    await page.sees('.d-sheet', '7 messages from employers');
+    assert.deepEqual(await lines(page, '.d-sheet'), all);
+    // The long subject keeps to its line, in the card and in the list.
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.d-sheet .is-reply')].map((line) => Math.round(line.getBoundingClientRect().height)).filter((high, at, list) => high !== list[0])`), []);
+    await page.click('.d-sheet .is-reply', 'North Bank');
+    await page.sees('.d-sheet .tl-list', long);
+    await page.click('.d-sheet .cp-back', 'Inbox replies');
+    await page.sees('.d-sheet .is-reply', 'Harbour Pay');
+    await page.press('Escape');
+    await page.gone('.d-sheet');
+    await page.click('.c-replies .is-reply', 'Quay Foods');
+    await page.sees('.d-sheet .tl-list', 'Your test');
+    await page.press('Escape');
+    await page.gone('.d-sheet');
+    // Only a receipt: the card says what comes here.
+    browser.answer('ada', 'GET /api/progress', 200, { ...real, applications: applications.slice(-1) });
+    await page.reload();
+    await page.sees('.c-replies', 'Answers from employers appear here.');
+    assert.equal(await page.run(`document.querySelectorAll('.c-replies .is-reply, .c-replies .cp-link').length`), 0);
+    browser.answer('ada', 'GET /api/progress');
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+    console.log('Passed Inbox replies: each kind with its sign, the newest first, all of them in one list, and the way to the role and back.');
+  }
+
   // ---------- 11. The team's look ----------
   {
     const before = JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]);
