@@ -4,7 +4,9 @@
 
 These rules are for every person and every AI: ChatGPT, Codex, Grok, Claude, Gemini, Copilot. [docs/README.md](docs/README.md) says which guide to read for which task and where everything stands; [docs/STEPS.md](docs/STEPS.md) has the steps for the business and the project.
 
-Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) and [docs/WORKFLOWS.md](docs/WORKFLOWS.md). For ApplyJet, also read [docs/APPLYJET.md](docs/APPLYJET.md).
+Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WORKFLOWS.md](docs/WORKFLOWS.md). For ApplyJet, also read [docs/APPLYJET.md](docs/APPLYJET.md).
+
+For every question about data, open [docs/DATA-MAP.md](docs/DATA-MAP.md) first. It says what each table, column, stored file and setting holds. It is long, so read its top and then only the tables you need. [docs/DATA-MODEL.md](docs/DATA-MODEL.md) says how they hang together, how the database is changed, and how a customer's data leaves.
 
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
 
@@ -55,7 +57,7 @@ Akshay, 27 Dec 2026: when a service is added, renamed, reworded or taken off sal
 ## Customer data stays safe
 
 1. Never delete, overwrite, reset or bulk-edit live records. Never run SQL by hand on the live database without a founder's written OK (Akshay or Deepak).
-2. Migrations in `drizzle/` only add tables, columns or indexes. Never drop or rewrite existing tables or columns.
+2. Migrations in `drizzle/` only add tables, columns or indexes. Never drop or rewrite existing tables or columns. Every new table and column needs its line in `docs/data-map.json`, and so does a new kind of stored file. Then run `node scripts/data-map.mjs`. `server/check-data-map.mjs` fails until both are done. All steps: [docs/DATA-MODEL.md](docs/DATA-MODEL.md), section 2.
 3. Export the live database before publishing a release that adds a migration.
 4. Never put keys, passwords, tokens or customer files in the repository. Secrets stay in the host's secret settings.
 5. Keep `GRADHARBOUR_SUBMISSIONS_ENABLED=false` unless a founder (Akshay or Deepak) approves real employer submissions in writing.

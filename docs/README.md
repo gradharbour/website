@@ -24,13 +24,15 @@ For people and for any AI: ChatGPT and Codex, Grok, Claude, Gemini, Copilot. All
 | A list on the Database page of Operations | `server/data-kinds.mjs` | [DATABASE-PAGE.md](DATABASE-PAGE.md) |
 | The text behind a small "?" | `dist/staff-help.js` | |
 | What the server does | `server/<name>.mjs`; a new file also goes in the list in `server/build.mjs` | [ARCHITECTURE.md](ARCHITECTURE.md), 3.1 |
-| A table or column of the database | a new file in `drizzle/` that only adds | [DATA-MODEL.md](DATA-MODEL.md) |
+| A table or column of the database | a new file in `drizzle/` that only adds, and its lines in `docs/data-map.json` | [DATA-MODEL.md](DATA-MODEL.md), section 2 |
 | What customers are told, such as reply times | Operations > Workflow > knowledge library | [KNOWLEDGE-CHANGES.md](KNOWLEDGE-CHANGES.md) |
 | How jobs are searched and applied for | `applyjet/gradharbour/rules/` | [APPLYJET.md](APPLYJET.md) |
 
 ## How the data is connected
 
 One fact stands in one place. Everything else asks for it, so a change is made once.
+
+**What is stored, and what it means:** [DATA-MAP.md](DATA-MAP.md) says it for every table, column, stored file and setting. Open it before you look into the code.
 
 ```
 server/services.mjs ──► Operations: Services of a customer, "Give a service", automations, leads, exports
@@ -58,6 +60,7 @@ After a change, run the check of that line. It names every place that still says
 | What a role may do (`ROLE_CAN`, `staffNeed` in `server/staff.mjs`) | "What each access opens" in Team | | `check-staff-roles.mjs`, `check-staff-pages.mjs` |
 | What stands in the activity log | The activity log and Live | The words in `server/live.mjs` | `check-live.mjs` |
 | A page or a button of Operations | | The help text, the tour of the page | `check-help.mjs`, `check-staff-menu.mjs` |
+| A table or column of the database, or a kind of stored file | | Its line in `docs/data-map.json`, then `node scripts/data-map.mjs` | `check-data-map.mjs` |
 | A table with something about a customer | | What deleting removes: `server/forget.mjs`, `application-admin.mjs` | `check-application-service.mjs`, `check-funnel-growth.mjs` |
 | A table people should find on the Database page | Its number, its list, the search, archive and delete | Its entry in `server/data-kinds.mjs`, and `shelf` in every reader of the table | `check-data-page.mjs`, `check-data-shelf.mjs` |
 
@@ -75,7 +78,7 @@ After a change, run the check of that line. It names every place that still says
 
 ## Every guide
 
-- **The system:** [ARCHITECTURE](ARCHITECTURE.md), [DATA-MODEL](DATA-MODEL.md), [DATA-STORAGE](DATA-STORAGE.md), [WORKFLOWS](WORKFLOWS.md), [SECURITY](SECURITY.md)
+- **The system:** [ARCHITECTURE](ARCHITECTURE.md), [DATA-MAP](DATA-MAP.md) (what every table, column, stored file and setting holds), [DATA-MODEL](DATA-MODEL.md) (how the data hangs together, and how the database is changed), [DATA-STORAGE](DATA-STORAGE.md) (where data may live), [WORKFLOWS](WORKFLOWS.md), [SECURITY](SECURITY.md)
 - **Operations:** [OPERATIONS](OPERATIONS.md), [CRM](CRM.md), [LOOK](LOOK.md), [BOOKINGS](BOOKINGS.md), [FUNNEL](FUNNEL.md), [WHATSAPP](WHATSAPP.md), [JOB-MAILBOX](JOB-MAILBOX.md), [CV-CHECKER](CV-CHECKER.md)
 - **The job work:** [AUTO-APPLY](AUTO-APPLY.md) (the plan and where it stands), [APPLYJET](APPLYJET.md), [AGENT-LINK](AGENT-LINK.md), [COMPUTERS](COMPUTERS.md), [APPLYJET-WINDOW](APPLYJET-WINDOW.md) (a signed-in browser for each customer), [SCRAPE-STUDIO](SCRAPE-STUDIO.md), [APPLICATION-SERVICE](APPLICATION-SERVICE.md), [APPLYDESK-CLOUD](APPLYDESK-CLOUD.md), [NEW-VERSIONS](NEW-VERSIONS.md)
 - **Going live:** [RELEASE](RELEASE.md), [HOSTING](HOSTING.md), [STAGING-RUN](STAGING-RUN.md), [KNOWLEDGE-CHANGES](KNOWLEDGE-CHANGES.md)

@@ -15,7 +15,7 @@
     "version, revision": "Goes up by 1 at every save. Who saves has to name the one they saw, so two people never save over each other.",
     "lease_id, lease_until": "Who works on the row now, and until when. After that time somebody else may take it. So nothing is done twice, and nothing is stuck.",
     "assignee_email, given_by": "The teammate who has the work, and the one who gave it. Empty: it is with the teammate who looks after the customer (candidates.lead_email).",
-    "shelf": "What the Database page did with the row: empty is in use, archived is put away, deleted is in the bin for 30 days. Every list of the site leaves out rows with a shelf.",
+    "shelf": "What the Database page did with the row: empty is in use, archived is put away, deleted is in the bin for 30 days. The lists of the team leave out both. A customer still sees what was archived of their own.",
     "Empty": "NULL: not known, not set, or it does not apply. In a column that must be filled an empty text says the same.",
     "Email addresses": "Compared without looking at capitals. Most tables save them in small letters.",
     "After a deletion": "The activity log keeps its lines and writes deleted-account where the customer stood. Notes and tasks of the team lose the name."
@@ -282,7 +282,7 @@
       "about": "People who asked to hear from us before the service opened.",
       "row": "one email address",
       "personal": "yes",
-      "kept": "No fixed end. It goes when a teammate deletes it, 30 days after that, or when the person is erased.",
+      "kept": "No fixed end. It goes when an owner deletes it, 30 days after that, or when the person is erased.",
       "page": ["signup"],
       "columns": {
         "email": "Their address, in small letters.",
@@ -298,7 +298,7 @@
       "about": "Contacts: one record for every email address we know. Website forms and accounts flow in by themselves; imports, the feed and teammates add more. A customer has a contact record too.",
       "row": "one person",
       "personal": "yes",
-      "kept": "No fixed end. It goes when a teammate deletes it, 30 days after that, or when the account is deleted.",
+      "kept": "No fixed end. It goes when an owner deletes it, 30 days after that, or when the account is deleted.",
       "page": ["contact"],
       "columns": {
         "id": "Its number.",
@@ -347,7 +347,7 @@
       "about": "The companies, universities and agencies our contacts work for.",
       "row": "one company",
       "personal": "some",
-      "kept": "No fixed end. It goes when a teammate deletes it, 30 days after that.",
+      "kept": "No fixed end. It goes when an owner deletes it, 30 days after that.",
       "page": ["company"],
       "columns": {
         "id": "Its number.",
@@ -476,7 +476,7 @@
       "about": "People and inboxes at companies that hire, with their work address only. Rounds of emails for customers go to them. They come from an upload of the team or from our contact finder.",
       "row": "one work address",
       "personal": "yes",
-      "kept": "2 years after the last change, a year after the last email to them, 30 days when a person of an upload never got one. Who says no goes at once.",
+      "kept": "2 years after the last change, a year after the last email to them, 30 days when a person of an upload never got one. Who says no goes at once. From the bin of the Database page after 30 days.",
       "page": ["hr"],
       "columns": {
         "id": "Its number.",
@@ -571,7 +571,7 @@
       "about": "A message of a customer, from their page or by email. The team can begin one too: then message is the headline and reply is what we wrote.",
       "row": "one message, with all answers to it in support_replies",
       "personal": "yes",
-      "kept": "As long as the account. It goes when an owner deletes the account.",
+      "kept": "As long as the account. It goes when an owner deletes the account. From the bin of the Database page after 30 days.",
       "page": ["support"],
       "columns": {
         "id": "The number of the message.",
@@ -608,7 +608,7 @@
       "about": "Every email that came to support@. The text goes on into support_messages for a customer, or into public_enquiries for anybody else.",
       "row": "one email",
       "personal": "yes",
-      "kept": "90 days, a year when it is from a customer. Refused mail 30 days.",
+      "kept": "90 days, a year when it is from a customer. Refused mail 30 days. From the bin of the Database page after 30 days.",
       "page": ["mail"],
       "columns": {
         "id": "The number of the row.",
@@ -632,7 +632,7 @@
       "about": "A conversation on WhatsApp.",
       "row": "one phone number that wrote to us",
       "personal": "yes",
-      "kept": "90 days after the last change, once its messages are gone. A number that sent STOP stays, so that we never write to it again.",
+      "kept": "90 days after the last change, once its messages are gone. A number that sent STOP stays, so that we never write to it again. From the bin of the Database page after 30 days.",
       "page": ["chat"],
       "columns": {
         "id": "The number of the chat.",
@@ -679,7 +679,7 @@
       "about": "What an email of an employer says about an application, and what we did with it. The email itself is not kept, only the sentences that count.",
       "row": "one email about an application",
       "personal": "yes",
-      "kept": "As long as the application and the account.",
+      "kept": "As long as the application and the account. From the bin of the Database page after 30 days.",
       "page": ["reply"],
       "columns": {
         "id": "Made from the customer and the number of the email, so the same email is taken once.",
@@ -714,7 +714,7 @@
       "about": "Emails the site wrote that a teammate has to read and send. Nothing in here goes out by itself.",
       "row": "one email",
       "personal": "yes",
-      "kept": "90 days after it was sent or put aside. Before that it waits.",
+      "kept": "90 days after it was sent or put aside. Before that it waits. From the bin of the Database page after 30 days.",
       "page": ["draft"],
       "columns": {
         "id": "The number of the email.",
@@ -826,7 +826,7 @@
         "made_at": "When it was written.",
         "changed_by": "The teammate who wrote or last changed it.",
         "updated_at": "When it last changed.",
-        "shelf": { "about": "Where the row stands on the Database page. Empty: in use.", "values": { "archived": "Kept, but left out of the lists the team works with.", "deleted": "In the bin: out of every list. It can be put back for 30 days, then it is removed." } },
+        "shelf": { "about": "Where the row stands on the Database page. Empty: in use.", "values": { "archived": "Kept, but left out of the lists the team works with.", "deleted": "Not used here: what we wrote to whom cannot be deleted on that page." } },
         "shelf_at": "When it was archived or deleted.",
         "shelf_by": "The teammate who archived or deleted it."
       }
@@ -1203,7 +1203,7 @@
         "pay_high": "The highest pay. The same as pay_low when there is one sum.",
         "pay_money": "The currency in three letters, such as EUR.",
         "pay_per": { "about": "What the pay is for.", "values": { "hour": "An hour.", "day": "A day.", "week": "A week.", "month": "A month.", "year": "A year." } },
-        "shelf": { "about": "Where the row stands on the Database page. Empty: in use.", "values": { "archived": "Kept, but left out of the lists the team works with.", "deleted": "In the bin: out of every list. It can be put back for 30 days, then it is removed." } },
+        "shelf": { "about": "Where the row stands on the Database page. Empty: in use.", "values": { "archived": "Not used for jobs.", "deleted": "An owner took it off the list. It stays away as long as the employer shows it, and can be put back until its days are over." } },
         "shelf_at": "When it was archived or deleted.",
         "shelf_by": "The teammate who archived or deleted it."
       }

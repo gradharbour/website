@@ -66,7 +66,7 @@ flowchart LR
 | version, revision | Goes up by 1 at every save. Who saves has to name the one they saw, so two people never save over each other. |
 | lease_id, lease_until | Who works on the row now, and until when. After that time somebody else may take it. So nothing is done twice, and nothing is stuck. |
 | assignee_email, given_by | The teammate who has the work, and the one who gave it. Empty: it is with the teammate who looks after the customer (candidates.lead_email). |
-| shelf | What the Database page did with the row: empty is in use, archived is put away, deleted is in the bin for 30 days. Every list of the site leaves out rows with a shelf. |
+| shelf | What the Database page did with the row: empty is in use, archived is put away, deleted is in the bin for 30 days. The lists of the team leave out both. A customer still sees what was archived of their own. |
 | Empty | NULL: not known, not set, or it does not apply. In a column that must be filled an empty text says the same. |
 | Email addresses | Compared without looking at capitals. Most tables save them in small letters. |
 | After a deletion | The activity log keeps its lines and writes deleted-account where the customer stood. Notes and tasks of the team lose the name. |
@@ -357,7 +357,7 @@ People who asked to hear from us before the service opened.
 
 - One row: one email address.
 - Personal data: yes.
-- Kept: No fixed end. It goes when a teammate deletes it, 30 days after that, or when the person is erased.
+- Kept: No fixed end. It goes when an owner deletes it, 30 days after that, or when the person is erased.
 - On the Database page: Early sign-ups.
 
 | Column | Type | Must be filled | What it holds |
@@ -375,7 +375,7 @@ Contacts: one record for every email address we know. Website forms and accounts
 
 - One row: one person.
 - Personal data: yes.
-- Kept: No fixed end. It goes when a teammate deletes it, 30 days after that, or when the account is deleted.
+- Kept: No fixed end. It goes when an owner deletes it, 30 days after that, or when the account is deleted.
 - On the Database page: Contacts.
 
 | Column | Type | Must be filled | What it holds |
@@ -426,7 +426,7 @@ The companies, universities and agencies our contacts work for.
 
 - One row: one company.
 - Personal data: some: only numbers or team addresses that lead to a person.
-- Kept: No fixed end. It goes when a teammate deletes it, 30 days after that.
+- Kept: No fixed end. It goes when an owner deletes it, 30 days after that.
 - On the Database page: Companies.
 
 | Column | Type | Must be filled | What it holds |
@@ -571,7 +571,7 @@ People and inboxes at companies that hire, with their work address only. Rounds 
 
 - One row: one work address.
 - Personal data: yes.
-- Kept: 2 years after the last change, a year after the last email to them, 30 days when a person of an upload never got one. Who says no goes at once.
+- Kept: 2 years after the last change, a year after the last email to them, 30 days when a person of an upload never got one. Who says no goes at once. From the bin of the Database page after 30 days.
 - On the Database page: HR contacts.
 
 | Column | Type | Must be filled | What it holds |
@@ -678,7 +678,7 @@ A message of a customer, from their page or by email. The team can begin one too
 
 - One row: one message, with all answers to it in support_replies.
 - Personal data: yes.
-- Kept: As long as the account. It goes when an owner deletes the account.
+- Kept: As long as the account. It goes when an owner deletes the account. From the bin of the Database page after 30 days.
 - On the Database page: Customers’ messages.
 
 | Column | Type | Must be filled | What it holds |
@@ -719,7 +719,7 @@ Every email that came to support@. The text goes on into support_messages for a 
 
 - One row: one email.
 - Personal data: yes.
-- Kept: 90 days, a year when it is from a customer. Refused mail 30 days.
+- Kept: 90 days, a year when it is from a customer. Refused mail 30 days. From the bin of the Database page after 30 days.
 - On the Database page: Support emails.
 
 | Column | Type | Must be filled | What it holds |
@@ -745,7 +745,7 @@ A conversation on WhatsApp.
 
 - One row: one phone number that wrote to us.
 - Personal data: yes.
-- Kept: 90 days after the last change, once its messages are gone. A number that sent STOP stays, so that we never write to it again.
+- Kept: 90 days after the last change, once its messages are gone. A number that sent STOP stays, so that we never write to it again. From the bin of the Database page after 30 days.
 - On the Database page: WhatsApp chats.
 
 | Column | Type | Must be filled | What it holds |
@@ -796,7 +796,7 @@ What an email of an employer says about an application, and what we did with it.
 
 - One row: one email about an application.
 - Personal data: yes.
-- Kept: As long as the application and the account.
+- Kept: As long as the application and the account. From the bin of the Database page after 30 days.
 - On the Database page: Inbox replies.
 
 | Column | Type | Must be filled | What it holds |
@@ -835,7 +835,7 @@ Emails the site wrote that a teammate has to read and send. Nothing in here goes
 
 - One row: one email.
 - Personal data: yes.
-- Kept: 90 days after it was sent or put aside. Before that it waits.
+- Kept: 90 days after it was sent or put aside. Before that it waits. From the bin of the Database page after 30 days.
 - On the Database page: Emails we approve.
 
 | Column | Type | Must be filled | What it holds |
@@ -956,7 +956,7 @@ Emails to people who hire, in the name of a customer. The team looks at them fir
 | `made_at` | text | yes | When it was written. |
 | `changed_by` | text | no | The teammate who wrote or last changed it. |
 | `updated_at` | text | yes | When it last changed. |
-| `shelf` | text | no | Where the row stands on the Database page. Empty: in use. <br>`archived`: Kept, but left out of the lists the team works with.<br>`deleted`: In the bin: out of every list. It can be put back for 30 days, then it is removed. |
+| `shelf` | text | no | Where the row stands on the Database page. Empty: in use. <br>`archived`: Kept, but left out of the lists the team works with.<br>`deleted`: Not used here: what we wrote to whom cannot be deleted on that page. |
 | `shelf_at` | text | no | When it was archived or deleted. |
 | `shelf_by` | text | no | The teammate who archived or deleted it. |
 
@@ -1384,7 +1384,7 @@ Open jobs that Scrape Studio found on the employers’ own websites. They belong
 | `pay_high` | real | no | The highest pay. The same as pay_low when there is one sum. |
 | `pay_money` | text | no | The currency in three letters, such as EUR. |
 | `pay_per` | text | no | What the pay is for. <br>`hour`: An hour.<br>`day`: A day.<br>`week`: A week.<br>`month`: A month.<br>`year`: A year. |
-| `shelf` | text | no | Where the row stands on the Database page. Empty: in use. <br>`archived`: Kept, but left out of the lists the team works with.<br>`deleted`: In the bin: out of every list. It can be put back for 30 days, then it is removed. |
+| `shelf` | text | no | Where the row stands on the Database page. Empty: in use. <br>`archived`: Not used for jobs.<br>`deleted`: An owner took it off the list. It stays away as long as the employer shows it, and can be put back until its days are over. |
 | `shelf_at` | text | no | When it was archived or deleted. |
 | `shelf_by` | text | no | The teammate who archived or deleted it. |
 

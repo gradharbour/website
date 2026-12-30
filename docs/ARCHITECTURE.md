@@ -1,6 +1,6 @@
 # GradHarbour architecture
 
-This is the map of the whole system for a new contributor. Read it first, then [DATA-MODEL.md](DATA-MODEL.md) and [WORKFLOWS.md](WORKFLOWS.md).
+This is the map of the whole system for a new contributor. Read it first, then [WORKFLOWS.md](WORKFLOWS.md). What the database and the file store hold stands in [DATA-MAP.md](DATA-MAP.md), and how it hangs together in [DATA-MODEL.md](DATA-MODEL.md).
 
 Every statement here comes from the code or from the existing docs in this repository. Where the code or the docs do not settle a point, the text says "unclear". Nothing here contains a key, a token or customer data.
 
@@ -17,6 +17,8 @@ Related documents:
 | Hosting, secrets, moving host | [HOSTING.md](HOSTING.md) |
 | Release, rollback | [RELEASE.md](RELEASE.md) |
 | Security | [SECURITY.md](SECURITY.md) |
+| What is stored: every table, column, file and setting | [DATA-MAP.md](DATA-MAP.md) |
+| How the data hangs together, changing the database, export and deletion | [DATA-MODEL.md](DATA-MODEL.md) |
 | Where data lives | [DATA-STORAGE.md](DATA-STORAGE.md) |
 | Operations (CRM, team screens, automations) | [CRM.md](CRM.md), [OPERATIONS.md](OPERATIONS.md), [BOOKINGS.md](BOOKINGS.md), [FUNNEL.md](FUNNEL.md), [WHATSAPP.md](WHATSAPP.md) |
 | Application engine and agent link | [APPLICATION-SERVICE.md](APPLICATION-SERVICE.md), [AGENT-LINK.md](AGENT-LINK.md) |
@@ -307,7 +309,7 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 
 | Cron (UTC) | Runs |
 | --- | --- |
-| `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer reports (`customerScheduled`). |
+| `0 8 * * *` | `publicCleanup` (old website records; [DATA-MAP.md](DATA-MAP.md) says at each table how long it is kept). On Mondays also the weekly customer reports (`customerScheduled`). |
 | `0 7 * * *` | `accessScheduled`: service-access emails |
 | `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives ApplyJet reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
 | `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It sends the morning emails of the team (`workMorning`). It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
