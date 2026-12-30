@@ -772,10 +772,10 @@ def confirmed(ctx):
 
 
 def write_facts(store, cid, person, ctx, out):
-    """profile/facts.md is a copy of the confirmed facts, and GradHarbour's text always wins. Before there are any it holds our draft. A new
+    """profile/facts.md is a copy of the confirmed facts, each job on one line as the checks read it, and GradHarbour's text always wins. Before there are any it holds our draft. A new
     draft goes up to GradHarbour when the customer's form or their own CV has changed; a person of the team reads and confirms it there."""
     form, typed, path = ctx.get("form") or {}, sha(facts_draft(ctx)), pathlib.Path(ws.path("profile", "facts.md", cid=cid))
-    old, mark, theirs = path.read_text(encoding="utf-8-sig") if path.exists() else "", store.remote(cid, CONN, "files", "facts.md") or {}, confirmed(ctx)
+    old, mark, theirs = path.read_text(encoding="utf-8-sig") if path.exists() else "", store.remote(cid, CONN, "files", "facts.md") or {}, own_words.titles_first(confirmed(ctx))
     path.parent.mkdir(parents=True, exist_ok=True)
     if theirs and old != theirs:
         path.write_text(theirs, encoding="utf-8", newline="\n")

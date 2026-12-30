@@ -284,4 +284,14 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
   - A customer whose job mailbox stopped got a "Reconnect" email every day without an end. Now it goes at once, after 3 days and after 10 days. The task of the team stays.
   - Boxes such as "I accept ...", "I understand that my data ..." or "I authorise ..." did not count as consent, so an answer to one form was used again on the next. Now a person answers them on every form.
   - With a wide letter the buttons on Customers covered the help on a phone, and the buttons of the customer window took two lines on a tablet.
-- Checks that failed on GitHub for a reason of their own: a date that names its year around New Year, the new day at midnight, and ApplyJet's `test_facts`, which still expected the marks that the page takes out of a draft. The Linux repairs of Akshay (`akshay/checks-on-linux`) are in this branch; the new look of the home page in that branch is not.
+  - Paging the calendar of the tasks back to the week of today and then choosing a month showed the month of that week's Monday: on 1 January 2027 it said December 2026.
+- Checks that failed on GitHub for a reason of their own: a date that names its year around New Year (also a fixed 8 December, which would fail from 1 January), the new day at midnight, and ApplyJet's `test_facts`, which still expected the marks that the page takes out of a draft. The Linux repairs of Akshay (`akshay/checks-on-linux`) are in this branch; the new look of the home page in that branch is not.
+
+## 29 December 2026: a CV with the job title above the company
+
+- Akshay confirmed the facts of their profile, and the next run wrote no CV. Branch `akshay/facts-with-the-title-above`. No migration, no new setting.
+- Why: many CVs have the title on one line and "Company | City | dates" under it. The draft of the facts kept these as two lines, and the checks read the company as the title and the city as the employer. So every CV was refused: "Employer ... is not in facts.md". Now each such pair is one line, "### Title | Company, City | dates", in the copy that the writer and the checks read (`titles_first` in `applyjet/gradharbour/own_words.py`). The confirmed text at GradHarbour stays as it is, so nobody has to confirm anything again.
+- Only a line that names a job, in capitals as a title is, becomes the title. "Worked with the QA Lead" does not.
+- Left as it is: a role whose page has no sign that the job is still open goes to a person, also when its text can be read.
+- Akshay is an owner of Operations too since 29 December 2026, as they asked in writing: their address stands in `GRADHARBOUR_OWNER_EMAIL` after the two that were there.
+- `check-desk-screens` failed from 30 December on, also without this change: a call in two days is then in the next year, and the page rightly writes the year. The check allows it now.
