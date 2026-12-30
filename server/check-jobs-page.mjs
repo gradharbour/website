@@ -439,13 +439,19 @@ try {
   await said('jf-keep-feedback', 'Germany comes with the next reading.');
   assert.deepEqual(setting().keep, ['IE', 'GB', 'DE']);
   // Two settings one after the other, and a third while the first two are on their way: none is lost and none jumps back.
-  browser.late('admin', 'POST /api/staff/scrape-keep', 700);
+  // And the page reads its start again in between, because a colleague changed something else.
+  browser.late('admin', 'POST /api/staff/scrape-keep', 2500);
   await page.pick('#jf-keep [name=days]', '30');
   await page.pick('#jf-keep [name=store]', '14');
   await saved(() => setting().days === 30 && setting().store === 14, 'two at once');
   await page.pick('#jf-keep [name=store]', '5');
+  const starts = () => asked().filter((line) => line === 'GET /api/staff/jobs-found').length, startsThen = starts();
+  await page.run("window.jumped = new Set(); window.watch = setInterval(() => { const said = [...document.querySelectorAll('#jf-keep select')].map((one) => one.value).join(); if (said !== '30,5,') jumped.add(said); }, 15)");
+  await news();
   await saved(() => setting().store === 5, 'the one that was chosen while the answer was on its way');
+  assert.ok(starts() > startsThen, 'its start was read in between');
   await page.quiet();
+  assert.deepEqual(await page.run('(() => { clearInterval(watch); return [...jumped]; })()'), [], 'nothing jumps back to what it was before');
   assert.deepEqual([setting().days, setting().store], [30, 5]);
   assert.deepEqual(await page.run("[...document.querySelectorAll('#jf-keep select')].map((one) => one.value)"), ['30', '5', '']);
   browser.late('admin', 'POST /api/staff/scrape-keep');

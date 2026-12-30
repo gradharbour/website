@@ -23,7 +23,7 @@ for (const title of ['Talent Community Manager', 'Talent Pool Specialist', 'Seni
   'Member of Technical Staff (Search Core, Indexing & Data Pipeline Stream)', 'Open Source Program Manager', 'Applications Support Analyst', 'Role Mapping Analyst',
   // Somebody who looks after a talent community has the job in front of these words or further behind them, and people who test have "test" in their titles.
   'Head of Talent Community', 'Director of Global Talent Community', 'Manager, Talent Network', 'Recruiter, Talent Community (12 month contract)', 'Senior Manager - Talent Community', 'VP Talent Community', 'Talent Community & Engagement Manager',
-  'Product Manager, Future Opportunities', 'Hydrogen & Future Opportunities Manager', 'Manager of Upcoming Openings', 'Software Engineer (Test)', 'Automation Test', 'QA Test', 'Penetration Test', 'Test Position Engineer', 'Sample Position Controller'])
+  'Product Manager, Future Opportunities', 'Hydrogen & Future Opportunities Manager', 'Manager of Upcoming Openings', 'Software Engineer (Test)', 'Software Test', 'Automation Test', 'QA Test', 'Penetration Test', 'Test Position Engineer', 'Sample Position Controller'])
   is(leave(title), '', title);
 
 // ---------- 2. Too old, over, or there twice ----------
