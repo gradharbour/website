@@ -8,7 +8,7 @@ Operations > Company > Database, for owners and admins. It shows everything the 
 | --- | --- |
 | People | Customers, Accounts without a service, Leads, Contacts, Companies, HR contacts, Calls, Early sign-ups |
 | Messages | Website messages, Customers' messages, Support emails, WhatsApp chats, Inbox replies |
-| Emails | Emails we approve, Emails to customers, HR emails, Automatic emails |
+| Emails | Emails we approve, Emails to customers, HR emails, Marketing emails, Automatic emails |
 | Jobs | Jobs found, Roles for customers, Applications, Employer updates |
 | Files | Customers' own CVs, CVs we wrote |
 | Team | Tasks, Activity log |
@@ -44,6 +44,7 @@ Somebody signed up and never had a service. The list says when each of them was 
 | Keep | Somebody looked at it, and it stays. It stands there as "Kept", so the team sees which ones still wait for a decision | Owners and admins |
 | Churn | It is gone for now: out of Customers, the daily lists and their numbers, and without automatic emails. Everything of theirs stays, and Contacts still knows them. Logging in brings it back | Owners and admins |
 | Delete | It leaves every list at once and goes for good 28 days later, with everything of theirs. They get an email about it after ten minutes, so Undo comes first. "Keep" or logging in keeps it | Owners, and never for the account of a teammate |
+| Email | Writes one email with tips or an offer to the ticked accounts. It goes only to those who agreed ([EMAIL-MARKETING.md](EMAIL-MARKETING.md)) | Owners and admins |
 
 "Undo" in the message gives an account what it had before.
 

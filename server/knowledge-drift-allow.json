@@ -43,6 +43,7 @@
   {"file": "dist/data-privacy.html", "pattern": "retention_days", "key": "Website messages: 90 days", "reason": "1b"},
   {"file": "dist/privacy.html", "pattern": "retention_days", "key": "Website messages: 90 days", "reason": "1b"},
   {"file": "dist/privacy.html", "pattern": "retention_days", "key": "Emails to our support address: 90 days", "reason": "1b. Mail to support@ from people who are not customers goes after RETENTION_DAYS (publicCleanup); server/check-public-legal.mjs compares the page with the code."},
+  {"file": "dist/privacy.html", "pattern": "retention_days", "key": "Which marketing emails you got: 90 days", "reason": "Not this fact: it is MAILING_KEEP_DAYS in server/mailings.mjs and only happens to be the same number; server/check-public-legal.mjs compares the page with it."},
   {"file": "dist/privacy.html", "pattern": "retention_days", "key": "WhatsApp messages: 90 days", "reason": "Not this fact: the WhatsApp period is RETENTION.whatsappDays in server/retention.mjs and only happens to be the same number; server/check-public-legal.mjs compares the page with it."},
   {"file": "dist/faq.html", "pattern": "faq", "key": "application/ld+json", "reason": "1b"},
   {"file": "dist/faq.html", "pattern": "faq", "key": "<details>", "reason": "1b"},

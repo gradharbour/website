@@ -18,7 +18,7 @@ The server checks the role on every request, so a hidden page or button is never
 | Contacts | Everyone GradHarbour knows in segments, companies, imports and the scraper feed | Yes | Yes | No | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | No | Yes |
 | Tasks | Task board and list | All tasks | All tasks | Own tasks | Own tasks |
-| Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No | No |
+| Growth | Leads pipeline, emails with tips and offers ([EMAIL-MARKETING.md](EMAIL-MARKETING.md)), where leads come from, tracked links, the 30-day funnel | Yes | Yes | No | No |
 | Team | Team access (owners only), ApplyJet agents, activity log | Yes | Yes | No | No |
 | Database | Everything the site keeps, sorted into lists: find, edit, archive, delete, put back ([DATABASE-PAGE.md](DATABASE-PAGE.md)) | Yes | Yes, without deleting | No | No |
 | Settings | Form and booking emails, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No | No |

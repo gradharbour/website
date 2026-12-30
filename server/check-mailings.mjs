@@ -23,6 +23,7 @@ globalThis.fetch = async (url, { method, headers, body }) => {
 const mailed = () => calls.flatMap(({ letters }) => letters.flatMap(({ to }) => to));
 
 const site = await makeWorld(['use']), { env, call, rows, row, add, put } = site, ROUTE = '/api/staff/mailings';
+put('DELETE FROM mailings'); // this check starts without any
 const account = (id, { days = -20, name = id[0].toUpperCase() + id.slice(1) + ' Account' } = {}) => {
   add('candidates', { id, email: id + '@example.com', created_at: iso(days) });
   add('candidate_profiles', { candidate_id: id, name, location: 'Cork', education_level: '', target_roles: '', skills: '', employment_preferences: '', updated_at: iso(days) });
@@ -114,7 +115,10 @@ async function hourly(at = clock) {
   clock += HOUR;
   assert.equal((await groups()).contacts.can, 1);
   assert.ok(site.count.calls <= 30, 'the page makes ' + site.count.calls + ' database calls');
-  assert.deepEqual((await call(ROUTE + '/who', { data: { accounts: ['yes', 'silent', 'no', 'ada'] } })).chosen, { can: 2, lately: 0, ask: 1, no: 1, off: 0 });
+  const { mailings, groups: some, ...facts } = await call(ROUTE);
+  assert.deepEqual([mailings, Object.keys(some)], [[], ['accounts', 'contacts', 'customers']]);
+  assert.deepEqual(facts, { missing: [], foot: 'GradHarbour Limited, 1 Quay Street, Cork', limit: 40, lot: 20, rest: 7, keep: 90, links: { services: 'See our services', call: 'Book a call', check: 'Take the fit check', dashboard: 'Open my dashboard' } });
+  assert.deepEqual(await call(ROUTE + '/who', { data: { accounts: ['yes', 'silent', 'no', 'ada'] } }), { ...facts, groups: { chosen: { can: 2, lately: 0, ask: 1, no: 1, off: 0 } } }, 'accounts that were ticked: the same facts, and their own numbers');
   for (const accounts of [undefined, [], 'yes', [1], Array.from({ length: 501 }, String)]) await call(ROUTE + '/who', { data: { accounts } }, 422);
   await call(ROUTE, { who: 'desk' }, 403);
   await call(ROUTE, { data: letter(), who: 'desk' }, 403);
@@ -155,7 +159,8 @@ let first;
   assert.ok(yes.html.includes('Hi &#60;Yes&#62;,') && yes.html.includes('Here are three of them.<br>The first one:</p>') && yes.html.includes('A long summary &#38; no numbers.') && !yes.html.includes('<Yes>'), 'what people typed is text, never part of the page');
   assert.deepEqual(yes.headers, { 'List-Unsubscribe': '<' + link + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' });
   assert.ok(!/example\.com/.test(link) && away.headers['List-Unsubscribe'] !== yes.headers['List-Unsubscribe'], 'each has a link of their own, and it does not show an address');
-  assert.match((await call(ROUTE, { data: mail }, 409)).error, /sent already/);
+  assert.deepEqual((await call(ROUTE, { data: mail })).mailing, mailing, 'pressed again because the answer got lost: it says what came of the first one');
+  for (const other of [{ data: { ...mail, subject: 'Another one' } }, { data: mail, who: 'admin' }]) assert.match((await call(ROUTE, other, 409)).error, /sent already/);
   assert.equal(calls.length, 1, 'the same email twice is one');
   const opened = await call(ROUTE + '/' + first);
   assert.deepEqual([opened.mailing.body, opened.more, opened.people.map(({ email, name, state: is }) => [email, name, is])], [mail.body, false, [['away@example.com', 'Away', 'sent'], ['yes@example.com', '<Yes>', 'sent']]]);

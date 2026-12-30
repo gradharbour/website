@@ -87,6 +87,7 @@ const constant = (source, name) => {
 const period = (days) => (days % 365 === 0 ? (days / 365) * 12 + ' months' : days + ' days');
 const retention = await read('server/retention.mjs');
 const days = {
+  tips: constant(await read('server/mailings.mjs'), 'MAILING_KEEP_DAYS'),
   messages: constant(await read('server/facts.mjs'), 'RETENTION_DAYS'),
   leads: constant(cleanup, 'KEEP_LEADS_DAYS'),
   logins: constant(vault, 'VAULT_PURGE_DAYS'),
@@ -109,6 +110,7 @@ assert.match(await read('server/backup.mjs'), /BACKUP_KEEP_DAYS \* 86400000/);
 const both = [
   'Website messages: ' + period(days.messages) + '.',
   'WhatsApp messages: ' + period(days.whatsappDays) + '.',
+  'Which marketing emails you got: ' + period(days.tips) + '.',
   'Emails to our support address: ' + period(days.messages) + ', or ' + period(days.inboundCustomerDays) + ' if you are a customer.',
   'Fit check and emailed CV results: ' + period(days.leads) + ' after the last update.',
   'Job-site logins: deleted ' + period(days.logins) + ' after your service ends, or ' + period(days.vaultNoServiceDays) + ' after you last saved it if you never had a paid service',

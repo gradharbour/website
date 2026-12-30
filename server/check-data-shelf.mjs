@@ -31,6 +31,7 @@ const KEPT = [
   [/reporting|staff\/funnel|crm\/channels|staff\/workflow(\?customer=ada)?$|staff\/outreach(\/numbers|\/customers\/ada)?$/, 'statistics: what came and what was sent does not change when somebody tidies up'],
   [/candidates\/ada\/(file|timeline|progress)|roles\/ada-m1/, 'the history of a customer and of a role'],
   [/crm\/export/, 'the export has everything that is kept'],
+  [/staff\/mailings/, 'who got an email with tips, and who can get one: a churned account still can, when they agreed'],
   [/work\/board\?person=all&done=30/, 'the column "Done": it was done'],
 ];
 const reads = staffReads({ customer: 'ada', role: 'ada-m1', run: 'none', job: 1, email: 'person-use@example.net', from: day(-30), today: day(), to: day(14) }).filter((path) => !/engine\/runs\/none|scrapes\/1$|\/staff\/data/.test(path));
@@ -164,7 +165,7 @@ await everySite((site) => timed(site, '15 * * * *', clock));
 clock = at(33, 4, 15);
 await everySite((site) => timed(site, '*/5 * * * *', clock)); // an account goes in hours of its own (server/accounts.mjs)
 const left = (site) => Object.fromEntries(Object.entries(split(all(site), true)).map(([table, list]) => [table, list.map((one) => { const { id, email, message_id: to } = JSON.parse(one); return String(id === undefined ? email : to?.startsWith('s-') ? to : id); }).sort()]));
-assert.deepEqual(left(del), { crm_activities: ['act-del'], crm_people: ['p-del'], job_finds: ['2'], public_enquiries: ['e-again'], wa_chats: ['w-bot-del'], wa_messages: ['uuid', 'wm-w-bot-del'] },
+assert.deepEqual(left(del), { crm_activities: ['act-del'], crm_people: ['p-del'], job_finds: ['2'], mailing_sends: ['m-1.0-del'], public_enquiries: ['e-again'], wa_chats: ['w-bot-del'], wa_messages: ['uuid', 'wm-w-bot-del'] },
   'only who wrote again is still there, and the last job, taken out: no number may ever mean two jobs');
 assert.equal(del.row('SELECT status FROM job_finds WHERE id = 2').status, 'dropped');
 const kept = left(arc);

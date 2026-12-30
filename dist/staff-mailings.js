@@ -6,7 +6,7 @@ import { chip, el, say } from '/staff-crm-kit.js';
 import { act, facts } from '/staff-customer-kit.js';
 import { isOld, keepPlace, longText, onNews, onTabOpen, shortList, time } from '/staff-desk.js';
 import { workName, workToast } from '/staff-give.js';
-import { listed, number, words } from '/staff-jobs-rows.js';
+import { listed, number } from '/staff-jobs-rows.js';
 import { GROUPS, notThese, people, together, writeMailing } from '/staff-mailing-write.js';
 
 const ROUTE = '/api/staff/mailings', SHOWN = 5, GOES = 10; // minutes between two looks at an email that is going out
@@ -79,7 +79,7 @@ function openMailing(row, opener) {
       if (shown !== row.id || !more.isConnected) return;
       one = mailing;
       draw();
-      more.replaceChildren(el('h3', { text: 'The email' }), longText(mailing.body), el('h3', { text: 'Who' }), rows.length ? el('ul', { class: 'mg-people' }, shortList(rows.map(person), 'mailing:' + one.id, 8)) : el('p', { class: 'cd-ws-sub', text: 'Who got it is deleted 90 days after everybody had it.' }),
+      more.replaceChildren(el('h3', { text: 'The email' }), longText(mailing.body), el('h3', { text: 'Who' }), rows.length ? el('ul', { class: 'mg-people' }, shortList(rows.map(person), 'mailing:' + one.id, 8)) : el('p', { class: 'cd-ws-sub', text: 'Who got it is deleted ' + known.keep + ' days after everybody had it.' }),
         further ? el('a', { class: 'd-link', href: '#database?kind=offer&q=' + encodeURIComponent(mailing.subject), text: 'See all of them in the Database' }) : '');
     } catch (error) { if (more.isConnected) more.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.message }), act('Try again', load)); }
   }
@@ -91,7 +91,7 @@ function openMailing(row, opener) {
   draw();
   load();
 }
-const come = (mailing) => { put(mailing); read(); };
+const come = (mailing) => { if (mailing) put(mailing); read(); };
 
 export function openMailings() {
   start.disabled = false;

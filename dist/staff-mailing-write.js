@@ -24,7 +24,7 @@ const sentWords = ({ people: all, sent, failed, state, note }) => note || (state
   : sent ? 'Sent to ' + number(sent) + ' of ' + people(all) + '. The others get it by themselves.' : 'It goes to ' + people(all) + ' by itself, as soon as there is room for more emails in the day.');
 
 // opener: it has the keyboard again when the sheet closes. facts: the answer of the server, when somebody has it. accounts: ids that were ticked. from: a mailing whose words are
-// used once more. sent(mailing): it is on its way.
+// used once more. sent(mailing): it is on its way, or null: nobody knows, because no good answer came.
 export function writeMailing({ opener = null, facts = null, accounts = null, from = null, sent = () => {} } = {}) {
   const old = from || recall(KEPT) || {}, mail = { to: accounts ? ['chosen'] : ['accounts', 'contacts', 'customers'].filter((name) => (from ? from.to.includes(name) : name === 'accounts')), again: false, subject: text(old.subject), body: text(old.body), link: text(old.link) };
   let known = facts, id = crypto.randomUUID(), testId = crypto.randomUUID(), sending = false;
@@ -97,6 +97,7 @@ export function writeMailing({ opener = null, facts = null, accounts = null, fro
       sent(mailing);
     } catch (error) {
       sending = false;
+      if (!test) sent(null);
       if (!box.isConnected || !sheetIsOpen()) { workToast('The email was not sent. ' + error.message, { bad: true }); return; }
       foot(test ? 'test' : 'send'); say(said, error.message, true);
     }

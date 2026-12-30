@@ -94,7 +94,8 @@ const DP_KINDS = {
       ['r.do_not_contact = 1', 'Nobody may write to this person, and the record keeps that promise. Archive it instead.', 'delete']],
     gone: async (db, ids, { user, at }) => {
       const rows = await all(stmt(db, `SELECT email FROM crm_people WHERE merged_into ${dpIn} OR (id ${dpIn} AND shelf = 'deleted')`, ids));
-      return [stmt(db, `DELETE FROM crm_people WHERE merged_into ${dpIn}`, ids), dpBin(db, 'crm_people', ids), // an import does not bring them back (crm-records.mjs)
+      return [stmt(db, `DELETE FROM mailing_sends WHERE person_id IN (SELECT id FROM crm_people WHERE id ${dpIn} AND shelf = 'deleted')`, ids), // which marketing email they got
+        stmt(db, `DELETE FROM crm_people WHERE merged_into ${dpIn}`, ids), dpBin(db, 'crm_people', ids), // an import does not bring them back (crm-records.mjs)
         stmt(db, "INSERT OR IGNORE INTO crm_suppressions (email_hash, reason, created_by, created_at) SELECT value, 'erased', ?2, ?3 FROM json_each(?1)", JSON.stringify(await Promise.all(rows.map((row) => recHash(row.email.toLowerCase())))), user, at)];
     } },
   company: { group: 'people', name: 'Companies', one: 'company', area: 'other', table: 'crm_companies', at: 'r.created_at', base: 'r.merged_into IS NULL', title: 'r.name', sub: "concat_ws(' · ', r.domain, r.industry, r.city)",
@@ -180,7 +181,7 @@ const DP_KINDS = {
     links: { hr: 'r.email = (SELECT email FROM outreach_mails WHERE id = ?1) COLLATE NOCASE', role: 'r.id = (SELECT match_id FROM outreach_mails WHERE id = ?1)', job: 'r.id = (SELECT job_id FROM outreach_mails WHERE id = ?1)' }, shelf: 'archive',
     fixed: 'It says what we wrote to whom, so it cannot be deleted or changed here. Its text is changed in its round, under Hiring contacts.',
     stop: [["r.state NOT IN ('sent', 'bounced', 'stopped')", 'This email still belongs to a round. Stop the round first, under Hiring contacts.']] },
-  offer: { group: 'emails', name: 'Marketing emails', one: 'marketing email', area: 'mailings', table: 'mailing_sends', join: 'JOIN mailings g ON g.id = r.mailing_id', by: dpOf('r.email'), email: 'r.email', at: 'COALESCE(r.sent_at, r.made_at)', title: 'g.subject',
+  offer: { group: 'emails', name: 'Marketing emails', one: 'marketing email', table: 'mailing_sends', join: 'JOIN mailings g ON g.id = r.mailing_id', by: dpOf('r.email'), email: 'r.email', at: 'COALESCE(r.sent_at, r.made_at)', title: 'g.subject',
     sub: "concat_ws(' · ', NULLIF(r.first_name, ''), r.email)", state: "CASE WHEN r.left_at IS NOT NULL THEN 'left' WHEN r.state = 'waiting' AND g.state = 'stopped' THEN 'stopped' ELSE r.state END",
     states: { waiting: ['Waits', 'info'], sending: ['On its way', 'info'], sent: ['Sent', 'good'], left: ['Unsubscribed', 'warn'], failed: ['Not sent', 'bad'], skipped: ['Took it back', 'muted'], stopped: ['Stopped', 'muted'] }, find: ['g.subject', 'r.email', 'r.first_name'],
     more: '(SELECT body FROM mailings WHERE id = r.mailing_id) AS body, (SELECT by_email FROM mailings WHERE id = r.mailing_id) AS by_email', fields: [['To', 'email', 'email'], ['Sent', 'sent_at', 'when'], ['Unsubscribed', 'left_at', 'when'], ['Written by', 'by_email', 'staff']], text: 'body',

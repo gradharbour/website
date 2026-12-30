@@ -6,7 +6,7 @@
 //                 MAILING_DAY in 24 hours: the log-in codes and the emails of customers need what is left of the sender's day. Who takes the consent back before their turn is skipped
 //   never twice   a row is claimed before it goes, with the number of its lot. When the answer of the sender gets lost, the same lot goes again under the same key, and the sender knows it
 // Routes for owners and admins ('ops'), and one for the customer:
-//   GET  /api/staff/mailings          { missing, foot, limit, lot, rest, links, groups: { accounts: { can, lately, ask, no, off }, contacts, customers }, mailings }
+//   GET  /api/staff/mailings          { missing, foot, limit, lot, rest, keep, links, groups: { accounts: { can, lately, ask, no, off }, contacts, customers }, mailings }
 //   POST /api/staff/mailings/who      { accounts: [ids] } -> the same without mailings, groups: { chosen: { can, … } }: for accounts that were ticked on the Database page
 //   POST /api/staff/mailings          { id, test, to: [groups] or accounts: [ids], again, subject, body, link } -> { test: true } or { mailing }
 //   GET  /api/staff/mailings/:id      { mailing, people, more }
@@ -43,7 +43,7 @@ const mailingWho = async (env, accounts, at) => [JSON.stringify([...await teamAc
 // What somebody has to know who writes one: what is still missing, what stands at its foot, how many go out in a day, the buttons, and how many people it can go to.
 async function mailingFacts(env, accounts, at) {
   const groups = await mailingNumbers(env, accounts, at), { missing, foot } = await mailingSender(env);
-  return { missing, foot, limit: MAILING_DAY, lot: MAILING_LOT, rest: MAILING_REST_DAYS, links: Object.fromEntries(Object.entries(MAILING_LINKS).map(([key, [label]]) => [key, label])), groups };
+  return { missing, foot, limit: MAILING_DAY, lot: MAILING_LOT, rest: MAILING_REST_DAYS, keep: MAILING_KEEP_DAYS, links: Object.fromEntries(Object.entries(MAILING_LINKS).map(([key, [label]]) => [key, label])), groups };
 }
 async function mailingNumbers(env, accounts, at) {
   await recSync(env); // a form that came a moment ago counts too
@@ -191,8 +191,11 @@ async function mailingStart(env, user, data) {
       stmt(db, 'DELETE FROM mailings WHERE id = ? AND people = 0', mail.id),
     ]);
   } catch (error) {
-    if (/UNIQUE constraint failed: mailings/i.test(String(error?.message || ''))) fail(409, 'This email was sent already. It stands in the list.');
-    throw error;
+    if (!/UNIQUE constraint failed: mailings/i.test(String(error?.message || ''))) throw error;
+    // Send was pressed once more because the answer to the first press got lost: the answer says what came of that one, and nothing goes twice.
+    const first = await mailingOne(db, mail.id);
+    if (first.sender !== user.email || first.subject !== mail.subject) fail(409, 'This email was sent already. It stands in the list.');
+    return json({ mailing: first });
   }
   if (made.at(-1).meta?.changes) fail(409, 'Nobody can get it at the moment, so nothing was sent.');
   await run(workLog(db, user, 'Marketing email started', mail.id, at, { details: { subject: mail.subject, to: audience } }));
@@ -215,7 +218,9 @@ const MAILING_PEOPLE_SHOWN = 200;
 async function mailingOpen(env, id) {
   const { one, list } = readTogether(env.DB);
   const [row, people] = await Promise.all([one(`SELECT ${MAILING_ROW}, g.body FROM mailings g WHERE g.id = ?`, id),
-    list(`SELECT email, first_name AS name, state, COALESCE(sent_at, tried_at) AS at, left_at AS leftAt FROM mailing_sends WHERE mailing_id = ? ORDER BY left_at IS NULL, sent_at IS NULL, sent_at DESC, email LIMIT ${MAILING_PEOPLE_SHOWN + 1}`, id)]);
+    list(`SELECT s.email, s.first_name AS name, s.state, COALESCE(s.sent_at, s.tried_at) AS at, s.left_at AS leftAt FROM mailing_sends s WHERE s.mailing_id = ? AND NOT EXISTS (SELECT 1 FROM crm_people p WHERE p.id = s.person_id AND p.shelf = 'deleted')
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests gone JOIN candidates c ON c.id = gone.candidate_id WHERE c.email = s.email COLLATE NOCASE AND gone.goes_on IS NOT NULL)
+      ORDER BY s.left_at IS NULL, s.sent_at IS NULL, s.sent_at DESC, s.email LIMIT ${MAILING_PEOPLE_SHOWN + 1}`, id)]);
   if (!row) fail(404, 'This email was not found.');
   return json({ mailing: mailingOut(row), people: people.slice(0, MAILING_PEOPLE_SHOWN), more: people.length > MAILING_PEOPLE_SHOWN });
 }

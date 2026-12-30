@@ -321,7 +321,7 @@ const background = { experience: 'Two years of analytics work.', facts: 'Analyst
 
 customer('new1');
 const fresh = await get('new1');
-assert.deepEqual(Object.keys(fresh).sort(), ['answers', 'complete', 'cv', 'deletion', 'goesOn', 'items', 'mailbox', 'open', 'served', 'service', 'visaMax']);
+assert.deepEqual(Object.keys(fresh).sort(), ['answers', 'complete', 'cv', 'deletion', 'goesOn', 'items', 'mailbox', 'open', 'served', 'service', 'tips', 'visaMax']);
 assert.deepEqual([fresh.cv, fresh.complete, fresh.deletion, fresh.service], [null, false, false, { mode: null, revision: 0, updatedAt: null, setBy: null }]);
 assert.deepEqual(fresh.mailbox, { available: false, address: null, connected: false });
 assert.match(fresh.visaMax, /^20\d\d-\d\d-\d\d$/);

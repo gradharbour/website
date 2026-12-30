@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 124 tables with 1,342 columns, after the migration `0074_accounts_leave`.
+State: 126 tables with 1,370 columns, after the migration `0075_email_marketing`.
 
 ## How to read this page
 
@@ -20,7 +20,7 @@ State: 124 tables with 1,342 columns, after the migration `0074_accounts_leave`.
 
 - **People** (24). Customers and their form, leads, calls, contacts, companies, and the people who hire. [candidates](#candidates), [candidate_profiles](#candidate_profiles), [candidate_search_preferences](#candidate_search_preferences), [candidate_links](#candidate_links), [customer_addresses](#customer_addresses), [customer_facts](#customer_facts), [customer_setups](#customer_setups), [onboarding_drafts](#onboarding_drafts), [application_permissions](#application_permissions), [application_permission_events](#application_permission_events), [service_deletion_requests](#service_deletion_requests), [funnel_leads](#funnel_leads), [intro_calls](#intro_calls), [early_access_signups](#early_access_signups), [crm_people](#crm_people), [crm_companies](#crm_companies), [crm_activities](#crm_activities), [crm_deals](#crm_deals), [crm_lists](#crm_lists), [crm_imports](#crm_imports), [crm_suppressions](#crm_suppressions), [hiring_contacts](#hiring_contacts), [hiring_contact_optouts](#hiring_contact_optouts), [hiring_contact_sends](#hiring_contact_sends)
 - **Messages** (7). What people write to us, and what we answered: the website, the customer page, the support mailbox, WhatsApp, and employers. [public_enquiries](#public_enquiries), [support_messages](#support_messages), [support_replies](#support_replies), [inbound_mail](#inbound_mail), [wa_chats](#wa_chats), [wa_messages](#wa_messages), [employer_mails](#employer_mails)
-- **Emails** (12). What the site sends, and the mailboxes customers connected. [mail_drafts](#mail_drafts), [service_mail](#service_mail), [booking_mail](#booking_mail), [outreach_mails](#outreach_mails), [outreach_rounds](#outreach_rounds), [crm_jobs](#crm_jobs), [mail_held_counts](#mail_held_counts), [job_mailboxes](#job_mailboxes), [job_mailbox_states](#job_mailbox_states), [job_inboxes](#job_inboxes), [job_inbox_ids](#job_inbox_ids), [connect_links](#connect_links)
+- **Emails** (14). What the site sends, and the mailboxes customers connected. [mail_drafts](#mail_drafts), [mailings](#mailings), [mailing_sends](#mailing_sends), [service_mail](#service_mail), [booking_mail](#booking_mail), [outreach_mails](#outreach_mails), [outreach_rounds](#outreach_rounds), [crm_jobs](#crm_jobs), [mail_held_counts](#mail_held_counts), [job_mailboxes](#job_mailboxes), [job_mailbox_states](#job_mailbox_states), [job_inboxes](#job_inboxes), [job_inbox_ids](#job_inbox_ids), [connect_links](#connect_links)
 - **Jobs** (14). Jobs that were found, the roles chosen for a customer, and what became of every application. [matches](#matches), [match_decision_events](#match_decision_events), [applications](#applications), [application_status_events](#application_status_events), [application_updates](#application_updates), [role_adverts](#role_adverts), [role_notes](#role_notes), [interview_pages](#interview_pages), [form_questions](#form_questions), [job_finds](#job_finds), [job_fits](#job_fits), [job_searches](#job_searches), [scrape_requests](#scrape_requests), [scrape_sources](#scrape_sources)
 - **Files** (6). The CVs and letters. The files themselves stand in the file store, here is what is known about them. [candidate_cvs](#candidate_cvs), [application_cv_versions](#application_cv_versions), [cv_papers](#cv_papers), [cv_templates](#cv_templates), [cv_cleanup](#cv_cleanup), [service_file_deletions](#service_file_deletions)
 - **Team** (8). Who works here, their tasks and notices, and the log of everything that was done. [staff_tasks](#staff_tasks), [staff_task_comments](#staff_task_comments), [staff_projects](#staff_projects), [staff_activity](#staff_activity), [staff_people](#staff_people), [staff_notices](#staff_notices), [push_devices](#push_devices), [booking_access](#booking_access)
@@ -92,6 +92,8 @@ Everybody with an account. Who has, or had, a paid service (customer_services) i
 | `standing` | text | no | What was decided about an account that never had a service. Empty: nobody decided anything yet, or it is a customer. <br>`kept`: A teammate looked at it, and it stays.<br>`churned`: It is gone for now: in no list and no number of the daily work, and without automatic emails. Nothing of it is lost, and logging in brings it back. |
 | `standing_at` | text | no | When standing was set. |
 | `standing_by` | text | no | Who set standing: the email of the teammate, or self when the person pressed “Leave for now” in their dashboard. |
+| `tips` | text | no | What they answered in their dashboard to “Career tips and offers by email?”. Empty: not answered. Whether they may get one stands in crm_people.consent, whatever way they said it. <br>`yes`: They want them.<br>`no`: They do not want them, or took their yes back. |
+| `tips_at` | text | no | When they said it. |
 
 ### candidate_profiles
 
@@ -866,6 +868,56 @@ Emails the site wrote that a teammate has to read and send. Nothing in here goes
 | `shelf` | text | no | Where the row stands on the Database page. Empty: in use. <br>`archived`: Kept, but left out of the lists the team works with.<br>`deleted`: In the bin: out of every list. It can be put back for 30 days, then it is removed. |
 | `shelf_at` | text | no | When it was archived or deleted. |
 | `shelf_by` | text | no | The teammate who archived or deleted it. |
+
+### mailings
+
+Emails with tips or an offer that the team wrote for many people. They go only to people who agreed. docs/EMAIL-MARKETING.md is the guide.
+
+- One row: one email.
+- Personal data: no.
+- Kept: For ever.
+- On the Database page: not shown.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `id` | text, key | yes | The number of the email. The page makes it, so a second press on Send is known as the same one. |
+| `subject` | text | yes | The subject. |
+| `body` | text | yes | The text as the team wrote it. The greeting, the unsubscribe link and our address are added when it goes out. |
+| `link` | text | no | The button under the text. Empty: none. <br>`services`: See our services.<br>`call`: Book a call.<br>`check`: Take the fit check.<br>`dashboard`: Open my dashboard. |
+| `audience` | text | yes | JSON: who it is for, a list of accounts (without a service), contacts, customers, or chosen (accounts somebody ticked). |
+| `state` | text | yes | How far it is. <br>`going`: Some still wait for it.<br>`stopped`: A teammate stopped it.<br>`done`: Everybody had their turn. |
+| `people` | integer | yes, else `0` | For how many people it was made. |
+| `sent` | integer | yes, else `0` | How many got it. |
+| `failed` | integer | yes, else `0` | How many it could not be sent to. |
+| `skipped` | integer | yes, else `0` | How many took their yes back before it was their turn. |
+| `unsubscribed` | integer | yes, else `0` | How many pressed Unsubscribe in this email. |
+| `note` | text | no | Why it waits, in words for the team. Empty: it does not. |
+| `by_email` | text | yes | The teammate who sent it. |
+| `created_at` | text | yes | When Send was pressed. |
+| `over_at` | text | no | When it was over or stopped. |
+
+### mailing_sends
+
+Who gets a marketing email, and how far it is for each of them.
+
+- One row: one person of one email.
+- Personal data: yes.
+- Kept: 90 days after everybody had the email. Sooner when the account or the contact is deleted.
+- On the Database page: Marketing emails.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `id` | text, key | yes | The number of the email, a dot and the number of the person. |
+| `mailing_id` | text | yes | The email. Points to [mailings](#mailings).id. |
+| `person_id` | text | yes | The person in Contacts. Points to [crm_people](#crm_people).id. |
+| `email` | text | yes | The address it goes to, in small letters. |
+| `first_name` | text | yes, else empty | The name in the greeting. An empty text: Hi there. |
+| `state` | text | yes, else `waiting` | How far it is. <br>`waiting`: Not yet their turn.<br>`sending`: It was given to the sender, and the answer is not known yet.<br>`sent`: It went out.<br>`failed`: It could not be sent.<br>`skipped`: They took their yes back before it was their turn. |
+| `lot` | text | no | The ones that went to the sender in one call share this number, so the call can be made again without a second email. |
+| `tried_at` | text | no | When it was given to the sender. |
+| `sent_at` | text | no | When it went out. |
+| `left_at` | text | no | When they pressed Unsubscribe in this email. |
+| `made_at` | text | yes | When the row was made. |
 
 ### service_mail
 

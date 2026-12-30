@@ -55,8 +55,8 @@ for (const kind of names) {
     for (const item of found) {
       assert.ok(item.title && typeof item.title === 'string', kind + ' without a title');
       assert.equal(item.kind, kind);
-      const others = Object.keys(WORDS).filter((other) => other !== mark).map((other) => WORDS[other]);
-      assert.ok(!others.some((word) => JSON.stringify(item).includes(word)), `${kind}, ${place}: ${JSON.stringify(item)}`);
+      const others = Object.keys(WORDS).filter((other) => other !== mark).map((other) => WORDS[other]), { person, ...own } = item; // what went to somebody who was put away since still says their name
+      assert.ok(!others.some((word) => JSON.stringify(k.shelf ? item : own).includes(word)), `${kind}, ${place}: ${JSON.stringify(item)}`);
       records.push([kind, item.id, place]);
     }
   }
@@ -220,6 +220,7 @@ for (const kind of names.filter((name) => KINDS[name].shelf === true)) {
   assert.equal(lines(inside.logWords(k) + 'deleted for good').length, 1);
 }
 assert.equal(rows("SELECT id FROM wa_messages WHERE chat_id NOT IN (SELECT id FROM wa_chats)").length + rows("SELECT id FROM staff_task_comments WHERE task_id NOT IN (SELECT id FROM staff_tasks)").length + rows("SELECT id FROM support_replies WHERE message_id NOT IN (SELECT id FROM support_messages)").length, 0);
+assert.deepEqual(rows("SELECT id FROM mailing_sends WHERE id LIKE '%-del'"), [{ id: 'm-1.1-del' }], 'which emails a contact got goes with the contact; the account is still in its bin');
 // Somebody who was deleted for good is not brought back by the next list.
 assert.equal((await call('/api/staff/crm/imports', { method: 'POST', data: { fileName: 'fair.csv', kind: 'graduate', stage: 'prospect', rows: [{ email: 'person-del@example.net', name: 'Person Again' }] } })).added, 0);
 

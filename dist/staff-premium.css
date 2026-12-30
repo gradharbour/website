@@ -286,10 +286,10 @@ body.staff-page .s-pipeline .d-bulk {
   position: sticky; z-index: 2; bottom: 12px; order: 1; align-self: center; justify-content: center; gap: 6px 14px; max-width: 100%; margin-top: 10px; padding: 8px 16px 8px 18px; border-radius: 999px;
 }
 body.staff-page .s-pipeline .d-bulk :is(.button, .d-linkish) { min-height: 36px; }
-/* Messages: on a phone at the foot of the screen, because this page has no bar there. One about a failed save is also seen
-   over an open sheet. */
+/* Messages: on a phone at the foot of the screen, because this page has no bar there. One about a failed save, or about something
+   done in an open sheet, is also seen over that sheet. */
 @media (max-width: 520px) { body.staff-page .d-toasts { bottom: max(12px, env(safe-area-inset-bottom)); } }
-body.staff-page .d-toasts:has(.is-error) { z-index: 72; }
+body.staff-page .d-toasts:has(.is-error, .is-over) { z-index: 72; }
 body.staff-page .d-toast > span { min-width: 0; overflow-wrap: anywhere; } /* a long address wraps: it pushed Undo off a phone */
 body.staff-page .d-toast-undo { margin-left: auto; }
 body.staff-page:has(.d-bulk:not([hidden])) .d-toasts { bottom: 84px; }
