@@ -174,7 +174,7 @@ async function call(path, { method = 'GET', data, who = 'owner' } = {}, status =
 }
 const ask = async (data, status = 201) => (await call('/api/staff/scrapes', { method: 'POST', data }, status)).ask;
 const askState = async (id) => (await call('/api/staff/scrapes')).asks.find((one) => one.id === id);
-const jobsOf = async (query = '') => (await call('/api/staff/jobs-found' + query)).jobs.map((job) => job.title).sort();
+const jobsOf = async (id) => (await call('/api/staff/scrapes/' + id)).jobs.map((job) => sql.prepare('SELECT title FROM job_finds WHERE id = ?').get(job).title).sort();
 for (const id of ['owner', 'desk', 'eva']) await call('/api/account', { method: 'POST', who: id });
 await call('/api/staff/access', { method: 'PUT', data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
 
@@ -261,7 +261,7 @@ for (const host of new Set(asked.map((one) => one.host))) {
 const retry = asked.filter((one) => one.key === 'zeta.teamtailor.com/jobs.rss').map((one) => one.at);
 assert.ok(retry[1] - retry[0] >= 7000, 'its Retry-After is waited out');
 answer = await call('/api/staff/jobs-found');
-assert.deepEqual([answer.studio.employers, answer.counts.open, answer.total], [10, 20, 20]);
+assert.deepEqual([answer.studio.employers, (await call('/api/staff/jobs-found/list')).jobs.length], [10, 20]);
 assert.ok(answer.studio.at);
 answer = await call('/api/staff/scrape-sources?show=trouble');
 assert.deepEqual(answer.sources.map((one) => one.name).sort(), ['Epsilon', 'Eta', 'Theta']);
@@ -328,7 +328,7 @@ done = await askState(made.id);
 assert.deepEqual([done.state, done.found, done.listed], ['done', 1, 1], done.message);
 assert.match(done.message, /Kappa Foods is on the list of employers now \(Lever\)\. 2 open jobs in all, 1 kept \(Ireland, United Kingdom, remote in Europe\)/);
 assert.deepEqual([about('lever:kappa').chosen, about('lever:kappa').site, about('lever:kappa').name], [1, 'kappa.ie', 'Kappa Foods']);
-assert.deepEqual(await jobsOf('?ask=' + made.id), ['Baker'], 'exactly the jobs of this request');
+assert.deepEqual(await jobsOf(made.id), ['Baker'], 'exactly the jobs of this request');
 // The address of a job is enough.
 site(gh('lambda'), { jobs: [] });
 made = await ask({ kind: 'employer', value: 'https://boards.greenhouse.io/lambda/jobs/9' });
@@ -363,7 +363,7 @@ await works();
 done = await askState(made.id);
 assert.deepEqual([done.state, done.found, done.listed], ['done', 1, 1], done.message);
 assert.match(done.message, /^1 is new\./);
-assert.deepEqual(await jobsOf('?ask=' + made.id), ['Account Executive']);
+assert.deepEqual(await jobsOf(made.id), ['Account Executive']);
 // At once again: the boards are fresh, so none is read.
 asked = [];
 made = await ask({ kind: 'search', ask: { titles: ['Account Executive'], places: ['Ireland'], most: 1000 } });
@@ -622,7 +622,7 @@ assert.deepEqual(rows('SELECT studio_id, country, way, terms FROM job_finds ORDE
 countries('IE', 'GB', 'DE');
 await read();
 assert.equal(row("SELECT country FROM job_finds WHERE studio_id = 'lever:omicron:b'").country, 'DE');
-setting({ keep: ['IE'], off: ['GB', 'DE'] });
+setting({ keep: ['IE'], off: ['GB', 'DE'], offAt: new Date(clock + 1000).toISOString() });
 await read();
 assert.deepEqual(rows("SELECT studio_id AS id, status, closed_reason AS why FROM job_finds WHERE status <> 'open' ORDER BY studio_id").map((one) => one.id + ' ' + one.status + ' ' + one.why),
   ['lever:omicron:a dropped It is not in the countries that are read.', 'lever:omicron:b dropped It is not in the countries that are read.']);

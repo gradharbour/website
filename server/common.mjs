@@ -211,7 +211,7 @@ function readTogether(db) {
     waiting = [];
     try {
       const results = await batch(db, reads.map((read) => read.query));
-      reads.forEach((read, index) => read.resolve(read.pick(results[index].results || [])));
+      reads.forEach((read, index) => read.resolve(read.pick(results[index].results || [], results[index].meta)));
     } catch (error) {
       reads.forEach((read) => read.reject(error));
     }
@@ -221,7 +221,7 @@ function readTogether(db) {
     if (!waiting.length) queueMicrotask(send);
     waiting.push({ query, pick, resolve, reject });
   });
-  return { one: reader((rows) => rows[0] || null), list: reader((rows) => rows) };
+  return { one: reader((rows) => rows[0] || null), list: reader((rows) => rows), size: reader((rows, meta) => meta?.size_after || null) }; // size: how many bytes the whole database holds
 }
 
 // Text search: searchIn(column, place) is the condition, searchWays(typed) its value (null for an empty box), and the place is numbered, like ?3.

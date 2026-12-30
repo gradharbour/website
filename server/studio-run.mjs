@@ -5,7 +5,7 @@
 //   - One step is one alarm: at most SR_CALLS requests to other sites and SR_DB calls to the database (the plan allows 50 each), SR_LANES sites side by
 //     side. What is left waits for the next step, a second later. A step that dies is done again, piece by piece, so one list or website can stop nobody.
 //   - What the team set is kept and nothing else: the countries, how old an advert may be, and no entry that is no job, no advert that is over and none
-//     that stands there twice (srKept, studio-keep.mjs). The rest is not stored, and an advert that was opened and left out is not opened again.
+//     that stands there twice (studio-set.mjs, studio-keep.mjs). The rest is not stored, and an advert that was opened and left out is not opened again.
 //   - A job that is not on a board's whole list any more is closed. A list that is suddenly empty, far shorter or not there is believed the second time.
 //   - The text of an advert is read for its level, languages, sponsorship and pay (studio-words.mjs) and then forgotten.
 //   - Nothing about a customer is ever here: the object knows the request, the boards and their jobs.
@@ -20,10 +20,6 @@ const SR_FRESH_HOURS = 12;     // a search does not read a board again that was 
 const SR_SEEN_HOURS = 20;      // a job that is still on its list is marked as seen, once a day: from then on it is counted how long it is kept (retention.mjs)
 const SR_SHORT = 8;            // a list that had this many of our jobs or more, and has lost over half of them, is looked at a second time before they are closed
 const SR_TELL_MS = 8000;
-const SR_KEEP = ['IE', 'GB'];  // the countries whose jobs are kept, until the team chooses others (srSet)
-const SR_KEEP_MOST = 12;
-const SR_AGES = [7, 14, 30, 60, 90, 0], SR_AGE = 60;  // how many days ago an advert may have been posted. 0: any day
-const SR_STORES = [3, 7, 14, 30, 60, 90], SR_STORE = 7; // how many days a job is kept after its employer last showed it
 const SR_MOST = 15000;         // open jobs in all. A job takes about a kilobyte with its indexes, and the page reads them all
 const SR_NEW_DAY = 8000;       // new jobs in one day (UTC). Each writes six rows or more, and the plan allows 100,000 a day for the whole site
 const SR_REWORK = 400;         // jobs in one step when the rules for places have changed (srRework)
@@ -183,23 +179,14 @@ async function srRework(db) {
   ]);
   return rows.length === SR_REWORK;
 }
-// What the team set (Requests > What is read and kept): { keep: ['IE', 'GB'], off: [], days: 60, store: 7 }. off: countries that were taken off again.
-// oldest: the first day an advert may be from, '' for any.
-const SR_KEPT = JF_STATE + ':keep';
-const srCodes = (list) => (Array.isArray(list) ? [...new Set(list)].filter((code) => typeof code === 'string' && /^[A-Z]{2}$/.test(code) && jpLandOf(code)) : []);
-function srSet(value) {
-  const said = jfState(value), keep = srCodes(said.keep).slice(0, SR_KEEP_MOST), days = SR_AGES.includes(said.days) ? said.days : SR_AGE;
-  return { keep: keep.length ? keep : SR_KEEP, off: srCodes(said.off), days, store: SR_STORES.includes(said.store) ? said.store : SR_STORE, oldest: days ? srDays(todayInDublin(), -days) : '' };
-}
-const srKept = async (db) => srSet((await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', SR_KEPT).first())?.value);
 const srBoards = (db, before = null) => all(stmt(db, `SELECT board FROM scrape_sources WHERE state = 'on' AND (?1 IS NULL OR COALESCE(tried_at, '') < ?1) ORDER BY chosen DESC, jobs DESC, board`, before));
 
 // run: what one request still has to do. boards to read, sites to find a board for, people: sites to look for HR emails on, fills: { board: adverts to read }.
 async function srPlan(db, ask) {
   const [set, open] = await batch(db, [stmt(db, 'SELECT value FROM automation_state WHERE key = ?', SR_KEPT), stmt(db, "SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open'")]);
-  const { keep, off, days, oldest } = srSet(set.results[0]?.value);
+  const { keep, off, offAt, days, oldest } = srSet(set.results[0]?.value);
   // want: the same places by their names, as the lists of employers are asked for them. abroad: places of a search where nothing is kept.
-  const run = { id: ask.id, kind: ask.kind, at: now(), keep, off, days, oldest, had: open.results[0].n, abroad: [], want: keep.map(jpNameOf), boards: [], sites: [], people: [], fills: {}, tries: {}, sum: { read: 0, jobs: 0, created: 0, closed: 0, dropped: 0, failed: 0, people: 0, news: 0, later: 0, full: 0, left: {} }, notes: [] };
+  const run = { id: ask.id, kind: ask.kind, at: now(), keep, off, offAt, days, oldest, had: open.results[0].n, abroad: [], want: keep.map(jpNameOf), boards: [], sites: [], people: [], fills: {}, tries: {}, sum: { read: 0, jobs: 0, created: 0, closed: 0, dropped: 0, failed: 0, people: 0, news: 0, later: 0, full: 0, left: {} }, notes: [] };
   if (ask.kind === 'project') run.boards = (await srBoards(db)).map((row) => row.board);
   if (ask.kind === 'employer') run.sites = [ask.value];
   if (ask.kind === 'contacts') run.people = [ask.value];
@@ -371,11 +358,9 @@ function srRecord(source, job, at) {
     ...(text ? { level: ssLevel(job.title, text), speaks: said.speaks, speaks_plus: said.plus, written_in: said.written, visa: ssVisa(text), way: jpWay({ ...job, text }) } : {}) };
 }
 const srSource = (db, board) => stmt(db, 'SELECT board, name, site, agency, blank FROM scrape_sources WHERE board = ?', board);
-// It stands on the list of a customer: such a job stays as long as the employer shows it, however old it is, so that the team hears when it closes.
-const srUsed = (table) => `EXISTS (SELECT 1 FROM matches m WHERE m.url = ${table}.url AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined')`;
 // +status: found by the board. Without the plus SQLite goes through every open job of all employers instead, for each board again, and a reading of
 // everybody would use up what the plan allows a day.
-const srKnown = (db, board) => stmt(db, `SELECT studio_id AS id, substr(studio_id, ?3) AS number, url, title, place, status, country, speaks_plus IS NULL AS unread, posted_on AS posted, COALESCE(first_on, posted_on) AS first,
+const srKnown = (db, board) => stmt(db, `SELECT studio_id AS id, substr(studio_id, ?3) AS number, url, title, place, status, country, speaks_plus IS NULL AS unread, received_at AS came, posted_on AS posted, COALESCE(first_on, posted_on) AS first,
   ${srUsed('job_finds')} AS used FROM job_finds WHERE studio_id > ?1 AND studio_id < ?2 ORDER BY closed_at DESC`, board + ':', board + ';', board.length + 2);
 // How many jobs came new today, counted here so that no reading writes more than the plan allows.
 const srUtcDay = () => now().slice(0, 10);
@@ -457,7 +442,7 @@ async function srBoard(work, board) {
   for (const [one, job] of known) {
     const why = ids.has(one) && out.get(one);
     if (why) { drop(job, why); if (tool.fill) said[one] ||= { place: job.place || '', posted: job.posted || '', asked: false, here: false }; }
-    else if (run.off?.length && !kept.has(one) && !job.used && job.country && job.country.split(' ').every((code) => run.off.includes(code)) && !gone.some((other) => other.id === job.id)) drop(job, 'land');
+    else if (run.off?.length && !kept.has(one) && !job.used && job.country && job.came < run.offAt && job.country.split(' ').every((code) => run.off.includes(code)) && !gone.some((other) => other.id === job.id)) drop(job, 'land');
   }
   for (const why of out.values()) srCount(run, why);
   const problem = !odd ? read.note || (shut ? srMany(shut, 'job', 'jobs') + ' left out: no address of their own.' : null)

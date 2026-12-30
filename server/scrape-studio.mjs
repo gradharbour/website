@@ -17,20 +17,18 @@
 //   GET  /api/agent/scrapes        -> { asks } the requests nobody has taken yet
 //   POST /api/agent/scrapes/:id    { state: 'taken' | 'done' | 'failed', message?, found?, done?, total? } -> { ask }
 // Routes, team ('ops'):
-//   GET    /api/staff/jobs-found             ?q= &place= &employer= &level= &status= &customer= &ask= &offset= -> { jobs, total, counts, studio, asks, customers?, closed?, customer? }
-//                                              &ask=<id>: only the jobs this request found
-//                                              ?job=<id> -> { job, on: [{ role, customer, name }] }: one job in any state and whose list it is on
-//   GET    /api/staff/jobs-found/contacts    ?q= &site= &offset= -> { contacts, total }
+//   /api/staff/jobs-found...                 the job search and the people who hire (jobListRoute, job-list.mjs)
 //   GET    /api/staff/scrapes                -> { asks } how the last requests go. ?people=1: only those for hiring contacts
+//   GET    /api/staff/scrapes/:id            -> { ask, jobs }: one request, and the numbers of the jobs it found
 //   POST   /api/staff/scrapes                { kind, value?, place?, ask?, repeat? } -> { ask }
 //   DELETE /api/staff/scrapes/:id            -> { ask } cancelled, and it does not come back by itself
 //   GET, POST /api/staff/scrape-sources      the employers it reads (srStaffSources, studio-run.mjs)
+//   POST   /api/staff/scrape-keep            the countries, how old an advert may be and how long a job is kept (srStaffKeep, studio-set.mjs)
 // The jobs for one customer (suggested, added, skipped) are in job-fits.mjs.
 // Reading and checking 50 jobs takes about 2 of the Free plan's 10 ms of processor time.
 const JF_POST_JOBS = 50;
 const JF_POST_BYTES = 131072;
 const JF_READ_MAX = 300;
-const JF_PAGE = 25;
 const JF_ASKS_WAITING = 20;
 const JF_ASKS_SHOWN = 10;
 const JF_STATE = 'scrape-studio';
@@ -178,10 +176,10 @@ function jfCheckJob(record, today, oldest = '') {
   if (!url) return no('no-link');
   const domain = hcDomain(record.domain);
   const site = domain && !hcWebmail(domain) && !HC_JOB_HOST.test(domain) ? hcSite(domain) : hcRoleDomain(url);
-  const postedOn = jfPosted(record.posted, today), repostedOn = jfPosted(record.reposted, today), validUntil = jfDay(record.until);
-  const left = kpLeave({ title, type: record.type, until: validUntil, posted: (postedOn || '') > (repostedOn || '') ? postedOn : repostedOn }, today, oldest);
+  const postedOn = jfPosted(record.posted, today), repostedOn = jfPosted(record.reposted, today), validUntil = jfDay(record.until), latest = (postedOn || '') > (repostedOn || '') ? postedOn : repostedOn;
+  const left = kpLeave({ title, type: record.type, until: validUntil, posted: latest }, today, oldest);
   if (left) return no(JF_LEFT[left]);
-  const fresh = postedOn || repostedOn || jfDay(record.first_seen) || today;
+  const fresh = latest || jfDay(record.first_seen) || today;
   const mode = jfText(record.mode, 40), type = jfText(record.type, 40), way = JF_WAY.includes(record.way) ? record.way : jpWay({ mode, type, place: record.place, title }) || undefined;
   const lands = jpLands(record.place, way), country = record.here === true && !lands.split(' ').includes('IE') ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands; // from the whole place, before it is cut
   const text = typeof record.text === 'string' ? record.text : '', told = Boolean(text) || record.pay !== undefined, pay = jfText(record.pay, 120), sum = told ? kpPay(pay, text, country) : null;
@@ -482,18 +480,22 @@ function jfAskFrom(data) {
   return { kind: 'search', value: typed, place };
 }
 
+// The words of a request or a kept search are looked through for the names of our customers: neither says for whom it is. words: from jfWords.
+async function jfNamesCustomer(db, words) {
+  // The database compares the plain ones. One with an accent, a hyphen or an apostrophe is compared here, written the same way as the words.
+  const names = await all(stmt(db, `SELECT name FROM (SELECT name FROM candidate_profiles UNION ALL SELECT profile_json ->> 'name' FROM application_permissions)
+    WHERE instr(trim(name), ' ') > 0 AND (name GLOB '*[^a-zA-Z ]*' OR instr(name, '  ') > 0 OR instr(?1, ' ' || lower(trim(name)) || ' ') > 0)`, words));
+  return names.some(({ name }) => { const own = jfWords(name); return own.trim().includes(' ') && words.includes(own); });
+}
+
 async function jfStaffAsk(request, env, user) {
   const db = env.DB;
   const data = await readJson(request, 32768), { texts, ask: full = null, ...ask } = jfAskFrom(data);
   const repeat = data.repeat || null;
   if (repeat && !Object.hasOwn(JF_REPEATS, repeat)) fail(422, 'Choose when it repeats: once, weekday mornings, or twice on weekdays.');
   if (repeat && !['search', 'project'].includes(ask.kind)) fail(422, 'Only a search and reading every employer can repeat.');
-  // The words of a request are looked through for the names of our customers: no request says for whom it is.
-  const words = jfWords(...(texts || [ask.value, ask.place])), at = now();
-  // The database compares the plain ones. One with an accent, a hyphen or an apostrophe is compared here, written the same way as the words.
-  const names = await all(stmt(db, `SELECT name FROM (SELECT name FROM candidate_profiles UNION ALL SELECT profile_json ->> 'name' FROM application_permissions)
-    WHERE instr(trim(name), ' ') > 0 AND (name GLOB '*[^a-zA-Z ]*' OR instr(name, '  ') > 0 OR instr(?1, ' ' || lower(trim(name)) || ' ') > 0)`, words));
-  if (names.some(({ name }) => { const own = jfWords(name); return own.trim().includes(' ') && words.includes(own); })) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
+  const at = now();
+  if (await jfNamesCustomer(db, jfWords(...(texts || [ask.value, ask.place])))) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
   const same = "kind = ?1 AND value = ?2 AND place = ?3 AND COALESCE(ask_json, '') = COALESCE(?4, '') AND (state IN ('waiting', 'taken') OR repeat IS NOT NULL)";
   const noted = () => trackActivity(db, 'staff', user, 'Asked Scrape Studio', ask.kind, at, { details: { ...ask, ...(repeat ? { repeat } : {}) }, afterWrite: true });
   const [made, , , , there, waiting] = await batch(db, [
@@ -515,6 +517,14 @@ async function jfStaffAsk(request, env, user) {
   fail(409, `${waiting.results[0].n} requests are waiting already. Cancel one, or try again later.`);
 }
 
+// "Show its jobs": the numbers are looked up in the list the page has. Those that are not open any more are not there.
+async function jfStaffScrape(db, id) {
+  const row = await stmt(db, `SELECT ${JF_ASK_STAFF}, jobs_json AS jobs FROM scrape_requests WHERE id = ?`, id).first();
+  if (!row) fail(404, 'This request was not found.');
+  const { jobs, ...ask } = row;
+  return json({ ask: jfAskOut(ask), jobs: JSON.parse(jobs || '[]') });
+}
+
 async function jfStaffCancel(env, user, id) {
   const db = env.DB;
   const at = now();
@@ -533,12 +543,6 @@ async function jfStaffCancel(env, user, id) {
 // A customer's target roles as they typed them, and the words each one needs in a job's title.
 const jfRoles = (text) => String(text || '').split(/[,;|\n]+/).map((role) => role.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, JF_ROLES);
 const JF_JOINING = new Set(['of', 'and', 'the', 'for', 'in', 'to', 'a', 'an', 'or', 'with', 'at', 'on', 'role', 'roles', 'job', 'jobs', '&']);
-function jfRoleWords(text) {
-  const roles = String(text || '').split(/[,;|/()\n]+|\s-\s/).map((role) => [...new Set(jfWords(role).trim().split(' '))].filter((word) => word && !JF_JOINING.has(word)).slice(0, JF_ROLE_WORDS));
-  return roles.filter((words) => words.length).slice(0, JF_ROLES);
-}
-// A word is looked for at the start of a word. A short one (SDR, UX, PR) must be the whole word: PR is not "Production".
-const jfNeedle = (word) => ' ' + word + (word.length < 4 ? ' ' : '');
 // Where a customer lives, as a place to search in: "Dublin 8, Ireland" is Dublin.
 const jfTown = (location) => String(location || '').split(/[,(/]/)[0].replace(/\s+\d+\w?$/, '').trim().slice(0, 80);
 
@@ -548,113 +552,8 @@ const jfOffset = (params) => {
   return offset;
 };
 
-// One job whatever its state, with the customers who have it on their list: the address #jobs-found?job=.
-async function jfStaffOne(db, id) {
-  if (!/^\d{1,15}$/.test(id)) fail(422, 'Choose a valid job.');
-  const { one, list } = readTogether(db);
-  const [job, on] = await Promise.all([
-    one(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt, (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
-      (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists FROM job_finds j WHERE j.id = ?`, Number(id)),
-    list(`SELECT m.id AS role, m.candidate_id AS customer, ${CUSTOMER_NAME} AS name, c.email FROM job_finds j JOIN matches m ON m.url = j.url JOIN candidates c ON c.id = m.candidate_id ${customerNameJoins('m.candidate_id')}
-      WHERE j.id = ? ORDER BY m.created_at DESC LIMIT 50`, Number(id)),
-  ]);
-  if (!job) fail(404, 'This job is not here any more. It was deleted.');
-  return json({ job: { ...jfView(job), more: jfState(job.more) }, on: on.map(({ email, ...row }) => ({ ...row, name: row.name || email })) });
-}
-
-async function jfStaffList(env, url, user) {
-  const db = env.DB;
-  const ask = url.searchParams;
-  if (ask.has('job')) return jfStaffOne(db, ask.get('job'));
-  const status = ask.get('status') || 'open';
-  if (!JF_STATUSES.includes(status)) fail(422, 'Choose open, closed or dropped jobs.');
-  const offset = jfOffset(ask);
-  const params = [];
-  const value = (one) => '?' + params.push(one); // its numbered place
-  const where = [`j.status = ${value(status)}`];
-  const customerId = field(ask.get('customer'), 'Customer', 200);
-  let customer = null, person = null;
-  if (customerId) {
-    const row = await stmt(db, `SELECT c.id, c.email, p.name, s.profile_json AS profile, COALESCE(NULLIF(trim(s.profile_json ->> 'city'), ''), p.location) AS location,
-        COALESCE(NULLIF(trim(s.profile_json ->> 'roles'), ''), p.target_roles) AS targetRoles FROM candidates c
-      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_permissions s ON s.candidate_id = c.id WHERE c.id = ?`, customerId).first();
-    if (!row) fail(404, 'This customer was not found.');
-    // What they look for is what their application service says, as for the suggestions (fitPerson). The older profile only when that is empty.
-    customer = { id: row.id, name: row.name || row.email, roles: jfRoles(row.targetRoles), place: jfTown(row.location) };
-    person = fitPerson({ ...fitRows(row.profile), roles: row.targetRoles }, todayInDublin());
-    const roles = jfRoleWords(row.targetRoles);
-    // Without a target role nothing can be compared, so nothing is offered: the page asks for one.
-    where.push(roles.length ? '(' + roles.map((words) => '(' + words.map((word) => `instr(j.title_words, ${value(jfNeedle(word))}) > 0`).join(' AND ') + ')').join(' OR ') + ')' : '0');
-    where.push(`NOT EXISTS (SELECT 1 FROM matches m WHERE m.url = j.url AND m.candidate_id = ${value(row.id)})`);
-  }
-  for (const word of jfWords(field(ask.get('q'), 'Search', 100)).trim().split(' ').filter(Boolean).slice(0, 6)) {
-    const start = value(' ' + word);
-    where.push(`(instr(j.title_words, ${start}) > 0 OR instr(j.more_words, ${start}) > 0)`);
-  }
-  // The employer by its own name, not by a word anywhere: "Meta" finds "Meta" and "Meta Ireland, Ltd." and no "Metalworks".
-  const employer = field(ask.get('employer'), 'Employer', 100);
-  if (employer) where.push(`(j.company = ${value(employer)} OR instr(' ' || replace(replace(lower(j.company), ',', ' '), '.', ' ') || ' ', ${value(' ' + employer.toLowerCase().replace(/[,.]/g, ' ').trim() + ' ')}) > 0)`);
-  // The level the advert says, or its title when the advert does not say one.
-  const level = ask.get('level');
-  if (level && !JF_LEVELS.includes(level)) fail(422, 'Choose a level from the list.');
-  if (level) where.push(`(j.level = ${value(level)} OR (j.level IS NULL AND EXISTS (SELECT 1 FROM json_each(${value(JSON.stringify(FIT_LEVEL_SIGNS[level].map((word) => ' ' + word + ' ')))}) w WHERE instr(j.title_words, w.value) > 0)))`);
-  const asked = ask.get('ask') ? jfNumber(ask.get('ask')) : null;
-  if (asked) where.push(`j.id IN (SELECT value FROM json_each((SELECT jobs_json FROM scrape_requests WHERE id = ${value(asked)})))`);
-  const place = field(ask.get('place'), 'Place', 80);
-  if (place) where.push(`(j.way = 'remote' OR ${searchIn('j.place', value(searchWays(place)))})`);
-  const { one, list } = readTogether(db);
-  const filter = where.join(' AND ');
-  const at = now();
-  const [jobs, total, counts, state, sources, asks, customers, closed, fresh] = await Promise.all([
-    list(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt,
-        (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
-        (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists
-      FROM job_finds j WHERE ${filter} ORDER BY j.fresh_on DESC, j.id DESC LIMIT ${JF_PAGE} OFFSET ?${params.length + 1}`, ...params, offset),
-    one(`SELECT COUNT(*) AS n FROM job_finds j WHERE ${filter}`, ...params),
-    one(`SELECT COALESCE(SUM(status = 'open'), 0) AS open, COALESCE(SUM(status = 'open' AND received_at >= ?1), 0) AS newToday,
-        COALESCE(SUM(status = 'closed' AND closed_at >= ?2), 0) AS closedWeek FROM job_finds`, agentDayStart(), new Date(Date.parse(at) - 7 * 86400000).toISOString()),
-    one('SELECT value FROM automation_state WHERE key = ?', JF_STATE),
-    one("SELECT COUNT(*) AS n FROM scrape_sources WHERE state = 'on'"),
-    list(JF_ASKS_LAST),
-    // Whom new roles may be found for today: the service is on, a paid one covers finding jobs, and they are not leaving.
-    offset ? null : list(`SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, ${fitWaiting('c.id')} AS suggested FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
-      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE s.mode = 'active' AND EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = c.id
-        AND x.removed_at IS NULL AND x.expires_on >= ? AND x.service IN ('${AGENT_KIND_SERVICES.match.join("', '")}'))
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`, todayInDublin()),
-    offset ? null : fitClosedLately(list, at),
-    user.isOwner ? list(JF_NEWS, new Date(Date.parse(at) - JF_NEWS_DAYS * 86400000).toISOString()) : null,
-  ]);
-  const studio = jfState(state?.value);
-  // For one customer every job says what speaks against it, so nobody has to add it to find out.
-  return json({ jobs: jobs.map((job) => ({ ...jfView(job), more: jfState(job.more), ...(person?.roles.length ? { against: fitJob(job, person).stop ?? null } : {}) })), total: total.n, counts, studio: { at: studio.at || null, employers: sources.n, ...(fresh ? { news: fresh.map((row) => row.name), contract: studio.contract || null, ours: JF_CONTRACT } : {}) }, asks: asks.map(jfAskOut),
-    ...(customers ? { customers, closed } : {}), ...(customer ? { customer } : {}) });
-}
-
 function jfState(value) {
   try { return JSON.parse(value || '{}') || {}; } catch { return {}; }
-}
-
-// Every hiring contact, not only those of roles already sent (applydesk-contacts.mjs has those, with the drafts). People before inboxes.
-async function jfStaffContacts(env, url) {
-  const ask = url.searchParams;
-  const offset = jfOffset(ask);
-  const params = [];
-  const value = (one) => '?' + params.push(one);
-  const where = ['1'];
-  const typed = ask.get('site') ? hcSite(hcDomain(ask.get('site'))) : '';
-  if (ask.get('site') && !typed) fail(422, 'Enter the employer’s website.');
-  if (typed) where.push(`company_domain = ${value(typed)}`);
-  for (const word of field(ask.get('q'), 'Search', 100).split(/\s+/).filter(Boolean).slice(0, 6)) {
-    where.push(searchIn("concat_ws(' ', full_name, title, company, email)", value(searchWays(word))));
-  }
-  const { one, list } = readTogether(env.DB);
-  const [contacts, total] = await Promise.all([
-    list(`SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind, verification, source, updated_at AS updatedAt FROM hiring_contacts
-      WHERE ${where.join(' AND ')} ORDER BY CASE kind WHEN 'hr' THEN 0 WHEN 'talent' THEN 0 WHEN 'hiring-manager' THEN 1 WHEN 'other' THEN 2 ELSE 3 END,
-        CASE verification WHEN 'printed' THEN 0 WHEN 'vendor' THEN 1 WHEN 'pattern' THEN 2 ELSE 3 END, company, email LIMIT ${JF_PAGE} OFFSET ?${params.length + 1}`, ...params, offset),
-    one(`SELECT COUNT(*) AS n FROM hiring_contacts WHERE ${where.join(' AND ')}`, ...params),
-  ]);
-  return json({ contacts: contacts.map((contact) => ({ ...contact, kindLabel: HC_KINDS[contact.kind], verificationLabel: HC_VERIFICATION[contact.verification] })), total: total.n });
 }
 
 // The line for the owners when it stops coming (opsProblems). No key: it is switched off, not late.
@@ -694,8 +593,7 @@ async function scrapeStudioAgentRoute(request, env, url, agent) {
 async function scrapeStudioStaffRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
-  if (pathname === '/api/staff/jobs-found' && method === 'GET') return jfStaffList(env, url, user);
-  if (pathname === '/api/staff/jobs-found/contacts' && method === 'GET') return jfStaffContacts(env, url);
+  if (pathname.startsWith('/api/staff/jobs-found')) return jobListRoute(request, env, url, user);
   if (pathname === '/api/staff/scrapes' && method === 'GET') {
     const asks = await all(stmt(env.DB, url.searchParams.get('people') === '1' ? JF_ASKS_LAST.replace('ORDER BY', "WHERE kind = 'contacts' ORDER BY") : JF_ASKS_LAST));
     return json({ asks: asks.map(jfAskOut) });
@@ -707,7 +605,9 @@ async function scrapeStudioStaffRoute(request, env, url, user) {
   }
   if (pathname === '/api/staff/scrape-sources' && method === 'GET') return srStaffSources(env, url);
   if (pathname === '/api/staff/scrape-sources' && method === 'POST') return srStaffSource(request, env, user);
+  if (pathname === '/api/staff/scrape-keep' && method === 'POST') return srStaffKeep(request, env, user);
   const one = pathname.match(/^\/api\/staff\/scrapes\/([^/]+)$/);
+  if (one && method === 'GET') return jfStaffScrape(env.DB, jfNumber(one[1]));
   if (one && method === 'DELETE') return jfStaffCancel(env, user, jfNumber(one[1]));
   return null;
 }

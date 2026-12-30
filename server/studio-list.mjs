@@ -1,7 +1,7 @@
 // Scrape Studio inside GradHarbour: the employers it starts with (docs/SCRAPE-STUDIO.md). Public job lists only: "name on the board" or "name on the board=name
 // of the employer", * for an employer the team picked, ~ for a recruitment agency. All of them were read once on 30 December 2026 and had an open job in
 // Ireland then, or were picked. The table scrape_sources takes a new SO_VERSION in once and keeps what the team changed since.
-const SO_VERSION = '2026-12-30';
+const SO_VERSION = '2026-12-30 with the United Kingdom';
 const SO_LIST = {
   greenhouse: '*stripe|*intercom|*datadog|*okta|*twilio|*cloudflare|*mongodb=MongoDB|*dropbox|*gitlab=GitLab|*airbnb|*pinterest|*toast|*samsara|*squarespace|*elastic|*asana|*databricks|*fivetran|*pagerduty=PagerDuty|*zscaler|'
     + '*coinbase|~pulse=Pulse Healthcare|~liquidpersonnel=Liquid Personnel|canonical_managed_posts=Canonical|andurilindustries=Anduril Industries|keepersecurity=Keeper Security|krollbondratingagency=KBRA|sumup=SumUp|'
@@ -42,7 +42,7 @@ const SO_LIST = {
   personio: '*fmi=FMI|*output-sports|*elgin-energy|*screen-ireland|*medmark|*orchard-care-group=Orchard Care|*spectrum-life|football-association-of-ireland=Football Association of Ireland|mko=MKO|open|'
     + 'csconsulting=CS Consulting Group Civil & Structural Engineers|lindalgroup|cafico-international|meiragtx=MeiraGTx|principal33|exaktera|dilloneustace=Dillon Eustace|bounce-insights|dm-financial|gdg|keelvar|desotec|'
     + 'cluid=Clúid|ilias-solutions|md7-international-communications|prewave|teamwork=Teamwork.com|sungrow-emea=Sungrow Europe|umotif=uMotif',
-  amazon: '*IRL=Amazon',
+  amazon: '*IRL=Amazon|*GBR=Amazon (United Kingdom)',
   tiktok: '*CT_37=TikTok',
   recruitee: 'sparcareers=SPAR|macecareers=MACE Ireland|londiscareers=LONDIS Ireland|eurosparcareers=EUROSPAR Ireland|~jobs.startmonday.ie=Start Monday|affideaireland=Affidea Ireland|~jobs.rebootmonkey.com=RM Staffing|'
     + 'bwgfoods=BWG Foods|h2r=H2R|~woodstonpersonnel=Woodston Personnel|medica=Medica Group|dckgroup=DCK Group|tether=Tether Operations|8westconsulting=8 West Consulting|distilled|itxuklimited=INDITEX|'

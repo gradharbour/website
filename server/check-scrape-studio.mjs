@@ -3,12 +3,12 @@ import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
 // Scrape Studio and Operations (docs/SCRAPE-STUDIO.md). Part 1: the rules for one job. Part 2: the worker: what a Scrape Studio key
-// opens, jobs in, closed jobs, the list for agents, requests from the team, the staff list with its filters and hiring contacts,
-// the alert, the clean-up, and that nothing about a customer ever goes back. Fictional people and companies only.
+// opens, jobs in, closed jobs, the list for agents, requests from the team, the alert, the clean-up, and that nothing about a
+// customer ever goes back. The job search is in check-job-list.mjs and check-jobs-page.mjs. Fictional people and companies only.
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probeFile = new URL('../dist/server/scrape-studio-probe.mjs', import.meta.url);
 await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  'export const __probe = { check: jfCheckJob, words: jfRoleWords, problems: opsProblems, retention: retentionRun };\nexport default createWorker('));
+  'export const __probe = { check: jfCheckJob, problems: opsProblems, retention: retentionRun };\nexport default createWorker('));
 const { __probe: P, default: worker } = await import(probeFile.href);
 await rm(probeFile);
 
@@ -66,12 +66,6 @@ assert.deepEqual([row({ pay: 'Competitive' }), row({ pay: 'Grade 4 to 7' })].map
 assert.deepEqual([row({ pay: '', text: 'Salary: €40,000 to €50,000 a year' }), row({ pay: undefined })].map((one) => [one.payLow, one.payHigh, 'payLow' in one, JSON.stringify(one).includes('Salary')]), [[40000, 50000, true, false], [undefined, undefined, false, false]],
   'the pay is read from the words of the advert, which go no further. Not a word about it: what is known stays');
 assert.deepEqual(['mode', 'type'].filter((name) => name in tidy), [], 'the employer\'s own words for them are not kept');
-// The words of a customer's target roles: each role on its own, short joining words left out.
-assert.deepEqual(P.words('Sales Development Representative (SDR), Account Executive; Head of Sales / BDR'),
-  [['sales', 'development', 'representative'], ['sdr'], ['account', 'executive'], ['head', 'sales'], ['bdr']]);
-assert.deepEqual(P.words(''), []);
-assert.deepEqual(P.words('R&D engineer, C++ developer, UX'), [['r&d', 'engineer'], ['c++', 'developer'], ['ux']]);
-assert.equal(P.words(Array.from({ length: 30 }, (_, i) => 'role' + i).join(', ')).length, 8, 'at most eight roles are compared');
 
 // ---------- Part 2: the worker ----------
 const sql = new DatabaseSync(':memory:');
@@ -369,7 +363,7 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   assert.deepEqual(JSON.parse(kept.more_json), { level: 'principal', needs_language: 'de gsw', remote_days: '3', benefits: 'Bike, Pension', about: 'a long text, not kept', recruiter: 'an address or a number, not kept', phone: 'an address or a number, not kept', deep: 'several values', constructor: 'odd' });
   assert.deepEqual((await list(owner)).news, ['board newboard', 'field about', 'field benefits', 'field constructor', 'field deep', 'field phone', 'field recruiter', 'field remote_days', 'language gsw', 'level principal']);
   assert.deepEqual([(await list(owner)).contract, (await list(as('admin'))).news, (await list(as('admin'))).contract], [3, undefined, undefined], 'only an owner reads it');
-  assert.equal((await call('/api/staff/jobs-found?q=Representative')).jobs.find((j) => j.url === 'https://acme.ie/later').more.remote_days, '3');
+  assert.equal((await call('/api/staff/jobs-found?job=' + kept.id)).job.more.remote_days, '3', 'and is read beside the opened job');
   assert.ok(!('more' in (await agent('/api/agent/jobs?status=all', { auth: agentKey })).jobs.find((j) => j.url === 'https://acme.ie/later')), 'the agents get what the contract names');
   assert.equal((await post({ contract: 3, jobs: [later({ remote_days: 4 })] })).counts.unchanged, 1, 'a change in what we do not know is no news');
   // Nobody's name, address or number comes in by an unknown field, and none becomes a word of the line for owners.
@@ -515,39 +509,9 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
 // 5. The team's list.
 await call('/api/staff/jobs-found', { headers: {} }, 401);
 for (const headers of [as('eva'), as('desk')]) await call('/api/staff/jobs-found', { headers }, 403);
-calls = 0;
 const list = await call('/api/staff/jobs-found', { headers: as('admin') });
-assert.ok(calls <= 8, 'the page needs few database calls: ' + calls);
-assert.equal(list.total, 103);
-assert.equal(list.jobs.length, 25);
-assert.deepEqual(list.jobs.slice(0, 2).map((j) => j.company), ['Globex Teoranta', 'Acme'], 'the newest adverts first');
-assert.equal(list.counts.open, 103);
-assert.equal(list.counts.newToday, 103);
-assert.equal(list.counts.closedWeek, 0, 'dropped jobs were never real openings');
 assert.deepEqual([Object.keys(list.studio).sort(), Boolean(list.studio.at)], [['at', 'employers'], true], 'when it read last and how many employers it reads; the contract is for owners');
 assert.deepEqual(list.asks.map((a) => [a.kind, a.state]), [['contacts', 'waiting'], ['search', 'cancelled'], ['employer', 'failed'], ['project', 'done']], 'the last requests, newest first');
-assert.equal((await call('/api/staff/jobs-found?offset=100')).jobs.length, 3);
-const search1 = await call('/api/staff/jobs-found?q=' + encodeURIComponent('acme sales'));
-assert.deepEqual(search1.jobs.map((j) => j.title), ['Sales Development Representative'], 'every word must be there, in any order');
-assert.equal((await call('/api/staff/jobs-found?q=' + encodeURIComponent('100% _x'))).total, 0, 'signs with a meaning in SQL are only text');
-assert.deepEqual((await call('/api/staff/jobs-found?place=cork')).jobs.map((j) => j.company), ['Globex Teoranta', 'Acme'], 'a place, and what can be done from anywhere');
-const oldPlace = sql.prepare("SELECT place FROM job_finds WHERE company = 'Globex Teoranta'").get().place;
-sql.prepare("UPDATE job_finds SET place = 'Łódź' WHERE company = 'Globex Teoranta'").run();
-for (const place of ['lodz', 'Łódź', 'ŁÓDŹ']) assert.deepEqual((await call('/api/staff/jobs-found?place=' + encodeURIComponent(place))).jobs.map((j) => j.company), ['Globex Teoranta', 'Acme'], 'a place with marks: ' + place);
-assert.deepEqual((await call('/api/staff/jobs-found?q=acme&place=cork')).jobs.map((j) => j.company), ['Acme'], 'a word and a place together');
-sql.prepare("UPDATE job_finds SET place = ? WHERE company = 'Globex Teoranta'").run(oldPlace);
-assert.deepEqual((await call('/api/staff/jobs-found?status=dropped')).jobs.map((j) => j.company), ['Initech']);
-const filtered = async (query) => (await call('/api/staff/jobs-found?' + query)).jobs.map((j) => j.company);
-assert.deepEqual(await filtered('employer=acme'), ['Acme', 'Acme'], 'an employer by its name');
-assert.deepEqual(await filtered('employer=globex'), ['Globex Teoranta']);
-assert.deepEqual([await filtered('employer=glob'), await filtered('employer=sales'), await filtered('employer=cork')], [[], [], []], 'not by a part of a word, a title or a place');
-assert.deepEqual(await filtered('employer=' + encodeURIComponent('Bulk & Sons') + '&offset=99'), ['Bulk & Sons'], 'signs in a name');
-put("UPDATE job_finds SET level = 'senior' WHERE studio_id = 'lever:globex:7'");
-assert.deepEqual([await filtered('level=senior'), await filtered('level=head')], [['Globex Teoranta'], []]);
-put("UPDATE job_finds SET level = NULL WHERE studio_id = 'lever:globex:7'");
-await call('/api/staff/jobs-found?level=boss', {}, 422);
-await call('/api/staff/jobs-found?status=odd', {}, 422);
-await call('/api/staff/jobs-found?offset=-1', {}, 422);
 // The customers to choose from: only those we may find new roles for today (service on and paid, not leaving).
 assert.deepEqual(list.customers, []);
 const serve = (id, service, ends) => sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
@@ -556,50 +520,14 @@ for (const id of ['eva', 'liam']) sql.prepare("INSERT INTO application_permissio
 serve('eva', 'application-support', '2199-01-01');
 serve('liam', 'interview-prep', '2199-01-01');
 serve('liam', 'job-search', '2026-12-02');
-assert.deepEqual((await call('/api/staff/jobs-found')).customers, [{ id: 'eva', name: 'Eva Example', suggested: 0 }], 'not one whose service that finds jobs has ended');
-assert.equal((await call('/api/staff/jobs-found?offset=25')).customers, undefined, 'only with the first page');
-// For one customer: roles that fit what they look for, without the ones already on their list.
-const forEva = await call('/api/staff/jobs-found?customer=eva');
-assert.deepEqual(forEva.jobs.map((j) => j.title), ['Account Executive, SMB', 'Sales Development Representative']);
-assert.deepEqual(forEva.customer, { id: 'eva', name: 'Eva Example', roles: ['Sales Development Representative (SDR)', 'Account Executive'], place: 'Dublin' });
-await call('/api/staff/jobs-found?customer=nobody', {}, 404);
-const target = forEva.jobs[1];
+assert.deepEqual((await call('/api/staff/jobs-found')).customers.map((one) => [one.id, one.name]), [['eva', 'Eva Example']], 'not one whose service that finds jobs has ended');
+const target = stored("title = 'Sales Development Representative' AND status = 'open'")[0];
 await call('/api/staff/matches', { method: 'POST', headers: as('admin'), data: { candidateId: 'eva', company: target.company, role: target.title, location: target.place, url: target.url, notes: '' } }, 201);
-const after = await call('/api/staff/jobs-found?customer=eva');
-assert.deepEqual(after.jobs.map((j) => j.title), ['Account Executive, SMB'], 'a job on their list is not offered again');
-assert.equal((await call('/api/staff/jobs-found?q=representative')).jobs[0].onLists, 1);
-assert.equal((await call('/api/staff/jobs-found?customer=liam')).jobs[0].title, 'Staff Nurse');
-sql.prepare("UPDATE candidate_profiles SET target_roles = 'PR, UX' WHERE candidate_id = 'liam'").run();
-assert.equal((await call('/api/staff/jobs-found?customer=liam')).total, 0, 'PR is not "Production": a short word must stand alone');
-sql.prepare("UPDATE candidate_profiles SET target_roles = 'operatives, warehouse operative' WHERE candidate_id = 'liam'").run();
-assert.equal((await call('/api/staff/jobs-found?customer=liam')).total, 100, 'a longer word may have an ending');
-sql.prepare("UPDATE candidate_profiles SET target_roles = '' WHERE candidate_id = 'liam'").run();
-const noRoles = await call('/api/staff/jobs-found?customer=liam');
-assert.equal(noRoles.total, 0);
-assert.deepEqual(noRoles.customer.roles, [], 'without a target role nothing can be compared: the page says so');
 // Nothing about a customer goes back to Scrape Studio, whatever happens here.
 const answer = JSON.stringify([await post({ jobs: [job({ title: 'Sales Development Representative II' })] }), await agent('/api/agent/jobs?status=all'), await agent('/api/agent/scrapes')]);
 assert.ok(!/eva|liam|example\.com|onLists|admin@/i.test(answer), 'no customer and no teammate in any answer');
 
-// 6. Hiring contacts of the employers: how many a job has, and a search over all of them.
-const person = (email, extra = {}) => ({ email, full_name: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', company_domain: 'acme.ie', kind: 'talent', verification: 'printed', source: 'Site', do_not_contact: false, opted_out_at: null, ...extra });
-await agent('/api/agent/contacts', { method: 'POST', data: { contacts: [person('nora@acme.ie'), person('jobs@acme.ie', { full_name: null, title: null, kind: 'inbox' }),
-  person('sile@globex.ie', { full_name: 'S\u00edle Ryan', title: 'HR Manager', company: 'Globex', company_domain: 'globex.ie', kind: 'hr', verification: 'pattern' })] } });
-assert.equal((await call('/api/staff/jobs-found?q=nurse')).jobs[0].contacts, 2);
-for (const headers of [as('eva'), as('desk')]) await call('/api/staff/jobs-found/contacts', { headers }, 403);
-const people = await call('/api/staff/jobs-found/contacts');
-assert.equal(people.total, 3);
-assert.deepEqual((await call('/api/staff/jobs-found/contacts?q=sile')).contacts.map((c) => c.email), ['sile@globex.ie'], 'with or without the fada');
-sql.prepare("UPDATE hiring_contacts SET full_name = 'Jürgen Groß' WHERE email = 'sile@globex.ie'").run();
-for (const text of ['jurgen', 'Groß Jürgen', 'GROSS', 'globex groß']) assert.deepEqual((await call('/api/staff/jobs-found/contacts?q=' + encodeURIComponent(text))).contacts.map((c) => c.email), ['sile@globex.ie'], 'a person with marks: ' + text);
-assert.equal((await call('/api/staff/jobs-found/contacts?site=globex.ie&q=jurgen')).total, 1, 'an employer and a name together');
-sql.prepare("UPDATE hiring_contacts SET full_name = 'Síle Ryan' WHERE email = 'sile@globex.ie'").run();
-assert.deepEqual((await call('/api/staff/jobs-found/contacts?site=acme.ie')).contacts.map((c) => c.email), ['nora@acme.ie', 'jobs@acme.ie'], 'people before inboxes');
-assert.deepEqual(Object.keys(people.contacts[0]).sort(), ['company', 'companyDomain', 'email', 'fullName', 'id', 'kind', 'kindLabel', 'source', 'title', 'updatedAt', 'verification', 'verificationLabel'].sort());
-await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', data: { email: 'nora@acme.ie' } });
-assert.deepEqual((await call('/api/staff/jobs-found/contacts?site=acme.ie')).contacts.map((c) => c.email), ['jobs@acme.ie'], 'somebody who does not want to be written to is gone');
-
-// 7. The owners hear when Scrape Studio stops coming; a clean-up keeps the list small.
+// 6. The owners hear when Scrape Studio stops coming; a clean-up keeps the list small.
 const keysOf = async () => (await P.problems(env, new Date().toISOString())).map((p) => p.key);
 assert.ok(!(await keysOf()).includes('scrape-studio:late'));
 const setSeen = (iso) => sql.prepare("UPDATE automation_state SET value = json_set(value, '$.at', ?), updated_at = ? WHERE key = 'scrape-studio'").run(iso, iso);
@@ -644,149 +572,11 @@ sql.prepare('UPDATE job_finds SET received_at = ?1, checked_at = NULL, listed_at
 const highest = sql.prepare('SELECT MAX(id) AS id FROM job_finds').get().id;
 await P.retention(env);
 assert.deepEqual(stored().map((r) => [r.id, r.status]), [[highest, 'dropped']], 'and nobody sees it any more');
-asBefore();
-sql.prepare("DELETE FROM job_finds WHERE studio_id IN ('bulk:1', 'bulk:3', 'bulk:9')").run();
-sql.prepare("UPDATE job_finds SET posted_on = fresh_on, valid_until = NULL WHERE studio_id IN ('bulk:7', 'bulk:8')").run();
 assert.equal(outside, 0, 'the worker never calls anybody for this');
 
-// ---------- Part 3: the page (Operations > Jobs found), with clicks ----------
+// ---------- Part 3: making its key (Team > agents), with clicks ----------
 const { openPage } = await import('../scripts/page-probe.mjs');
 const site = (path, init = {}) => worker.fetch(new Request(origin + path, { ...init, headers: { origin, ...as('admin'), 'CF-Connecting-IP': '192.0.2.9', ...init.headers } }), env);
-let broken = false;
-const page = await openPage({ html: ['jobs-found'], modules: ['staff-jobs-found.js'], session: { role: 'admin', email: 'admin@example.com', can: ['ops'] },
-  fetch: (path, init) => (broken ? Promise.resolve(new Response('{"error":"Try again later."}', { status: 503, headers: { 'content-type': 'application/json' } })) : site(path, init)) });
-const at$ = (id) => page.document.getElementById(id);
-page.start();
-await page.settle();
-assert.deepEqual(page.requests, [], 'nothing is asked for before the tab opens');
-page.show('jobs-found');
-const root = at$('jf-root');
-const rows = () => root.querySelectorAll('.jf-job');
-await page.until(() => rows().length, 'the first jobs');
-assert.deepEqual(page.requests, ['GET /api/staff/jobs-found']);
-assert.equal(rows().length, 25);
-assert.match(at$('jf-status').textContent, /Last read .* 99 open/);
-assert.doesNotMatch(at$('jf-status').textContent, /New from Scrape Studio/);
-assert.match(rows()[0].textContent, /Account Executive, SMB.*Globex Teoranta.*Cork/s);
-// More, and a search.
-page.button('Show 25 more', root).click();
-await page.until(() => rows().length === 50, 'the next page');
-page.field('Search', root).write('acme');
-at$('jf-search').submit();
-await page.until(() => rows().length === 2, 'the search');
-assert.match(at$('jf-found').textContent, /^2 jobs/);
-// Opened: the facts, the advert, and the employer's contacts, asked for once and only now.
-const nurse = rows().find((item) => item.textContent.includes('Nurse'));
-assert.ok(!page.requests.some((line) => line.includes('/contacts')));
-const more = nurse.querySelector('details');
-more.open = true; more.dispatchEvent(new Event('toggle'));
-await page.until(() => nurse.textContent.includes('jobs@acme.ie'), 'the contacts');
-assert.equal(page.link('Open advert', nurse).href, 'https://careers.acme.ie/jobs/nurse');
-assert.equal(page.requests.filter((line) => line.includes('/contacts')).length, 1);
-// For one customer: their roles, their town as a filter, and one press puts a job on their list.
-page.field('Search', root).write('');
-page.field('Jobs for', root).write('eva');
-page.field('Jobs for', root).dispatchEvent(new Event('change'));
-await page.until(() => page.requests.at(-1) === 'GET /api/staff/job-fits?customer=eva', 'her suggestions first');
-page.button('All jobs', at$('jf-fits')).click();
-await page.until(() => page.requests.at(-1).includes('customer=eva') && rows().length === 1 && rows()[0].textContent.includes('Account Executive'), 'the jobs for one customer');
-assert.match(at$('jf-found').textContent, /Sales Development Representative \(SDR\), Account Executive/);
-page.button('Add to Eva\u2019s list', rows()[0]).click();
-await page.until(() => /On Eva\u2019s list/.test(rows()[0].textContent), 'the added job');
-const made = sql.prepare("SELECT company, role, location, notes FROM matches WHERE candidate_id = 'eva' AND url = 'https://jobs.lever.co/globex/7'").get();
-assert.deepEqual({ ...made }, { company: 'Globex Teoranta', role: 'Account Executive, SMB', location: 'Cork', notes: '' }, 'nothing in the notes: the customer can read them');
-assert.equal(sql.prepare("SELECT q.state FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.url = 'https://jobs.lever.co/globex/7'").get().state, 'ready-to-decide');
-// All hiring contacts.
-at$('jf-tab-people').click();
-await page.until(() => root.querySelectorAll('.jf-person').length === 2, 'the contacts tab');
-page.field('Search', at$('jf-people')).write('sile');
-at$('jf-people-search').submit();
-await page.until(() => root.querySelectorAll('.jf-person').length === 1, 'one contact');
-assert.match(root.querySelectorAll('.jf-person')[0].textContent, /S\u00edle Ryan.*HR Manager.*Globex.*sile@globex\.ie/s);
-// Requests: ask, see it wait, cancel it. A mistake is said at the form and nothing is lost.
-at$('jf-tab-requests').click();
-const form = at$('jf-ask');
-page.field('What', form).choose('search');
-page.field('Job titles', form).write('jobs for eva@example.com');
-form.submit();
-await page.until(() => /Never a customer/.test(at$('jf-ask-feedback').textContent), 'the refusal');
-assert.equal(page.field('Job titles', form).value, 'jobs for eva@example.com');
-page.field('Job titles', form).write('Data Analyst');
-page.field('Places', form).write('Galway');
-page.field('Level', form).write('junior, mid');
-// One press asks. What was asked stands under the request, and the form is empty for the next one.
-form.submit();
-await page.until(() => root.querySelectorAll('.jf-request').some((item) => /Data Analyst.*Galway.*Waiting/s.test(item.textContent)), 'the request');
-assert.match(root.querySelectorAll('.jf-request')[0].querySelector('dl').textContent, /Job titlesData AnalystPlacesGalwayLevelJunior, Mid level/);
-assert.doesNotMatch(root.querySelectorAll('.jf-request')[0].textContent, /eva|null/i);
-assert.equal(page.field('Job titles', form).value, '');
-page.button('Cancel', root.querySelectorAll('.jf-request')[0]).click();
-await page.until(() => /Cancelled/.test(root.querySelectorAll('.jf-request')[0].textContent), 'the cancelled request');
-assert.ok(!page.button('Cancel', root.querySelectorAll('.jf-request')[0]));
-// What a finished request found opens as a list of exactly these jobs, and every other filter brings all jobs back.
-{
-  const nurseId = sql.prepare("SELECT id FROM job_finds WHERE title = 'Staff Nurse' AND status = 'open'").get().id;
-  sql.prepare("UPDATE scrape_requests SET state = 'done', done_at = ?, found = 1, jobs_json = ?, message = '1 employer read.' WHERE id = (SELECT MAX(id) FROM scrape_requests)").run(new Date().toISOString(), JSON.stringify([nurseId]));
-  at$('jf-tab-jobs').click();
-  page.button('Refresh', root).click();
-  await page.until(() => page.button('Show 1 job', root), 'the finished request');
-  at$('jf-tab-requests').click();
-  assert.ok(root.querySelectorAll('.jf-request').some((item) => /Data Analyst.*Done.*1 found.*1 employer read/s.test(item.textContent)));
-  page.button('Show 1 job', root).click();
-  await page.until(() => !at$('jf-jobs').hidden && rows().length === 1 && /Staff Nurse/.test(rows()[0].textContent), 'the jobs of the request');
-  assert.match(at$('jf-found').textContent, /^1 open job from “Job search: Data Analyst in Galway”/);
-  page.button('Show all jobs', root).click();
-  await page.until(() => rows().length === 25, 'all jobs again');
-}
-// The employers it reads: found by name, stopped and read again, and their jobs one press away.
-{
-  assert.ok(!page.requests.some((line) => line.includes('/scrape-sources')), 'not asked for before the part is opened');
-  at$('jf-tab-employers').click();
-  const box = at$('jf-employers'), employers = () => box.querySelectorAll('.jf-employer');
-  await page.until(() => employers().length === 25, 'the first employers');
-  assert.match(box.textContent, /Scrape Studio reads \d{3} employers/);
-  put("UPDATE scrape_sources SET name = 'Acme', jobs = 2, read_at = ? WHERE board = 'greenhouse:stripe'", new Date().toISOString());
-  page.field('Search', box).write('greenhouse stripe');
-  at$('jf-employers-search').submit();
-  await page.until(() => employers().length === 1, 'one employer');
-  assert.match(employers()[0].textContent, /Acme.*Greenhouse.*read /s);
-  assert.equal(page.link('Greenhouse', employers()[0]).href, 'https://job-boards.greenhouse.io/stripe');
-  page.button('Stop', employers()[0]).click();
-  await page.until(() => /is not read any more/.test(at$('jf-employers-feedback').textContent), 'stopped');
-  assert.equal(sql.prepare("SELECT state FROM scrape_sources WHERE board = 'greenhouse:stripe'").get().state, 'off');
-  page.button('Read again', employers()[0]).click();
-  await page.until(() => /is read again/.test(at$('jf-employers-feedback').textContent), 'read again');
-  assert.equal(sql.prepare("SELECT state FROM scrape_sources WHERE board = 'greenhouse:stripe'").get().state, 'on');
-  page.button('2 jobs', employers()[0]).click();
-  await page.until(() => !at$('jf-jobs').hidden && rows().length > 0 && rows().every((one) => /Acme/.test(one.textContent)), 'the jobs of this employer');
-  at$('jf-tab-employers').click();
-  page.button('Add an employer', box).click();
-  assert.ok(!at$('jf-requests').hidden && page.field('What', form).value === 'employer', 'the form for one employer');
-  page.field('Employer', root).write('');
-  at$('jf-tab-jobs').click();
-}
-// When the server does not answer, the page says so, keeps what it shows and can be tried again.
-at$('jf-tab-jobs').click();
-broken = true;
-page.button('Refresh', root).click();
-await page.until(() => /Try again later/.test(at$('jf-feedback').textContent), 'the error');
-broken = false;
-page.button('Refresh', root).click();
-await page.until(() => at$('jf-feedback').hidden, 'the error is gone');
-
-// The one line for an owner: what Scrape Studio sends that we do not know yet.
-{
-  sql.exec("UPDATE automation_state SET value = json_patch(value, '{\"contract\":4}') WHERE key = 'scrape-studio'");
-  for (const [name, back] of [['field remote_days', 1], ['board newboard', 0]]) put("INSERT INTO automation_state (key, value, updated_at) VALUES (?, '', ?)", 'scrape-studio:new:' + name, day(back) + 'T00:00:00.000Z');
-  const theirs = await openPage({ html: ['jobs-found'], modules: ['staff-jobs-found.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'settings'] }, fetch: (path, init) => site(path, { ...init, headers: { ...init?.headers, ...as('owner') } }) });
-  theirs.start();
-  theirs.show('jobs-found');
-  const line = () => theirs.document.getElementById('jf-status').textContent;
-  await theirs.until(() => /New from Scrape Studio/.test(line()), 'the line');
-  assert.match(line(), /New from Scrape Studio: board newboard, field remote_days\. The jobs are kept, nothing is lost\..*Scrape Studio is newer/s);
-}
-
-// ---------- Part 4: making its key (Team > agents), with clicks ----------
 const team = await openPage({ html: ['team'], modules: ['staff-agents.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'team', 'audit'] },
   fetch: (path, init) => site(path, { ...init, headers: { ...init?.headers, ...as('owner') } }) });
 const team$ = (id) => team.document.getElementById(id);
@@ -807,4 +597,4 @@ assert.match(team$('agent-key').textContent, /agent\.env/, 'it says where this k
 await team.until(() => keyRow('jobs-computer'), 'the new key in the list');
 assert.doesNotMatch(keyRow('scrape-studio').textContent, /people in progress/, 'one for jobs only never works for a person');
 
-console.log('Scrape Studio: keys, jobs, requests, the staff list, hiring contacts, alert and clean-up are right.');
+console.log('Scrape Studio: keys, jobs, requests, alert and clean-up are right.');

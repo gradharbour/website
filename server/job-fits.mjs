@@ -187,6 +187,16 @@ const FIT_REMOTE = / (?:fully )?(?:remote|remotely|work from home|wfh|telecommut
 
 // ---------- The customer, once for all jobs ----------
 // profile: what they confirmed (application_permissions.profile_json). today: the Irish date. person.declined: fitDeclinedKeys.
+// The languages somebody speaks, by their codes. Nearly every advert that needs a language wants it fluent, so it counts from B2 on. Who has begun to learn
+// it reads why the job was left out.
+function fitSpeaks(languages) {
+  const speaks = new Set(['en']), starts = new Map();
+  for (const entry of Array.isArray(languages) ? languages : []) {
+    const known = FIT_LANGUAGES.get(jfWords(entry?.language).trim().split(' ')[0]);
+    if (known && ['A1', 'A2', 'B1'].includes(entry.level)) starts.set(known.code, entry.level); else if (known) speaks.add(known.code);
+  }
+  return { speaks, starts };
+}
 function fitPerson(profile, today) {
   const list = (value) => String(value || '').split(/[,;|\n]+/).map((one) => one.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const wishes = fitWishes(profile.roles).map((name) => ({ name, wanted: [...new Set(fitCore(fitTokens(name)))].filter((word) => !JF_JOINING.has(word)), level: fitLevelOf(name) }));
@@ -199,12 +209,7 @@ function fitPerson(profile, today) {
   const levels = chosen || named.length ? [Math.min(...(chosen || []), ...named), Math.max(...(chosen || []), ...named)] : null;
   const { places, moves } = fitWherever(profile.locations);
   const skills = list(profile.skills).map((name) => ({ name, words: jfWords(name) })).filter((skill) => skill.words.length > 3 || /[^ a-z]/.test(skill.words)).slice(0, 60);
-  const speaks = new Set(['en']), starts = new Map();
-  for (const entry of Array.isArray(profile.languages) ? profile.languages : []) {
-    const known = FIT_LANGUAGES.get(jfWords(entry?.language).trim().split(' ')[0]);
-    // Nearly every advert that needs a language wants it fluent, so it counts from B2 on. Who has begun to learn it reads why the job was left out.
-    if (known && ['A1', 'A2', 'B1'].includes(entry.level)) starts.set(known.code, entry.level); else if (known) speaks.add(known.code);
-  }
+  const { speaks, starts } = fitSpeaks(profile.languages);
   return { roles, tooWide: wishes.filter(wide).map((role) => role.name), levels, speaks, starts, skills, today, places, anywhere: places.some(({ name }) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: fitLand(jfWords(profile.city)).towns,
     ways: new Set([['remote', /remote/i], ['hybrid', /hybrid/i], ['office', /on.?site|office/i]].filter(([, words]) => words.test(profile.workModes || '')).map(([way]) => way)),
     moves: moves || profile.relocate === 'yes', sponsor: profile.sponsorship === 'needs', leftOut: list(profile.exclusions).map((name) => ({ key: applydeskCompanyKey(name), words: jfWords(name) })).filter(({ key }) => key.length > 1), declined: [] };
@@ -226,14 +231,16 @@ function fitSieve({ levels, places, home, anywhere, moves }) {
     ...(anywhere ? {} : { places: [...places.map((place) => place.words), ...whole([...FIT_FAR, ...suburbs]), ...(whichever ? whole(lands.flatMap(([, names, towns]) => [...names, ...towns])) : [])], lands: whole(lands.flatMap(([, names]) => names)), towns: whole(lands.flatMap(([, , towns]) => towns)) }) };
 }
 
-// The words a title must hold to be looked at, as the database looks for them (jfNeedle): one list for every way to write a wanted title.
+// A word is looked for at the start of a word. A short one (SDR, UX, PR) must be the whole word: PR is not "Production".
+const fitNeedle = (word) => ' ' + word + (word.length < 4 ? ' ' : '');
+// The words a title must hold to be looked at, as the database looks for them (fitNeedle): one list for every way to write a wanted title.
 function fitNeedles(person) {
   const ways = person.roles.flatMap(({ name }) => {
     const line = jfWords(name).replace(/ (?:entry|mid) level /g, ' '); // the level is compared by itself (FIT_LEVELS)
     const same = FIT_SAME_JOB.flatMap((group) => group.filter((one) => fitHas(line, one)).slice(0, 1).flatMap((one) => group.map((other) => line.replace(' ' + one + ' ', ' ' + other + ' '))));
     return [line, ...same].map((one) => [...new Set(one.trim().split(' '))].filter((word) => word !== '&' && !JF_JOINING.has(word) && !FIT_PLAIN.has(word)).slice(0, JF_ROLE_WORDS));
   });
-  return [...new Set(ways.filter((words) => words.length).map((words) => JSON.stringify(words.map((word) => jfNeedle(word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))))].map((text) => JSON.parse(text)).slice(0, FIT_WAYS);
+  return [...new Set(ways.filter((words) => words.length).map((words) => JSON.stringify(words.map((word) => fitNeedle(word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))))].map((text) => JSON.parse(text)).slice(0, FIT_WAYS);
 }
 
 const FIT_MANY = / (?:multiple|various|several) (?:locations?|sites?|offices?|cities) | (?:nation|country)wide /;

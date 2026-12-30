@@ -559,11 +559,12 @@ assert.deepEqual(rows("SELECT score, why_json AS why FROM job_fits WHERE candida
 // Nobody compared it, so the Apply queue shows no "Fit 0 of 100", and whoever decides reads what speaks against it.
 assert.equal(answer.added.find((one) => one.job === strange).note, 'Added by hand. Against it: level senior.');
 assert.deepEqual(rows("SELECT m.fit_json AS fit, q.note FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?", answer.added.find((one) => one.job === strange).match), [{ fit: null, note: 'Added by hand. Against it: level senior.' }]);
-// The list of all jobs says it before anybody presses.
-const far = find('Chemist', { company: 'Far Away', place: 'Berlin, Germany' }), all = await call('/api/staff/jobs-found?customer=will');
-assert.deepEqual([all.jobs.find((job) => job.id === far).against, all.jobs.find((job) => job.company === 'Lab 12').against], ['another place', null]);
-assert.ok(used <= 8, 'the list for one customer took ' + used + ' calls');
-assert.ok(!('against' in (await call('/api/staff/jobs-found')).jobs[0]) && !JSON.stringify(all.customer).includes('profile'));
+// The job search says it before anybody presses.
+const far = find('Chemist', { company: 'Far Away', place: 'Berlin, Germany' }), close = rows("SELECT id FROM job_finds WHERE company = 'Lab 12'")[0].id;
+const marks = (await call(`/api/staff/jobs-found/marks?ids=${far},${close}&customer=will`)).marks;
+assert.deepEqual([marks[far].against, marks[close].against, marks[close].score > 0], ['another place', undefined, true]);
+assert.ok(used <= 5, 'what one customer has against fifty jobs took ' + used + ' calls');
+assert.deepEqual((await call('/api/staff/jobs-found/marks?ids=' + far)).marks, { [far]: { lists: 0 } }, 'without a customer nothing is compared');
 // The same job for at most two customers (team.sameJob).
 person('xena', wishes); person('yann', wishes);
 for (let i = 0; i < 4; i++) await tick();
