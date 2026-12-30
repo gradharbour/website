@@ -131,12 +131,15 @@ try {
     assert.ok(high[1] > high[0] && high[0] > high[2] && high[2] > 10 && Math.abs(part[1] / high[1] - 1 / 3) < .02 && part[2] === 0, JSON.stringify([high, part]));
     await fits(page, W, phone);
     // The keyboard: one stop, then the arrows, Home and End.
+    await page.quiet();
     await page.run(`document.querySelector('${W} .ch-plot button').focus()`);
     const at = () => page.run('document.activeElement.getAttribute("aria-label")');
     assert.equal(await page.run(`document.querySelectorAll('${W} .ch-plot button[tabindex="0"]').length`), 1);
     await page.press('ArrowRight'); assert.match(await at(), / · 2 sent · 1 answered/, 'over the empty weeks to the next one');
     await page.sees('.d-tip:not([hidden])', ' · 2 sent · 1 answered · 50%'); // it comes a moment after the key
     assert.match(await page.text('.d-tip:not([hidden])'), /^Week of .* · 2 sent · 1 answered · 50%$/, 'the small card for the keyboard');
+    await page.run("dispatchEvent(new Event('resize'))"); // the address bar of a phone comes or goes
+    assert.equal(await page.run("Boolean(document.querySelector('.d-tip:not([hidden])'))"), true, 'the small card stays when the page changes its height');
     await page.press('End'); assert.match(await at(), / · 1 sent · 0 answered/);
     await page.press('ArrowRight'); assert.match(await at(), / · 1 sent · 0 answered/, 'the last one stays');
     await page.press('ArrowLeft'); assert.match(await at(), / · 3 sent/);

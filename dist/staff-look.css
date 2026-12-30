@@ -235,6 +235,11 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
   body.staff-page .s-band .d-kpi > .cp-ico { top: 30px; right: 10px; width: 24px; height: 24px; border-radius: 8px; }
   body.staff-page .s-band .d-kpi > .cp-ico svg { width: 14px; height: 14px; }
   body.staff-page .s-band .d-kpi:focus-visible { outline-offset: -3px; }
+  @media (max-width: 389px) { /* a very small phone: a name that has no room takes a second line */
+    html:root[data-theme] body.customer-page.dash.staff-page .customer-content .f-cc .s-band { grid-template-columns: repeat(3, auto); }
+    html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi { padding-inline: 10px 4px; }
+    html:root[data-theme] body.customer-page.dash.staff-page .s-band .d-kpi dt { white-space: normal; }
+  }
   /* Who is behind and the next calls come before the graph. */
   body.staff-page .lk-over > :nth-child(1) { order: 1; }
   body.staff-page .lk-over > :nth-child(4) { order: 2; }

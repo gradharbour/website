@@ -180,6 +180,7 @@ try {
     await anna.sees(queued(id));
     const row = [one('SELECT taken_by AS who FROM applydesk_queue WHERE match_id = ?', id).who, Boolean(one('SELECT 1 FROM automation_state WHERE key = ?', 'applydesk-open:' + id))];
     assert.deepEqual(row, [null, id !== 'a-2'], 'opening the next role takes nothing and says nothing about its advert');
+    await anna.quiet(); // the opened role is read and moved into sight, so the button stays where it is pressed
     await anna.click(queued(id) + ' button', 'Decline');
     await anna.pick(queued(id) + ' form select', 'level');
     await anna.click(queued(id) + ' form button[type="submit"]');
