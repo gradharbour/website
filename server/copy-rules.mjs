@@ -3,6 +3,7 @@
 // check-knowledge-drift.mjs run the same ones on pages and emails, so an edit in Operations cannot get round them.
 
 // Public pages that carry the page rule, and the two agreed sentences about the application service.
+// oxlint-disable-next-line no-unused-vars -- only the checks read it
 const COPY_PAGES = ['index.html', 'about.html', 'services.html', 'contact.html', 'book.html', '404.html', 'fit-check.html', 'book-call.html'];
 const COPY_PAGE_ALLOWED = ['The automated application service is being prepared for Ireland.', 'Automated applications are being piloted in Ireland.'];
 // An employer's "automatic reply" (the Interview Guarantee on /refunds) is not about how we apply.

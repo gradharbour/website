@@ -167,6 +167,7 @@ In names of files, tables, columns, API paths, action codes, CSS classes and set
 | Build the Worker | `node server/build.mjs` | Writes `dist/server/index.js` and `SITE_BUILD` (git commit and dirty flag, served at `/api/version`). Node 24 (`.nvmrc`). |
 | Split build for Cloudflare | `node server/build.mjs --external-assets=dist/server/public --site-origin=https://gradharbour.com` | Files of 100 KB or more, and binaries, go to the `ASSETS` binding. Pages stay in the Worker. `check-static-assets.mjs` enforces the Free-plan limit of 3 MiB compressed. |
 | Run every check | `sh scripts/run-checks.sh .` | CI starts the same file. Prints PASS or FAIL per check, and the failed ones at the end. |
+| Read the code for mistakes | `sh scripts/check-code.sh .` | A name that does not exist, a value nobody uses, a comparison that is always true: a few seconds, nothing is started. Rules in `.oxlintrc.json`, and in `scripts/code-rules-worker.json` for the built Worker, because the files of `server/` share one scope. The reader is Oxlint in a fixed version; `npx` fetches it, and it is never part of the site. |
 | One check | `node server/check-staff-roles.mjs` (any `check-*.mjs`) | Each is a plain Node script. |
 | ApplyJet tests | `applyjet/gradharbour/upstream/README.md`, "Tests" | |
 | Local development | See `docs/superpowers/TESTING-GUIDE-apply-desk.md` | Local D1, fictional customers, mocked providers. Test sign-in mode `GRADHARBOUR_ACCOUNT_SIGN_IN=headers` reads two request headers (section 5.2). Local secrets go in `.dev.vars` (git-ignored). |
@@ -175,7 +176,9 @@ CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
 
 | Job | Does |
 | --- | --- |
-| `build` | `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. A new check needs no line anywhere |
+| `build` | First `sh scripts/check-code.sh .`, then `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. A new check needs no line anywhere |
+
+**CodeRabbit** reads a pull request like a second developer and writes on the line what is wrong. `.coderabbit.yaml` holds our rules for it. It needs its app on GitHub, which only the owner of the repository can install ([app.coderabbit.ai/login](https://app.coderabbit.ai/login), "Only select repositories": this one). It is free for a public repository, about one review an hour; there it starts when somebody writes `@coderabbitai review` in the pull request. For a private repository on a personal account it has a free monthly credit that covers the changes of one developer. What it says is advice: check it, repair what is true, and answer what is not.
 
 `.github/workflows/applyjet.yml` runs the tests of `applyjet/`. It runs only when `applyjet/`, `server/`, the update script or that file changed.
 

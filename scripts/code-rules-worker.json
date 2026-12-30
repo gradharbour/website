@@ -1,0 +1,9 @@
+{
+  "plugins": ["eslint"],
+  "categories": { "correctness": "off" },
+  "env": { "es2024": true, "worker": true },
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": ["error", { "args": "none", "caughtErrors": "none", "ignoreRestSiblings": true, "varsIgnorePattern": "^_" }]
+  }
+}
