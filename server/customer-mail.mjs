@@ -2,7 +2,6 @@
 // A new automated customer email may not go out on its own: each one is made here as a draft, and nothing is sent until a
 // team member reads it and presses Send in Operations > Messages > Emails to approve. Drafts are made on the 5-minute
 // automations tick, only for events of the last 2 days, so switching a source on later never floods the list.
-//   Application sent           an application recorded for the customer (item 32)
 //   Employer update            an interview invitation, offer, rejection or assessment recorded by the team (items 32-33)
 //   Ending soon                a paid service ends in 7 days or less, with a renewal offer and, for Application Support,
 //                              the refund window of /refunds (item 35)
@@ -11,6 +10,8 @@
 //                              call email. The fit check result, call confirmations and reminders, the set-up reminder and
 //                              the referral ask are not made here: other emails already cover them, or they wait for a
 //                              founder decision (docs/FUNNEL.md).
+// An application that was sent makes no draft since 30 December 2026: the customer sees it in the dashboard and in the weekly report. Drafts of
+// before (kind 'application-sent') stay in the table and are in no list (mailDraftShown).
 //   Support answer (support-drafts.mjs, item 92)  an AI draft answer to mail sent to support@, written only from the
 //                              published knowledge library, while an owner has it on and ANTHROPIC_API_KEY is set. Its note
 //                              says it is an AI draft. Sending one to a customer also adds it to their support thread.
@@ -30,7 +31,8 @@ const MAIL_DRAFT_LIMIT = 10;
 const MAIL_DRAFT_SWITCH = 'mail-drafts:funnel';
 const MAIL_DRAFT_COLUMNS = `d.id, d.kind, d.marketing, d.candidate_id AS candidateId, d.lead_id AS leadId, d.to_email AS toEmail, d.subject, d.body,
   d.state, d.created_at AS createdAt, d.decided_by AS decidedBy, d.decided_at AS decidedAt, d.sent_at AS sentAt, d.last_error AS lastError, d.note`;
-const MAIL_DRAFT_LABELS = { 'application-sent': 'Application sent', 'employer-update': 'Employer update', 'ending-soon': 'Service ends soon',
+const mailDraftShown = "d.kind <> 'application-sent'";
+const MAIL_DRAFT_LABELS = { 'employer-update': 'Employer update', 'ending-soon': 'Service ends soon',
   funnel: 'Fit check and intro call', 'support-answer': 'Support answer (AI draft)', automation: 'Automation' };
 // The funnel emails a draft is made for, and how long after its event (hours; the template's own delayHours).
 const MAIL_FUNNEL_FIT = ['fit-nurture-2-week', 'fit-nurture-3-timeline', 'fit-nurture-4-last'];
@@ -46,15 +48,13 @@ const mailNoContact = (email) => `EXISTS (SELECT 1 FROM crm_people q LEFT JOIN c
   WHERE q.email = lower(${email}) AND (q.do_not_contact = 1 OR k.do_not_contact = 1))`;
 // The customer applied on their own (kept by the agent sync), so "we sent your application" is not true.
 const mailSelfApplied = (match) => `EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || ${match})`;
-// A draft can wait for days (QA 23 Dec 2026, E4). These are no longer true, so they cannot be sent: an application that is gone,
-// withdrawn or the customer's own, an employer update that was removed (its key is 'update:' and its id, with ':' and a time behind it for an
+// A draft can wait for days (QA 23 Dec 2026, E4). These are no longer true, so they cannot be sent: an
+// employer update that was removed (its key is 'update:' and its id, with ':' and a time behind it for an
 // email about a change) or whose interview a newer message moved or cancelled, a service that no longer ends on that day (moved,
-// removed, passed or bought again), and any of the three for an account being deleted. An answer to a person's own message is
+// removed, passed or bought again), and either of them for an account being deleted. An answer to a person's own message is
 // never blocked: they may still need it while their account is deleted. today: an Irish day, "2026-12-23".
-const mailOutOfDate = (today) => `CASE WHEN d.kind NOT IN ('application-sent', 'employer-update', 'ending-soon') THEN 0
+const mailOutOfDate = (today) => `CASE WHEN d.kind NOT IN ('employer-update', 'ending-soon') THEN 0
   WHEN EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = d.candidate_id) THEN 1
-  WHEN substr(d.source_key, 1, 9) = 'app-sent:' THEN NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = substr(d.source_key, 10)
-    AND a.status <> 'withdrawn' AND NOT ${mailSelfApplied('a.match_id')})
   WHEN substr(d.source_key, 1, 7) = 'update:' THEN NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.id = substr(d.source_key, 8, instr(substr(d.source_key, 8) || ':', ':') - 1)
     AND NOT (u.category IN ('interview', 'info') AND EXISTS (SELECT 1 FROM application_updates n WHERE n.application_id = u.application_id AND n.id <> u.id AND n.meeting_json IS NOT NULL
       AND (n.received_at, n.created_at) > (u.received_at, u.created_at))))
@@ -148,31 +148,19 @@ async function mailUpdateAgain(env, updateId) {
 }
 const mailUpdateDrop = (db, updateId) => stmt(db, "DELETE FROM mail_drafts WHERE (source_key = ?1 OR substr(source_key, 1, length(?1) + 1) = ?1 || ':') AND state IN ('draft', 'failed')", 'update:' + updateId);
 
-// The customer drafts of one tick: applications sent (not the ones of a list from before, role-lists.mjs), employer updates and services that end soon.
+// The customer drafts of one tick: employer updates and services that end soon.
 async function mailCustomerDrafts(env, at, limit) {
   const db = env.DB;
   const origin = automationOrigin(env);
   const since = mailHoursAgo(at, MAIL_DRAFT_DAYS * 24);
-  const person = `JOIN candidates c ON c.id = %s ${CUSTOMER_NAME_JOINS}`;
   const live = `AND NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)`;
   const queries = [];
-  for (const row of await all(stmt(db, `SELECT a.id, m.id AS roleId, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM applications a
-      JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
-    WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')} AND NOT ${beforeListed('a')}
-      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
-    ORDER BY a.created_at LIMIT ?`, since, limit))) {
-    queries.push(mailDraftInsert(db, at, { sourceKey: 'app-sent:' + row.id, kind: 'application-sent', candidateId: row.candidate_id, to: row.email,
-      subject: 'Application sent: ' + row.role + ' at ' + row.company,
-      body: mailGreeting(row) + 'We sent your application for the ' + row.role + ' role at ' + row.company + '. A named team member checked the role and your CV first.\n\n'
-        + 'Many employers take a few weeks to answer. We will tell you when ' + row.company + ' replies, and you can follow the role in your dashboard: '
-        + origin + '/dashboard' + customerRolePlace(row.roleId) + customerSignOff() }));
-  }
   const updates = await all(stmt(db, `${MAIL_UPDATE_ROWS} AND u.created_at >= ? AND (u.category IN ('interview', 'offer', 'rejection', 'assessment') OR (u.category = 'info' AND u.meeting_json IS NOT NULL))
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'update:' || u.id) ORDER BY u.created_at LIMIT ?`, since, limit));
   if (updates.length) queries.push(...await mailUpdateDrafts(db, at, origin, updates));
   const today = todayInDublin();
   for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name FROM customer_services x
-      ${person.replace('%s', 'x.candidate_id')}
+      JOIN candidates c ON c.id = x.candidate_id ${CUSTOMER_NAME_JOINS}
     WHERE x.removed_at IS NULL AND x.expires_on > ? AND x.expires_on <= ? ${live}
       AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on)
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'ending:' || x.id || ':' || x.expires_on) ORDER BY x.expires_on LIMIT ?`,
@@ -273,7 +261,7 @@ const mailDraftOut = ({ opt_in, out_of_date, answered, no_contact, ...row }, stu
 async function mailDraftsList(env) {
   const db = env.DB;
   const [open, recent] = await Promise.all([
-    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, (SELECT c.lead_email FROM candidates c WHERE c.id = d.candidate_id) AS lead, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, (SELECT c.lead_email FROM candidates c WHERE c.id = d.candidate_id) AS lead, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.state IN ('draft', 'sending', 'failed') AND ${mailDraftShown} ORDER BY d.created_at DESC LIMIT 100`)),
     all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
   ]);
   return json(await workNamed(env, { drafts: open.map((row) => mailDraftOut(row, mailDraftStuckBefore(now()))), recent: recent.map((row) => mailDraftOut(row)), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),

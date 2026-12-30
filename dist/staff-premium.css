@@ -489,12 +489,8 @@ body.staff-page .s-agent-key input { flex: 1 1 260px; min-width: 0; font: 13px/1
 /* Forms inside a glass panel take the panel's surface, not a second square fill. */
 body.staff-page .portal-panel form { background: none; }
 
-/* Application service figures: a two-column label and value grid. Activity and service lists: tighter rows. */
-body.staff-page .s-figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); column-gap: 24px; margin-top: 4px; }
-body.staff-page .s-figures > li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 14px; }
-body.staff-page .s-figures > li > span { color: var(--d-ink-2); }
-body.staff-page .s-figures > li > b { font-weight: 650; text-align: right; }
-body.staff-page :is(#service-capabilities, #service-interviews, #service-operations-issues, #agent-list) > li { padding: 8px 0; font-size: 14px; }
+/* Activity and service lists: tighter rows. */
+body.staff-page :is(#service-interviews, #service-operations-issues, #agent-list) > li { padding: 8px 0; font-size: 14px; }
 body.staff-page #agent-list h3 { font-size: 14px; }
 body.staff-page #agent-list p { margin: 2px 0 0; font-size: 13px; }
 

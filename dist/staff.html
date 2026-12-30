@@ -252,22 +252,15 @@
     <label data-need="tasks-all" hidden>Assigned to<select id="task-who"></select></label>
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
-    <label>Project<select id="task-project"></select></label>
   </form>
   <div class="crm-row"><p id="task-counts" class="crm-counts"></p></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
   <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>
   <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
-    <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
+    <thead><tr><th scope="col">Task</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
   <div class="wk-bar g-float" id="task-bar" role="group" aria-label="The chosen tasks" hidden></div>
-</section>
-<section class="portal-panel" id="projects">
-  <h2>Projects</h2><p>Tasks that belong together.</p>
-  <button class="button secondary" id="new-project" type="button" data-need="tasks-all" hidden>New project</button>
-  <p id="project-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="task-projects" class="crm-projects"></ul>
 </section>
 </div>
 <div class="s-view" id="workflow" data-need="workflow" hidden>
@@ -283,7 +276,7 @@
   <div class="wf-canvas" id="workflow-canvas">
     <div class="wf-tools" role="toolbar" aria-label="Map tools">
       <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button><button class="wf-tool" id="wf-full" type="button" aria-pressed="false" aria-keyshortcuts="Escape">Expand</button>
-      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-starters" type="button" hidden>Starter automations</button><button class="wf-tool" id="wf-reset-layout" type="button" hidden>Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" hidden disabled>Save layout</button>
+      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button" hidden>Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" hidden disabled>Save layout</button>
     </div>
     <div class="wf-stage" id="wf-stage">
       <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-extra" class="wf-arrow is-extra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
@@ -372,7 +365,7 @@
 <div class="s-view" id="growth" data-need="ops" hidden>
 <section class="portal-panel" id="funnel" data-need="ops" hidden>
   <h2 data-help="growth">Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
-  <button class="button secondary lk-refresh" id="refresh-funnel" type="button">Refresh calls</button>
+  <button class="button secondary lk-refresh" id="refresh-funnel" type="button">Refresh</button>
   <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="growth-pair">
     <div><h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul></div>
@@ -392,7 +385,6 @@
 </section>
 <section class="portal-panel" id="leads" data-need="ops" hidden>
   <h2>Leads pipeline</h2><p>Drag a card to its next stage, or open it. Every open lead needs a next step.</p>
-  <button class="button secondary lk-refresh" id="refresh-leads" type="button">Refresh leads</button>
   <div class="crm-toolbar"><span id="lead-dates"></span><p id="lead-summary" class="crm-counts"></p></div>
   <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
@@ -400,7 +392,6 @@
 </section>
 <section class="portal-panel" id="channels" data-need="ops" hidden>
   <h2>Where leads come from</h2><p>Website forms by channel, read from tracked links and the page people came from.</p>
-  <button class="button secondary lk-refresh" id="refresh-channels" type="button">Refresh channels</button>
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Forms by channel"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
@@ -516,30 +507,8 @@
     <div class="set-body" id="company-body"></div>
   </details>
   <details class="set-row" name="settings" id="bridge">
-    <summary><h3>Company Gmail bridge</h3><span class="crm-summary" id="bridge-summary">Opening…</span></summary>
-    <div class="set-body"><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p><div id="bridge-status"></div></div>
-  </details>
-  <details class="set-row" name="settings" id="automation-keys" data-need="automations" hidden>
-    <summary><h3>Automation keys</h3><span class="crm-summary" id="automation-key-summary">Opening…</span></summary>
-    <div class="set-body">
-      <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail.</p>
-      <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
-      <details class="s-fold"><summary>Make a new key</summary>
-        <form class="portal-form s-agent-form" id="automation-key-form">
-          <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
-          <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
-            <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
-            <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
-          </fieldset>
-          <button class="button primary" type="submit">Create key</button>
-        </form>
-      </details>
-      <div class="s-agent-key" id="automation-key" hidden>
-        <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
-        <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
-      </div>
-      <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
-    </div>
+    <summary><h3>Form and booking emails</h3><span class="crm-summary" id="bridge-summary">Opening…</span></summary>
+    <div class="set-body"><p>The alert to the team and the receipt to the visitor for each website form, and the emails about a booked call: confirmation, reminder, new time and cancellation.</p><div id="bridge-status"></div></div>
   </details>
   <div id="settings-root"></div>
   </div>
@@ -557,24 +526,16 @@
 <div class="ctl-older">
 <section id="service-operations" class="portal-panel set-panel" hidden aria-labelledby="service-operations-title">
   <h2 id="service-operations-title">Application service</h2>
-  <p id="service-operations-state"></p>
+  <p id="service-operations-state" hidden>Controlled Ireland pilot. Interview updates are simulated.</p>
   <button type="button" class="button secondary" id="service-operations-refresh">Refresh service</button>
   <p id="service-operations-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <h3>Needs attention</h3>
   <ul id="service-operations-issues" class="portal-list" data-compact="5"></ul>
   <div id="service-interviews-part" hidden><h3>Interviews by response deadline</h3><ul id="service-interviews" class="portal-list" data-compact="5"></ul></div>
-  <div class="set-list">
-  <details class="set-row" name="engine" id="service-switches" hidden>
+  <div class="set-list" id="service-switches" hidden>
+  <details class="set-row">
     <summary><h3>Switches</h3><span class="crm-summary" id="service-switches-summary"></span></summary>
     <div class="set-body"><p>For the older engine only. The Apply queue does not use them.</p><ul id="service-integration-controls" class="portal-list"></ul></div>
-  </details>
-  <details class="set-row" name="engine">
-    <summary><h3>Figures</h3><span class="crm-summary" id="service-figures-summary"></span></summary>
-    <div class="set-body is-wide"><ul id="service-operations-metrics" class="portal-list s-figures"></ul></div>
-  </details>
-  <details class="set-row" name="engine">
-    <summary><h3>Job sources</h3><span class="crm-summary" id="service-sources-summary"></span></summary>
-    <div class="set-body"><ul id="service-capabilities" class="portal-list" data-compact="5"></ul></div>
   </details>
   </div>
 </section>

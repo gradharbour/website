@@ -156,7 +156,7 @@ const WORK_KINDS = {
     from: (rows) => (rows ? 'matches m CROSS JOIN applications a ON a.match_id = m.id' : 'applications a CROSS JOIN matches m ON m.id = a.match_id') + ' CROSS JOIN candidates c ON c.id = m.candidate_id',
     where: `a.follow_up_on <= :today AND a.follow_up_on <> '' AND +a.status IN ('submitted', 'interview') AND ${workNotLeaving('m.candidate_id')}` },
   draft: { own: 'NULL', of: 'd.candidate_id', most: 50, what: () => `d.id, d.subject AS title, d.kind AS step, d.created_at AS since, ${workHot('d.created_at')} AS hot`,
-    from: () => 'mail_drafts d LEFT JOIN candidates c ON c.id = d.candidate_id', where: `d.state = 'draft' AND ${workNotLeaving('d.candidate_id')}` },
+    from: () => 'mail_drafts d LEFT JOIN candidates c ON c.id = d.candidate_id', where: `d.state = 'draft' AND ${mailDraftShown} AND ${workNotLeaving('d.candidate_id')}` },
   service: { own: 'NULL', most: 50, what: () => "x.candidate_id || ':' || x.service AS id, x.service AS step, x.updated_at AS since, 0 AS hot",
     from: () => 'candidates c CROSS JOIN service_deliverables x ON x.candidate_id = c.id', where: `x.status = 'in_progress' AND ${workNotLeaving('c.id')}` },
 };
@@ -441,7 +441,7 @@ async function workStory(env, user, can, asked) {
   if (about.starts) add(about.starts, about.starts > now() ? 'The call begins' : 'The call began', { next: about.starts > now(), late: false });
   return json({ entries: entries.sort((a, b) => (a.at < b.at ? -1 : Number(a.at > b.at))), before: null });
 }
-const WORK_STORY_CHANGED = { title: 'Title changed', notes: 'Notes changed', priority: 'Priority changed', checklist: 'Checklist changed', projectId: 'Project changed', contactEmail: 'Person changed' };
+const WORK_STORY_CHANGED = { title: 'Title changed', notes: 'Notes changed', priority: 'Priority changed', checklist: 'Checklist changed', contactEmail: 'Person changed' };
 const WORK_STORY_WORDS = { 'Task moved to Done': 'Done', 'Marked website message replied': 'Answered', 'Closed website message': 'Closed', 'Reopened website message': 'Opened again', 'Took a WhatsApp chat': 'Taken', 'Handed a WhatsApp chat back to the assistant': 'Given back to the assistant', 'Closed a WhatsApp chat': 'Closed' };
 
 // ---------- Giving ----------
@@ -511,7 +511,7 @@ async function workGive(env, user, team, items, known = null) {
     statements.push(stmt(db, `UPDATE ${table} AS t SET assignee_email = ${task ? "j.value->>'to'" : `NULLIF(j.value->>'to', (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}${dated ? ", due_on = j.value->>'due'" : ''}, given_by = j.value->>'by'${task ? ', updated_at = ?2' : ''}
       FROM json_each(?1) j WHERE ${still} RETURNING ${key} AS id, assignee_email AS own`, ...task ? [list, at] : [list]));
     // As with one task (crmTaskMailJob): who is given a task by somebody else hears of it by email, when that is on in Settings.
-    if (task && team.assignMail && crmBridgeOn(env) && !items.some((item) => item.undo)) {
+    if (task && team.assignMail && crmMailBy(env) && !items.some((item) => item.undo)) {
       statements.push(stmt(db, `INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at)
         SELECT lower(hex(randomblob(16))), 'mail', 'task-assigned', t.id, t.assignee_email, 'task-assigned:' || t.id || ':' || t.assignee_email || ':' || ?2, ?2, ?2
         FROM json_each(?1) j CROSS JOIN staff_tasks t ON t.id = j.value->>'id' WHERE t.updated_at = ?2 AND t.assignee_email = j.value->>'to' AND t.assignee_email IS NOT (j.value->>'was') AND t.assignee_email <> ?3 ON CONFLICT(dedupe) DO NOTHING`, list, at, user.email));

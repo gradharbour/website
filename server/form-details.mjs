@@ -3,7 +3,6 @@
 // [label, value] pairs and leave out answers that were not given, so each message reads as one clean card.
 
 const FORM_SESSION_TITLE = 'Career session request';
-const FORM_MAIL_LABELS = new Map([['each', 'Each submitted application'], ['digest', 'Daily digest'], ['none', 'Reports only']]);
 // Application answers (Task 16): the customer's labels, shown to the team the same way. Visa, notice and education stand in
 // applydesk-forms.mjs, because the forms of employers use the same words.
 const FORM_LEVEL_LABELS = new Map([['entry', 'Entry or graduate'], ['mid', 'Mid-level'], ['senior', 'Senior'], ['lead', 'Lead or manager']]);
@@ -108,7 +107,6 @@ function serviceAnswers(profile) {
     ['Daily application limit', p.dailyLimit], ['Authorised to work where you are applying', { yes: 'Yes', no: 'No' }[p.authorised]],
     ['Work authorisation details', p.workRight], ['Sponsorship', { needs: 'Needs sponsorship', no: 'Does not need sponsorship' }[p.sponsorship]],
     ['Minimum annual salary', pay], ['Excluded employers', p.exclusions], ['Reusable application answers', p.answers],
-    ['Application emails', FORM_MAIL_LABELS.get(p.mail)],
     ['Phone', p.phone], ['City or county', p.city], ['Visa or residence status', FORM_VISA_LABELS.get(p.visaType)], ['Permission valid until', formDate(p.visaExpiry)],
     ['Notice period', FORM_NOTICE_LABELS.get(p.noticePeriod)], ['Earliest start date', formDate(p.startDate)],
     ['Expected salary (EUR per year)', Number.isSafeInteger(p.expectedPay) ? new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(p.expectedPay) : ''],

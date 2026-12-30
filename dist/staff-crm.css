@@ -4,7 +4,7 @@
 
 /* ---------- Layout ---------- */
 /* Lists and boards take the whole row of their view. Settings panels sit in the view's own grid. */
-body.staff-page :is(#enquiries, #leads, #task-work, #projects) { grid-column: 1 / -1; }
+body.staff-page :is(#enquiries, #leads, #task-work) { grid-column: 1 / -1; }
 body.staff-page #settings-root { display: contents; }
 /* Small print and quiet buttons are made for a white card. On the grey page, a blue row or a green field the grey of the words is a step darker.
    On a grey field a quiet button is white, as the cards there are; in dark it is as dark as the card around the field. The words were under
@@ -61,7 +61,7 @@ body.staff-page .crm-link {
   min-height: 24px; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: inherit;
   text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
-body.staff-page :is(.crm-link, .crm-x, .crm-seg button, .crm-card, .crm-project):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+body.staff-page :is(.crm-link, .crm-x, .crm-seg button, .crm-card):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The copy fallback's text box (staff-crm-kit.js copy): present for a moment, never seen. */
 .crm-copy-buffer { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
@@ -307,7 +307,7 @@ body.staff-page .crm-timeline p { margin: 2px 0; }
 body.staff-page .crm-timeline .portal-actions { margin-top: 6px; }
 
 /* ---------- Tasks ---------- */
-/* A finger moves the page and not a card, so that way to change a task or a deal is named only where it works. */
+/* A finger moves the page and not a card, so that way to change a task is named only where it works. */
 @media (pointer: coarse) { body.staff-page .crm-drag { display: none; } }
 body.staff-page .crm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 body.staff-page .crm-seg { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
@@ -323,6 +323,11 @@ body.staff-page .crm-row > .crm-counts:empty + .button { margin-left: auto; }
   body.staff-page #task-filters select { max-width: 164px; }
   body.staff-page #task-filters .crm-grow { flex-basis: 150px; }
 }
+/* A tablet held upright: board, list and calendar stand above the filters, so all of these share one row. */
+@media (min-width: 721px) and (max-width: 843px) {
+  body.staff-page #task-filters > .crm-seg { display: flex; flex: 1 1 100%; }
+  body.staff-page #task-filters > .crm-seg button { flex: 1 1 auto; }
+}
 body.staff-page .crm-about { display: grid; gap: 8px; margin: 0 0 10px; }
 body.staff-page .crm-about:empty { display: none; }
 body.staff-page .crm-about > * { margin: 0; }
@@ -332,18 +337,6 @@ body.staff-page #task-table[hidden] + .gh-more { display: none; }
 body.staff-page #task-rows tr[role="button"] { cursor: pointer; }
 body.staff-page #task-rows tr[role="button"]:hover { background: var(--hover-surface); }
 body.staff-page #task-rows tr.is-late > th { box-shadow: inset 3px 0 var(--d-bad); }
-body.staff-page .crm-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
-body.staff-page .crm-project { padding: 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); cursor: pointer; }
-body.staff-page .crm-project:hover { border-color: var(--control-line); }
-body.staff-page .customer-content .crm-project h3 { flex: 1 1 120px; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
-body.staff-page .crm-project progress {
-  display: block; width: 100%; height: 8px; margin: 10px 0 4px; border: 0; border-radius: 999px; background: var(--d-neutral-soft);
-  appearance: none; overflow: hidden;
-}
-body.staff-page .crm-project progress::-webkit-progress-bar { border-radius: 999px; background: var(--d-neutral-soft); }
-body.staff-page .crm-project progress::-webkit-progress-value { border-radius: 999px; background: var(--d-good); }
-body.staff-page .crm-project progress::-moz-progress-bar { border-radius: 999px; background: var(--d-good); }
-body.staff-page .crm-project.is-done h3 { color: var(--d-ink-2); }
 
 /* ---------- The calendar of Tasks (staff-tasks.js) ---------- */
 /* One day under the other with its date on the left; a day with nothing on it stays away. Where the panel has room, seven columns from
@@ -654,7 +647,6 @@ body.staff-page .wf-rule-fields[disabled] :is(input, select, textarea) { opacity
 body.staff-page .wf-rule-form small { display: block; margin-top: 4px; font-weight: 400; }
 body.staff-page .wf-check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
 body.staff-page .wf-check input { width: auto; min-height: 0; margin: 0; }
-body.staff-page .wf-perms { margin-bottom: 4px; }
 body.staff-page .wf-danger { color: var(--d-bad); border-color: color-mix(in srgb, var(--d-bad) 45%, var(--d-line)); }
 body.staff-page .wf-runs-head { margin: 18px 0 6px; font-size: 1rem; }
 body.staff-page .wf-runs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -768,7 +760,7 @@ body.staff-page .ct-bulk-value { display: contents; }
 body.staff-page .ct-bulk-form .portal-actions { margin: 0; }
 body.staff-page .ct-bulk-form > .portal-feedback { flex-basis: 100%; margin: 0; }
 
-/* The sheets of a person, a company and a deal: what we know, then folds for what can be changed or added. */
+/* The sheets of a person and a company: what we know, then folds for what can be changed or added. */
 body.staff-page .ct-part { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 6px; }
 body.staff-page .ct-part > h3 { margin: 0; }
 body.staff-page .ct-sheet .s-facts { margin: 0; }
@@ -803,11 +795,6 @@ body.staff-page .ct-timeline > li:is([data-type="meeting"], [data-type="service"
 body.staff-page .ct-timeline > li:is([data-type="linkedin"], [data-type="social"])::before { background: var(--action); }
 body.staff-page .ct-timeline > li:is([data-type="stage"], [data-type="edit"], [data-type="merge"], [data-type="import"], [data-type="added"])::before { background: var(--d-ink-2); }
 
-/* Deals board: each column shows its total value under the title. */
-body.staff-page .ct-deals .ct-col-value { margin: -4px 4px 8px; font-variant-numeric: tabular-nums; }
-body.staff-page .ct-deals .crm-col[data-stage="proposal"] > h3::before { background: var(--d-warn); }
-body.staff-page .ct-deals .crm-col[data-stage="won"] > h3::before { background: var(--d-good); }
-body.staff-page .ct-deals .crm-col[data-stage="lost"] > h3::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
 
 /* Imports: the CSV card, the column matching and past imports. */
 body.staff-page .ct-card { display: grid; gap: 8px; padding: 14px 16px; border-radius: 12px; background: var(--g-card-2); }
@@ -838,7 +825,9 @@ body.staff-page .ct-feed > .crm-meta { margin: 0; overflow-wrap: anywhere; }
   body.staff-page .ct-seg-count { font-size: 16px; }
   body.staff-page :is(.ct-flag, .ct-check-line) { min-height: 44px; }
   body.staff-page .ct-flag { justify-content: center; padding-inline: 10px; }
-  body.staff-page .crm-toolbar.harbour-inbox-tools:has(> .crm-filters) > .crm-stay { flex-basis: auto; } /* needs a reply, mine and Refresh share a row */
+  body.staff-page .crm-toolbar.harbour-inbox-tools { display: flex; } /* needs a reply, mine and Refresh share a row */
+  body.staff-page .harbour-inbox-tools > .crm-grow { flex-basis: 100%; }
+  body.staff-page .harbour-inbox-tools > .ct-flag { flex: 1 1 auto; }
   /* The order on a row of its own, the two switches side by side, then the other filters. */
   body.staff-page .crm-toolbar:has(> .crm-filters) > :is(.ct-filters, .crm-wide:not(.ct-flag)) { flex-basis: 100%; }
   body.staff-page .ct-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

@@ -4,7 +4,7 @@ import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const root = byId('ops-alerts');
-const STATUS = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], skipped: ['Skipped', 'warn'] };
+const STATUS = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], part: ['Partly', 'warn'], skipped: ['Skipped', 'warn'] };
 
 function alertItem(alert) {
   const open = !alert.resolvedAt;
@@ -32,14 +32,14 @@ function paint(data, stay = false) {
     } catch (error) { say(status, error.message, true); check.disabled = false; refocus(check, status, true); }
   });
   const backup = data.backup.bound
-    ? 'Backups: on. ' + data.backup.files + ' file' + (data.backup.files === 1 ? '' : 's') + ' copied' + (data.backup.lastCopy ? ', last ' + when(data.backup.lastCopy) : '')
+    ? 'Backups: on. ' + data.backup.files + ' file' + (data.backup.files === 1 ? '' : 's') + ' copied' + (data.backup.lastCopy ? ', the newest on ' + when(data.backup.lastCopy) : '')
       + '. Kept ' + data.backup.keepDays + ' days.'
     : 'Backups: off. The gradharbour-backups bucket is not connected yet.';
   const runs = el('details', { class: 's-fold' },
     el('summary', { text: 'Scheduled jobs (' + data.runs.length + ')' }),
     data.runs.length ? el('ul', { class: 'portal-list launch-list' }, data.runs.map((run) => {
       const [label, tone] = STATUS[run.status] || [run.status, 'muted'];
-      return el('li', {}, chip(label, tone), el('b', { text: ' ' + run.label }), el('span', { class: 'launch-detail', text: when(run.startedAt) }));
+      return el('li', {}, chip(label, tone), el('b', { text: ' ' + run.label }), el('span', { class: 'launch-detail', text: when(run.startedAt) + (run.failed?.length ? ' · failed in the last 24 hours: ' + run.failed.join(', ') : '') }));
     })) : el('p', { text: 'No job has run yet.' }));
   const history = resolved.length ? el('details', { class: 's-fold' },
     el('summary', { text: 'Resolved this week (' + resolved.length + ')' }),

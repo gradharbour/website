@@ -180,8 +180,8 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
   if (!spam) rare.push(markSpam(true));
   const callStatus = details.fields.find(([name]) => name === 'Status')?.[1];
   if (entry.callId && callStatus === 'Booked' && me.can.has('ops')) {
-    // The guest is emailed only through the Gmail bridge (crm-booking.mjs crmCancelJobs). Without it, staff tell them.
-    const emailed = Boolean(kit?.bridge);
+    // The guest gets an email when something sends the booking emails (crm-booking.mjs crmCancelJobs). Else staff tell them.
+    const emailed = Boolean(kit?.mail);
     // A cancelled call can move its lead back to Contacted (crmLeadAfterCancel), so the leads board loads again too.
     const cancel = async () => {
       await api('/api/staff/intro-calls/' + encodeURIComponent(entry.callId), { method: 'PATCH', data: { status: 'cancelled' } });
@@ -449,7 +449,7 @@ const LEAD_STAGE = Object.fromEntries(LEAD_STAGES);
 const OPEN_STAGES = new Set(['new', 'contacted', 'call_booked']);
 const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
 const leads = {
-  board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
+  board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-funnel'), summary: byId('lead-summary'),
   rows: [], offset: null, ticket: 0, askedAt: 0, dates: null,
 };
 // Something changed that the board shows. It loads again now when it is on screen, or else when Growth is opened next.
@@ -621,7 +621,7 @@ function startLeads() {
 }
 
 // ---------- Growth: where leads come from, and tracked links ----------
-const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0, askedAt: 0 };
+const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-funnel'), dates: null, ticket: 0, askedAt: 0 };
 
 async function loadChannels() {
   const ticket = ++channels.ticket;

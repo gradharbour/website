@@ -24,9 +24,9 @@ The WhatsApp number is not set here. It comes from `/api/site-info` (`docs/WHATS
 
 ## Mail
 
-With the company Gmail bridge on (`GRADHARBOUR_BRIDGE_KEY` set), the website queues its emails and calendar events in `crm_jobs` and `docs/crm-bridge.gs` sends them: booking confirmations with Google Meet links, reminders, move and cancel emails, form alerts and task emails (`docs/CRM.md`). The rest of this section is the older path, used while the bridge is off.
+The website queues its emails in `crm_jobs`: booking confirmations, reminders, move and cancel emails, form alerts and task emails (`docs/CRM.md`). They go through Resend (`GRADHARBOUR_RESEND_KEY`), or through the company Gmail once its bridge is connected (`GRADHARBOUR_BRIDGE_KEY`), which also makes the calendar events with Google Meet links. The rest of this section is the older path, used only with neither key.
 
-Without the bridge, every lead and booking uses the existing `booking_mail` queue and `docs/booking-mail.gs`:
+With neither key, every lead and booking uses the existing `booking_mail` queue and `docs/booking-mail.gs`:
 
 - Fit check: the existing contact acknowledgement (`enquiry_kind='contact'`).
 - CV check: the same `contact` row, sent as "Your GradHarbour CV check results" with the person's score and fix list. The claim reads them back from the request (`cvCheckResults` in `server/mail.mjs`) and keeps only the fix sentences the CV check can show (`CV_CHECK_FIXES`, compared with `dist/cv-score.js` by `check-funnel-growth.mjs`). With no known fix the person gets the plain acknowledgement.

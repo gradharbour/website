@@ -593,9 +593,6 @@ try {
     await page.gone('#mode-stop');
     await page.click('#mode-start');
     await page.sees('#mode-now', 'On');
-    await page.pick('#mail-choice', 'digest');
-    await page.sees('#page-said', 'Saved.');
-    assert.equal(JSON.parse(permission('ada').profile_json).mail, 'digest');
     // Refresh brings newer answers, but not over what somebody is typing. Leaving with something unsaved asks first.
     await page.click('#your-contact summary');
     await page.type('#your-contact [name="city"]', 'Galway');

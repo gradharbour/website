@@ -14,7 +14,7 @@ const WORKFLOW_AGES = {
   'sign-ups': { amber: 72, red: 168 },      // a new account without a CV after three days needs a nudge
   'cv-uploads': { amber: 1, red: 24 },      // replaced or deleted CV files leave storage within 15 minutes
   'paid-services': { amber: 72, red: 168 }, // a paid service not delivered after three days
-  'job-search': { amber: 168, red: 336 },   // the job search runs weekly; two missed weeks is red
+  'job-search': { amber: 1, red: 6 },       // a request to Scrape Studio begins at once; one that waits for hours has stopped
   'cv-tailoring': { amber: 24, red: 48 },   // the resume creator tailors a CV for each new match within a day
   matches: { amber: 48, red: 120 },         // a role waiting for the team's decision
   applications: { amber: 24, red: 72 },     // an approved role not yet applied to
@@ -68,7 +68,7 @@ const workflowReachSql = (from) => `SELECT COUNT(at) AS rows, SUM(at >= ?2) AS w
 const WORKFLOW_TABLES = {
   enquiries: ['public_enquiries'], 'fit-checks': ['funnel_leads'], 'intro-calls': ['intro_calls'],
   'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
-  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], 'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
+  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['scrape_requests', 'scrape_sources', 'job_finds'], 'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
   matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates', 'job_mail_events'],
   interviews: WORKFLOW_REACH_TABLES, support: ['support_messages'], mail: ['crm_jobs', 'booking_mail', 'service_mail'],
   knowledge: ['kb_entries'],
@@ -119,7 +119,14 @@ const WORKFLOW_SQL = {
     (SELECT COUNT(*) FROM open) AS waiting, (SELECT MIN(granted_at) FROM open) AS oldestAt,
     MAX(COALESCE((SELECT MAX(updated_at) FROM service_deliverables), ''), COALESCE((SELECT MAX(granted_at) FROM customer_services), '')) AS lastAt,
     0 AS errors`,
-  'job-search': `SELECT key, value FROM service_control WHERE key IN ('last_run', 'previous_run')`,
+  // Scrape Studio (studio-run.mjs): the jobs that came in, and requests nobody has answered. One that repeats was asked for long ago and is due only now, so
+  // it has no age. A reading of everybody that failed is an error; an employer whose list cannot be read is an answer.
+  'job-search': `SELECT (SELECT COUNT(*) FROM scrape_requests) + EXISTS (SELECT 1 FROM job_finds) AS rows,
+    (SELECT COUNT(*) FROM job_finds WHERE updated_at >= ?2 AND received_at >= ?2) AS week,
+    (SELECT COUNT(*) FROM scrape_requests WHERE state IN ('waiting', 'taken')) AS waiting,
+    (SELECT MIN(asked_at) FROM scrape_requests WHERE state IN ('waiting', 'taken') AND repeat IS NULL) AS oldestAt,
+    COALESCE((SELECT MAX(read_at) FROM scrape_sources), (SELECT MAX(done_at) FROM scrape_requests)) AS lastAt,
+    (SELECT COUNT(*) FROM scrape_requests WHERE state = 'failed' AND kind IN ('project', 'search') AND done_at >= ?3) AS errors`,
   // Resume creator: one tailored CV per match. Waiting: an open match still pending with no tailored CV yet.
   'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions) + (SELECT COUNT(*) FROM matches) AS rows,
     (SELECT COUNT(*) FROM application_cv_versions WHERE created_at >= ?2) AS week,
@@ -174,25 +181,6 @@ const WORKFLOW_LIGHT_SQL = {
   applications: `SELECT EXISTS (SELECT 1 FROM applications) AS rows, COUNT(*) AS waiting, MIN(m.decided_at) AS oldestAt, 0 AS errors
     FROM matches m WHERE m.decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
 };
-
-// The engine keeps only its last two runs (application-jobs.mjs). Overdue after a week counts as one waiting item; a
-// discovery failure in the last day counts as an error.
-function workflowJobSearch(rows, week, day, at) {
-  const runs = Object.fromEntries(rows.map(({ key, value }) => {
-    try { return [key, JSON.parse(value)]; } catch { return [key, null]; }
-  }));
-  const last = runs.last_run;
-  if (!last?.at) return { rows: 0, week: 0, waiting: 0, oldestAt: null, lastAt: null, errors: 0 };
-  const overdue = at - Date.parse(last.at) > 7 * 86400000;
-  return {
-    rows: [last, runs.previous_run].filter((run) => run?.at).length,
-    week: [last, runs.previous_run].filter((run) => run?.at && run.at >= week).length,
-    waiting: overdue ? 1 : 0,
-    oldestAt: overdue ? last.at : null,
-    lastAt: last.at,
-    errors: last.discoveryFailure && last.at >= day ? 1 : 0,
-  };
-}
 
 // One customer's workflow (the switcher above the canvas). Leads and the library are team-wide, so they have no
 // customer query. Each query has ?4 = the customer's id; the job scraper step counts the jobs found for them and waits
@@ -317,7 +305,7 @@ async function workflowStepData(env, customer = null, { lightOnly = false, witho
       return { id, name, team: true, rows: 0, week: 0, waiting: null, oldestAt: null, lastAt: null, errors: 0, light: 'grey', opens };
     }
     const rowsFound = rowsFor[id] || [];
-    const raw = id === 'job-search' && !customer ? workflowJobSearch(rowsFound, week, day, atMs) : rowsFound[0] || {};
+    const raw = rowsFound[0] || {};
     const counts = {
       rows: Number(raw.rows || 0), week: Number(raw.week || 0),
       waiting: WORKFLOW_UNMEASURED.has(id) ? null : Number(raw.waiting || 0),

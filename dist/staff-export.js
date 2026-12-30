@@ -1,8 +1,7 @@
-// Excel and CSV files for the CRM export (Operations > Settings > Export, docs/CRM.md). The server sends plain sheets
+// The Excel file of the CRM export (Operations > Settings > Export, docs/CRM.md). The server sends plain sheets
 // (GET /api/staff/crm/export): fixed labelled columns, one row per submission, times as ISO text. This file turns them
 // into a real .xlsx workbook in the browser, with no library: one sheet per form type, a bold frozen header row with
 // filters, column widths, and real Excel dates in Irish time. Google Sheets opens the same file (File, Import, Upload).
-// A CSV holds one sheet. Text that starts with =, +, - or @ is made safe so a spreadsheet never runs it as a formula.
 // Nothing here touches the page, so server/check-crm.mjs tests it in Node.
 
 const encoder = new TextEncoder();
@@ -31,15 +30,6 @@ export function excelDate(value, type = 'datetime') {
   const parts = irishParts(value, type);
   if (!parts) return null;
   return (Date.UTC(parts.y, parts.m - 1, parts.d, parts.h, parts.mi, parts.s) - EXCEL_EPOCH) / 86400000;
-}
-
-const pad = (number) => String(number).padStart(2, '0');
-// The same date as text for CSV: "2026-12-06 14:30" in Irish time, or "2026-12-06" for a day.
-export function csvDate(value, type = 'datetime') {
-  const parts = irishParts(value, type);
-  if (!parts) return String(value ?? '');
-  const day = parts.y + '-' + pad(parts.m) + '-' + pad(parts.d);
-  return parts.dayOnly ? day : day + ' ' + pad(parts.h) + ':' + pad(parts.mi);
 }
 
 // ---------- Excel workbook ----------
@@ -195,19 +185,6 @@ function zip(files, date = new Date()) {
     at += part.length;
   }
   return out;
-}
-
-// ---------- CSV ----------
-export function buildCsv(sheet) {
-  const cell = (value, type) => {
-    if (type === 'number' && typeof value === 'number' && Number.isFinite(value)) return String(value);
-    let text = type === 'datetime' || type === 'date' ? csvDate(value, type) : String(value ?? '');
-    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
-    return '"' + text.replace(/"/g, '""') + '"';
-  };
-  const lines = [sheet.columns.map((column) => cell(column.label, 'text')).join(',')]
-    .concat(sheet.rows.map((row) => sheet.columns.map((column, index) => cell(row[index], column.type)).join(',')));
-  return '﻿' + lines.join('\r\n') + '\r\n';
 }
 
 // ---------- Download (browser only) ----------

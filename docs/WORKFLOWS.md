@@ -300,4 +300,4 @@ Steps:
 4. The role is read from the database on every staff request, so a change takes effect on the next request.
 5. Legacy: an address in `HIREBRIDGE_STAFF_EMAILS` gets role `bookings` without a row. Retired operators (`GRADHARBOUR_RETIRED_OPERATOR_EMAILS`) are never owners, and their account is read-only except deleting CVs and stopping an application.
 6. Per `AGENTS.md`, any change to access or owners needs a founder's written OK in the PR when it is done through code.
-7. Agent keys are separate: `/api/staff/agents` (GET needs `audit`, changes need `team`) creates or revokes `gha_` keys; only the SHA-256 is stored. Automation keys (`gau_`) are managed in the automations area. Revoked keys keep their row.
+7. Agent keys are separate: `/api/staff/agents` (GET needs `audit`, changes need `team`) creates or revokes `gha_` keys; only the SHA-256 is stored. Revoked keys keep their row.

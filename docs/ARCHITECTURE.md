@@ -37,7 +37,6 @@ Who uses it:
 | Staff: applications | Google sign-in; row in `booking_access` with role `bookings` and access `applications` | The Apply queue for the roles they have or may take, and their own tasks |
 | Staff: bookings | Google sign-in; row in `booking_access` with role `bookings` | Bookings, messages, service view and their own tasks |
 | Agent | Bearer key `gha_...` (only its SHA-256 is stored) | `/api/agent/*` only |
-| Automation caller | Bearer key `gau_...` | `/api/automation/*` only |
 | Company scripts | Shared keys (`GRADHARBOUR_BRIDGE_KEY`, `GRADHARBOUR_BOOKING_MAIL_KEY`, `GRADHARBOUR_FEED_KEY`, `GRADHARBOUR_SERVICE_RUN_KEY`, `GRADHARBOUR_HEALTH_KEY`) | One route family each |
 
 Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
@@ -137,7 +136,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Entry, routing, security | `worker.mjs` (routing, `fetch`, `email`, `scheduled`), `common.mjs` (database helpers, `checkOrigin`, `getUser`, owner check), `services.mjs` (the one list of services), `facts.mjs` (customer facts that live in code, and their hash on `/api/version`), `copy-rules.mjs` (what public copy may not say, and the patterns for typed-in facts), `security.mjs` (headers, rate limit, CSP report), `stage-access.mjs` (optional pre-launch gate), `build.mjs` |
 | Sign-in | `account-auth.mjs` (Google), `account-email.mjs` (email and password accounts) |
 | Customer record | `candidates.mjs` (profile, matches, decisions, support), `cvs.mjs`, `search-preferences.mjs`, `customer-links.mjs`, `customer-setup.mjs`, `customer-services.mjs`, `customer-board.mjs` (the numbers of the team's dashboards, for one customer and for all), `role-lists.mjs` (applications from before as a list, and the search for roles and employers), `customer-file.mjs`, `customer-dashboard.mjs` (everything the customer's page reads and saves, and the list of its older addresses, which answer 410), `customer-reports.mjs`, `customer-view.mjs` (the customer's own dashboard, read only, for owners and admins), `service-access.mjs`, `form-details.mjs`, `details-checklist.mjs` (on the branch past Task 16: see section 10), `tracking.mjs`, `support-history.mjs` |
-| Staff | `staff.mjs` (roles, `staffNeed`, `staffRoute`), `team-email.mjs` (an update to the team by email), `activity.mjs` (audit log), `crm.mjs`, `crm-booking.mjs`, `crm-records.mjs`, `crm-tasks.mjs`, `crm-export.mjs`, `mail.mjs`, `workflow.mjs`, `automations.mjs`, `automation-api.mjs`, `knowledge.mjs`, `knowledge-seed.mjs` |
+| Staff | `staff.mjs` (roles, `staffNeed`, `staffRoute`), `team-email.mjs` (an update to the team by email), `activity.mjs` (audit log), `crm.mjs`, `crm-booking.mjs`, `crm-records.mjs`, `crm-tasks.mjs`, `crm-export.mjs`, `mail.mjs`, `workflow.mjs`, `automations.mjs`, `knowledge.mjs`, `knowledge-seed.mjs` |
 | Public funnel | `public.mjs` (early access, contact, daily cleanup), `funnel.mjs`, `funnel-growth.mjs`, `funnel-emails.mjs` (templates, not wired to a sender) |
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `forget.mjs` (what deleting a customer and Erase in Contacts share: what is this person's, and what stays because it may be somebody else's), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
@@ -197,7 +196,7 @@ flowchart TD
   C -->|"/dashboard or /staff"| F["Needs a session, else redirect to /login"]
   C -->|"other"| G["Static file from dist"]
   E --> E1["securityRateLimit"]
-  E1 --> E2["Open routes: CSP report, WhatsApp webhook, site-info, version, bridge, feed, booking-mail, public forms, background, agent, automation"]
+  E1 --> E2["Open routes: CSP report, WhatsApp webhook, site-info, version, bridge, feed, booking-mail, public forms, background, agent"]
   E2 --> E3["checkOrigin for POST, PUT, PATCH, DELETE"]
   E3 --> E4["user = canonicalUser(accountUser(...))"]
   E4 --> E5{"Path"}
@@ -224,7 +223,6 @@ Details, in the order the code runs them:
    - Collect-login (ApplyJet Connections, on the branch): `POST /api/collect-login/check` and `POST /api/collect-login`, plus the page `/collect-login` (`no-store`, `noindex`). The one-use token is the only key; 10 tries per 15 minutes per address, and the `RATE_LIMIT_FORMS` binding. The customer's own page has no list of these accounts.
    - `/api/background/health` (key `GRADHARBOUR_HEALTH_KEY`) and `/api/background/application-service` (POST with Bearer `GRADHARBOUR_SERVICE_RUN_KEY`).
    - `/api/agent/*` (agent bearer key).
-   - `/api/automation/*` (`gau_` keys).
 4. For everything else the user is resolved: `canonicalUser(accountUser(...))`. `/api/session` returns the user, role and `can` list. No user gives 401 "Sign in to continue."
 5. `/api/staff/*`: `operationsRole` reads the role on every request, `staffNeed(pathname, method)` names the one permission the route needs, and `roleCan(role)` must include it. Otherwise 403. The text is "Primary owner access is required." for the needs `team`, `delete`, `service-control`, `settings`, `export` and `knowledge-publish`, and "Your team role does not include this." for the rest. Two routes run before `staffRoute`: `GET /api/staff/application-service` (`serviceOperations`) and `POST /api/staff/application-service/deletion` (`serviceApproveDeletion`), plus `.../integrations` (`jobToggle`). Everything else goes to `staffRoute` (`server/staff.mjs`), which fans out to the CRM, automations, knowledge, customer file, funnel, services, links, access, setup, autopilot, cloud, vault, details and WhatsApp routers. Each staff request is logged by `trackRequest`.
 6. Customer routes go to `candidateRoute`. A retired operator (`GRADHARBOUR_RETIRED_OPERATOR_EMAILS`) is read-only, except deleting CVs and deciding matches.
@@ -280,7 +278,7 @@ Selected `staffNeed` mappings:
 | knowledge publish, archive, rollback, load starter library, copy templates, acknowledge code facts | `knowledge-publish`; other knowledge routes `knowledge` |
 | `/api/staff/whatsapp/settings` | `settings`; other WhatsApp routes `bookings` |
 | `/api/staff/crm/settings` | `settings`; `/api/staff/crm/export` needs `export` |
-| tasks, projects | `tasks` or `tasks-all`; delete needs `delete` |
+| tasks | `tasks` or `tasks-all`; delete needs `delete` |
 
 The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mjs` and `server/check-staff-levels.mjs` (every route with every level) test it.
 
@@ -311,7 +309,7 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 | `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives ApplyJet reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
 | `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It sends the morning emails of the team (`workMorning`). It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
 
-The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
+The emails about forms and calls go out through Resend on the 5-minute job, or through the Apps Script bridge once it is connected (section 9).
 
 ## 7. Configuration
 

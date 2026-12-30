@@ -18,7 +18,7 @@ export const HELP = {
   'hr-emails': ['HR emails', 'Emails to people who hire, from the customer’s own mailbox. Press Start outreach: choose customers and people, look at every email, then start it. Nothing goes out until an owner allows sending in Control. Under By role, write one yourself.'],
   messages: ['Messages', 'What people write to us, in one place. Press a message to read and answer it. Needs a reply shows only what still waits for us. If somebody else should answer, give it to them.'],
   'employer-emails': ['Job inbox', 'Every email about an application. A clear one moves its role by itself. For one that needs an answer, read it and press what it says: the role and the customer’s page follow. Was it wrong? Press This was wrong.'],
-  tasks: ['Tasks', 'Work that has no other place. Give a task a person and a day, and it shows in their My work. Open it to change it or to write a comment. A project holds tasks that belong together.'],
+  tasks: ['Tasks', 'Work that has no other place. Give a task a person and a day, and it shows in their My work. Open it to change it or to write a comment.'],
   workflow: ['Workflow', 'The way from the first message to the interview, and how many people wait at each step. Choose a customer to see where that person is now. Press a step for its details.'],
   whatsapp: ['WhatsApp', 'Chats on our WhatsApp number. The assistant answers simple questions and hands the rest to us. Press Take this chat to answer yourself. A day after their last message we have to wait until they write again.'],
   growth: ['Calls and follow-ups', 'People who may become customers. Say after each call how it went. Further down, move a person to the next stage and write what comes next. The last part shows where they heard of us.'],

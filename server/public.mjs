@@ -188,9 +188,9 @@ async function publicContact(request, env, booking = false) {
     screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, 'DELETE FROM public_enquiries WHERE created_at < ?', new Date(Date.now() - RETENTION_DAYS * 86400000).toISOString()),
   ];
-  // The customer's receipt (formReceipt, crm.mjs). Without the bridge, a session request keeps the booking-mail pair
+  // The customer's receipt (formReceipt, crm.mjs). When nothing sends crm_jobs, a session request keeps the booking-mail pair
   // (the team's copy and the customer's), as before.
-  const receipt = booking && !crmBridgeOn(env)
+  const receipt = booking && !crmMailBy(env)
     ? (bookingMailAddress(env) && screen.spamStatus !== 'spam' ? await sessionRequestMail(env, enquiryId, createdAt) : null)
     : await formReceipt(env, enquiryId, email, createdAt, screen.spamStatus);
   if (receipt) writes.push(receipt);

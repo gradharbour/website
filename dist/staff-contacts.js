@@ -1,4 +1,4 @@
-// Contacts (docs/CRM.md, "Contacts"): people, companies and deals, kept in clean segments. Every person sits in exactly
+// Contacts (docs/CRM.md, "Contacts"): people and companies, kept in clean segments. Every person sits in exactly
 // one segment, and customers come only from paid services. A CSV import is read and mapped here in the browser and sent
 // in parts; the server only ever fills blank fields and can undo it. Pages are built with DOM calls only (no HTML
 // strings), for the site's Content-Security-Policy and Trusted Types. Presentation only: the server checks every request.
@@ -6,9 +6,9 @@
 import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
 import { csvText, parseCsv } from '/staff-csv.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
-import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget, whatStays } from '/staff-crm-kit.js';
+import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, whatStays } from '/staff-crm-kit.js';
 import { helpButton } from '/staff-help.js';
-import { customerLine, foldFilters, forget, goOn, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
+import { customerLine, foldFilters, forget, goOn, inSight, isOld, longText, noContact, onTabOpen, redraw, sayWhy, shortList, time } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
   ['employers', 'Employers and partners'], ['other', 'Other']];
@@ -24,13 +24,10 @@ const CONSENT = { none: 'No marketing consent', opt_in: 'Agreed to marketing ema
 const EMAIL_STATUS = { unknown: 'Not checked', valid: 'Valid', risky: 'Risky', invalid: 'Invalid', bounced: 'Bounced' };
 const SOURCES = { website: 'Website', account: 'Customer account', import: 'Import', scraper: 'Scraper feed', manual: 'Added by hand' };
 const COMPANY_KINDS = { employer: 'Employer', university: 'University', agency: 'Agency', partner: 'Partner', other: 'Other' };
-const DEAL_STAGES = { new: 'New', qualified: 'Qualified', proposal: 'Proposal sent', won: 'Won', lost: 'Lost' };
 const LOG_KINDS = { note: 'Note', call: 'Call', email: 'Email', meeting: 'Meeting', linkedin: 'LinkedIn message', social: 'Social media' };
 const ENTRY = { note: 'Note', call: 'Call', email: 'Email', meeting: 'Meeting', linkedin: 'LinkedIn', social: 'Social', stage: 'Stage', edit: 'Edit',
   merge: 'Merge', import: 'Import', message: 'Form', lead: 'Lead', task: 'Task', service: 'Paid service', added: 'Added' };
 const ORDERS = { recent: 'Latest activity', name: 'Name', created: 'Newest first' };
-const euro = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
-const money = (cents) => euro.format((cents || 0) / 100);
 const many = (total, one, more) => total.toLocaleString('en-IE') + ' ' + (total === 1 ? one : more);
 const options = (map, chosen = '', first = null) => [
   ...(first ? [el('option', { value: '', text: first })] : []),
@@ -119,25 +116,27 @@ function sureButton(text, question, note, work, { danger = false, warn = '' } = 
 const objects = el('div', { class: 'crm-seg ct-objects', role: 'group', 'aria-label': 'Show' });
 const counts = el('p', { class: 'crm-counts', 'aria-live': 'polite' });
 const actions = el('div', { class: 'portal-actions' });
-// add: the button of the tab. open: shows it from the start. again: reads the same list again, where it is.
+// add: the button of the tab. open: shows it from the start. again: reads the same list again, where it is. in: it has no tab of its own and
+// stands behind a button there.
 const OBJECTS = {
   people: { label: 'People', add: ['Add person', (event) => personForm(event.currentTarget)], open: showPeople, again: () => people.again() },
   companies: { label: 'Companies', add: ['Add company', () => companyForm()], open: showCompanies, again: () => companies.again() },
-  deals: { label: 'Deals', add: ['New deal', () => dealForm()], open: showDeals, again: loadDeals },
-  imports: { label: 'Imports', open: showImports, again: loadImports },
+  imports: { label: 'Imports', in: 'people', open: showImports, again: loadImports },
 };
 function frame() {
-  objects.append(...Object.entries(OBJECTS).map(([key, { label }]) => el('button', { type: 'button', 'data-object': key, text: label,
+  objects.append(...Object.entries(OBJECTS).filter(([, one]) => !one.in).map(([key, { label }]) => el('button', { type: 'button', 'data-object': key, text: label,
     onclick: () => { state.object = key; show(); } })));
   root.append(el('div', { class: 'ct-head' }, el('h2', { id: 'contacts-title', class: 'lk-title' }, 'Contacts ', helpButton('contacts')), counts, actions), objects, feedback, body);
 }
 
+const tabNow = () => OBJECTS[state.object].in || state.object;
 function show() {
   const { add, open } = OBJECTS[state.object];
-  for (const item of objects.children) item.setAttribute('aria-pressed', String(item.dataset.object === state.object));
+  for (const item of objects.children) item.setAttribute('aria-pressed', String(item.dataset.object === tabNow()));
   say(feedback, '');
   counts.textContent = '';
-  actions.replaceChildren(...(add ? [button(...add, true)] : []));
+  const inside = Object.entries(OBJECTS).filter(([, one]) => one.in === state.object);
+  actions.replaceChildren(...(add ? [button(...add, true)] : []), ...inside.map(([key, { label }]) => button(label, () => { state.object = key; show(); goOn(objects.querySelector('[aria-pressed="true"]')); })));
   return open();
 }
 
@@ -254,7 +253,9 @@ function pickRow(label, choices, onPick) {
   return { row: el('div', { class: 'ct-segments', role: 'group', 'aria-label': label }, buttons.map(([, item]) => item)), paint(numbers, chosen) {
     for (const [key, item] of buttons) {
       item.setAttribute('aria-pressed', String(key === chosen));
-      item.querySelector('.ct-seg-count').textContent = String(numbers[key || 'all'] ?? 0);
+      const number = numbers[key || 'all'] ?? 0;
+      item.querySelector('.ct-seg-count').textContent = String(number);
+      item.hidden = !number && Boolean(key) && key !== chosen; // nobody in it: nothing to choose
     }
   } };
 }
@@ -511,7 +512,6 @@ const part = (title, action = null) => el('div', { class: 'ct-part' }, el('h3', 
 const facts = (list) => answerList(list.filter(([, value]) => value));
 const miniRow = (name, about, open) => el('li', {}, el('button', { type: 'button', class: 'ct-mini-row', onclick: open }, el('span', { text: name }), el('span', { class: 'gh-small', text: about })));
 const miniList = (rows, key) => (rows.length ? el('ul', { class: 'ct-mini' }, shortList(rows, key)) : null);
-const dealRows = (deals, key) => miniList(deals.map((deal) => miniRow(deal.name, DEAL_STAGES[deal.stage] + ' · ' + money(deal.amountCents), () => openDeal(deal.id))), 'deals:' + key);
 // Someone else saved this record first. Nothing of ours was saved, and the sheet shows it as it is now, with what was typed here back in its boxes
 // (drawSheet keeps the boxes of a form whose button is not switched off).
 const orReload = (note, refresh, work) => work().catch((error) => {
@@ -579,7 +579,7 @@ function entryList(items, key, onRemove = null) {
   }), key, 8));
 }
 
-function logForm({ personId = null, companyId = null, dealId = null }, done) {
+function logForm({ personId = null, companyId = null }, done) {
   const kind = el('select', {}, options(LOG_KINDS, 'note'));
   const direction = el('select', {}, el('option', { value: '', text: 'Not set' }), el('option', { value: 'out', text: 'From us' }), el('option', { value: 'in', text: 'From them' }));
   const subject = el('input', { type: 'text', maxlength: '200' });
@@ -594,7 +594,7 @@ function logForm({ personId = null, companyId = null, dealId = null }, done) {
   return fold('Log a note, call or email', el('form', { class: 'ct-grid', onsubmit: (event) => {
     event.preventDefault();
     once(add, note, async () => {
-      await api('/api/staff/crm/activities', { method: 'POST', data: { personId, companyId, dealId, kind: kind.value, direction: kind.value === 'note' ? '' : direction.value,
+      await api('/api/staff/crm/activities', { method: 'POST', data: { personId, companyId, kind: kind.value, direction: kind.value === 'note' ? '' : direction.value,
         subject: subject.value, body: text.value, occurredAt: at.value ? new Date(at.value).toISOString() : '' } });
       saved();
       await done('Added to the timeline.');
@@ -710,7 +710,6 @@ async function fillPerson(content, id, message = '') {
         ['Marketing consent', [CONSENT[person.consent], person.consentNote].filter(Boolean).join(' · ')], ['Also known as', person.emails.slice(1).join(', ')]]),
       services.length ? fold(['Paid services', running ? running + ' active' : 'None active'], miniList(services, 'services:' + person.id)) : null,
       fold('Edit details', personDetails(person, refresh)), logForm({ personId: person.id }, refresh),
-      part('Deals', button('New deal', () => dealForm({ personId: person.id, personEmail: person.email, name: nameOf(person) + ' · ' }))), dealRows(data.deals, person.id),
       part('Timeline'), entryList(data.timeline, 'timeline:' + person.id, removeEntry), duplicates, me.can.has('delete') ? erasePanel(person) : null], note, message);
   } catch (error) { sheetFailed(content, error); }
 }
@@ -728,7 +727,7 @@ function mergePanel(person, refresh) {
     }));
   const find = el('button', { type: 'submit', class: 'button secondary', text: 'Find' });
   const panel = fold('Duplicates and merging',
-    el('p', { class: 'crm-meta', text: 'Merging keeps this record, fills its blanks from the other one, and moves the other’s timeline and deals here. The other email keeps pointing to this person.' }),
+    el('p', { class: 'crm-meta', text: 'Merging keeps this record, fills its blanks from the other one, and moves the other’s timeline here. The other email keeps pointing to this person.' }),
     results,
     el('form', { class: 'ct-grid', onsubmit: (event) => {
       event.preventDefault();
@@ -818,9 +817,9 @@ function paintCompanies() {
   redraw(companyRows, ...(companies.rows.length ? companies.rows.slice(0, companies.limit).map((company) => el('tr', {},
     el('td', { class: 'ct-name' }, el('button', { type: 'button', class: 'crm-link ct-open', 'data-id': company.id, title: company.name, text: company.name, onclick: () => openCompany(company.id) }),
       company.domain ? el('span', { class: 'ct-email', title: company.domain, text: company.domain }) : null),
-    cell('ct-kind', COMPANY_KINDS[company.kind]), cell('ct-people-count', String(company.people)), cell('ct-wide', company.openDeals ? company.openDeals + ' · ' + money(company.openCents) : ''),
+    cell('ct-kind', COMPANY_KINDS[company.kind]), cell('ct-people-count', String(company.people)),
     cell('ct-wide', [company.industry, company.city].filter(Boolean).join(' · ')), cell('ct-owner', ownerName(company.owner))))
-    : [noneRow(6, kind || q ? 'No companies match.' : 'No companies yet.')]));
+    : [noneRow(5, kind || q ? 'No companies match.' : 'No companies yet.')]));
 }
 
 function showCompanies() {
@@ -829,7 +828,7 @@ function showCompanies() {
     companySearch.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { state.company.q = companySearch.value.trim(); companies.first(); }, 250); });
     companyView = el('div', { class: 'ct-company-view' }, companyKinds.row,
       el('form', { class: 'crm-toolbar', role: 'search', 'aria-label': 'Filter companies', onsubmit: (event) => event.preventDefault() }, el('label', { class: 'crm-grow' }, 'Search', companySearch)),
-      el('table', { class: 'gh-founder-table ct-table ct-companies' }, el('thead', {}, el('tr', {}, [['Company', 'ct-name'], ['Type', 'ct-kind'], ['People', 'ct-people-count'], ['Open deals', 'ct-wide'],
+      el('table', { class: 'gh-founder-table ct-table ct-companies' }, el('thead', {}, el('tr', {}, [['Company', 'ct-name'], ['Type', 'ct-kind'], ['People', 'ct-people-count'],
         ['Industry and city', 'ct-wide'], ['Owner', 'ct-owner']].map(([text, name]) => el('th', { scope: 'col', class: name, text })))), companyRows),
       el('div', { class: 'portal-actions' }, companies.button));
   }
@@ -895,139 +894,12 @@ async function fillCompany(content, id, message = '') {
       facts([['Type', COMPANY_KINDS[company.kind]], ['Website', company.website ? null : company.domain], ['Industry', company.industry], ['Size', COMPANY_SIZES[company.size]], ['City', company.city], ['Owner', ownerName(company.owner)]]),
       fold('Edit details', form), logForm({ companyId: company.id }, refresh),
       part('People'), miniList(people, 'people:' + id) || el('p', { class: 'crm-meta', text: 'Nobody yet. Choose this company on a person to link them.' }),
-      part('Deals', button('New deal', () => dealForm({ companyId: company.id, companyName: company.name, name: company.name + ' · ' }))), dealRows(data.deals, id),
       part('Timeline'), entryList(data.timeline, 'timeline:' + id),
       me.can.has('delete') ? el('div', { class: 'portal-actions' }, sureButton('Remove company', 'Remove ' + company.name + ' for good?', note, async () => {
         await api(address, { method: 'DELETE' });
         companyNames = null;
         leaveSheet(note, company.name + ' was removed.');
       }, { danger: true })) : null], note, message);
-  } catch (error) { sheetFailed(content, error); }
-}
-
-// ---------- Deals ----------
-const board = el('div', { class: 'crm-board ct-deals', 'aria-label': 'Deals by stage' });
-const CLOSED = ['won', 'lost'];
-let deals = [];
-
-function dealCard(deal) {
-  const closed = CLOSED.includes(deal.stage);
-  const late = Boolean(!closed && deal.closeOn && deal.closeOn < dublinDay());
-  const open = () => openDeal(deal.id);
-  const card = el('li', { class: 'crm-card' + (late ? ' is-late' : ''), 'data-id': deal.id, tabindex: '0', role: 'button', 'aria-label': deal.name + ', ' + money(deal.amountCents) + ', ' + DEAL_STAGES[deal.stage],
-    onclick: open, onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } } },
-  el('h4', { text: deal.name }), oneLine([money(deal.amountCents), deal.personName || deal.companyName, deal.closeOn && !late ? (closed ? 'closed ' : 'closes ') + dayLabel(deal.closeOn) : '']),
-  // Colour is for what needs someone now: a day that has passed.
-  late ? chip('Overdue, ' + shortWhen(deal.closeOn), 'bad') : null);
-  draggable(card, 'deal:' + deal.id);
-  return card;
-}
-
-async function loadDeals() {
-  asking();
-  try {
-    deals = (await api('/api/staff/crm/deals')).deals;
-  } catch (error) { return notLoaded(error); }
-  if (state.object !== 'deals') return;
-  const open = deals.filter((deal) => !CLOSED.includes(deal.stage));
-  const total = (list) => money(list.reduce((sum, deal) => sum + deal.amountCents, 0));
-  counts.textContent = open.length ? many(open.length, 'open deal', 'open deals') + ' · ' + total(open) : 'No open deals';
-  redraw(board, ...Object.entries(DEAL_STAGES).map(([stage, label]) => {
-    const mine = deals.filter((deal) => deal.stage === stage);
-    const cards = el('ul', { class: 'crm-cards' }, mine.length ? shortList(mine.map(dealCard), 'stage:' + stage) : el('li', { class: 'crm-none', text: 'None' }));
-    dropTarget(cards, 'deal', (id) => moveDeal(id, stage));
-    return el('section', { class: 'crm-col', 'data-stage': stage }, el('h3', {}, label, el('span', { class: 'crm-col-count', text: String(mine.length) })),
-      mine.length ? el('p', { class: 'crm-meta ct-col-value', text: total(mine) }) : null, cards);
-  }));
-}
-
-async function moveDeal(id, stage) {
-  const deal = deals.find((item) => item.id === id);
-  if (!deal || deal.stage === stage) return;
-  try {
-    await api('/api/staff/crm/deals/' + encodeURIComponent(id), { method: 'PATCH', data: { updatedAt: deal.updatedAt, stage } });
-    say(feedback, deal.name + ' moved to ' + DEAL_STAGES[stage] + '.');
-  } catch (error) { fail(error); }
-  loadDeals();
-}
-
-function showDeals() {
-  body.replaceChildren(board, el('p', { class: 'crm-meta' }, 'Open a deal to change it', el('span', { class: 'crm-drag', text: ', or drag it to another stage' }),
-    '. Won and lost deals stay here for 180 days.'));
-  return loadDeals();
-}
-
-function dealFields(deal = {}) {
-  const f = {
-    name: el('input', { type: 'text', maxlength: '160', required: true, autocomplete: 'off', value: deal.name || '' }), stage: el('select', {}, options(DEAL_STAGES, deal.stage || 'new')),
-    amount: el('input', { type: 'text', inputmode: 'decimal', maxlength: '12', autocomplete: 'off', value: deal.amountCents ? (deal.amountCents / 100).toFixed(2) : '' }),
-    closeOn: el('input', { type: 'date', value: deal.closeOn || '' }),
-    service: el('select', {}, options(Object.fromEntries((meta?.services || []).map((service) => [service.service, service.label])), deal.service || '', 'Not a listed service')),
-    person: el('input', { type: 'email', maxlength: '254', value: deal.personEmail || '', autocomplete: 'off' }), company: companyField(deal.companyName, deal.companyId),
-    owner: teamSelect(deal.owner ?? me.email), lostReason: el('input', { type: 'text', maxlength: '200', autocomplete: 'off', value: deal.lostReason || '' }),
-  };
-  return { ...f, async data() {
-    const email = f.person.value.trim().toLowerCase();
-    const found = email ? await personByEmail(email) : null;
-    if (email && !found) throw new Error('Add ' + email + ' to Contacts first, or leave the person empty.');
-    return { name: f.name.value, stage: f.stage.value, amount: f.amount.value, closeOn: f.closeOn.value, service: f.service.value, personId: found?.id || '',
-      companyId: await f.company.resolve(), owner: f.owner.value, lostReason: f.lostReason.value };
-  } };
-}
-
-function dealGrid(f) {
-  const lost = labelled('Why it was lost', f.lostReason, { wide: true });
-  const sync = () => { lost.hidden = f.stage.value !== 'lost'; };
-  f.stage.addEventListener('change', sync);
-  sync();
-  return [labelled('Deal', f.name, { wide: true }), labelled('Stage', f.stage), labelled('Amount (euro)', f.amount), labelled('Close date', f.closeOn),
-    labelled('Service', f.service), labelled('Person (email)', f.person), f.company.field, labelled('Owner', f.owner), lost];
-}
-
-async function dealForm(start = {}) {
-  await loadMeta();
-  const f = dealFields(start);
-  const note = sheetNote();
-  const add = el('button', { type: 'submit', class: 'button primary', text: 'Open deal' });
-  showSheet('Contacts', 'New deal', el('form', { class: 'ct-grid', onsubmit: (event) => {
-    event.preventDefault();
-    once(add, note, async () => {
-      const { id } = await api('/api/staff/crm/deals', { method: 'POST', data: await f.data() });
-      added(add, (text) => openDeal(id, text), 'Deal opened.');
-    });
-  } }, dealGrid(f), el('div', { class: 'portal-actions is-wide' }, add), note));
-  f.name.focus();
-}
-
-const openDeal = (id, message = '') => fillDeal(sheet('Deal'), id, message);
-async function fillDeal(content, id, message = '') {
-  try {
-    const [answer] = await Promise.all([api('/api/staff/crm/deals'), loadMeta()]);
-    const deal = answer.deals.find((item) => item.id === id);
-    if (!deal) throw new Error('This deal was removed, or it closed more than 180 days ago.');
-    if (!content.isConnected) return;
-    const address = '/api/staff/crm/deals/' + encodeURIComponent(id);
-    const refresh = (text) => fillDeal(content, id, text);
-    sheetTitle(deal.name);
-    const f = dealFields(deal);
-    const note = sheetNote();
-    const formNote = sheetNote();
-    const save = el('button', { type: 'submit', class: 'button primary', text: 'Save changes' });
-    const form = el('form', { class: 'ct-grid', onsubmit: (event) => {
-      event.preventDefault();
-      once(save, formNote, () => orReload(formNote, refresh, async () => {
-        await api(address, { method: 'PATCH', data: { ...await f.data(), updatedAt: deal.updatedAt } });
-        saved();
-        await refresh('Saved.');
-      }));
-    } }, dealGrid(f), el('div', { class: 'portal-actions is-wide' }, save), formNote);
-    const links = [deal.personId ? button('Open ' + (deal.personName || 'person'), () => openPerson(deal.personId)) : null,
-      deal.companyId ? button('Open ' + (deal.companyName || 'company'), () => openCompany(deal.companyId)) : null,
-      me.can.has('delete') ? sureButton('Remove deal', 'Remove it for good?', note, async () => {
-        await api(address, { method: 'DELETE' });
-        leaveSheet(note, 'Deal removed.');
-      }, { danger: true }) : null].filter(Boolean);
-    drawSheet(content, [note, form, el('div', { class: 'portal-actions' }, links), logForm({ dealId: id, personId: deal.personId, companyId: deal.companyId }, refresh)], note, message);
   } catch (error) { sheetFailed(content, error); }
 }
 
@@ -1213,7 +1085,7 @@ whenStaffReady((session) => {
   // Open Contacts on a person from elsewhere: gh:open-contact with an email. The sheet that was open there is closed, so the focus waits
   // on the switch, where it comes back to when this one closes.
   document.addEventListener('gh:open-contact', async (event) => {
-    const place = [...objects.children].find((item) => item.dataset.object === state.object);
+    const place = [...objects.children].find((item) => item.dataset.object === tabNow());
     place.focus({ preventScroll: true });
     try {
       const found = await personByEmail(event.detail?.email);

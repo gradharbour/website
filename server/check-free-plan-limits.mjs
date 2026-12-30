@@ -94,9 +94,9 @@ const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1
   '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
   '/api/staff/apply-queue?limit=10', '/api/staff/apply-queue?state=ready-to-decide&limit=200&sort=cv', '/api/staff/apply-queue?search=customer&sort=fit', '/api/staff/apply-queue/count', '/api/staff/apply-queue/c0-m0',
   '/api/staff/apply-queue/results', '/api/staff/applydesk/settings', '/api/staff/hiring-contacts', '/api/staff/outreach', '/api/staff/outreach/numbers', '/api/staff/outreach/people', '/api/staff/outreach/mails?show=planned', '/api/staff/outreach/answers', '/api/staff/outreach/customers/c0', '/api/staff/crm/meta', '/api/staff/crm/people', '/api/staff/crm/companies',
-  '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
+  '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
-  '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
+  '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/knowledge', '/api/staff/knowledge/export',
   '/api/staff/jobs-found', '/api/staff/jobs-found?customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/work', '/api/staff/work?person=shared', '/api/staff/work/team', '/api/staff/work/settings', '/api/staff/work/board', '/api/staff/work/board?person=all&done=30', '/api/staff/notices', '/api/staff/notices/news', '/api/staff/launch', '/api/staff/company',
   '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
 const heavy = [];
@@ -140,11 +140,9 @@ assert.equal(queue.items.filter((item) => item.blocked).length, 8);
 const company = await call('/api/staff/crm/companies', { method: 'POST', data: { name: LONG_NAME, kind: 'employer' } }, 201);
 const companyId = company.company?.id || company.id;
 await call('/api/staff/crm/people', { method: 'POST', data: { email: 'orla.long@example.net', firstName: 'Órla', lastName: 'Ní Bhriain', jobTitle: LONG_NAME, segment: 'employer', companyId } }, 201);
-await call('/api/staff/crm/deals', { method: 'POST', data: { name: LONG_NAME, companyId } }, 201);
 const find = (path, text) => call(path + (path.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(text));
 assert.deepEqual((await find('/api/staff/crm/companies', LONG_NAME)).companies.map((row) => row.name), [LONG_NAME]);
 assert.deepEqual((await find('/api/staff/crm/people', LONG_NAME)).people.map((row) => row.email), ['orla.long@example.net']);
-assert.deepEqual((await find('/api/staff/crm/deals', LONG_NAME)).deals.map((row) => row.name), [LONG_NAME]);
 put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('T-long', 'staff', 'owner', 'owner@example.com', ?, 'c0', 'c0', ?)", 'Note: ' + LONG_NAME, iso());
 assert.deepEqual((await find('/api/staff/activity', LONG_NAME)).activity.map((row) => row.trackingId), ['T-long']);
 for (const text of ['Órla', 'órla', 'orla', 'NÍ BHRIAIN', 'ni bhriain']) {
@@ -162,11 +160,9 @@ for (const [email, firstName, lastName, typed] of [
   await call('/api/staff/crm/people', { method: 'POST', data: { email, firstName, lastName, segment: 'employer' } }, 201);
   for (const text of typed) assert.deepEqual((await find('/api/staff/crm/people', text)).people.map((row) => row.email), [email], 'people search: ' + text);
 }
-// The searches of companies, deals, the activity log, tasks, website messages and customers know the same letters.
-const koln = await call('/api/staff/crm/companies', { method: 'POST', data: { name: 'Škoda Süd', city: 'Köln', kind: 'employer' } }, 201);
+// The searches of companies, the activity log, tasks, website messages and customers know the same letters.
+await call('/api/staff/crm/companies', { method: 'POST', data: { name: 'Škoda Süd', city: 'Köln', kind: 'employer' } }, 201);
 for (const text of ['Škoda', 'skoda sud', 'SÜD', 'köln', 'koln']) assert.deepEqual((await find('/api/staff/crm/companies', text)).companies.map((row) => row.name), ['Škoda Süd'], 'company search: ' + text);
-await call('/api/staff/crm/deals', { method: 'POST', data: { name: 'Søren & Zoë', companyId: koln.company?.id || koln.id } }, 201);
-for (const text of ['søren', 'soren & zoe', 'ZOË', 'skoda']) assert.deepEqual((await find('/api/staff/crm/deals', text)).deals.map((row) => row.name), ['Søren & Zoë'], 'deal search: ' + text);
 put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('T-mark', 'staff', 'owner', 'owner@example.com', 'Note: Małgorzata', 'c0', 'c0', ?)", iso());
 for (const text of ['Małgorzata', 'malgorzata', 'MAŁGORZATA', 't-mark']) assert.deepEqual((await find('/api/staff/activity', text)).activity.map((row) => row.trackingId), ['T-mark'], 'activity search: ' + text);
 await call('/api/staff/tasks', { method: 'POST', data: { title: 'Call Órla about Łódź', notes: 'Her manager is Ömer.' } }, 201);
@@ -201,9 +197,7 @@ async function tick() {
 // A rule for every event there is: the job reads them in one call, so its own steps still have room (22 Dec 2026: with three
 // automations on, the job emails were never read).
 const state = (key) => sql.prepare('SELECT value FROM automation_state WHERE key = ?').get(key)?.value ?? null;
-const automations = await call('/api/staff/automations');
-for (const starter of automations.starters) await call('/api/staff/automations/starters', { method: 'POST', data: { key: starter.key } }, 201);
-const steps = { 'enquiry.created': 'enquiries', 'fitcheck.created': 'fit-checks', 'call.booked': 'intro-calls', 'signup.created': 'sign-ups', 'service.granted': 'paid-services', 'scrape.finished': 'job-search',
+const steps = { 'step.stuck': 'all-steps', 'deletion.due': 'sign-ups', 'mail.failed': 'mail', 'enquiry.created': 'enquiries', 'fitcheck.created': 'fit-checks', 'call.booked': 'intro-calls', 'signup.created': 'sign-ups', 'service.granted': 'paid-services', 'scrape.finished': 'job-search',
   'resume.created': 'cv-tailoring', 'match.approved': 'matches', 'application.sent': 'applications', 'reply.received': 'replies', 'support.created': 'support', 'knowledge.published': 'knowledge' };
 for (const [index, [event, step]] of Object.entries(steps).entries()) {
   put(`INSERT INTO automation_rules (id, name, step, event, action, config, enabled, test, version, created_by, created_at, updated_by, updated_at)
@@ -213,11 +207,17 @@ await tick(); // the first tick only starts each event's cursor
 sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
 await tick();
 assert.ok(state('applydesk_mail_at'), 'the job-email step has room with every automation on');
-const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'forms', 'start', 'customer-mail', 'pause', 'pc', 'drafts', 'support', 'jobs-fill'];
+// The steps as the job itself names them: a step that has no words in AUTOMATION_STEPS never becomes an alert when it waits (two had none until 30 Dec 2026).
+const source = await readFile(new URL('./automations.mjs', import.meta.url), 'utf8');
+const NAMES = [...source.matchAll(/await step\('([a-z-]+)'/g), ...source.match(/for \(const \[name, label, work\] of [\s\S]*?\) \{/)[0].matchAll(/\['([a-z]+)', '/g)].map(([, name]) => name);
+assert.ok(NAMES.length >= 16, NAMES.join());
+const words = new Function(source.match(/^const AUTOMATION_STEPS = \{[\s\S]*?\};$/m)[0] + ' return AUTOMATION_STEPS;')();
+assert.deepEqual(Object.keys(words).sort(), [...NAMES].sort());
 const waiting = () => JSON.parse(state('tick_waiting'));
 assert.ok(!('mail' in waiting()));
 // Every step waiting at once still fits the 400 characters that table takes.
-assert.ok(JSON.stringify(Object.fromEntries(NAMES.map((name) => [name, iso().slice(0, 16)]))).length <= 400);
+const minute = (time) => Math.floor(Date.parse(time) / 60000);
+assert.ok(JSON.stringify(Object.fromEntries(NAMES.map((name) => [name, minute(iso())]))).length <= 400);
 
 // An event is still picked up once, and its cursor moves on.
 put("INSERT INTO candidates (id, email, created_at) VALUES ('new-1', 'new.one@example.net', ?)", new Date(Date.now() + 1000).toISOString());
@@ -249,11 +249,11 @@ const alerts = async () => (await call('/api/staff/alerts', { method: 'POST' }))
 const STARVED = 'starved:automation-steps';
 const starvedFor = (steps) => sql.prepare("UPDATE automation_state SET value = ? WHERE key = 'tick_waiting'").run(JSON.stringify(steps));
 assert.ok(!(await alerts()).includes(STARVED));
-starvedFor({ mail: iso(0.1).slice(0, 16), retired: iso(30).slice(0, 16) });
+starvedFor({ mail: minute(iso(0.1)), retired: minute(iso(30)) });
 assert.ok(!(await alerts()).includes(STARVED), 'a wait of 2.4 hours is not an alert, nor is a step that no longer exists');
-starvedFor({ mail: iso(0.2).slice(0, 16) });
+starvedFor({ mail: minute(iso(0.2)) });
 assert.ok((await alerts()).includes(STARVED));
-assert.match(sql.prepare('SELECT detail FROM ops_alerts WHERE key = ?').get(STARVED).detail, /^Job emails and follow-ups \(waiting since /);
+assert.match(sql.prepare('SELECT detail FROM ops_alerts WHERE key = ?').get(STARVED).detail, /^Job emails and follow-ups \(waiting since \d{4}-\d\d-\d\d \d\d:\d\d UTC\)/);
 // A tick with no room for the step keeps the time its wait began; a tick that runs it ends the wait and the alert.
 sql.exec("UPDATE automation_rules SET enabled = 0");
 await tick();
@@ -596,7 +596,7 @@ const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(
   for (let minute = 0; minute < 60; minute += 5) {
     const run = await runs('*/5 * * * *', time(minute));
     assert.ok(run.calls <= CALLS_ALLOWED, 'the 5-minute job used ' + run.calls);
-    for (const [name, since] of Object.entries(waiting())) longest[name] = Math.max(longest[name] || 0, (RealDate.parse(time(minute)) - RealDate.parse(since + 'Z')) / 60000);
+    for (const [name, since] of Object.entries(waiting())) longest[name] = Math.max(longest[name] || 0, RealDate.parse(time(minute)) / 60000 - since);
   }
   globalThis.Date = RealDate;
   assert.ok(before - left() >= 12, 'the roles are still worked on: ' + (before - left()));

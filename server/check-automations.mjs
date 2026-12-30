@@ -330,16 +330,28 @@ for (const [event, spec] of Object.entries((await list()).events)) {
   everyType.push((await create({ name: 'Every ' + event, step: spec.step === '*' ? 'enquiries' : spec.step, event, action: 'task', config: { title: 'Every {id}', assignee: 'owner@example.com' }, enabled: true })).rule);
 }
 for (let i = 0; i < 6; i += 1) await tick();
-const unread = Object.keys((await list()).events).filter((event) => event !== 'step.stuck' && event !== 'scrape.finished'
+const unread = Object.keys((await list()).events).filter((event) => event !== 'step.stuck'
   && !sql.prepare('SELECT 1 FROM automation_state WHERE key = ?').get('cursor:' + event));
 assert.deepEqual(unread, [], 'every event type got its cursor');
 // With every cursor set, a scan reads only some types a tick; the types read last still come round within a few ticks.
 await later();
 const lateAt = new Date().toISOString();
 sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES ('j-every', 'mail', 'form-alert', 'x', 'd-every', ?1, ?1, 5, 'bridge answered 500', ?1)").run(lateAt);
+const asked = sql.prepare("INSERT INTO scrape_requests (id, kind, value, state, asked_by, asked_at, done_at) VALUES (?, ?, 'x', ?, 'owner@example.com', ?, ?)");
+asked.run(901, 'search', 'done', lateAt, lateAt);
+asked.run(902, 'employer', 'failed', lateAt, lateAt);
+asked.run(903, 'search', 'waiting', lateAt, null);
 for (let i = 0; i < 6; i += 1) await tick();
 const ranFor = (event, id) => sql.prepare('SELECT COUNT(*) AS n FROM automation_runs WHERE rule_id = ? AND event_id = ?').get(everyType.find((rule) => rule.event === event).id, event + ':' + id).n;
 assert.equal(ranFor('mail.failed', 'j-every'), 1, 'a type read late in the order is still read');
+assert.deepEqual([901, 902, 903].map((id) => ranFor('scrape.finished', id + '@' + lateAt)), [1, 1, 0], 'a request to Scrape Studio that ended is an event, one that waits is none');
+{
+  // The same request, done again on its next day, is a new event.
+  const again = new Date(Date.parse(lateAt) + 1).toISOString();
+  sql.prepare('UPDATE scrape_requests SET done_at = ? WHERE id = 901').run(again);
+  for (let i = 0; i < 6; i += 1) await tick();
+  assert.equal(ranFor('scrape.finished', '901@' + again), 1);
+}
 for (const rule of everyType) await edit(rule, { enabled: false });
 
 // G. Email goes through Resend to team members only; without Resend the run fails.
@@ -404,8 +416,15 @@ await later();
 const job = sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES (?, 'mail', 'form-alert', 'e-new', ?, ?, ?, 2, 'bridge answered 500', ?)");
 job.run('j-retry', 'd-retry', new Date().toISOString(), new Date().toISOString(), null);
 job.run('j-final', 'd-final', new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
+// A customer email counts from its last try on (SERVICE_MAIL_TRIES, customer-links.mjs), not from the first refusal.
+assert.match(await readFile(new URL('./customer-links.mjs', import.meta.url), 'utf8'), /const SERVICE_MAIL_TRIES = 5;/, 'the number written into the event');
+const refusedMail = sql.prepare("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, details) VALUES (?, 'system', 'mailer', 'mailer', 'Email not sent: weekly', ?, ?, ?)");
+for (const [mailId, attempt] of [['m-once', 1], ['m-last', 5]]) {
+  const when = new Date().toISOString();
+  refusedMail.run('T' + when.slice(2, 10).replaceAll('-', '') + '-' + mailId, mailId, when, JSON.stringify({ reason: 'refused', attempt, sender: 'resend' }));
+}
 await tick();
-assert.deepEqual(runsOf(failedR.id).map((run) => run.event_id), ['mail.failed:j-final']);
+assert.deepEqual(runsOf(failedR.id).map((run) => run.event_id).sort(), ['mail.failed:j-final', 'mail.failed:m-last']);
 
 // J. "Run test" queues and runs one made-up test event at once; admins may run it.
 const testHook = 'https://hooks.example.org/test';
@@ -455,12 +474,12 @@ assert.deepEqual(runsOf(appR.id).map((run) => run.event_id).sort(), ['applicatio
   'an old application edited after the rule was turned on makes no run');
 // The read runs every five minutes: it goes through the activity since the cursor's day, never through every application or a customer's
 // whole activity log (D1 Free allows 5 million rows a day for the whole site).
-const asked = [];
+const askedFor = [];
 const prepare = DB.prepare;
-DB.prepare = (query) => { asked.push(query); return prepare(query); };
+DB.prepare = (query) => { askedFor.push(query); return prepare(query); };
 await tick();
 DB.prepare = prepare;
-const sentQuery = asked.find((query) => query.includes('Application submitted by the engine'));
+const sentQuery = askedFor.find((query) => query.includes('Application submitted by the engine'));
 const sentPlan = sql.prepare('EXPLAIN QUERY PLAN ' + sentQuery.replaceAll('?1', "'2026-12-23T08:00:00.000Z'")).all().map((row) => row.detail).join('; ');
 assert.match(sentPlan, /SEARCH s USING INDEX staff_activity_tracking \(tracking_id>\?\)/, sentPlan);
 assert.doesNotMatch(sentPlan, /SCAN/, sentPlan);
@@ -575,77 +594,5 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automa
 
 console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, bursts within 50 calls a tick, every event type read, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up, late-recorded applications, assignee left, no mail loop).');
 
-// Part 3: keys for outside tools (spec 5.6). Owners make keys; a key is shown once and stored as SHA-256 only.
-const { createHash } = await import('node:crypto');
-const outside = (path, key, { method = 'GET', data } = {}) => worker.fetch(new Request(origin + path, { method, body: data ? JSON.stringify(data) : undefined,
-  headers: { 'CF-Connecting-IP': '198.51.100.' + (ip++ % 250 + 1), ...(key ? { authorization: 'Bearer ' + key } : {}), ...(data ? { 'content-type': 'application/json' } : {}) } }), env);
-async function outsideCall(path, key, options = {}, status = 200) {
-  const response = await outside(path, key, options);
-  const text = await response.text();
-  assert.equal(response.status, status, path + ' ' + text);
-  return text ? JSON.parse(text) : {};
-}
-const makeKey = (data, headers = owner, status = 201) => call('/api/staff/automation-keys', { method: 'POST', data, headers }, status);
-await makeKey({ name: 'Zapier', permissions: ['steps:read'] }, admin, 403);
-await call('/api/staff/automation-keys', { headers: admin }, 403);
-await makeKey({ name: 'Zapier', permissions: ['delete:all'] }, owner, 422);
-await makeKey({ name: '', permissions: ['steps:read'] }, owner, 422);
-for (const name of ['\u0000a', 'a\u0007b']) await makeKey({ name, permissions: ['steps:read'] }, owner, 422); // not a 503 (QA 23 Dec 2026, G8)
-const full = await makeKey({ name: 'Zapier', permissions: ['steps:read', 'tasks:write'] });
-assert.match(full.key, /^gau_[A-Za-z0-9_-]{43}$/);
-assert.deepEqual([full.name, full.permissions], ['Zapier', ['steps:read', 'tasks:write']]);
-await makeKey({ name: 'Zapier', permissions: ['steps:read'] }, owner, 422);
-const stored = sql.prepare('SELECT key_hash FROM automation_keys WHERE id = ?').get(full.id).key_hash;
-assert.notEqual(stored, full.key);
-assert.equal(stored, createHash('sha256').update(full.key).digest('hex'));
-const keyList = await call('/api/staff/automation-keys');
-assert.equal(keyList.keys.length, 1);
-assert(!JSON.stringify(keyList).includes(full.key) && !JSON.stringify(keyList).includes(stored), 'the list shows neither the key nor its hash');
-const readOnly = await makeKey({ name: 'Dashboard', permissions: ['steps:read'] });
-const writeOnly = await makeKey({ name: 'Form tool', permissions: ['tasks:write'] });
-
-// Who may call: no key or a wrong key 401, a key without the permission 403.
-for (const key of [null, 'gau_' + 'x'.repeat(43), 'gha_' + 'x'.repeat(43), 'nonsense']) {
-  const response = await outside('/api/automation/steps', key);
-  assert.equal(response.status, 401);
-  assert.match(await response.text(), /Send a valid automation key\./);
-}
-const counts = await outsideCall('/api/automation/steps', full.key);
-assert.equal(counts.steps.length, 15);
-assert.equal(counts.steps.find((step) => step.id === 'enquiries').light, 'red');
-await outsideCall('/api/automation/steps', readOnly.key);
-await outsideCall('/api/automation/steps', writeOnly.key, {}, 403);
-const task = (n, extra = {}) => ({ title: 'Follow up form ' + n, assignee: 'mate@example.com', recordKey: n.toString(16).padStart(32, '0'), ...extra });
-assert.match(JSON.stringify(await outsideCall('/api/automation/tasks', readOnly.key, { method: 'POST', data: task(1) }, 403)), /This key may not do that\./);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { assignee: 'stranger@example.com' }) }, 422);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { recordKey: 'short' }) }, 422);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { title: '' }) }, 422);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { title: '\u0000a' }) }, 422);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { notes: 'a\u0000' }) }, 422);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { dueOn: '2026-13-40' }) }, 422);
-await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { dueOn: '2026-02-30' }) }, 422);
-await outsideCall('/api/automation/steps', full.key, { method: 'POST', data: {} }, 405);
-
-// A record key makes a repeat safe: one task, the same id.
-const made1 = await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { notes: 'From the form tool', dueOn: '2026-12-24' }) }, 201);
-const again = await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1) }, 200);
-assert.equal(again.id, made1.id);
-const keyTask = sql.prepare('SELECT title, assignee_email AS assignee, due_on AS due, created_by AS by FROM staff_tasks WHERE id = ?').get(made1.id);
-assert.deepEqual({ ...keyTask }, { title: 'Follow up form 1', assignee: 'mate@example.com', due: '2026-12-24', by: 'key:Zapier' });
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = 'Follow up form 1'").get().n, 1);
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Automation: created task' AND actor_email = 'key:Zapier'").get().n, 1);
-
-// 60 tasks an hour per key; the 61st waits. Another key has its own 60.
-for (let n = 2; n <= 60; n += 1) await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(n) }, 201);
-const tooMany = await outside('/api/automation/tasks', full.key, { method: 'POST', data: task(61) });
-assert.equal(tooMany.status, 429);
-assert.match(await tooMany.text(), /Too many tasks from this key; try again later\./);
-await outsideCall('/api/automation/tasks', writeOnly.key, { method: 'POST', data: task(62) }, 201);
-
-// Revoking a key stops it at once.
-await call('/api/staff/automation-keys/' + full.id, { method: 'DELETE', headers: admin }, 403);
-await call('/api/staff/automation-keys/' + full.id, { method: 'DELETE' });
-await outsideCall('/api/automation/steps', full.key, {}, 401);
-assert((await call('/api/staff/automation-keys')).keys.find((key) => key.id === full.id).revokedAt);
-for (const action of ['Automation key created', 'Automation key revoked']) assert(sql.prepare('SELECT COUNT(*) AS n FROM staff_activity WHERE action = ?').get(action).n >= 1, action);
-console.log('Passed: automation keys (owner only, shown once and stored hashed, 401 and 403, staff-only assignee, safe repeats, 60 tasks an hour, revoke).');
+// Part 3: the keys for outside tools are gone (30 Dec 2026: nobody had one). The addresses they opened answer like any page that is not there.
+for (const path of ['/api/automation/steps', '/api/automation/tasks', '/api/staff/automation-keys']) await call(path, {}, 404);

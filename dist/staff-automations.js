@@ -1,10 +1,10 @@
 // Operations > Workflow > Canvas: built-in automations (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.2-5.6).
 // Each rule is a card on free ground with a line from its step, an icon for what it does, and its last run as a word and a
 // colour. Owners drag from a step's right port (or use "Add automation" in its sheet) to make one, and edit, turn on and delete rules;
-// admins see rules read-only and may run tests. Settings > Automation keys makes keys for outside tools (owners only).
-// Starter automations (owners) switch on ready-made rules in one press. A customer email draft only makes a draft from a
+// admins see rules read-only and may run tests.
+// A customer email draft only makes a draft from a
 // published library email template in Operations > Messages > Emails to approve; a team member sends it.
-// Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
+// Presentation only: the server checks every permission (server/automations.mjs).
 import { api, byId, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
 import { FILTER_VALUES } from '/staff-lists.js';
@@ -18,7 +18,7 @@ const ACTIONS = { task: ['Task', 'Create task', 'task'], email: ['Email team', '
 const ALL_STEPS = 'all-steps';
 const LAST = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], queued: ['Waiting', 'warn'] };
 const WEEK = 7 * 86400000;
-const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], starters: [], filterValues: {}, neverRed: [], loading: null, unread: false };
+const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], filterValues: {}, neverRed: [], loading: null, unread: false };
 
 const select = (name, choices, value) => {
   const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
@@ -65,7 +65,6 @@ async function load() {
     au.team = data.team || [];
     au.templates = data.templates || [];
     au.customerEvents = data.customerEvents || [];
-    au.starters = data.starters || [];
     au.filterValues = data.filterValues || {};
     au.neverRed = data.neverRed || [];
     paint();
@@ -310,114 +309,6 @@ async function remove(rule, button, feedback) {
   }
 }
 
-// ---------- Starter automations (owners) ----------
-function startersSheet() {
-  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-  const list = el('ul', { class: 'portal-list' });
-  const draw = () => list.replaceChildren(...au.starters.map((starter) => el('li', { class: 'wf-starter' },
-    el('strong', { text: starter.name }),
-    starter.added ? chip('Added', 'good')
-      : el('button', { type: 'button', class: 'button secondary', text: 'Switch on', onclick: async (e) => {
-        const control = e.currentTarget;
-        control.disabled = true;
-        try {
-          await api('/api/staff/automations/starters', { method: 'POST', data: { key: starter.key } });
-          await load();
-          draw();
-          say(feedback, 'Switched on in test mode: "' + starter.name + '". Open its card on the map to run a test.');
-        } catch (error) {
-          control.disabled = false;
-          say(feedback, error.message, true);
-        }
-        refocus(control, feedback, true); // the button that was pressed is gone or off: the message has the keyboard
-      } }))));
-  draw();
-  openSheet({ kicker: 'Automations', title: 'Starter automations', body: [
-    el('p', { text: 'Ready-made, for the owner. Each one starts in test mode; open its card on the map to change or delete it.' }),
-    list, feedback] });
-}
-
-// ---------- Settings > Automation keys (owners) ----------
-// A row of the Settings list (staff.html): how many keys work, the keys, and under "Make a new key" the form.
-const keys = { list: byId('automation-key-list'), form: byId('automation-key-form'), feedback: byId('automation-key-feedback'),
-  reveal: byId('automation-key'), value: byId('automation-key-value'), line: byId('automation-key-summary') };
-const PERMISSION_WORDS = { 'steps:read': 'reads step counts', 'tasks:write': 'adds staff tasks' };
-
-async function loadKeys() {
-  try {
-    const data = await api('/api/staff/automation-keys');
-    const working = data.keys.filter((key) => !key.revokedAt);
-    keys.line.textContent = working.length ? (working.length === 1 ? '1 key works: ' : working.length + ' keys work: ') + working.map((key) => key.name).join(', ') + '.' : 'No key works now.';
-    keys.list.replaceChildren(...(data.keys.length ? [...working, ...data.keys.filter((key) => key.revokedAt)].map((key) => {
-      const row = el('li', { class: 's-member' }, el('h3', { text: key.name + (key.revokedAt ? ' · revoked' : '') }),
-        el('p', { text: key.permissions.map((permission) => PERMISSION_WORDS[permission] || permission).join(' and ') + ' · '
-          + (key.revokedAt ? 'revoked ' + when(key.revokedAt) : 'last used ' + (key.lastSeenAt ? when(key.lastSeenAt) : 'never')) }));
-      if (!key.revokedAt) {
-        row.append(el('div', { class: 'portal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Revoke key', onclick: async (e) => {
-          const control = e.currentTarget;
-          if (!window.confirm('Revoke the key "' + key.name + '"? It stops working at once.')) return;
-          control.disabled = true;
-          try {
-            await api('/api/staff/automation-keys/' + encodeURIComponent(key.id), { method: 'DELETE' });
-            say(keys.feedback, 'Key revoked: ' + key.name + '.');
-            await loadKeys();
-            keys.feedback.focus();
-          } catch (error) { control.disabled = false; say(keys.feedback, error.message, true); refocus(control, keys.feedback, true); }
-        } })));
-      }
-      return row;
-    }) : [el('li', { class: 'crm-meta', text: 'No keys yet.' })]));
-  } catch (error) {
-    keys.line.textContent = 'Not loaded.';
-    say(keys.feedback, error.message, true);
-  }
-}
-
-function startKeys() {
-  keys.form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const submit = keys.form.querySelector('button[type="submit"]');
-    const name = keys.form.elements.name.value.trim();
-    const permissions = [...keys.form.querySelectorAll('input[name="perm"]:checked')].map((box) => box.value);
-    let failed = false;
-    submit.disabled = true;
-    say(keys.feedback, '');
-    try {
-      const made = await api('/api/staff/automation-keys', { method: 'POST', data: { name, permissions } });
-      keys.form.reset();
-      byId('automation-key-name').textContent = made.name;
-      keys.value.value = made.key;
-      keys.reveal.hidden = false;
-      keys.value.focus();
-      keys.value.select();
-      await loadKeys();
-    } catch (error) {
-      failed = true;
-      say(keys.feedback, error.message, true);
-    } finally {
-      submit.disabled = false;
-      refocus(submit, keys.feedback, failed);
-    }
-  });
-  byId('automation-key-copy').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(keys.value.value);
-      say(keys.feedback, 'Key copied. Paste it into the outside tool as a Bearer token.');
-    } catch {
-      keys.value.select();
-      say(keys.feedback, 'Select the key and copy it.', true);
-    }
-    keys.feedback.scrollIntoView({ block: 'nearest' });
-  });
-  byId('automation-key-done').addEventListener('click', () => {
-    keys.value.value = '';
-    keys.reveal.hidden = true;
-    keys.form.closest('details').querySelector('summary').focus();
-  });
-  whenViewOpens(byId('automation-keys'), loadKeys);
-  byId('refresh-settings')?.addEventListener('click', loadKeys);
-}
-
 // ---------- Start ----------
 document.addEventListener('gh:workflow-steps', (event) => {
   au.steps = Object.fromEntries((event.detail?.steps || []).map((step) => [step.id, step]));
@@ -431,16 +322,9 @@ document.addEventListener('gh:canvas-open', (event) => {
 whenStaffReady((session) => {
   au.me = session.email;
   au.owner = session.can.has('automations');
-  if (au.owner) startKeys();
   if (!session.can.has('workflow')) return;
   canvasPorts(au.owner);
   canvasOnSheet((step) => (au.owner && !step.team ? el('button', { type: 'button', class: 'button secondary', text: 'Add automation', onclick: () => menu(step.id) }) : null));
   byId('refresh-workflow').addEventListener('click', load);
-  const starters = byId('wf-starters');
-  starters.hidden = !au.owner;
-  starters.addEventListener('click', async () => {
-    // Without the list there is nothing to switch on: the note under the map says why (QA 23 Dec 2026).
-    if (await load() || au.starters.length) startersSheet(); else refocus(starters, byId('wf-canvas-note'), true);
-  });
   whenViewOpens(byId('workflow'), load);
 });

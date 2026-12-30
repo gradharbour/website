@@ -194,7 +194,7 @@ try {
       views++;
     }
     // Settings on a phone and on a wide window, each row open once: a reply template with a long name stays in its card and its fields stand
-    // apart, a support day has its two times beside it, and the names of the sheets fit their list (QA 23 Dec 2026). Sizes only, so once.
+    // apart, and a support day has its two times beside it (QA 23 Dec 2026). Sizes only, so once.
     if (theme === 'light') for (const width of [390, 1280]) {
       const staff = await open('owner', '/staff#settings', { theme, width }, `Boolean(document.querySelector('#setting-support') && document.querySelector('#setting-export'))`);
       const fits = await staff.run(`(() => {
@@ -207,11 +207,6 @@ try {
         for (let i = 1; i < parts.length; i++) if (parts[i].top - parts[i - 1].bottom < 8) bad.push('template: field ' + i + ' sticks to the one above it');
         only('setting-support');
         for (const day of document.querySelectorAll('.set-day')) { const middles = [...day.children].map((node) => (box(node).top + box(node).bottom) / 2); if (Math.max(...middles) - Math.min(...middles) > 3) bad.push('support: ' + day.textContent.trim() + ' takes two lines'); }
-        only('setting-export');
-        const pick = document.getElementById('export-sheet'), style = getComputedStyle(pick), pen = document.createElement('canvas').getContext('2d');
-        pen.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
-        const room = pick.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16; // 16: the arrow
-        for (const one of pick.options) if (pen.measureText(one.text).width > room) bad.push('export: "' + one.text + '" is cut off');
         if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
         return { days: document.querySelectorAll('.set-day').length, bad };
       })()`);
@@ -228,7 +223,7 @@ try {
         document.getElementById('older-engine-fold').open = true; // the older engine is folded in Control
         for (const tab of ['growth', 'control', 'workflow']) {
           location.hash = tab;
-          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'control' || document.querySelector('#older-engine .d-hit') && document.getElementById('service-sources-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
+          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'control' || document.querySelector('#older-engine .d-hit') && document.getElementById('older-engine-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
           for (const line of document.querySelectorAll('#' + tab + ' .set-row > summary > .crm-summary')) if (line.scrollWidth > line.clientWidth + 1 && getComputedStyle(line).overflowX !== 'visible') bad.push(tab + ': "' + line.textContent + '" is cut off');
         }
         if (wide('#wf-stage') < document.getElementById('workflow-canvas').clientWidth - 1) bad.push('the map is ' + Math.round(wide('#wf-stage')) + 'px wide in a frame of ' + document.getElementById('workflow-canvas').clientWidth);

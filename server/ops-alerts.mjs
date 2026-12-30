@@ -28,7 +28,7 @@ const OPS_JOBS = {
   'founder-digest': ['Founder digest', 30],
 };
 // Records that are not scheduled jobs of their own: the 5-minute tick (recorded only when it fails) and its steps that failed.
-const OPS_LABELS = { automations: 'Automation tick', 'automation-steps': 'Steps of the 5-minute job' };
+const OPS_LABELS = { automations: 'The 5-minute job', 'automation-steps': 'Steps of the 5-minute job', studio: 'Scrape Studio' };
 const opsLabel = (job) => OPS_JOBS[job]?.[0] || OPS_LABELS[job] || job;
 // QA 17 Dec 2026: the 5-minute job's heartbeat (automations.mjs) may be this old before a red alert; a step failing this
 // often in 24 hours opens an amber one; a customer email due this many hours ago and still not sent opens an amber one; and
@@ -167,10 +167,10 @@ async function opsProblems(env, at) {
   }
   let waitingSince = {};
   try { waitingSince = JSON.parse(stepWaits?.value || '{}'); } catch { waitingSince = {}; }
-  const starved = Object.keys(AUTOMATION_STEPS).filter((name) => waitingSince[name] && waitingSince[name] < opsHoursAgo(at, OPS_STEP_WAIT_HOURS));
+  const starved = Object.keys(AUTOMATION_STEPS).filter((name) => waitingSince[name] < automationMinute(opsHoursAgo(at, OPS_STEP_WAIT_HOURS)));
   if (starved.length && heartbeat?.at >= heartbeatLate) {
     add('starved:automation-steps', 'amber', 'Part of the 5-minute job has had no room to run for ' + OPS_STEP_WAIT_HOURS + ' hours',
-      starved.map((name) => AUTOMATION_STEPS[name] + ' (waiting since ' + waitingSince[name].replace('T', ' ') + ' UTC)').join(', ')
+      starved.map((name) => AUTOMATION_STEPS[name] + ' (waiting since ' + new Date(waitingSince[name] * 60000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC)').join(', ')
       + '. The job is too busy: turn off automations you do not need (Operations > Workflow), or ask for the job to be split.');
   }
   const steps = new Map();
@@ -228,7 +228,7 @@ async function opsProblems(env, at) {
       'Make a new key in Operations > Team > Keys for ApplyJet (revoke, then create) and give it to the agent.');
   }
   if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in ' + DELETION_PLACE + ' (' + automationOrigin(env) + '/staff#service-operations).');
-  if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email(s) through the Gmail bridge failed in 24 hours', 'Operations > Settings > Gmail bridge lists them.');
+  if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email' + (mailFails.n === 1 ? '' : 's') + ' about a form or a call failed in 24 hours', 'Operations > Settings > Form and booking emails lists them.');
   if (!opsResendKey(env) && !crmBridgeOn(env)) add('mail:none', 'amber', 'Alerts can not be emailed', 'Set GRADHARBOUR_RESEND_KEY or the Gmail bridge key.');
   if (health?.issues.length) add('service', 'amber', 'The application service needs attention', health.issues.join(' '));
   // AI spend caps reached today (founder-ops.mjs): open until the Irish day ends.
@@ -239,16 +239,26 @@ async function opsProblems(env, at) {
 async function opsAlertState(env) {
   const db = env.DB;
   const since = opsHoursAgo(now(), 7 * 24);
-  const [alerts, runs, files, errors, selfCheck] = await Promise.all([
+  const [alerts, runs, files, errors, selfCheck, heartbeat, stepRuns] = await Promise.all([
     all(stmt(db, `SELECT key, level, title, detail, first_at AS firstAt, last_at AS lastAt, emailed_at AS emailedAt, resolved_at AS resolvedAt
       FROM ops_alerts WHERE resolved_at IS NULL OR resolved_at >= ? ORDER BY resolved_at IS NOT NULL, level = 'amber', first_at LIMIT 50`, since)),
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt FROM ops_runs r
-      WHERE r.job <> 'self-check' AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job) ORDER BY r.job`)),
+      WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps', 'studio') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job) ORDER BY r.job`)),
     stmt(db, 'SELECT COUNT(*) AS total, COUNT(gone_at) AS gone, MAX(copied_at) AS lastCopy FROM ops_backup_files').first(),
     all(stmt(db, 'SELECT day, SUM(total) AS total FROM ops_error_counts WHERE day >= ? GROUP BY day ORDER BY day DESC', since.slice(0, 10))),
     stmt(db, "SELECT MAX(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first(),
+    stmt(db, 'SELECT updated_at AS at FROM automation_state WHERE key = ?', AUTOMATION_HEARTBEAT).first(),
+    all(stmt(db, "SELECT job, detail FROM ops_runs WHERE job IN ('automations', 'automation-steps', 'studio') AND status = 'failed' AND started_at >= ? LIMIT 500", opsHoursAgo(now(), 24))),
   ]);
-  return { alerts, runs: runs.map((row) => ({ ...row, label: opsLabel(row.job) })),
+  // The 5-minute job is written down only when something in it fails, so its line is made from its heartbeat and from what failed in the last 24 hours. An
+  // old failure used to stand here for good.
+  const failed = [...new Set(stepRuns.flatMap((row) => {
+    if (row.job !== 'automation-steps') return [opsLabel(row.job)];
+    try { return JSON.parse(row.detail).steps || []; } catch { return []; }
+  }))];
+  const often = heartbeat?.at ? [{ job: 'automations', label: opsLabel('automations'), startedAt: heartbeat.at, failed,
+    status: heartbeat.at < opsHoursAgo(now(), OPS_HEARTBEAT_MINUTES / 60) ? 'failed' : failed.length ? 'part' : 'ok' }] : [];
+  return { alerts, runs: [...often, ...runs.map((row) => ({ ...row, label: opsLabel(row.job) }))],
     backup: { bound: Boolean(env.BACKUPS), files: files.total, filesGone: files.gone, lastCopy: files.lastCopy, keepDays: BACKUP_KEEP_DAYS },
     errors, selfCheckAt: selfCheck?.at || null, mail: opsResendKey(env) ? 'resend' : crmBridgeOn(env) ? 'gmail' : 'none' };
 }

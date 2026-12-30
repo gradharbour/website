@@ -183,7 +183,7 @@ try {
   refresh.click();
   await until(() => section('switches'), 'the screen opens');
   assert.deepEqual(root.children.map((item) => item.getAttribute('id').replace('setting-', '')),
-    ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'team-work', 'switches', 'applydesk', 'cv-files']);
+    ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'team-work', 'switches', 'cv-files']);
   // One row per setting: its title and what is set now. The rows are closed and share a name, so a browser keeps one open at a time.
   for (const row of root.children) {
     const id = row.getAttribute('id');
@@ -194,7 +194,7 @@ try {
     assert.equal(row.querySelectorAll('.set-edited').filter((mark) => !mark.hidden).length, 0, id);
   }
   assert.match(page.querySelector('#bridge-summary').textContent, /^Not set up/);
-  assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails off, Google Sheet (on|off)\.$/);
+  assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails off\.$/, 'no Google Sheet to switch without the company Gmail');
   assert.match(section('switches').textContent, /Email a teammate when someone gives them a task or a chat/, 'the switch counts for a WhatsApp chat too (whatsappAssign)');
 
   // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
@@ -372,10 +372,8 @@ try {
   // G3: the note says what an owner must still change by hand.
   assert.match(section('support').textContent, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
 
-  // The values of the applying tool have one place, Control > Defaults: this row leads there, and a save of the other limit keeps the runs a day.
-  assert.match(section('applydesk').querySelector('.crm-summary').textContent, /^In Control, under Defaults$/);
-  assert.equal(section('applydesk').querySelector('a').getAttribute('href'), '#control?view=defaults');
-  assert.equal(section('applydesk').querySelectorAll('input, select, form').length, 0, 'nothing to change in two places');
+  // The values of the applying tool have one place, Control > Defaults: no row for them here, and a save of the other limit keeps the runs a day.
+  assert(!section('applydesk'), 'nothing to change in two places');
   await other('/api/staff/crm/settings', { key: 'spend', value: { whatsappAi: 100, cloudRuns: 33, digest: true } });
   refresh.click();
   await until(() => /at most 100 WhatsApp AI answers/.test(section('spend')?.querySelector('.crm-summary').textContent || '') && !root.hasAttribute('aria-busy'), 'the limits are read again');
@@ -432,33 +430,25 @@ try {
   sent.length = 0;
   button(section('export'), 'Download Excel file').click();
   await until(() => downloads.length === 1 && /^Downloaded/.test(feedback(section('export')).textContent), 'the workbook');
-  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows in 13 sheets.');
+  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows in 12 sheets.');
   const asked = sent.map((item) => new URLSearchParams(item.path.split('?')[1]));
   assert(asked.every((query) => query.get('sheet')), 'never the whole export at once');
-  assert.equal(new Set(asked.map((query) => query.get('sheet'))).size, 13);
+  assert.equal(new Set(asked.map((query) => query.get('sheet'))).size, 12);
   assert.equal(asked.filter((query) => query.get('sheet') === 'People').length, 3, '1,100 people come in 3 parts');
   assert.match(downloads[0].name, /^gradharbour-crm-all-.*\.xlsx$/);
   const book = Buffer.from(downloads[0].data).toString('latin1');
   assert(book.includes('p0@many.example<') && book.includes('p1099@many.example<'), 'the first and the last person are in the file');
   assert.equal(exports().length, 1);
   assert.equal(exports()[0].rows, 1100);
-  assert.equal(exports()[0].sheets.length, 13);
-  // CSV: only its own sheet.
-  sent.length = 0;
-  labelled(section('export'), 'Or one sheet as CSV', 'select').value = 'People';
-  button(section('export'), 'Download CSV').click();
-  await until(() => downloads.length === 2 && /^Downloaded/.test(feedback(section('export')).textContent), 'the CSV');
-  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows of People.');
-  assert.deepEqual([...new Set(sent.map((item) => new URLSearchParams(item.path.split('?')[1]).get('sheet')))], ['People']);
-  assert.equal(String(downloads[1].data).trim().split('\r\n').length, 1101);
-  assert.equal(exports().length, 2);
-  // Both buttons are off while a file is made. After it the keyboard is at the button that was pressed, or at what went wrong.
-  const csv = button(section('export'), 'Download CSV');
-  const makeCsv = async (wait) => { document.activeElement = page; csv.click(); await until(() => wait.test(feedback(section('export')).textContent), 'the CSV: ' + wait); };
-  await makeCsv(/^Downloaded/);
-  assert.equal(document.activeElement, csv);
-  refuse = sent.find((item) => item.path.includes('sheet=People')).path;
-  await makeCsv(/^Not available now\.$/);
+  assert.equal(exports()[0].sheets.length, 12);
+  assert.equal(section('export').querySelectorAll('button').length, 1, 'one button, one file');
+  // The button is off while the file is made. After it the keyboard is at the button, or at what went wrong.
+  const excel = button(section('export'), 'Download Excel file');
+  const makeBook = async (wait) => { document.activeElement = page; excel.click(); await until(() => wait.test(feedback(section('export')).textContent), 'the file: ' + wait); };
+  await makeBook(/^Downloaded/);
+  assert.equal(document.activeElement, excel);
+  refuse = sent[0].path;
+  await makeBook(/^Not available now\.$/);
   assert.equal(document.activeElement, feedback(section('export')));
   refuse = null;
 

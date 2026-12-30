@@ -129,7 +129,7 @@ let sent = [];
 let failing = null; // requests that do not get through: a pattern on "METHOD path"
 let hold = null; // a promise: answers wait for it
 const rule = (id, more = {}) => ({ id, name: 'Rule ' + id, step: 'enquiries', event: 'enquiry.created', filterField: null, filterValue: null, action: 'task', config: { title: 'Call back', assignee: 'owner@example.invalid', dueDays: 1 }, enabled: true, test: true, version: 1, lastRun: null, ...more });
-const db = { rules: [rule('1'), rule('2')], starters: [{ key: 'quick', name: 'Quick reply', added: false }], run: { status: 'ok', note: 'Task made.' }, customers: [{ id: 'c1', label: 'Aoife Test' }, { id: 'c2', label: 'Mei Test' }],
+const db = { rules: [rule('1'), rule('2')], run: { status: 'ok', note: 'Task made.' }, customers: [{ id: 'c1', label: 'Aoife Test' }, { id: 'c2', label: 'Mei Test' }],
   library: [], agents: [{ name: 'dub-pc', revokedAt: null, expired: false, lastSeenAt: null, recordsThisWeek: 0, activeLeases: 0, expiresAt: '2027-03-01T00:00:00.000Z' }], calls: [{ id: 'k1', kind: 'call', name: 'Guest One', email: 'guest@example.invalid', startsAt: '2026-12-22T10:00:00.000Z' }] };
 globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   const url = new URL(path, 'https://console.invalid');
@@ -143,9 +143,7 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   if (url.pathname.endsWith('/test')) return answer({ run: db.run });
   if (url.pathname === '/api/staff/automations') { db.rules.push(rule('new', { name: data.name, step: data.step })); return answer({ rule: db.rules.at(-1) }); }
   if (url.pathname.startsWith('/api/staff/automations/') && method === 'PUT') { const saved = db.rules.find((one) => one.id === url.pathname.split('/').at(-1)); saved.name = data.name; return answer({ rule: saved }); }
-  if (url.pathname === '/api/staff/automations/starters') { db.starters = db.starters.map((one) => ({ ...one, added: one.added || one.key === data.key })); return answer({}); }
   if (url.pathname.startsWith('/api/staff/automations/') && method === 'DELETE') { db.rules = db.rules.filter((one) => one.id !== url.pathname.split('/').at(-1)); return new Response(null, { status: 204 }); }
-  if (url.pathname === '/api/staff/automation-keys') return answer({ keys: [] });
   if (url.pathname === '/api/staff/workflow/customers') return answer({ customers: db.customers });
   if (url.pathname === '/api/staff/workflow') return answer({ at: '2026-12-23T10:00:00.000Z', customer: url.searchParams.get('customer') || undefined, steps: [{ id: 'enquiries', name: 'Enquiries', light: 'green', week: 1, waiting: 0, opens: '#messages' }] });
   if (url.pathname === '/api/staff/knowledge') return answer({ entries: db.library, library: 1, facts: null, services: null });
@@ -289,33 +287,6 @@ await qa('deleting an automation leaves the keyboard on its step, a failed one o
   failing = null;
   press(named('Delete')); await settle();
   assert.deepEqual([sheetIsOpen(), at(), byId('wf-canvas-note').textContent], [false, 'enquiries', 'Automation deleted.']);
-});
-await qa('starter automations: a failed list is said, one press switches one on, and Escape still works after it', async () => {
-  const [rules, starters] = [db.rules, db.starters];
-  failing = /automations$/;
-  press(byId('wf-starters')); await settle();
-  assert.equal(sheetIsOpen(), true, 'the list read before is still there');
-  key('Escape');
-  failing = null;
-  press(byId('wf-starters')); await settle();
-  assert.equal(byId('wf-canvas-note').hidden, true, 'the message goes when the list is read');
-  failing = /starters$/;
-  press(named('Switch on')); await settle();
-  assert.equal(at(), line().textContent);
-  failing = null; sent = [];
-  press(named('Switch on')); press(named('Switch on')); await settle();
-  assert.equal(sent.filter((one) => one.startsWith('POST')).length, 1);
-  assert.match(at(), /^Switched on in test mode: "Quick reply"/);
-  key('Escape'); assert.equal(sheetIsOpen(), false);
-  Object.assign(db, { rules, starters });
-});
-await qa('starter automations that were never read open no empty sheet', async () => {
-  db.starters = [];
-  press(byId('wf-starters')); await settle(); key('Escape');
-  failing = /automations$/;
-  press(byId('wf-starters')); await settle();
-  assert.deepEqual([sheetIsOpen(), at()], [false, 'wf-canvas-note']);
-  assert.match(byId('wf-canvas-note').textContent, /^Automations: /);
 });
 await qa('a knowledge entry with typing in it asks before it closes', async () => {
   press(byId('kb-new'));

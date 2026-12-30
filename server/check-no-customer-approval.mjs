@@ -97,7 +97,6 @@ for (const name of ['confirmed', 'tailor', 'apply', 'consent']) {
 assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)].map(([, id]) => id), ['delete-sure'], 'the one tick on the page belongs to deleting the account');
 assert.equal((dashboard.match(/data-group="/g) || []).length, 5, 'five parts of details');
 assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 6, 'and each is only saved, like the two email addresses');
-assert.ok(dashboard.includes('id="mail-choice"'), 'the choice of application emails is still there');
 const teamForm = await read('dist/staff-customer-setup.js');
 assert.ok(teamForm.includes("person(pane.id, 'application-service')") && teamForm.includes("['visaType',"), "the team's form was found");
 for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!new RegExp("\\['" + name + "',|\\b" + name + ':').test(teamForm), 'the team form has no "' + name + '" tick');

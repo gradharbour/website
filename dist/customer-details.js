@@ -257,21 +257,7 @@ function showMode({ service, deletion, cv, complete }) {
   if (stop.hidden) stopSure.hidden = true;
 }
 
-// ---------- Emails, mailbox, data ----------
-const mail = byId('mail-choice');
-mail.addEventListener('change', async () => {
-  mail.disabled = true;
-  try {
-    set('details', await api('/api/me/details', { method: 'PUT', data: { values: { mail: mail.value } } }));
-    toast('Saved.');
-  } catch (error) {
-    mail.value = filled.mail || 'each';
-    tell(modeSaid, error.message, true);
-  }
-  mail.disabled = me.fixed;
-  mail.focus();
-});
-
+// ---------- Addresses, mailbox, data ----------
 // The two addresses, read when the part is opened. A personal one gets nothing before the link we sent there was used.
 const addresses = byId('addresses');
 const addressesSaid = byId('addresses-said');
@@ -405,7 +391,6 @@ use('details', (details) => {
   byId('details-parts').hidden = false;
   showCv(details);
   showState();
-  mail.value = filled.mail || 'each';
   showMailbox(details);
   deletion.hidden = details.deletion || Boolean(viewing);
   byId('data-export').hidden = Boolean(viewing);

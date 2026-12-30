@@ -13,12 +13,12 @@ Migration `0031_whatsapp` adds `wa_chats` and `wa_messages`. Full design: `docs/
    The first reply says it is an automatic assistant and that PERSON reaches the team.
 3. The chat goes to the team (state "Needs a person") when the person asks for one, the matching entry is set to
    **Hand to a person**, nothing in the library answers, or the assistant is off. The customer is told a person will
-   reply. The teammates on the handoff list (or the form-alert people) get an email through the company Gmail bridge,
+   reply. The teammates on the handoff list (or the form-alert people) get an email (through Resend, or the company Gmail bridge),
    and automations see the event **WhatsApp chat needs a person** (make a task, email the team, call a webhook).
 4. In Operations > WhatsApp anyone with Messages access can take a chat, give it to a teammate, reply, hand it back
    to the assistant or close it. While a teammate has a chat, the assistant stays quiet. When the customer wrote last
-   (a reply WhatsApp refused does not count), the chat shows "Needs a reply" here and in the Unified inbox. Through the
-   company Gmail bridge the teammate gets one email when someone else gives them a chat, and one when the customer
+   (a reply WhatsApp refused does not count), the chat shows "Needs a reply" here and in the Unified inbox. The
+   teammate gets one email when someone else gives them a chat, and one when the customer
    writes again after a team reply; if they have left the team it goes to the handoff list. WhatsApp allows a free reply
    only within 24 hours of the customer's last message. A reaction, a sticker or a number change is kept, but it gets
    no answer, does not open a closed chat and does not need a reply.

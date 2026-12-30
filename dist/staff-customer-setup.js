@@ -35,8 +35,7 @@ const FORM = [
     ['educationLevel', 'Highest education', { options: [CHOOSE, ['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', "Bachelor's degree"], ['master', "Master's degree"], ['phd', 'PhD'], ['other', 'Other']] }],
     ['educationSubject', 'Subject', { choices: SUBJECTS, maxlength: '120' }], ['educationSchool', 'College or university', { maxlength: '160' }], ['educationYear', 'Year finished', { kind: 'number', min: '1960', max: '2035', step: '1', inputmode: 'numeric' }],
     ['languages', 'Languages and level']]],
-  ['More answers', [['drivingLicence', 'Full driving licence', { options: YES_NO }], ['diversity', 'Diversity questions', { options: [['prefer-not', 'Prefer not to say'], ['answer-own', 'I answer them myself each time']] }],
-    ['mail', 'Application emails', { options: [['each', 'Each submitted application'], ['digest', 'Daily digest'], ['none', 'Reports only']] }]]],
+  ['More answers', [['drivingLicence', 'Full driving licence', { options: YES_NO }], ['diversity', 'Diversity questions', { options: [['prefer-not', 'Prefer not to say'], ['answer-own', 'I answer them myself each time']] }]]],
 ];
 // Written down by the team only, for the questions of application forms. The customer's page does not show them.
 const TEAM = [['industries', 'Industries', { choices: INDUSTRIES, many: true, maxlength: '400' }], ['commute', 'Longest commute', { maxlength: '300' }], ['employmentTypes', 'Employment types', { choices: EMPLOYMENT, many: true, maxlength: '120' }], ['programmeTypes', 'Programme types', { choices: PROGRAMMES, many: true, maxlength: '120' }],

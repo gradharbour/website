@@ -242,7 +242,7 @@ function paintSettings() {
     chip(connected.send ? 'Sending on' : 'Sending not set up', connected.send ? 'good' : 'warn'),
     chip(settings.bot ? 'Assistant on' : 'Assistant off', settings.bot ? 'good' : 'muted'),
     chip(settings.ai && connected.ai ? 'AI answers on' : 'AI answers off', settings.ai && connected.ai ? 'good' : 'muted'),
-    chip(connected.bridge ? 'Handoff emails on' : 'Handoff emails off', connected.bridge ? 'good' : 'warn'));
+    chip(connected.mail ? 'Handoff emails on' : 'Handoff emails off', connected.mail ? 'good' : 'warn'));
   byId('wa-handoff-list').textContent = settings.handoffTo.length ? 'Handoff alerts go to ' + settings.handoffTo.join(', ') + '.'
     : 'Handoff alerts go to the people chosen for form alerts in Settings.';
   const form = byId('wa-settings-form');

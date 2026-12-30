@@ -5,7 +5,7 @@
 import { api, byId, plainText } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
-import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onNews, onScreen, onTabOpen, pause, shared, whenFree } from '/staff-desk.js';
+import { chatRow, customerButtons, goOn, isOld, keepFocus, onNews, onScreen, onTabOpen, pause, shared, whenFree } from '/staff-desk.js';
 import { moveWork, whose } from '/staff-give.js';
 import { supportMessages, supportRow } from '/staff-support.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
@@ -96,7 +96,6 @@ function startAllInOne(session) {
   let limit = STEP;
   let resume = null; // while a channel loads
   const search = el('input', { type: 'search', id: 'unified-search', maxlength: 120, autocomplete: 'off' });
-  const scope = el('select', { id: 'unified-channel' }, el('option', { value: 'all', text: 'All' }), [...feeds].map(([key, feed]) => el('option', { value: key, text: feed.label })));
   const waiting = el('strong', { text: '0' });
   const onlyWaiting = el('button', { type: 'button', class: 'ct-flag crm-stay', 'data-tone': 'warn', 'aria-pressed': 'false' }, 'Needs a reply ', waiting);
   const onlyMine = el('button', { type: 'button', class: 'ct-flag crm-stay', 'aria-pressed': 'false', text: 'Mine' });
@@ -109,13 +108,10 @@ function startAllInOne(session) {
   const workspace = el('div', { class: 'harbour-inbox' }, el('div', { class: 'harbour-inbox-list' }, list, more), pane);
   root.replaceChildren(el('h2', { class: 'c-sr', text: 'All in one' }),
     el('div', { class: 'crm-toolbar harbour-inbox-tools', role: 'search', 'aria-label': 'Filter conversations' },
-      el('label', { class: 'crm-grow' }, 'Search', search), el('label', {}, 'Channel', scope), onlyWaiting, onlyMine, refresh),
+      el('label', { class: 'crm-grow' }, 'Search', search), onlyWaiting, onlyMine, refresh),
     notice, problem, workspace);
-  foldFilters(root.querySelector('.crm-toolbar'), () => (scope.value === 'all' ? 0 : 1));
-  const shown = () => [...feeds].filter(([key]) => scope.value === 'all' || scope.value === key);
 
   search.addEventListener('input', () => { limit = STEP; paint(); });
-  scope.addEventListener('change', () => { limit = STEP; closeConversation(false); });
   const pressed = (flag) => flag.getAttribute('aria-pressed') === 'true';
   for (const flag of [onlyWaiting, onlyMine]) flag.addEventListener('click', () => {
     flag.setAttribute('aria-pressed', String(!pressed(flag)));
@@ -133,7 +129,7 @@ function startAllInOne(session) {
   });
 
   // ---------- The list ----------
-  const loaded = () => shown().flatMap(([channel, feed]) => [...feed.rows.values()].map((row) => {
+  const loaded = () => [...feeds].flatMap(([channel, feed]) => [...feed.rows.values()].map((row) => {
     const { about, ...words } = feed.describe(row, session.email);
     // Who has it, while it waits. A chat says it itself.
     return { channel, row, key: channel + ':' + row.id, about: [feed.one || feed.label, words.waiting && row.person ? whose(row) : '', about].filter(Boolean).join(' · '), mine: (row.person || row.assignedTo) === session.email, ...words };
@@ -147,7 +143,7 @@ function startAllInOne(session) {
 
   function paint() {
     const found = rows();
-    const pending = shown().some(([, feed]) => feed.pending);
+    const pending = [...feeds].some(([, feed]) => feed.pending);
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.conversation : null;
     const empty = pending ? 'Loading…' : search.value.trim() ? 'Nothing found in the conversations shown so far.'
       : pressed(onlyMine) ? 'Nothing here is yours.' : pressed(onlyWaiting) ? 'Nobody waits for a reply.' : 'No conversations yet.';
@@ -157,10 +153,10 @@ function startAllInOne(session) {
     if (focused) [...list.querySelectorAll('button')].find((item) => item.dataset.conversation === focused)?.focus({ preventScroll: true });
     list.setAttribute('aria-busy', String(pending));
     waiting.textContent = String(loaded().filter((entry) => entry.waiting).length);
-    more.hidden = found.length <= limit && !shown().some(([, feed]) => feed.next);
+    more.hidden = found.length <= limit && ![...feeds].some(([, feed]) => feed.next);
     if (pending) resume ||= pause(more, refresh);
     else { resume?.(); resume = null; }
-    const failed = shown().filter(([, feed]) => feed.failed).map(([, feed]) => feed.label);
+    const failed = [...feeds].filter(([, feed]) => feed.failed).map(([, feed]) => feed.label);
     say(problem, failed.length ? 'Not loaded: ' + failed.join(', ') + '. Press Refresh to try again.' : '', true);
   }
 
@@ -198,7 +194,7 @@ function startAllInOne(session) {
       if (mine === feed.ticket) { feed.pending = false; if (draw) paint(); }
     }
   }
-  const loadVisible = (how) => Promise.all(shown().map(([key]) => loadChannel(key, how)));
+  const loadVisible = (how) => Promise.all([...feeds].map(([key]) => loadChannel(key, how)));
 
   // ---------- The open conversation ----------
   const stateOf = (row) => [row.status, row.spamStatus, row.repliedAt, row.updatedAt, row.person].join();

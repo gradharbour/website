@@ -65,7 +65,9 @@ globalThis.fetch = async (input, init = {}) => {
   }
   return realFetch(input, init);
 };
-const take = () => resent.splice(0);
+// The team's alert about a new message goes through Resend too (crmMailTick): counted on its own, so that take() has the emails this check is about.
+let teamAlerts = 0;
+const take = () => resent.splice(0).filter((item) => { const alert = item.to.join() === 'owner@example.com' && /^(\[Refund\] )?(New |Customer help message: )/.test(item.subject); teamAlerts += alert; return !alert; });
 
 let ip = 10;
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });

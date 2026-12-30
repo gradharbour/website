@@ -14,14 +14,13 @@ Times already booked, the break between calls, blocked dates and, with the Gmail
 
 Straight after booking, the page shows the time, what happens next, a calendar file to save, and the guest's private link.
 
-With the company Gmail bridge on (`docs/CRM.md`, "Connect the company Gmail"):
+The guest also gets, through Resend or through the company Gmail once the bridge is connected (`docs/CRM.md`, "Connect the company Gmail"):
 
-- a Google Calendar invite with a Google Meet link, sent by Google;
-- a confirmation email from gradharbour@gmail.com with the time, the Meet link and the private link;
+- a confirmation email with the time, the private link and a calendar file. With the bridge it holds the Google Meet link, and Google sends a calendar invite;
 - a reminder 24 hours before calls booked more than 26 hours ahead;
-- an email for every move or cancel, and the calendar event moves or goes with it.
+- an email for every move or cancel. With the bridge the calendar event moves or goes with it.
 
-Without the bridge, the page tells the guest their time is held. If the older `docs/booking-mail.gs` script runs, it sends a short receipt. The team confirms the call and sends the call link by email.
+Without the bridge there is no Meet link: the team sends the call link by email before the call. With no sender at all (no `GRADHARBOUR_RESEND_KEY` and no bridge), the page tells the guest their time is held, and the older `docs/booking-mail.gs` script sends a short receipt if it runs.
 
 ## The private link
 
@@ -31,7 +30,7 @@ Every booking has a private link, `https://gradharbour.com/book-call?manage=...`
 
 1. Open Operations > Messages. New forms are at the top. With alerts on, each new form also arrives by email.
 2. Open a message to see everything about that person. Reply with a template in Gmail or WhatsApp, then mark the message Replied. With the bridge on, a reply sent from the company Gmail is marked by itself.
-3. To cancel a call for the guest, open its message and choose More, then Cancel call. With the bridge on, the guest gets an email with a link to book again. Without it, email the guest yourself.
+3. To cancel a call for the guest, open its message and choose More, then Cancel call. The guest gets an email with a link to book again.
 4. After each call, record Showed up or No-show under Growth > Funnel > Calls waiting for an outcome.
 5. Agree a time and time zone in writing before confirming anything booked by email. Keep CVs, identification and payment details out of the first messages.
 

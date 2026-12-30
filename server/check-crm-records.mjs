@@ -6,7 +6,7 @@ import worker from '../dist/server/index.js';
 
 // Contacts database (crm-records.mjs): one person per email in exactly one segment, website forms and accounts flowing in,
 // customers only from paid services, imports and the scraper feed that only fill blanks and can be undone, merges,
-// erasure that keeps a person out for good, companies, deals, saved lists and roles. Synthetic people only.
+// erasure that keeps a person out for good, companies, saved lists and roles. Synthetic people only.
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
@@ -283,7 +283,7 @@ assert.equal(sql.prepare("SELECT created_by AS by FROM crm_imports WHERE id = ?"
 assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'Contacts feed sent people' AND subject_id = ?").get(fed.importId));
 console.log('Passed the scraper feed: key required, prospects with no consent, blanks only, a batch limit and an activity row.');
 
-// 10. Merge: blanks filled from the other record, timeline and deals move, the old email still finds the winner.
+// 10. Merge: blanks filled from the other record, the timeline moves, the old email still finds the winner.
 const dupe = await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'orla.personal@example.ie', firstName: 'Orla', lastName: 'Ryan',
   phone: '01 555 0000', city: 'Cork' } }, 201);
 await call('/api/staff/crm/activities', { method: 'POST', headers: admin, data: { personId: dupe.id, kind: 'email', subject: 'Sent the brochure' } }, 201);
@@ -305,7 +305,7 @@ assert.equal(sql.prepare("SELECT latest_source FROM crm_people WHERE id = ?").ge
 await call(`/api/staff/crm/people/${aliceId}/merge`, { method: 'POST', headers: admin, data: { otherId: (await byEmail('bob@example.com')).id } }, 409);
 console.log('Passed merges: blanks filled, timeline moved, merged email resolves to the winner, two customer accounts kept apart.');
 
-// 11. Companies and deals.
+// 11. Companies.
 const globex = sql.prepare("SELECT id FROM crm_companies WHERE domain = 'globex.ie'").get().id;
 let company = await call('/api/staff/crm/companies/' + globex, { headers: admin });
 assert.equal(company.people.length, 1);
@@ -316,21 +316,8 @@ assert.equal((await call('/api/staff/crm/companies/' + globex, { headers: admin 
 await call('/api/staff/crm/companies/' + globex, { method: 'PATCH', headers: admin, data: { updatedAt: 'old', city: 'Dublin' } }, 409);
 await call('/api/staff/crm/companies/' + globex, { method: 'DELETE', headers: admin }, 403);
 await call('/api/staff/crm/companies/' + globex, { method: 'DELETE', headers: owner }, 409);
-await call('/api/staff/crm/deals', { method: 'POST', headers: admin, data: { name: 'Graduate hiring' } }, 422);
-await call('/api/staff/crm/deals', { method: 'POST', headers: admin, data: { name: 'Graduate hiring', companyId: globex, amount: '12,5x' } }, 422);
-const deal = await call('/api/staff/crm/deals', { method: 'POST', headers: admin, data: { name: 'CV rewrite for Niamh', personId: niamh.id, amount: '149.50',
-  service: 'cv-rewrite', closeOn: day(14), owner: 'mate@example.com' } }, 201);
-let deals = (await call('/api/staff/crm/deals', { headers: admin })).deals;
-const open = deals.find((item) => item.id === deal.id);
-assert.deepEqual({ cents: open.amountCents, stage: open.stage, person: open.personEmail }, { cents: 14950, stage: 'new', person: 'niamh.lead@example.ie' });
-const won = (await call('/api/staff/crm/deals/' + deal.id, { method: 'PATCH', headers: admin, data: { updatedAt: open.updatedAt, stage: 'won' } })).deal;
-assert.ok(won.closedAt);
-assert.ok((await record(niamh.id)).timeline.some((item) => item.type === 'stage' && item.subject.includes('New to Won')));
-await call('/api/staff/crm/deals/' + deal.id, { method: 'PATCH', headers: admin, data: { updatedAt: won.updatedAt, stage: 'proposal' } });
-deals = (await call('/api/staff/crm/deals', { headers: admin })).deals;
-assert.equal(deals.find((item) => item.id === deal.id).closedAt, null, 'reopening clears the close time');
-await call('/api/staff/crm/deals/' + deal.id, { method: 'DELETE', headers: admin }, 403);
-console.log('Passed companies and deals: edits, stale edits, owner-only deletes, euro amounts, won and reopened deals on the timeline.');
+await call('/api/staff/crm/deals', { headers: admin }, 404);
+console.log('Passed companies: edits, stale edits and owner-only deletes.');
 
 // 12. Saved lists.
 await call('/api/staff/crm/lists', { method: 'POST', headers: admin, data: { name: 'Nothing', filter: {} } }, 422);
@@ -366,13 +353,13 @@ assert.equal(await byEmail('bob@example.com'), undefined);
 assert.ok(sql.prepare('SELECT 1 FROM crm_suppressions WHERE email_hash = ?').get(hash('bob@example.com')));
 console.log('Passed account deletion: the contact record goes with the account.');
 
-// 15. Exports carry People, Companies and Deals with their segments.
+// 15. Exports carry People and Companies with their segments.
 const exported = await call('/api/staff/crm/export', { headers: owner });
 const sheet = exported.sheets.find((item) => item.name === 'People');
 assert.ok(sheet.rows.some((cells) => cells[1] === 'alice@example.com' && cells[4] === 'Customers' && cells[5] === 'Customer'));
-assert.ok(exported.sheets.find((item) => item.name === 'Deals').rows.some((cells) => cells[3] === 149.5));
+assert.ok(exported.sheets.find((item) => item.name === 'Companies').rows.length);
 await call('/api/staff/crm/export', { headers: admin }, 403);
-console.log('Passed exports of people, companies and deals.');
+console.log('Passed exports of people and companies.');
 
 // ---------- QA 23 Dec 2026 (findings C2 to C14, E13): each section runs even when an earlier one fails ----------
 const failed = [];
@@ -687,19 +674,6 @@ await section('C6: the person sheet data says Do not contact, for a merged email
   assert.equal((await sheet('nobody.known@example.ie')).dnc, false);
 });
 
-await section('C8: a deal amount with a decimal comma is refused, thousands commas are fine.', async () => {
-  const deal = (amount, status) => call('/api/staff/crm/deals', { method: 'POST', headers: admin, data: { name: 'Amount ' + amount, companyId: globex, amount } }, status);
-  for (const amount of ['349,50', '349,5', '0,99', '12,34,56', '1,2345', ',500', '12,5x', '1.234,50', '12345678', '12,345,678', '1,,000']) {
-    assert.match((await deal(amount, 422)).error, /for example 349 or 349\.50/, amount);
-  }
-  // Above what the database holds: a clear answer, not "temporarily unavailable".
-  assert.match((await deal('1,234,567', 422)).error, /at most 1,000,000 euro/);
-  for (const [amount, cents] of [['349.50', 34950], ['€ 1,234.50', 123450], ['1,000,000', 100000000], ['1 234', 123400], ['0.99', 99], [250, 25000], ['', 0]]) {
-    const { id } = await deal(amount, 201);
-    assert.equal(sql.prepare('SELECT amount_cents AS n FROM crm_deals WHERE id = ?').get(id).n, cents, String(amount));
-  }
-});
-
 await section('C9: companies come 50 at a time.', async () => {
   const insert = sql.prepare("INSERT INTO crm_companies (id, name, source, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 'manual', 'x', ?, 'x', ?)");
   for (let i = 0; i < 60; i++) insert.run('bulk-' + i, 'Bulk Co ' + String(i).padStart(2, '0'), iso(), iso());
@@ -827,23 +801,10 @@ await section('C9 on screen: "Show more" adds the next companies and a new searc
   assert.ok(page.requests.at(-1).includes('page=0'));
 });
 
-await section('C10 on screen: the deal form and "Open in Contacts" accept a merged email.', async () => {
+await section('C10 on screen: "Open in Contacts" accepts a merged email.', async () => {
   const page = await contactsPage();
   page.start();
   page.show('contacts');
-  (await page.until(() => page.button('Deals'))).click();
-  (await page.until(() => page.button('New deal'))).click();
-  (await page.until(() => page.field('Deal'))).value = 'Merged deal';
-  page.field('Person (email)').value = 'lose.search@example.ie';
-  page.button('Open deal').closest('form').submit();
-  await page.until(() => sql.prepare("SELECT 1 FROM crm_deals WHERE name = 'Merged deal'").get(), 'the deal');
-  assert.equal(sql.prepare("SELECT p.email FROM crm_deals d JOIN crm_people p ON p.id = d.person_id WHERE d.name = 'Merged deal'").get().email, 'win@example.ie');
-  // Another part of an address is not enough: 'search@example.ie' must not link 'lose.search@example.ie'.
-  (await page.until(() => page.button('New deal'))).click();
-  (await page.until(() => page.field('Deal') && page.field('Deal').value === '' && page.field('Deal'))).value = 'Wrong person';
-  page.field('Person (email)').value = 'search@example.ie';
-  page.button('Open deal').closest('form').submit();
-  await page.until(() => page.document.body.textContent.includes('Add search@example.ie to Contacts first'), 'the refusal');
   page.document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: { email: 'lose.search@example.ie' } }));
   await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === 'Win', 'the person sheet');
   page.document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: { email: 'not.there@example.ie' } }));
@@ -905,8 +866,8 @@ await section('C6 on screen: the person sheet warns and offers no email, WhatsAp
 });
 await section('C6 on screen: "Open in Contacts" shows the tab and opens the record.', async () => {
   const page = await openPage({ modules: ['staff-contacts.js', 'staff-crm.js'], fetch: site, session: { role: 'admin', email: 'mate@example.com', can: ['ops'] },
-    views: { contacts: 'contacts-root', growth: ['lead-board', ['more-leads', 'button'], 'lead-feedback', ['refresh-leads', 'button'], 'lead-summary', 'lead-dates', 'channel-dates',
-      'channel-feedback', ['channel-rows', 'tbody'], ['refresh-channels', 'button'], ['utm-form', 'form'], 'utm-feedback', ['utm-link', 'input'], 'utm-pages'] } });
+    views: { contacts: 'contacts-root', growth: ['lead-board', ['more-leads', 'button'], 'lead-feedback', ['refresh-funnel', 'button'], 'lead-summary', 'lead-dates', 'channel-dates',
+      'channel-feedback', ['channel-rows', 'tbody'], ['utm-form', 'form'], 'utm-feedback', ['utm-link', 'input'], 'utm-pages'] } });
   page.document.getElementById('utm-form').elements = { channel: { value: 'linkedin' }, campaign: { value: '' }, page: { value: '/' } };
   page.start();
   page.show('growth');
