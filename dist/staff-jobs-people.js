@@ -14,11 +14,11 @@ const SURENESS = Object.fromEntries(Object.entries(SURE).map(([name, [text]]) =>
 const letters = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 const blank = () => ({ q: '', kind: [], sure: [], country: [], jobs: false, fresh: false });
 
-// Which people pass, and how many each choice of a filter has when all the others stay as they are.
-export function lookForPeople(people, state, openAt) {
+// Which people pass, and how many each choice of a filter has when all the others stay as they are. jobs of a person: the open jobs of their employer.
+export function lookForPeople(people, state) {
   const typed = plainText(state.q).split(/\s+/).filter(Boolean), has = (key, value) => !state[key].length || state[key].includes(value);
-  const tests = { q: (one) => typed.every((word) => one.line.includes(word)), kind: (one) => has('kind', one.kind), sure: (one) => has('sure', one.sure), country: (one) => has('country', one.country || 'none'), jobs: (one) => !state.jobs || openAt.has(one.site), fresh: (one) => !state.fresh || (!one.wrote && !one.never) };
-  const values = { kind: (one) => one.kind, sure: (one) => one.sure, country: (one) => one.country || 'none', jobs: (one) => openAt.has(one.site), fresh: (one) => !one.wrote && !one.never };
+  const tests = { q: (one) => typed.every((word) => one.line.includes(word)), kind: (one) => has('kind', one.kind), sure: (one) => has('sure', one.sure), country: (one) => has('country', one.country || 'none'), jobs: (one) => !state.jobs || one.jobs > 0, fresh: (one) => !state.fresh || (!one.wrote && !one.never) };
+  const values = { kind: (one) => one.kind, sure: (one) => one.sure, country: (one) => one.country || 'none', jobs: (one) => one.jobs > 0, fresh: (one) => !one.wrote && !one.never };
   const counts = Object.fromEntries(Object.keys(values).map((key) => [key, new Map()])), found = [];
   for (const one of people) {
     const failed = Object.keys(tests).filter((key) => !tests[key](one));
@@ -28,9 +28,10 @@ export function lookForPeople(people, state, openAt) {
   return { found, counts };
 }
 
-// store: { start, jobs }. showJobs(company): the open jobs of an employer. ask(): the form for one employer. send(data): a request at once.
+// store: { start, jobs, openAt }. showJobs(names): the open jobs of an employer. ask(): the form for one employer. send(data): a request at once.
 export function peopleWhoHire({ store, showJobs, ask, send }) {
-  let people = [], state = blank(), result = { found: [], counts: {} }, firms = [], shown = PAGE, openAt = new Map(), asked = false;
+  let people = [], state = blank(), result = { found: [], counts: {} }, firms = [], shown = PAGE, asked = false, reads = 0;
+  let namesAt = new Map(); // a website -> the names under which the jobs of that employer stand
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-people-feedback', role: 'status', tabindex: '-1', hidden: true });
   const search = el('input', { type: 'search', name: 'q', maxlength: '100', autocomplete: 'off', oninput: () => set({ q: search.value }) });
   const form = el('form', { class: 'jf-search is-short', id: 'jf-people-search', role: 'search', 'aria-label': 'Find a hiring contact', onsubmit: (event) => event.preventDefault() }, el('label', { class: 'jf-what' }, 'Name, job title, employer or email', search), action('Find HR emails', ask, true));
@@ -58,11 +59,11 @@ export function peopleWhoHire({ store, showJobs, ask, send }) {
     el('p', { class: 'crm-meta' }, one.email, one.seen ? ' · seen ' + onDay(one.seen) : '', source ? [' · ', source] : null)), one.never ? null : copyEmail(one.email, who));
   }
   // An employer with its people, the ones who hire first.
-  function firm({ company, site, list: its }) {
-    const jobs = openAt.get(site) || 0, rows = its.map(person), rest = rows.slice(FEW);
+  function firm({ company, site, names, jobs, list: its }) {
+    const rows = its.map(person), rest = rows.slice(FEW);
     for (const row of rest) row.hidden = true;
     const all = rest.length ? action('Show ' + number(rest.length) + ' more at ' + company, () => { for (const row of rest) row.hidden = false; all.remove(); rest[0].tabIndex = -1; rest[0].focus(); }) : null;
-    return el('li', { class: 'jf-firm' }, el('div', { class: 'jf-firm-head' }, el('h3', { text: company || site }), jobs ? action(words(jobs, 'open job', 'open jobs'), () => showJobs(company)) : null), el('ul', { class: 'jf-firm-list' }, rows), all);
+    return el('li', { class: 'jf-firm' }, el('div', { class: 'jf-firm-head' }, el('h3', { text: company || site }), jobs ? action(words(jobs, 'open job', 'open jobs'), () => showJobs(names)) : null), el('ul', { class: 'jf-firm-list' }, rows), all);
   }
   function after() {
     const left = firms.length - shown;
@@ -70,11 +71,11 @@ export function peopleWhoHire({ store, showJobs, ask, send }) {
     more.textContent = 'Show ' + words(Math.min(PAGE, Math.max(left, 0)), 'more employer', 'more employers');
   }
   // Employers with open jobs of whom nobody is known yet. Only those whose website is known can be asked for.
-  const unknown = () => { const here = new Set(people.map((one) => one.site)); return [...openAt.keys()].filter((site) => !here.has(site)).sort((a, b) => openAt.get(b) - openAt.get(a)); };
+  const unknown = () => { const here = new Set(people.map((one) => one.site)), jobs = (site) => store.openAt([...namesAt.get(site)]); return [...namesAt.keys()].filter((site) => !here.has(site)).sort((a, b) => jobs(b) - jobs(a)); };
   function draw() {
-    result = lookForPeople(people, state, openAt);
+    result = lookForPeople(people, state);
     const by = new Map();
-    for (const one of result.found) { const key = one.site || one.company; if (!by.has(key)) by.set(key, { company: one.company, site: one.site, list: [] }); by.get(key).list.push(one); }
+    for (const one of result.found) { const key = one.site || one.company; if (!by.has(key)) by.set(key, { ...one, list: [] }); by.get(key).list.push(one); }
     firms = [...by.values()].sort((a, b) => letters.compare(a.company, b.company));
     for (const one of firms) one.list.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || letters.compare(a.name || a.email, b.name || b.email));
     count.textContent = words(result.found.length, 'HR email', 'HR emails') + ' at ' + words(firms.length, 'employer', 'employers');
@@ -93,31 +94,38 @@ export function peopleWhoHire({ store, showJobs, ask, send }) {
     feedback.focus();
   }
 
+  // The newest question wins, and an error keeps what is on screen.
   async function read() {
-    asked = true;
+    const mine = ++reads, all = [];
     list.setAttribute('aria-busy', 'true');
     try {
-      const all = [];
       for (let next = '0'; next;) {
         const part = await api('/api/staff/jobs-found/contacts' + (next === '0' ? '' : '?after=' + next));
+        if (mine !== reads) return;
         for (const row of part.contacts) all.push(Object.fromEntries(part.columns.map((name, index) => [name, row[index]])));
         next = part.next;
       }
       people = all.map((one) => ({ ...one, line: plainText([one.name, one.title, one.company, one.email, one.site].join(' ')) }));
+      asked = true;
       say(feedback, '');
       fill();
-    } catch (error) { asked = false; say(feedback, error.message, true); }
-    list.removeAttribute('aria-busy');
+    } catch (error) { if (mine === reads) say(feedback, error.message, true); }
+    if (mine === reads) list.removeAttribute('aria-busy');
   }
-  // The open jobs are others: how many an employer has.
+  // Which open jobs the employer of each person has. An employer is known by its website. Its jobs can stand under another name than its people, and
+  // jobs whose website nobody knows yet go by the name.
   function fill() {
-    openAt = new Map();
-    for (const { site } of store.jobs) if (site) openAt.set(site, (openAt.get(site) || 0) + 1);
+    const loose = new Set();
+    namesAt = new Map();
+    for (const { site, company } of store.jobs) if (site) namesAt.set(site, (namesAt.get(site) || new Set()).add(company)); else loose.add(company);
+    for (const one of people) {
+      one.names = [...new Set([...(namesAt.get(one.site) || []), ...(loose.has(one.company) ? [one.company] : [])])];
+      one.jobs = store.openAt(one.names);
+    }
     draw();
   }
   return {
     box: el('div', { id: 'jf-people', hidden: true }, form, filters.node, el('div', { class: 'jf-head' }, count), hints, feedback, list, more), read,
-    open() { if (!asked) return read(); return null; },
     fill() { if (asked) fill(); },
     // The people of one employer, from its opened job.
     find(text) { search.value = text; state = { ...blank(), q: text }; shown = PAGE; if (asked) draw(); },

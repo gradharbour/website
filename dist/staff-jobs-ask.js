@@ -8,6 +8,7 @@ import { chip, el, say, when } from '/staff-crm-kit.js';
 import { inUse, onNews, onScreen, whenFree } from '/staff-desk.js';
 import { LEVELS, WAYS, action, number } from '/staff-jobs-rows.js';
 
+const WAY = { ...WAYS, remote: 'Remote jobs' }; // as the filter of the search is called
 export const REPEATS = { '': 'Once', morning: 'Weekdays at 06:30', twice: 'Weekdays at 06:30 and 13:00' };
 export const STATE = { waiting: ['Waiting', 'info'], taken: ['Being done', 'info'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], cancelled: ['Cancelled', 'muted'] };
 // kind: [the choice, the label of its box or none, the words before what was asked]
@@ -18,7 +19,7 @@ const KINDS = { search: ['Search for jobs', '', 'Job search: '], employer: ['Rea
 // What a search says, in the order it is shown: [field, words, how to write its value]
 const named = (names) => (list) => list.map((one) => names[one] || one).join(', ');
 const plain = (list) => list.join(', ');
-const PARTS = [['titles', 'Job titles', plain], ['roles', 'Job titles', plain], ['companies', 'Websites', plain], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAYS)],
+const PARTS = [['titles', 'Job titles', plain], ['roles', 'Job titles', plain], ['companies', 'Websites', plain], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAY)],
   ['days', 'Posted', (days) => (days ? 'in the last ' + (days === 1 ? 'day' : days + ' days') : 'any time')], ['languages', 'Languages', plain], ['skip', 'Never titles with', plain], ['employers', 'Also these employers', plain]];
 const splitList = (text) => String(text || '').split(',').map((one) => one.trim()).filter(Boolean);
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }));
@@ -30,7 +31,7 @@ export const askName = (ask) => {
 };
 const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key], ask) })]));
 
-// onDone: something that ran is over. onShow(ask): the jobs it found are wanted. onPaint(): the list is another.
+// onDone(): a request that ran is over, so there can be something new. onShow(ask): the jobs it found are wanted. onPaint(): the list is another.
 export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = () => {} } = {}) {
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-ask-feedback', role: 'status', tabindex: '-1', hidden: true });
   const list = el('ul', { class: 'portal-list jf-list' });
@@ -62,9 +63,9 @@ export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = ()
     el('p', { class: 'crm-meta', text: [when(ask.askedAt), 'by ' + ask.askedBy, ask.found != null ? number(ask.found) + (ask.kind === 'project' ? ' new' : ' found') : '', ask.message || '', ask.nextAt && !runs(ask) ? 'next ' + when(ask.nextAt) : ''].filter(Boolean).join(' · ') }),
     ask.ask ? el('details', { class: 'jf-asked' }, el('summary', { text: 'What was asked' }), factList(ask.ask)) : null), open || cancel ? el('div', { class: 'jf-aside' }, open, cancel) : null);
   }
+  // Says whether a request that ran is over now.
   function paint(next) {
-    // Something that ran is over now: what it found is there.
-    if (asks.some((ask) => runs(ask) && next.some((one) => one.id === ask.id && one.state === 'done'))) onDone();
+    const over = asks.some((ask) => runs(ask) && next.some((one) => one.id === ask.id && !runs(one)));
     asks = next;
     const open = asks.filter(runs).length;
     count.textContent = open ? String(open) : '';
@@ -76,11 +77,13 @@ export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = ()
       return line;
     }) : [el('li', { class: 'empty', text: 'Nothing was asked for yet.' })]));
     onPaint();
+    return over;
   }
+  const take = (next) => { if (paint(next)) onDone(); };
   async function follow(free = () => true) {
     try {
       const answer = await api('/api/staff/scrapes');
-      if (free()) paint(answer.asks);
+      if (free()) take(answer.asks);
     } catch { /* the next look says more */ }
   }
 
@@ -88,12 +91,12 @@ export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = ()
   // Sends one request. The same open request is not made twice: the server gives back the one that is there.
   async function send(data) {
     const { ask } = await api('/api/staff/scrapes', { method: 'POST', data });
-    paint([ask, ...asks.filter((item) => item.id !== ask.id)]);
+    take([ask, ...asks.filter((item) => item.id !== ask.id)]);
     return ask;
   }
   async function stop(ask) {
     const { ask: now } = await api('/api/staff/scrapes/' + ask.id, { method: 'DELETE' });
-    paint(asks.map((item) => (item.id === now.id ? now : item)));
+    take(asks.map((item) => (item.id === now.id ? now : item)));
   }
   const kind = el('select', { name: 'kind' }, Object.entries(KINDS).filter(([, [text]]) => text).map(([value, [text]]) => el('option', { value, text })));
   const valueName = el('span', { text: KINDS.employer[1] });
@@ -104,7 +107,7 @@ export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = ()
     titles: pick('Job titles', 'titles', { choices: ROLES, ...many, wide: true, maxlength: '4000' }),
     places: pick('Places', 'places', { choices: PLACES, ...many, wide: true, maxlength: '2000' }),
     levels: pick('Level', 'levels', { choices: choices(LEVELS), many: true }),
-    ways: pick('Way of working', 'ways', { choices: choices(WAYS), many: true }),
+    ways: pick('Way of working', 'ways', { choices: choices(WAY), many: true }),
     languages: pick('Only jobs in these languages', 'languages', { choices: LANGUAGES, ...many, maxlength: '800' }),
     skip: pick('Never titles with', 'skip', { ...many, choices: ['Senior', 'Lead', 'Manager', 'Director', 'Intern', 'Contract', 'Part time'], maxlength: '2000' }),
     employers: pick('Also these employers’ websites', 'employers', { ...many, choices: [], maxlength: '3000' }),
@@ -157,13 +160,12 @@ export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = ()
     box, count, paint, send, stop,
     // The request that reads every employer again and again, or nothing.
     repeating: () => asks.find((ask) => ask.kind === 'project' && ask.repeat),
-    // Opens the form with a search filled in, or for one employer, from another part of the page.
-    begin({ titles = [], places = [], of = 'search' }) {
+    // Opens the form with a search filled in, { titles, places, ways, levels }, or for one employer, from another part of the page.
+    begin({ of = 'search', ...said }) {
       kind.value = of;
       shape();
       if (of !== 'search') { value.focus(); return; }
-      boxes.titles.fill(titles.join(', '));
-      boxes.places.fill(places.join(', '));
+      for (const [name, one] of Object.entries(boxes)) one.fill((said[name] || []).join(', '));
       boxes.titles.opener.focus();
     },
   };

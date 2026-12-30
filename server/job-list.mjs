@@ -83,8 +83,10 @@ async function jlPeople(env, url) {
 }
 
 // ---------- One customer ----------
-// Their role with this address, where it stands, and whether the team skipped the job for them. c: their number.
-const JL_THEIRS = (c) => `LEFT JOIN matches m ON m.id = (SELECT x.id FROM matches x WHERE x.url = j.url AND x.candidate_id = ${c} ORDER BY x.created_at DESC LIMIT 1)
+// Their role with this address, where it stands, and whether the team skipped the job for them. c: their number. A role that was taken off again is on no
+// list: the job can be added once more.
+const jlOn = (m) => `${m}.closed_reason IS NOT '${FIT_TAKEN_OFF}'`;
+const JL_THEIRS = (c) => `LEFT JOIN matches m ON m.id = (SELECT x.id FROM matches x WHERE x.url = j.url AND x.candidate_id = ${c} AND ${jlOn('x')} ORDER BY x.created_at DESC LIMIT 1)
   LEFT JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN job_fits f ON f.candidate_id = ${c} AND f.job_id = j.id`;
 const JL_THEIR = 'm.id AS role, m.closed_at AS roleClosedAt, q.state AS queue, f.state AS fit';
 const JL_WHO = "SELECT s.profile_json AS profile, p.target_roles AS older FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_permissions s ON s.candidate_id = c.id WHERE c.id = ?";
@@ -95,7 +97,7 @@ function jlPerson(row) {
 }
 // What speaks for the job or against it, as in their suggestions, so nobody has to add it to find out. Without a target role nothing is compared.
 function jlMark(row, person) {
-  const mark = { ...(row.role ? { role: row.role, queue: row.roleClosedAt ? 'closed' : row.queue || '' } : {}), ...(row.fit === 'skipped' ? { skipped: true } : {}) };
+  const mark = { ...(row.role ? { role: row.role, queue: row.roleClosedAt ? 'closed' : row.queue || '' } : {}), ...(FIT_STATES.skipped.includes(row.fit) ? { skipped: true } : {}) };
   if (!person?.roles.length) return mark;
   const { stop, score, why } = fitJob(row, person);
   return stop ? { ...mark, against: stop } : { ...mark, score, why };
@@ -105,7 +107,7 @@ async function jlMarks(env, url) {
   if (ids.length > JL_MARKS || !ids.every((id) => /^\d{1,15}$/.test(id))) fail(422, `ids must be the numbers of at most ${JL_MARKS} jobs.`);
   const { one, list } = readTogether(env.DB);
   const [rows, who] = await Promise.all([
-    list(`SELECT ${customer ? FIT_JOB + ', ' + JL_THEIR : 'j.id'}, (SELECT COUNT(*) FROM matches o WHERE o.url = j.url) AS lists FROM job_finds j ${customer ? JL_THEIRS('?2') : ''} WHERE j.id IN (SELECT value FROM json_each(?1))`, JSON.stringify(ids.map(Number)), ...(customer ? [customer] : [])),
+    list(`SELECT ${customer ? FIT_JOB + ', ' + JL_THEIR : 'j.id'}, (SELECT COUNT(*) FROM matches o WHERE o.url = j.url AND ${jlOn('o')}) AS lists FROM job_finds j ${customer ? JL_THEIRS('?2') : ''} WHERE j.id IN (SELECT value FROM json_each(?1))`, JSON.stringify(ids.map(Number)), ...(customer ? [customer] : [])),
     customer ? one(JL_WHO, customer) : null,
   ]);
   const person = customer ? jlPerson(who) : null;
@@ -121,7 +123,7 @@ async function jlOne(env, url) {
     one(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt, max(COALESCE(j.listed_at, ''), COALESCE(j.checked_at, ''), j.received_at) AS seen${customer ? ', ' + JL_THEIR : ''} FROM job_finds j ${customer ? JL_THEIRS('?2') : ''} WHERE j.id = ?1`, Number(id), ...(customer ? [customer] : [])),
     one(SR_KEEP_ROW, SR_KEPT),
     list(`SELECT m.id AS role, m.candidate_id AS customer, ${CUSTOMER_NAME} AS name, c.email, q.state AS queue, m.closed_at AS closedAt FROM job_finds j JOIN matches m ON m.url = j.url JOIN candidates c ON c.id = m.candidate_id ${customerNameJoins('m.candidate_id')}
-      LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE j.id = ? ORDER BY m.created_at DESC LIMIT 50`, Number(id)),
+      LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE j.id = ? AND ${jlOn('m')} ORDER BY m.created_at DESC LIMIT 50`, Number(id)),
     list(`SELECT h.id, h.email, h.full_name AS name, h.title, h.kind, h.verification AS sure, ${JL_PERSON.never} AS never FROM hiring_contacts h WHERE h.company_domain = ${site}
       ORDER BY CASE h.kind WHEN 'hr' THEN 0 WHEN 'talent' THEN 0 WHEN 'hiring-manager' THEN 1 WHEN 'inbox' THEN 2 ELSE 3 END, CASE h.verification WHEN 'printed' THEN 0 WHEN 'vendor' THEN 1 WHEN 'pattern' THEN 2 ELSE 3 END, h.email LIMIT ${JL_HIRING}`, Number(id)),
     one(`SELECT COUNT(*) AS n FROM hiring_contacts WHERE company_domain = ${site}`, Number(id)),

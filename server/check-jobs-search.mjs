@@ -2,12 +2,12 @@
 // every choice, the order, and that the page and the server mean the same by a word, a country and a kept search. Fictional employers only.
 import assert from 'node:assert/strict';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { DAYS, EXTRAS, LEVELS, PAYS, TERMS, WAYS, barriers, blank, canSpeak, landName, landOf, look, readAddress, readJobs, readWhat, readWhere, tidy, tongueName, townsOf, wordsOf, writeAddress } from '../dist/staff-jobs-search.js';
+import { DAYS, EURO, EXTRAS, LEVELS, PAYS, TERMS, WAYS, allOf, barriers, blank, canSpeak, inTowns, landName, landOf, look, placesOf, readAddress, readJobs, readWhat, readWhere, tidy, tongueName, townsOf, wordsOf, writeAddress } from '../dist/staff-jobs-search.js';
 
 const bundle = new URL('../dist/server/index.js', import.meta.url), source = await readFile(bundle, 'utf8');
 assert.ok(source.includes('export default createWorker('), 'build first: node server/build.mjs');
 const probe = new URL('../dist/server/jobs-search-probe.mjs', import.meta.url);
-await writeFile(probe, source.replace('export default createWorker(', 'export const __probe = { words: jfWords, land: jpLandOf, names: JP_NAMES, same: FIT_SAME_JOB, towns: FIT_SUBURBS, filters: JL_FILTERS, columns: Object.keys(JL_JOB), levels: JF_LEVELS, clean: jlQuery, tongue: fitLanguageName, tongues: FIT_LANGUAGES };\nexport default createWorker('));
+await writeFile(probe, source.replace('export default createWorker(', 'export const __probe = { words: jfWords, land: jpLandOf, names: JP_NAMES, same: FIT_SAME_JOB, towns: FIT_SUBURBS, filters: JL_FILTERS, columns: Object.keys(JL_JOB), money: KP_CODES, levels: JF_LEVELS, clean: jlQuery, tongue: fitLanguageName, tongues: FIT_LANGUAGES };\nexport default createWorker('));
 const { __probe: P } = await import(probe.href + '?at=' + Date.now());
 await rm(probe);
 
@@ -18,7 +18,7 @@ const job = (title, more = {}) => ({ id: ++made, title, company: 'Example ' + ma
   low: null, high: null, money: null, per: null, pay: null, visa: null, speaks: '', plus: '', written: 'en', ...more });
 const part = (...jobs) => ({ columns: P.columns, jobs: jobs.map((one) => P.columns.map((name) => one[name])) });
 const read = (...jobs) => readJobs([part(...jobs)], P.towns);
-const find = (jobs, state, more = {}) => look(jobs, { ...blank(), ...state }, { today, same: P.same, ...more });
+const find = (jobs, state, more = {}) => look(jobs, { ...blank(), ...state }, { today, same: P.same, places: placesOf(jobs), ...more });
 const titles = ({ found }) => found.map((one) => one.title);
 
 // ---------- What is typed ----------
@@ -41,6 +41,12 @@ assert.deepEqual(words(['Senior Analyst', 'Data Analyst', 'Analyst, Seniors’ C
 assert.deepEqual(words(['Data Analyst', 'Data Analyst, Night Shift'], 'analyst -"night shift"'), ['Data Analyst']);
 assert.deepEqual(words(['Baker', 'Cook'], '-cook'), ['Baker'], 'a minus alone is a search too');
 assert.deepEqual([words(['Baker', 'Cook'], ''), words(['Baker', 'Cook'], ' , '), words(['Baker'], 'the')], [['Baker', 'Cook'], ['Baker', 'Cook'], ['Baker']], 'without a word there is nothing to compare');
+// Two words with a line between them are both together or either of them. With spaces around it, it parts the search like a comma.
+assert.deepEqual(words(['SDR', 'BDR Lead', 'UI/UX Designer', 'UX Designer', 'Designer', 'Driver'], 'SDR/BDR'), ['BDR Lead', 'SDR']);
+assert.deepEqual(words(['UI/UX Designer', 'UX Designer', 'Designer', 'UX Writer'], 'UI/UX designer'), ['UI/UX Designer', 'UX Designer']);
+assert.equal(titles(find(read(job('UX Designer'), job('UI/UX Designer')), { q: 'UI/UX designer' }))[0], 'UI/UX Designer', 'the very words first');
+assert.deepEqual(words(['Carpenter', 'Joiner', 'Plumber'], 'Carpenter / Joiner'), ['Carpenter', 'Joiner']);
+assert.deepEqual(find(read(job('BDR')), { q: 'SDR/BDR' }).also.includes('bdr'), false, 'what was typed is no other name');
 // SDR and its other names, and the page can say which they are.
 const sdr = find(read(job('SDR, Outbound'), job('Sales Development Representative'), job('BDR'), job('Senior Business Development Representative'), job('Sales Manager')), { q: 'SDR' });
 assert.deepEqual(titles(sdr).sort(), ['BDR', 'SDR, Outbound', 'Sales Development Representative', 'Senior Business Development Representative'].sort());
@@ -53,25 +59,36 @@ assert.ok(readWhat(Array.from({ length: 60 }, (_, n) => 'role' + n).join(',')).w
 assert.doesNotThrow(() => ['(', '[a', '\\', '*', '"', '""', '-', '- -', '“', 'a"b', '+++', '\u0000', '🙂', '"-', '-"', '.*.*.*'].forEach((q) => find(beside, { q, where: q })), 'no sign breaks it');
 
 // ---------- From what was typed to the filters ----------
-const typed = (q, where = '') => { const next = tidy({ ...blank(), q, where }, (place) => ['dublin', 'cork'].includes(place.toLowerCase())); return Object.fromEntries(Object.entries(next).filter(([, value]) => value.length)); };
+const spots = placesOf(read(job('A', { place: 'Dublin, County Dublin, Ireland' }), job('B', { place: 'Cork, Ireland / London, United Kingdom', country: 'GB IE' }), job('C', { place: 'Mercy Hospital, Galway' }), job('D', { place: 'Remote' })));
+const typed = (q, where = '') => { const next = tidy({ ...blank(), q, where }, spots.known); return Object.fromEntries(Object.entries(next).filter(([, value]) => value.length)); };
 assert.deepEqual(typed('remote sales jobs in Dublin'), { q: 'sales', where: 'Dublin', way: ['remote'] });
-assert.deepEqual(typed('Sales', 'Dublin, Ireland'), { q: 'Sales', where: 'Dublin', land: ['IE'] }, 'a country is the filter for countries');
-assert.deepEqual(typed('Sales', 'UK/Ireland or Holland'), { q: 'Sales', land: ['GB', 'IE', 'NL'] });
-assert.deepEqual(typed('Sales', 'work from home'), { q: 'Sales', way: ['remote'] });
-assert.deepEqual(typed('Sales', 'Dublin, remote'), { q: 'Sales', where: 'Dublin, remote' }, 'in Dublin or from home stays as it is');
-assert.deepEqual(typed('Analyst', 'anywhere'), { q: 'Analyst' });
-assert.deepEqual(typed('Analyst', 'Europe, worldwide'), { q: 'Analyst', land: ['EU', 'WW'] });
+assert.deepEqual(typed('sales in Ireland'), { q: 'sales', where: 'Ireland' });
 assert.deepEqual(typed('part-time barista job'), { q: 'barista', terms: ['part'] });
 assert.deepEqual([typed('WFH support agent'), typed('hybrid full time analyst')], [{ q: 'support agent', way: ['remote'] }, { q: 'analyst', way: ['hybrid'], terms: ['full'] }]);
-for (const q of ['Remote Sensing Engineer', 'Remote Support Engineer', 'Hybrid Cloud Engineer', 'Job Coach', 'in house lawyer', '"remote"', 'Sales in Motion', 'home care assistant']) assert.deepEqual(typed(q), { q }, q + ' is a job and stays');
-assert.deepEqual(typed('Analyst', 'Northern Ireland'), { q: 'Analyst', where: 'Northern Ireland' }, 'a part of a country is a place');
-assert.deepEqual(readWhere('Co. Cork, Dublin 2 or Remote'), [' cork ', ' dublin 2 ', 'remote']);
+assert.deepEqual(typed('"Remote Lead", remote analyst'), { q: '"Remote Lead", analyst', way: ['remote'] }, 'words in quotes stay as they are');
+for (const q of ['Remote Sensing Engineer', 'Remote Support Engineer', 'Remote Operations Centre Engineer', 'Remote Monitoring Supervisor', 'Remote Pilot', 'Hybrid Cloud Engineer', 'Job Coach', 'in house lawyer', '"remote"', '"VP of Remote Operations"', '"Part Time Tutor" nurse', 'Sales in Motion', 'home care assistant',
+  'Home Office', 'nurse in hospital']) assert.deepEqual(typed(q), { q }, q + ' is a job or an employer and stays');
+// What stands in "Where" stays there, in the order it was chosen.
+for (const where of ['Dublin, Ireland', 'United Kingdom', 'remote', 'Dublin, remote', 'remote, Dublin', 'Northern Ireland', 'Europe']) assert.deepEqual(typed('Analyst', where), { q: 'Analyst', where });
+assert.deepEqual([typed('Analyst', 'anywhere'), typed('Analyst', ' UK/Ireland or  UK ')], [{ q: 'Analyst' }, { q: 'Analyst', where: 'UK, Ireland' }]);
+assert.deepEqual(readWhere('Co. Cork, Dublin 2 or Remote, UK', spots.belongs), [{ at: ' cork ', land: '' }, { at: ' dublin 2 ', land: '' }, { remote: true }, { land: 'GB' }]);
+assert.deepEqual(readWhere('Dublin, Ireland, London, UK', spots.belongs), [{ at: ' dublin ', land: 'IE' }, { at: ' london ', land: 'GB' }], 'a country behind a town that lies in it belongs to the town');
+assert.deepEqual(readWhere('Dublin, UK', spots.belongs), [{ at: ' dublin ', land: '' }, { land: 'GB' }], 'and otherwise it is a place of its own');
+assert.deepEqual(readWhere('Dublin, all of Ireland, remote', spots.belongs), [{ at: ' dublin ', land: '' }, { land: 'IE' }, { remote: true }], 'the whole country, although the town lies in it');
+for (const code of ['IE', 'GB', 'US', 'NL', 'AE', 'DE', 'CZ', 'CD', 'BA', 'TT', 'CI', 'EU', 'WW']) assert.deepEqual(readWhere('Dublin, ' + allOf(code)).slice(1), [{ land: code }], allOf(code));
+assert.deepEqual([allOf('GB'), allOf('WW'), allOf('IE')], ['all of the United Kingdom', 'all of the world', 'all of Ireland']);
+assert.deepEqual(readWhere('Paris, France', spots.belongs), [{ at: ' paris ', land: 'FR' }], 'also behind a town nobody here knows');
 
 // ---------- Places ----------
 const towns = read(job('A', { place: 'Dublin 2, Ireland' }), job('B', { place: 'Sandyford, Ireland' }), job('C', { place: 'Cork, Ireland / London, United Kingdom', country: 'GB IE' }), job('D', { place: 'Remote', way: 'remote', country: 'EU' }), job('E', { place: 'Corkery House, Galway' }));
 assert.deepEqual(['Dublin', 'dublin 2', 'Sandyford', 'London', 'Cork', 'cork, galway', 'Dublin, remote', 'Paris'].map((where) => titles(find(towns, { where })).join('')), ['BA', 'A', 'B', 'C', 'C', 'EC', 'DBA', ''], 'a suburb counts for its town, and a town is a whole word');
+assert.deepEqual(['Dublin, Ireland', 'Dublin, United Kingdom', 'United Kingdom, Dublin', 'Dublin, remote', 'remote, Dublin', 'remote', 'Ireland', 'Dublin, France'].map((where) => titles(find(towns, { where })).join('')), ['BA', 'CBA', 'CBA', 'DBA', 'DBA', 'D', 'ECBA', 'BA'], 'any of the places is enough, in whatever order they were chosen');
 assert.deepEqual([['IE'], ['GB'], ['EU'], ['GB', 'EU']].map((land) => titles(find(towns, { land })).join('')), ['ECBA', 'C', 'D', 'DC']);
 assert.deepEqual(townsOf(read(job('A', { place: 'Dublin 2, Ireland' }), job('B', { place: 'Dublin, Ireland / Cork' }), job('C', { place: 'Remote - Ireland' }), job('D', { place: 'Ireland' }), job('E', { place: 'Galway (Hybrid), Ireland' }), job('F', { place: '3 Locations' }))), [['Dublin', 2], ['Cork', 1], ['Galway', 1]]);
+// The number beside a town is what the press on it gives, also for its suburbs and for two towns that begin alike.
+const near = read(job('A', { place: 'Sandyford, Ireland' }), job('B', { place: 'Dublin 2, Ireland' }), job('C', { place: 'New York, United States', country: 'US' }), job('D', { place: 'Newcastle, United Kingdom / New Ross, Ireland', country: 'GB IE' })), names = ['Dublin', 'Sandyford', 'New York', 'Newcastle', 'New Ross', 'Paris'];
+assert.deepEqual([...inTowns(near, names)], names.map((where) => [where, find(near, { where }).found.length]));
+assert.deepEqual([...inTowns(near, names).values()], [2, 1, 1, 1, 1, 0]);
 
 // ---------- Languages ----------
 // "de fr" needs both, "de/fr" one of them, null was not read yet.
@@ -96,7 +113,11 @@ assert.deepEqual([titles(find(dated, { again: 'again' })), find(dated, { again: 
 
 // ---------- Pay, and the rest ----------
 const paid = read(job('a year', { low: 40000, high: 50000, money: 'EUR', per: 'year' }), job('an hour', { low: 20, high: 20, money: 'EUR', per: 'hour' }), job('a day', { low: 300, high: null, money: 'GBP', per: 'day' }), job('a month', { low: 2500, high: 3000, money: 'EUR', per: 'month' }), job('nothing'));
-assert.deepEqual(['given', '40000', '50000', '60000', '80000'].map((pay) => titles(find(paid, { pay }, { sort: 'pay' })).join()), ['a day,a year,an hour,a month', 'a day,a year,an hour', 'a day,a year', 'a day', ''], 'the upper end, as pay for a year');
+assert.deepEqual(['given', '40000', '50000', '60000', '80000', '100000'].map((pay) => titles(find(paid, { pay }, { sort: 'pay' })).join()), ['a day,a year,an hour,a month', 'a day,a year,an hour', 'a day,a year', 'a day', 'a day', ''], 'the upper end, as pay for a year, in euro: 300 pounds a day are about 82,800');
+// In euro, whatever the money of the advert. A money without a rate is no number, and still a pay that is given.
+const moneys = read(job('zloty', { low: 90000, high: 90000, money: 'PLN', per: 'year' }), job('pound', { low: 75000, high: 75000, money: 'GBP', per: 'year' }), job('euro', { low: 80000, high: 80000, money: 'EUR', per: 'year' }), job('forint', { low: 600000, high: 600000, money: 'HUF', per: 'month' }), job('shell', { low: 9e6, high: 9e6, money: 'XXX', per: 'year' }));
+assert.deepEqual([titles(find(moneys, { pay: '80000' })).sort().join(), titles(find(moneys, {}, { sort: 'pay' })).join(), find(moneys, { pay: 'given' }).found.length], ['euro,pound', 'pound,euro,zloty,forint,shell', 5]);
+for (const code of P.money.split('|')) assert.ok(EURO[code] > 0, code + ' has a rate');
 const rest = read(job('A', { agency: 1, visa: 'offers', site: 'acme.ie' }), job('B', { visa: 'refuses', came: day(0) + 'T09:00' }), job('C', { level: 'senior', terms: 'full perm', way: 'hybrid' }), job('D', { level: 'lead', terms: 'contract', way: 'office', company: 'Example, Inc.' }));
 const only = (state, more) => titles(find(rest, state, more)).join('');
 assert.deepEqual([only({ more: ['direct'] }), only({ more: ['visa'] }), only({ more: ['visaok'] }), only({ more: ['emails'] }, { emails: { 'acme.ie': 2 } }), only({ more: ['new'] }, { since: day(0) + 'T08:00' }), only({ more: ['new'] })], ['DCB', 'A', 'DCA', 'A', 'B', ''], 'the first visit has nothing new');
@@ -134,7 +155,7 @@ for (let turn = 0; turn < 120; turn++) {
 
 // ---------- The page and the server mean the same ----------
 assert.deepEqual(Object.keys(blank()), Object.keys(P.filters), 'the filters of the page are those of a kept search, in the same order');
-const full = { q: 'sales manager, "head of sales" -intern', where: 'Dublin, remote', land: ['IE', 'EU'], speak: ['de', 'fr'], way: ['remote', 'none'], days: '7', again: 'again', level: ['mid', 'senior'], terms: ['full', 'perm'], pay: '50000', employer: ['Example, Inc.', 'R&D | Co'.replace(' | ', ' ')], more: ['emails', 'visaok'] };
+const full = { q: 'sales manager, "head of sales" -intern', where: 'Dublin, remote', land: ['IE', 'EU'], speak: ['de', 'fr'], way: ['remote', 'none'], days: '7', again: 'again', level: ['mid', 'senior'], terms: ['full', 'perm'], pay: '50000', employer: ['Example, Inc.', 'R&D | Co'], more: ['emails', 'visaok'] };
 assert.deepEqual(readAddress(new URLSearchParams(writeAddress(full).toString())), full, 'an address opens what was looked for');
 assert.equal(P.clean(writeAddress(full).toString()).toString(), writeAddress(full).toString(), 'a kept search is letter for letter what the address says');
 assert.equal(writeAddress(blank()).toString(), '');

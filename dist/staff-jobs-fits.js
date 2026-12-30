@@ -197,7 +197,7 @@ export function customerJobs({ store, open, change, ask, turned }) {
 
   const head = el('div', { class: 'jf-who', hidden: true }, forWhom, seg);
   return {
-    head, box, closed, list, choose, load, who,
+    head, box, closed, list, count: found, choose, load, who,
     get part() { return part; },
     // The customers came, or came anew. The one who is chosen stays.
     fill({ customers: next, closed: roles }) {

@@ -5,7 +5,7 @@
 const SR_KEEP = ['IE', 'GB'];  // the countries whose jobs are kept, until the team chooses others
 const SR_KEEP_MOST = 12;
 const SR_AGES = [7, 14, 30, 60, 90, 0], SR_AGE = 60;    // how many days ago an advert may have been posted. 0: any day
-const SR_STORES = [3, 7, 14, 30, 60, 90], SR_STORE = 7; // how many days a job is kept after its employer last showed it
+const SR_STORES = [5, 7, 14, 30, 60, 90], SR_STORE = 7; // how many days a job is kept after its employer last showed it. Fewer than 5 would empty the list every weekend
 const SR_KEPT = JF_STATE + ':keep';
 const SR_SPACE = 500 * 1048576; // what the database may hold on the Free plan of Cloudflare
 const srCodes = (list) => (Array.isArray(list) ? [...new Set(list)].filter((code) => typeof code === 'string' && /^[A-Z]{2}$/.test(code) && jpLandOf(code)) : []);
