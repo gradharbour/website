@@ -13,7 +13,7 @@ Operations > Company > Database, for owners and admins. It shows everything the 
 | Files | Customers' own CVs, CVs we wrote |
 | Team | Tasks, Activity log |
 
-- **Customer or account:** who has a service, or had one, is a customer. Who signed up and never had one is under "Accounts without a service": new, over a month, over 6 months.
+- **Customer or account:** who has a service, or had one, is a customer. Who signed up and never had one is under "Accounts without a service": new, used this month, unused for a month, unused for 6 months. [More below](#accounts-without-a-service).
 - **Search all data** goes through every list. Inside a list it looks through that list only. Accents and capital letters do not matter.
 - **In use, Archived, Deleted, All** choose which records a list shows. The small buttons below choose a state, such as New or Closed.
 - **A record** opens at the side: its facts, its text, the messages under it, and what hangs on it. "Everything about ..." lists all we have about that person, by their account, every address and every phone number we know of them. "Open in ..." leads to the page where the work with it is done.
@@ -33,7 +33,25 @@ Operations > Company > Database, for owners and admins. It shows everything the 
 - Admins archive, edit and put back. Only an owner deletes.
 - "Delete" on a website message, a task and a company, on their own pages, puts them into the same place for 30 days.
 - Some records cannot be changed, archived or deleted here, and the page says why. An application, a CV and an employer's update are what a customer was told; an HR email says what we wrote to whom; the activity log is never changed.
-- **An account goes with everything of theirs**: CVs, roles, applications, messages, emails. Owners only, the address of the account is typed, and a service that still runs is taken away first. This is the same deletion as for a request of a customer (OPERATIONS.md, "Deleting a customer"), and it cannot be undone.
+- **A customer goes with everything of theirs**: CVs, roles, applications, messages, emails. Owners only, the address of the account is typed, and a service that still runs is taken away first. This is the same deletion as for a request of a customer (OPERATIONS.md, "Deleting a customer"), and it cannot be undone.
+
+## Accounts without a service
+
+Somebody signed up and never had a service. The list says when somebody last logged in. Such an account can go by itself. It has 28 days then, and until that day it can stay:
+
+| Why it goes | Who hears of it | Who can keep it |
+| --- | --- | --- |
+| The person pressed "Delete my account" in their dashboard, under "Your account and data" | They, by email, at once | Only they, with "Keep my account" in the dashboard |
+| An owner pressed Delete on this page | Nobody | An owner or admin with "Put back", or the person in the dashboard |
+| Nobody logged in for as long as an owner chose above the list: never, or 3, 6, 12 (the usual) or 24 months | They, by email, the same night | The person, by logging in, or an owner or admin with "Put back" |
+
+- **Nobody counts as unused** who is on the team, has or had a service, has a role in the queue, or has a call to come. At most 10 accounts a night get the email. An account whose email did not go out is not deleted: it is asked again later.
+- While an account has its day, nothing is done for it and nothing in it changes. Keeping it brings everything back as it was.
+- **On its day it goes for good**, with everything of theirs, as a customer does. That happens between 04:15 and 05:55 UTC, one account every ten minutes, because one deletion needs half of the database calls of a run. What is in the way (a call to come, a file that cannot be removed now) is tried again the next night. From day 31 an owner sees it in Control, Older engine, Needs attention, and gets an alert.
+- An owner who does not want to wait opens the account under Deleted and presses "Delete account for good…".
+- **An account that gets a service is a customer from then on** and has no day any more. When the person had asked to be deleted, the request waits for an owner, as with every customer.
+- The privacy page says how long an unused account stays, and `server/check-public-legal.mjs` compares its words with the code. Change both together.
+- The code is `server/accounts.mjs`. Its rows are in `service_deletion_requests`: with a day in `goes_on` the account goes by itself, without one it waits for an owner. `server/check-accounts-leave.mjs` plays all of it through with a clock of its own.
 
 ## How it works
 
