@@ -10,6 +10,7 @@ import json
 import pathlib
 import re
 import sys
+import tempfile
 import time
 import unittest
 import unittest.mock
@@ -80,6 +81,19 @@ class Pages(unittest.TestCase):
         self.assertEqual(own_words.titles_first(got), got)
         for text in ("- Worked with the QA Lead\n\n### Example Ltd | Dublin | 2020 - 2021\n", "- QA Lead\n\n### Test Engineer | Example Ltd, Dublin | 2020 - 2021\n", "- Test Engineer\n\n## Education\n"):
             self.assertEqual(own_words.titles_first(text), text)
+
+    def test_confirmed_facts_for_the_writer(self):
+        """the copy of the confirmed facts that the writer and the checks read has each job on one line, and it is written once"""
+        theirs = "# Facts\n\n## Experience\n\n- QA Test Engineer\n\n### Example TV | Dublin, Ireland | June 2025 - Present\n- Tests the apps"
+        ctx = {"person": {"name": "Example Person", "email": "person@example.com", "phone": None}, "form": {}, "facts": {"state": "confirmed", "text": theirs, "version": 2}}
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(gh.ws, "path", lambda *a, **k: str(pathlib.Path(folder, "facts.md"))), \
+                unittest.mock.patch.object(gh, "own_cv", lambda *a: None):
+            store, out = unittest.mock.Mock(remote=lambda *a: None), {"did": [], "waits": []}
+            gh.write_facts(store, "example", None, ctx, out)
+            self.assertIn("### QA Test Engineer | Example TV, Dublin, Ireland | June 2025 - Present\n- Tests the apps\n", pathlib.Path(folder, "facts.md").read_text(encoding="utf-8"))
+            n = len(out["did"])
+            gh.write_facts(store, "example", None, ctx, out)
+            self.assertEqual((n, len(out["did"])), (1, 1))
 
     def test_judged(self):
         """what the agent wrote about a role is read, and a missing part is named"""
