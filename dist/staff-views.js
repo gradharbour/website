@@ -21,7 +21,8 @@ const usable = (view) => !view.hidden;
 let ready = false;
 
 // The first time a page is opened, its parts ask the server for what they show. Until they are drawn the page before stays, at most PATIENCE ms, so nothing builds up piece by
-// piece before one's eyes. The new page is there all the while, unseen (is-coming, staff-premium.css), so its parts can load, measure and take the keyboard.
+// piece before one's eyes. The new page is there all the while, unseen (is-coming, staff-premium.css), so its parts can load, measure and take the keyboard. It has the width it will
+// have and no place in the page: Chrome goes to the part that an address names, and would take the page before along to where the new one lies.
 const PATIENCE = 450, seen = new WeakSet();
 let change = null; // { from: the page that stays, to: the one that comes, then: what waits until that one is seen }
 export const whenShown = (run) => { if (change) change.then.push(run); else run(); };
@@ -32,6 +33,7 @@ export function showView(view) {
   const all = views(), from = change?.from || all.find((item) => item.classList.contains('is-active')), waits = Boolean(from) && from !== view && !seen.has(view);
   change = waits ? { from, to: view, then: [] } : null;
   seen.add(view);
+  if (waits) view.style.setProperty('--coming', from.offsetWidth + 'px'); else view.style.removeProperty('--coming');
   const paint = () => { for (const item of all) {
     item.classList.toggle('is-active', item === view || Boolean(change) && item === from);
     item.classList.toggle('is-coming', Boolean(change) && item === view);
