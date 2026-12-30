@@ -13,12 +13,14 @@ export const read = (path) => readFileSync(new URL(path, root), 'utf8').replace(
 export const readMap = () => JSON.parse(read(SOURCE));
 
 // ---------- The database as the migrations leave it ----------
-// { last, tables: { name: { since, columns: { name: { type, must, first, key, since, link, codes } } } } }
+// { last, count, missing, tables: { name: { since, columns: { name: { type, must, first, key, since, link, codes } } } } }
+// missing: files in drizzle/ that the journal does not name. The live database gets them all the same, and here they did not run.
 export function readSchema() {
   const db = new DatabaseSync(':memory:'), since = {}, tables = {};
   const columnsOf = (table) => db.prepare('SELECT name, type, "notnull" AS must, dflt_value AS first, pk AS key FROM pragma_table_info(?)').all(table);
   const tablesNow = () => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
   const tags = JSON.parse(read('drizzle/meta/_journal.json')).entries.map((entry) => entry.tag);
+  const missing = readdirSync(new URL('drizzle/', root)).filter((name) => name.endsWith('.sql') && !tags.includes(name.slice(0, -4)));
   for (const tag of tags) {
     for (const part of read(`drizzle/${tag}.sql`).split('--> statement-breakpoint')) if (part.replace(/--.*/g, '').trim()) db.exec(part);
     for (const { name } of tablesNow()) for (const column of ['', ...columnsOf(name).map((one) => '.' + one.name)]) since[name + column] ??= tag;
@@ -32,7 +34,7 @@ export function readSchema() {
     tables[name] = { since: since[name], columns };
   }
   db.close();
-  return { last: tags.at(-1), tables };
+  return { last: tags.at(-1), count: tags.length, missing, tables };
 }
 // The codes a column may hold: CHECK (x IN ('a', 'b')), also when it may be empty: CHECK (x IS NULL OR x IN ('a', 'b')). Other conditions say nothing about codes.
 function codesIn(sql) {

@@ -12,6 +12,10 @@ const entry = (table, column) => { const said = map.tables[table]?.columns?.[col
 const columns = Object.entries(tables).flatMap(([table, { columns: all }]) => Object.entries(all).map(([column, one]) => ({ table, column, name: `${table}.${column}`, one, said: entry(table, column) })));
 assert(Object.keys(tables).length > 100 && columns.length > 1000 && Object.keys(kinds).length > 20 && written.length > 10 && settings.length > 20, 'the script reads the tables, the kinds of the Database page, the names of stored files and the settings');
 
+// ---------- The migrations ----------
+part(schema.missing.map((name) => `drizzle/${name}: drizzle/meta/_journal.json does not name this migration, so the tests and the data map do not know what it changes. Add its name at the end of the journal.`),
+  `all ${schema.count} migrations stand in the journal`);
+
 // ---------- Every table and column, and none that is not there ----------
 {
   const problems = [];
