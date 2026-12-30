@@ -1,6 +1,6 @@
 // Operations > Jobs found: one job, opened. On a wide screen it stands beside the list, as on a job portal; on a tablet and a phone it is a sheet.
-// First what the list knows, at once. Then what only the server knows: who hires there, whose list it is on, when it goes. At the end the words of the
-// advert, which are read on the employer's own site at that moment and are not kept (server/studio-advert.mjs).
+// First what the list knows, at once. Then what only the server knows: who hires there, whose list it is on, when it goes. The words of the advert are not
+// kept: they are read on the employer's own site.
 import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { pick } from '/staff-pick.js';
@@ -65,10 +65,10 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
 
   function draw(job, { customer, keyboard }) {
     const line = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-    const boxes = { tags: el('p', { class: 'jf-tags' }), acts: el('div', { class: 'portal-actions jf-one-acts' }), fit: el('p', { class: 'jf-why', hidden: true }), facts: el('dl', { class: 'jf-facts' }), text: el('div', { class: 'jf-text' }), people: el('div', {}), lists: el('div', {}), end: el('p', { class: 'crm-meta' }) };
+    const boxes = { tags: el('p', { class: 'jf-tags' }), acts: el('div', { class: 'portal-actions jf-one-acts' }), fit: el('p', { class: 'jf-why', hidden: true }), facts: el('dl', { class: 'jf-facts' }), people: el('div', {}), lists: el('div', {}), end: el('p', { class: 'crm-meta' }) };
     const meta = [job.place || (job.way === 'remote' ? '' : 'Place not stated'), postedWords(job)].filter(Boolean).join(' · ');
-    boxes.tags.append(...jobTags(job));
-    const body = [el('p', { class: 'jf-one-meta', text: meta }), boxes.tags, boxes.acts, line, boxes.fit, boxes.facts, part('The advert', boxes.text), boxes.people, boxes.lists, boxes.end];
+    boxes.tags.append(...jobTags(job, { speaks: customer?.speaks }));
+    const body = [el('p', { class: 'jf-one-meta', text: meta }), boxes.tags, boxes.acts, line, boxes.fit, boxes.facts, boxes.people, boxes.lists, boxes.end];
     inSheet = !beside();
     if (!inSheet) {
       const title = el('h3', { class: 'jf-one-title', tabindex: '-1', text: job.title });
@@ -86,7 +86,7 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
   // What the server knows. job is its answer, in its own words (jfView).
   function fill(boxes, { job, on, people, mark }) {
     const { line, customer } = boxes, shown = asListed(job), acts = [outside('Open advert', job.url, !customer)];
-    boxes.tags.replaceChildren(...jobTags(shown));
+    boxes.tags.replaceChildren(...jobTags(shown, { speaks: customer?.speaks }));
     if (customer) {
       const at = mark?.role ? ROLE_AT[mark.queue] || ['On the list', 'muted'] : null;
       if (at) acts.push(chip('On ' + listOf(customer.name) + ': ' + at[0], at[1]), el('a', { class: 'd-link', href: roleAddress(customer.id, mark.role), text: 'Open the role' }));
@@ -133,26 +133,6 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
     boxes.end.textContent = 'Read from ' + (job.foundOn || 'the employer') + ', last seen there ' + when(job.seen) + '.' + (job.goes ? ' It is deleted on ' + onDay(job.goes.slice(0, 10)) + ', unless a reading shows it again.' : '');
   }
 
-  // The words of the advert: headings, paragraphs and lists, never markup of somebody else.
-  function write(box, parts) {
-    const nodes = [];
-    for (const [kind, text] of parts) {
-      if (kind === 'li') { if (nodes.at(-1)?.tagName !== 'UL') nodes.push(el('ul', {})); nodes.at(-1).append(el('li', { text })); } else nodes.push(el(kind === 'h' ? 'h5' : 'p', { text }));
-    }
-    box.replaceChildren(...nodes);
-  }
-  async function read(box, id, mine) {
-    box.replaceChildren(el('p', { class: 'crm-meta', role: 'status', text: 'Reading it on the employer’s site…' }));
-    let said = '';
-    try {
-      const { parts, why } = await api('/api/staff/jobs-found/advert?job=' + id, { timeout: 30000 });
-      if (mine !== turn) return;
-      if (parts?.length) { write(box, parts); return; }
-      said = why || 'The employer’s site gave no text.';
-    } catch (error) { said = error.message; }
-    if (mine === turn) box.replaceChildren(el('p', { class: 'crm-meta', text: said + ' Press Open advert to read it there.' }));
-  }
-
   // opener: what was pressed, it has the keyboard again afterwards. keyboard: it was pressed with the keyboard, which goes on in the opened job.
   async function show(id, { customer = null, opener = null, keyboard = false } = {}) {
     const mine = ++turn, known = store.byId.get(id);
@@ -165,8 +145,6 @@ export function openedJob({ store, change, ask, showPeople, opened }) {
       if (mine !== turn) return;
       boxes ??= draw(asListed(answer.job), { customer, keyboard });
       fill(boxes, answer);
-      if (answer.job.status === 'open') read(boxes.text, id, mine);
-      else boxes.text.replaceChildren(el('p', { class: 'crm-meta', text: 'The advert is closed.' }));
     } catch (error) {
       if (mine !== turn) return;
       if (!boxes) { now = 0; opened(0); throw error; }

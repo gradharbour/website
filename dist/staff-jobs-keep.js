@@ -18,14 +18,14 @@ export function keepSettings({ store, asks }) {
   const lands = pick('Countries to read', 'countries', { many: true, wide: true, choices: COUNTRY_CODES.split(' ').map((code) => ({ value: code, label: landName(code) })).sort((a, b) => a.label.localeCompare(b.label)) });
   const age = el('select', { name: 'days' }), stay = el('select', { name: 'store' }), again = el('select', { name: 'repeat' }, Object.entries({ ...REPEATS, '': 'Only when asked' }).map(([value, text]) => el('option', { value, text })));
   const everyNow = action('Read every employer now', readNow);
-  const box = el('section', { class: 'jf-keep', id: 'jf-keep', 'aria-label': 'What is read and kept' }, el('div', { class: 'jf-grid' }, lands, el('label', {}, 'Adverts posted', age), el('label', {}, 'Delete a job', stay), el('label', {}, 'Read every employer', again)),
+  const box = el('section', { class: 'jf-keep', id: 'jf-keep', 'aria-label': 'What is read and kept' }, el('div', { class: 'jf-grid' }, lands, el('label', {}, 'Adverts posted', age), el('label', {}, 'Delete jobs not shown for', stay), el('label', {}, 'Read every employer', again)),
     el('div', { class: 'jf-keep-foot' }, room, everyNow), feedback);
 
   function fill() {
     const { keep } = store.start;
     if (!age.options.length) {
       age.append(...keep.choices.days.map((days) => el('option', { value: days, text: days ? 'in the last ' + days + ' days' : 'at any time' })));
-      stay.append(...keep.choices.store.map((days) => el('option', { value: days, text: days + ' days after it was last shown' })));
+      stay.append(...keep.choices.store.map((days) => el('option', { value: days, text: days + ' days' })));
     }
     lands.fill(keep.countries.join(', '));
     lands.again();

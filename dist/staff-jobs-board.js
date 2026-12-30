@@ -12,6 +12,9 @@ import { LEVELS, PAGE, TERMS, WAYS, action, jobRow, listOf, listed, number, tick
 
 const SAID = { none: 'Not said' };
 const LEVEL = { ...LEVELS, ...SAID }, WAY = { ...WAYS, remote: 'Remote jobs', ...SAID }, TERM = { ...TERMS, ...SAID };
+// Where the name of the filter does not stand beside it.
+const inFull = (names, unsaid) => (one) => (one === 'none' ? unsaid : names[one]);
+const wayWords = inFull(WAY, 'Way of working not said'), levelWords = inFull(LEVEL, 'Level not said'), termWords = inFull(TERM, 'Job type not said');
 const DAY = { 1: 'Since yesterday', 3: 'Last 3 days', 7: 'Last 7 days', 14: 'Last 14 days', 30: 'Last 30 days' };
 const AGAIN = { new: 'Posted for the first time', again: 'Posted again' };
 const PAY = Object.fromEntries(PAYS.map((pay) => [pay, pay === 'given' ? 'Pay is given' : 'From ' + number(pay) + ' a year']));
@@ -26,8 +29,8 @@ const roleWords = (role) => role.replace(/\s*\(.*?\)/g, '').trim();
 
 // A search in one line: "sales in Dublin · Remote jobs · Ireland · Last 7 days".
 export function inWords(state) {
-  const parts = [[state.q, state.where ? 'in ' + state.where : ''].filter(Boolean).join(' '), ...state.way.map((one) => WAY[one]), state.land.map(landName).join(', '), state.speak.includes('any') ? 'Any language' : state.speak.length ? 'Speaks ' + listed(state.speak.map(tongueName)) : '', DAY[state.days], AGAIN[state.again],
-    ...state.level.map((one) => LEVEL[one]), ...state.terms.map((one) => TERM[one]), PAY[state.pay], state.employer.join(', '), ...state.more.map((one) => EXTRA[one])].filter(Boolean);
+  const parts = [[state.q, state.where ? 'in ' + state.where : ''].filter(Boolean).join(' '), ...state.way.map(wayWords), state.land.map(landName).join(', '), state.speak.includes('any') ? 'Any language' : state.speak.length ? 'Speaks ' + listed(state.speak.map(tongueName)) : '', DAY[state.days], AGAIN[state.again],
+    ...state.level.map(levelWords), ...state.terms.map(termWords), PAY[state.pay], state.employer.join(', '), ...state.more.map((one) => EXTRA[one])].filter(Boolean);
   return parts.join(' · ').replace(/^./, (letter) => letter.toUpperCase());
 }
 
@@ -79,6 +82,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   const landLines = () => byCount([...new Set([...store.jobs.flatMap((job) => job.lands), ...state.land, ...(store.start?.keep.countries || [])])].map((code) => [code, landName(code), n('land', code)]));
   const tongueLines = () => byCount([...new Set([...(result?.counts.speak.keys() || []), ...state.speak])].filter((code) => !['', 'any', 'en', 'xx'].includes(code)).map((code) => [code, tongueName(code), n('speak', code)]));
   const employerLines = () => byCount([...new Set([...(result?.counts.employer.keys() || []), ...state.employer])].map((name) => [name, name, n('employer', name)]));
+  const elsewhere = () => state.way.filter((one) => one !== 'remote'); // Remote jobs has a button of its own
   const filters = filterRow([
     { name: 'Remote jobs', press: () => set({ way: switched(state.way, 'remote', !state.way.includes('remote')) }), on: () => state.way.includes('remote'), count: () => n('way', 'remote') },
     { name: 'Date posted', says: () => [DAY[state.days], AGAIN[state.again]].filter(Boolean).join(', ').replace(/, P/, ', p'), clear: () => set({ days: '', again: '' }), parts: [
@@ -88,12 +92,13 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
     { name: 'Languages', find: 'Find a language', rest: () => 'Languages: English', says: () => (state.speak.includes('any') ? 'any' : state.speak.length ? 'English and ' + shortly(state.speak.map(tongueName)) : ''), clear: () => set({ speak: [] }), parts: [
       { label: 'What a job may ask for', one: true, lines: () => [['', 'English is enough', n('speak', '')], ['any', 'Any language', n('speak', 'any')]], has: (value) => (value === 'any') === state.speak.includes('any') && (value === 'any' || !state.speak.length), set: (value) => set({ speak: value ? [value] : [] }) },
       { ...several('speak', tongueLines, 'They speak this too'), set: (value, on) => set({ speak: switched(state.speak.filter((code) => code !== 'any'), value, on) }) }] },
-    { name: 'Way of working', says: () => shortly(state.way.map((one) => WAY[one])), clear: () => set({ way: [] }), parts: [several('way', named('way', WAY))] },
     { name: 'Level', says: () => shortly(state.level.map((one) => LEVEL[one])), clear: () => set({ level: [] }), parts: [several('level', named('level', LEVEL))] },
     { name: 'Job type', says: () => shortly(state.terms.map((one) => TERM[one])), clear: () => set({ terms: [] }), parts: [several('terms', named('terms', TERM))] },
     { name: 'Pay', says: () => PAY[state.pay] || '', clear: () => set({ pay: '' }), parts: [oneOf('pay', () => [['', 'Any pay', every('pay')], ...PAYS.map((pay) => [pay, PAY[pay], n('pay', pay)])])] },
     { name: 'Employer', find: 'Find an employer', says: () => shortly(state.employer), clear: () => set({ employer: [] }), parts: [several('employer', employerLines)] },
-    { name: 'More', says: () => shortly(state.more.map((one) => EXTRA[one])), clear: () => set({ more: [] }), parts: [several('more', () => EXTRAS.filter((one) => one !== 'new' || store.since).map((one) => [one, EXTRA[one], n('more.' + one, one)]))] },
+    { name: 'More', says: () => shortly([...elsewhere().map(wayWords), ...state.more.map((one) => EXTRA[one])]), clear: () => set({ way: state.way.filter((one) => one === 'remote'), more: [] }), parts: [
+      several('more', () => EXTRAS.filter((one) => one !== 'new' || store.since).map((one) => [one, EXTRA[one], n('more.' + one, one)]), 'Only'),
+      several('way', () => named('way', WAY)().filter(([one]) => one !== 'remote'), 'Way of working')] },
   ], { label: 'Filters', show: () => 'Show ' + jobsOf(result?.found.length || 0), any: () => [...writeAddress({ ...state, q: '', where: '' })].length > 0, reset: () => set({ ...blank(), q: state.q, where: state.where }) });
 
   // ---------- Searches the team keeps ----------
@@ -137,7 +142,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   }, { quiet: true, name: 'More for this search' });
   const more = action('Show more', () => { const from = shown; shown += PAGE; list.append(...result.found.slice(from, shown).map(rowOf)); after(); });
   const bar = tickBar(list, { add: addMany });
-  const side = el('div', { class: 'jf-head-side' }, searches, order, others);
+  const side = el('div', { class: 'jf-head-side', hidden: true }, searches, order, others); // there is nothing to order or to open before the jobs are here
   const box = el('div', { class: 'jf-results' }, el('div', { class: 'jf-head' }, count, side), hints, feedback, list, more, bar.node);
   more.hidden = true;
 
@@ -151,7 +156,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
   function askMore() { ask({ titles: state.q.split(',').map((one) => one.replace(/["“”]/g, '').trim()).filter((one) => one && !one.startsWith('-')), places: state.where.split(',').map((one) => one.trim()).filter((one) => one && one !== 'remote') }); }
 
   function rowOf(job) {
-    const mark = marks.get(key(job.id)), row = jobRow(job, { open: (one, title, keyboard) => open(one.id, { customer, opener: title, keyboard }), isNew: Boolean(store.since) && job.came > store.since, isOpen: store.open === job.id, emails: store.start.emails[job.site] || 0,
+    const mark = marks.get(key(job.id)), row = jobRow(job, { open: (one, title, keyboard) => open(one.id, { customer, opener: title, keyboard }), isNew: Boolean(store.since) && job.came > store.since, isOpen: store.open === job.id, emails: store.start.emails[job.site] || 0, speaks: customer?.speaks,
       tick: customer ? (mark?.role ? el('span', { class: 'jf-tick-box' }) : bar.tick(job)) : null });
     if (mark) row.mark(mark, theirs(mark));
     return row;
@@ -160,8 +165,8 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
 
   // What stands over the list: why some are missing, and what one press changes.
   function hintsNow() {
-    const lines = [], { found, without, also } = result, line = (...parts) => lines.push(el('p', { class: 'jf-hint' }, parts));
-    if (news) line('New jobs came in. ', link('Show them', () => { const run = news; news = null; run(); }));
+    const lines = [], { found, without, also } = result, line = (...parts) => lines.push(el('p', { class: 'jf-hint' }, parts.flat()));
+    if (news) line('The list has changed since you opened it. ', link('Show the new one', () => { const run = news; news = null; run(); }));
     if (only) line('These are from “' + askName(only.ask) + '”, ' + when(only.ask.doneAt || only.ask.askedAt) + '. ', link('Show all jobs', () => { only = null; set(blank()); }));
     if (customer) line(customer.roles.length ? customer.name + ' looks for ' + customer.roles.join(', ') + '.' : customer.name + ' has no target role yet, so no job can be compared.', customer.roles.length && state.q !== rolesOf(customer) ? [' ', link('Look for their roles', () => set(startOf(customer)))] : null,
       customer.town && !state.where.toLowerCase().includes(customer.town.toLowerCase()) ? [' ', link('Only ' + customer.town + ' and remote', () => set({ where: customer.town + ', remote' }))] : null);
@@ -179,7 +184,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
       const [text, part] = OFF[name] || ['Not only “' + EXTRA[name.slice(5)] + '”', { more: state.more.filter((one) => one !== name.slice(5)) }];
       return action(text + ': ' + jobsOf(count), () => set(part));
     });
-    return el('li', { class: 'empty jf-nothing' }, el('p', { text: !store.jobs.length ? 'No jobs are here yet.' : ways.length ? 'No job fits all of this. Without one of these there are some:' : 'No job here is like this.' }), el('div', { class: 'portal-actions' }, ways, action('Ask Scrape Studio', askMore)));
+    return el('li', { class: 'empty jf-nothing' }, el('p', { text: !store.jobs.length ? 'No jobs are here yet.' : only && !pool().length ? 'None of these jobs is open any more.' : ways.length ? 'No job fits all of this. Without one of these there are some:' : 'No job here is like this.' }), el('div', { class: 'portal-actions' }, ways, action('Ask Scrape Studio', askMore)));
   }
 
   const key = (id) => (customer?.id || '') + ' ' + id;
@@ -253,6 +258,7 @@ export function jobBoard({ store, open, address, change, ask, send, countries, k
       towns = townsOf(store.jobs);
       const places = new Set(store.jobs.flatMap((job) => job.at.trim().split(' ')));
       known = (place) => wordsOf(place).trim().split(' ').every((word) => places.has(word));
+      side.hidden = false;
       where.again();
       news = null;
       begin();

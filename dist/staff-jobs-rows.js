@@ -1,5 +1,5 @@
 // Operations > Jobs found: a job in words and as a row, the same in the search, among the suggestions of a customer and where it is opened.
-import { asGroups, asList, tongueName } from '/staff-jobs-search.js';
+import { asGroups, asList, canSpeak, tongueName } from '/staff-jobs-search.js';
 import { chip, dublinDay, el, realName } from '/staff-crm-kit.js';
 
 export const LEVELS = { intern: 'Internship', graduate: 'Graduate', junior: 'Junior', mid: 'Mid level', senior: 'Senior', lead: 'Lead', head: 'Head or director' };
@@ -49,10 +49,10 @@ export const foreignWords = (job) => (job.written.length && !job.written.include
 export const asListed = (job) => ({ id: job.id, title: job.title, company: job.company, place: job.place, department: job.department, lands: asList(job.country), way: job.way, terms: asList(job.terms), level: job.level, fresh: job.freshOn, posted: job.postedOn, first: job.firstOn,
   again: job.repostedOn, until: job.validUntil, site: job.companySite, agency: job.agency, pay: job.pay, visa: job.visa, needs: asGroups(job.speaks), plus: asList(job.speaksPlus), written: asList(job.writtenIn), byHand: job.byHand, closed: job.status !== 'open' });
 const tag = (text) => el('span', { class: 'jf-tag', text });
-// What a person looks at first, in short: plain facts as grey words, and in colour what stands in the way or helps.
-export function jobTags(job, { emails = 0, lists = 0 } = {}) {
-  const needs = tongueWords(job.needs), foreign = foreignWords(job), pay = payWords(job);
-  return [job.closed ? chip('Closed', 'muted') : null, WAYS[job.way], ...job.terms.map((one) => TERMS[one]), LEVELS[job.level] === TERMS.intern && job.terms.includes('intern') ? '' : LEVELS[job.level], pay, needs ? chip('Needs ' + needs, 'warn', 'The advert asks for this besides English') : foreign ? chip('Written in ' + foreign, 'warn', 'The advert itself is in this language') : null,
+// What a person looks at first, in short: plain facts as grey words, and in colour what stands in the way or helps. speaks: the languages of the customer.
+export function jobTags(job, { emails = 0, lists = 0, speaks = null } = {}) {
+  const needs = tongueWords(job.needs), foreign = foreignWords(job), pay = payWords(job), theirs = Boolean(speaks) && canSpeak(job, new Set(speaks)), tone = theirs ? 'good' : 'warn', also = theirs ? '. They speak it' : '';
+  return [job.closed ? chip('Closed', 'muted') : null, WAYS[job.way], ...job.terms.map((one) => TERMS[one]), LEVELS[job.level] === TERMS.intern && job.terms.includes('intern') ? '' : LEVELS[job.level], pay, needs ? chip('Needs ' + needs, tone, 'The advert asks for this besides English' + also) : foreign ? chip('Written in ' + foreign, tone, 'The advert itself is in this language' + also) : null,
     job.visa === 'offers' ? chip('Sponsorship offered', 'good') : job.visa === 'refuses' ? chip('No sponsorship', 'muted') : null, job.agency ? chip('Agency') : null, job.byHand ? chip('By hand only', 'warn', 'LinkedIn, Indeed and Glassdoor: a person applies there, never software') : null,
     emails ? chip(words(emails, 'HR email', 'HR emails'), 'info') : null, lists ? chip('On ' + words(lists, 'list', 'lists'), 'good') : null].filter(Boolean).map((one) => (typeof one === 'string' ? tag(one) : one));
 }
@@ -61,7 +61,7 @@ export const fitChip = (mark) => (mark?.against ? chip('Against it: ' + mark.aga
 
 // One row. open(job, link, keyboard): its title was pressed. tick, aside: what stands before and after it. said: chips that come first.
 // row.mark({ lists, score, why, … }, said): what the server says about it later. row.open(on): it is the job that stands open.
-export function jobRow(job, { open, isNew = false, isOpen = false, emails = 0, tick = null, aside = null, said = [] }) {
+export function jobRow(job, { open, isNew = false, isOpen = false, emails = 0, speaks = null, tick = null, aside = null, said = [] }) {
   const title = el('a', { class: 'jf-title', href: '#jobs-found?job=' + job.id, text: job.title, onclick: (event) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return; // it opens in a tab of its own
     event.preventDefault();
@@ -71,7 +71,7 @@ export function jobRow(job, { open, isNew = false, isOpen = false, emails = 0, t
   const row = el('li', { class: 'jf-job' + (tick ? ' has-tick' : ''), 'data-id': job.id }, tick, el('div', { class: 'jf-main' }, el('h3', {}, title, isNew ? el('span', { class: 'jf-new', text: 'New' }) : null),
     el('p', { class: 'crm-meta', text: [job.company, job.place || (job.way === 'remote' ? '' : 'Place not stated'), postedWords(job)].filter(Boolean).join(' · ') }), tags, why), aside);
   row.mark = (mark, first = said) => {
-    tags.replaceChildren(...[...first, fitChip(mark)].filter(Boolean), ...jobTags(job, { emails, lists: mark?.lists }));
+    tags.replaceChildren(...[...first, fitChip(mark)].filter(Boolean), ...jobTags(job, { emails, speaks, lists: mark?.lists }));
     why.textContent = (mark?.why || []).join(' · ');
     why.hidden = !why.textContent;
   };

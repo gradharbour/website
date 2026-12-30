@@ -44,6 +44,7 @@ body.staff-page :is(.ff-button, .ff-clear, .ff-more, .jf-off):focus-visible { ou
 @media (hover: hover) { html body.customer-page.dash.staff-page .ff-button:not([data-on]):hover { background: var(--hover-surface); } body.staff-page .ff-clear:hover { text-decoration: underline; text-underline-offset: .2em; } }
 body.staff-page .ff-box { padding: 0; }
 body.staff-page .ff-box:focus { outline: none; }
+body.staff-page .ff-box > .pick-head { padding: 12px 16px 2px; }
 body.staff-page .ff-box > .pick-search { margin: 8px 8px 2px; }
 body.staff-page .ff-box > .pick-search[hidden] { display: none; }
 body.staff-page .ff-parts { flex: 1 1 auto; min-height: 0; padding: 6px; overflow: auto; overscroll-behavior: contain; }
@@ -70,6 +71,7 @@ body.staff-page .jf-head { display: flex; flex-wrap: wrap; align-items: center; 
 body.staff-page .jf-count-line { margin: 0; color: var(--ink); font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
 body.staff-page .jf-count-line:focus { outline: none; }
 body.staff-page .jf-head-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+body.staff-page .jf-head-side[hidden] { display: none; }
 html body.customer-page.dash.staff-page .jf-head-side > select { width: auto; min-width: 0; min-height: 36px; margin: 0; padding: 0 28px 0 12px; border: 1px solid var(--control-line); border-radius: 10px; background-color: var(--g-solid); color: var(--ink); font: 600 13.5px/1.2 var(--font); }
 body.staff-page .jf-hints { display: grid; gap: 2px; }
 body.staff-page .jf-hints:empty { display: none; }
@@ -130,15 +132,12 @@ body.staff-page .jf-one-meta { margin: 0; color: var(--d-ink-2); font-size: 14px
 body.staff-page .jf-one-acts { align-items: end; margin: 14px 0 0; }
 body.staff-page .jf-one-acts:empty { display: none; }
 body.staff-page .jf-one-acts > .d-chip { align-self: center; }
+body.staff-page .jf-one-acts .button { min-height: 44px; }
 body.staff-page .jf-give { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 body.staff-page .jf-give > .pick > .pick-box { width: 200px; }
 body.staff-page :is(.jf-one, .d-sheet-body) > .jf-facts { margin-top: 16px; }
 body.staff-page .jf-one-part { margin-top: 20px; }
 body.staff-page .jf-one-part > h4 { margin: 0 0 8px; color: var(--ink); font-size: 16px; line-height: 1.3; }
-body.staff-page .jf-text { color: var(--ink); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
-body.staff-page .jf-text > * { margin: 0 0 10px; }
-body.staff-page .jf-text > h5 { margin: 16px 0 6px; font-size: 15px; line-height: 1.35; }
-body.staff-page .jf-text > ul { display: grid; gap: 4px; padding-left: 20px; }
 body.staff-page .jf-ons { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
 
 /* ---------- Who hires ---------- */
@@ -152,6 +151,8 @@ body.staff-page .jf-firm > .button { justify-self: start; }
 
 /* ---------- What is read and kept, and what Scrape Studio is asked for ---------- */
 body.staff-page .jf-keep { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 16px 12px; border: 1px solid var(--d-line); border-radius: 16px; }
+body.staff-page .jf-keep > .jf-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr); }
+body.staff-page .jf-keep > .jf-grid > .pick.is-wide { grid-column: auto; }
 body.staff-page .jf-keep-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
 body.staff-page .jf-keep-foot > .crm-meta { flex: 1 1 260px; margin: 0; }
 body.staff-page .jf-keep > .portal-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; }
@@ -182,18 +183,23 @@ body.staff-page .jf-put[hidden] { display: none; }
   /* One line that slides, as everywhere with a finger. It reaches the edge of the card, so it is seen that it goes on. */
   body.staff-page .ff-row { flex-wrap: nowrap; margin-inline: -4px; padding: 2px 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   body.staff-page .ff-row::-webkit-scrollbar { display: none; }
+  body.staff-page .jf-keep > .jf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   html body.customer-page.dash.staff-page .ff-button { max-width: 300px; min-height: 40px; }
   html body.customer-page.dash.staff-page .ff-line { min-height: 44px; }
 }
 @media (max-width: 720px) {
-  body.staff-page .jf-search { grid-template-columns: minmax(0, 1fr); }
-  body.staff-page .jf-search.is-short { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .jf-search { grid-template-columns: minmax(0, 1fr) auto; }
+  body.staff-page .jf-search > .jf-what { grid-column: 1 / -1; }
+  body.staff-page .jf-search.is-short, body.staff-page .jf-keep > .jf-grid { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .jf-who { display: grid; grid-template-columns: minmax(0, 1fr); }
-  body.staff-page .jf-who > .pick { display: grid; gap: 4px; }
+  body.staff-page .jf-who > .pick { display: grid; grid-template-columns: auto minmax(0, 1fr); }
   body.staff-page .jf-who > .pick > .pick-box { width: auto; }
   body.staff-page .jf-who > .cd-seg { justify-self: stretch; }
   body.staff-page .jf-who > .cd-seg button { flex: 1 0 auto; min-height: 44px; padding: 0 6px; font-size: 13px; }
   body.staff-page .jf-who > .cd-seg .jf-count { margin-left: 4px; padding: 0 4px; min-width: 0; }
+  body.staff-page .jf-head-side { flex: 1 1 100%; }
+  body.staff-page .jf-head-side .cd-drop:not(.is-dots) { padding-inline: 12px; white-space: nowrap; }
+  html body.customer-page.dash.staff-page .jf-head-side > select { flex: 1 1 0; padding: 0 4px 0 10px; }
   body.staff-page .jf-long { display: none; }
   /* Five parts in one row: short words that stay on one line. */
   body.staff-page .jf-top { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -213,4 +219,6 @@ body.staff-page .jf-put[hidden] { display: none; }
   body.staff-page .jf-give, body.staff-page .jf-give > .pick { flex: 1 1 100%; }
   body.staff-page .jf-give > .pick > .pick-box { width: auto; }
 }
+/* A phone on its side: the round button of the menu lies over the lower right corner. */
+@media (max-height: 500px) and (pointer: coarse) { body.staff-page .jf-bar { padding-right: 78px; } }
 @media (prefers-reduced-motion: reduce) { html body.customer-page.dash.staff-page .ff-button { transition: none; } }

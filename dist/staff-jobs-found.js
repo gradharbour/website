@@ -121,7 +121,7 @@ function start(session) {
   }
   function paintStatus() {
     const { studio } = store.start, day = new Date(Date.now() - 86400000).toISOString().slice(0, 16), fresh = store.jobs.filter((job) => job.came > (store.since || day)).length;
-    status.replaceChildren([studio.at ? 'Last read ' + when(studio.at) : 'No employer was read yet', words(store.jobs.length, 'open job', 'open jobs'), fresh ? number(fresh) + (store.since ? ' new since your last visit' : ' new since yesterday') : '', studio.employers ? words(studio.employers, 'employer', 'employers') + ' read' : ''].filter(Boolean).join(' · '));
+    status.replaceChildren([studio.at ? 'Last read ' + when(studio.at) : store.jobs.length ? '' : 'No employer was read yet', words(store.jobs.length, 'open job', 'open jobs'), fresh ? number(fresh) + (store.since ? ' new since your last visit' : ' new since yesterday') : '', studio.employers ? words(studio.employers, 'employer', 'employers') + ' read' : ''].filter(Boolean).join(' · '));
     // What Scrape Studio learned that this site does not show yet, for the owners.
     if (studio.news?.length) status.append(el('span', { class: 'jf-news', text: 'New from Scrape Studio: ' + studio.news.slice(0, 6).join(', ') + (studio.news.length > 6 ? ' and ' + number(studio.news.length - 6) + ' more' : '') + '. The jobs are kept, nothing is lost.' }));
     if (studio.contract > studio.ours) status.append(' ', chip('Scrape Studio is newer', 'info', 'It speaks version ' + studio.contract + ' of the contract, we know version ' + studio.ours + '. What we know still works.'));

@@ -4,7 +4,7 @@
 import { api } from '/portal-shared.js';
 import { chip, el, say, when } from '/staff-crm-kit.js';
 import { landName } from '/staff-jobs-search.js';
-import { action, listed, number } from '/staff-jobs-rows.js';
+import { action, number } from '/staff-jobs-rows.js';
 
 // store: { start }. onAdd: "Add an employer" was pressed. onJobs(name): the jobs of this employer are wanted.
 export function employerList({ store, onAdd, onJobs }) {
@@ -58,7 +58,7 @@ export function employerList({ store, onAdd, onJobs }) {
       shown += sources.length;
       if (!total) list.replaceChildren(el('li', { class: 'empty', text: search.value.trim() ? 'No employer matches this search.' : 'None.' }));
       for (const option of show.options) option.textContent = names[option.value] + ' (' + number(counts[option.value]) + ')';
-      found.textContent = 'Scrape Studio reads ' + number(counts.read) + ' employers: their jobs in ' + listed(store.start.keep.countries.map(landName)) + ', and those from home for all of Europe.' + (search.value.trim() && total ? ' ' + number(total) + ' match.' : '');
+      found.textContent = 'Scrape Studio reads ' + number(counts.read) + ' employers. Countries: ' + store.start.keep.countries.map(landName).join(', ') + ', and remote jobs open to all of Europe.' + (search.value.trim() && total ? ' ' + number(total) + ' match.' : '');
       more.hidden = total <= shown;
       more.textContent = 'Show ' + Math.min(25, Math.max(0, total - shown)) + ' more';
     } catch (error) {

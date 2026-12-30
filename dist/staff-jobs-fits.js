@@ -32,7 +32,7 @@ export function customerJobs({ store, open, change, ask, turned }) {
 
   // One row: a tick for a suggested one, the way back for the others.
   function row(job) {
-    const { customer } = looked, its = asListed(job), common = { open: (one, title, keyboard) => open(one.id, { customer, opener: title, keyboard }), isOpen: store.open === job.id, emails: job.contacts };
+    const { customer } = looked, its = asListed(job), common = { open: (one, title, keyboard) => open(one.id, { customer, opener: title, keyboard }), isOpen: store.open === job.id, emails: job.contacts, speaks: who()?.speaks };
     let line;
     if (part === 'suggested') line = jobRow(its, { ...common, tick: bar.tick(job), said: job.blocked ? [chip(job.blocked, 'warn')] : [] });
     else if (part === 'skipped') line = jobRow(its, { ...common, aside: job.status === 'open' && !customer.why ? action('Suggest again', (event) => one(event.target, { action: 'back', jobs: [job.id] }, job.title + ' is suggested again.')) : null });

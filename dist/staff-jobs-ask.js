@@ -114,7 +114,7 @@ export function jobRequests({ onDone = () => {}, onShow = () => {}, onPaint = ()
   const repeatLabel = el('label', {}, 'Repeat', repeat);
   const daysLabel = el('label', {}, 'Posted', days);
   const more = el('details', { class: 'jf-options' }, el('summary', { text: 'More choices' }), el('div', { class: 'jf-grid' }, boxes.languages, boxes.skip, boxes.employers));
-  const searchPart = [boxes.titles, boxes.places, boxes.levels, boxes.ways, daysLabel];
+  const searchPart = [boxes.titles, boxes.levels, boxes.places, boxes.ways, daysLabel];
   const go = el('button', { type: 'submit', class: 'button primary', text: 'Ask Scrape Studio' });
   const form = el('form', { class: 'jf-ask', id: 'jf-ask' }, el('div', { class: 'jf-grid' }, el('label', {}, 'What', kind), valueLabel, searchPart, repeatLabel), more, el('div', { class: 'portal-actions' }, go));
 

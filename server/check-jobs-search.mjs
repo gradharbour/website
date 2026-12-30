@@ -84,7 +84,7 @@ assert.equal(can('nl'), 'a plus,in two,none,unknown', 'Dutch alone does not do f
 assert.equal(find(spoken, { speak: ['any'] }).found.length, 10);
 const plain = find(spoken, {});
 assert.equal(plain.without.speak, 6, 'six more need another language');
-assert.deepEqual([...plain.counts.speak].sort(), [['de', 4], ['fr', 4], ['nl', 1], ['xx', 1]], 'how many jobs each language is about');
+assert.deepEqual([...plain.counts.speak].sort(), [['', 4], ['any', 10], ['de', 4], ['fr', 4], ['nl', 1], ['xx', 1]], 'beside English how many it is enough for, and beside each language how many jobs need it');
 assert.deepEqual([barriers(spoken[4]), canSpeak(spoken[4], new Set(['en', 'de', 'nl']))], [['de', 'fr', 'nl'], true]);
 
 // ---------- Days ----------
@@ -128,6 +128,7 @@ for (let turn = 0; turn < 120; turn++) {
   }
   for (const extra of EXTRAS) assert.equal(counts['more.' + extra].get(extra) || 0, n({ more: [...new Set([...now.more, extra])] }), extra);
   assert.equal(found.length + without.speak, n({ speak: ['any'] }));
+  assert.deepEqual([counts.speak.get('any') || 0, counts.speak.get('') || 0], [n({ speak: ['any'] }), n({ speak: [] })]);
   assert.equal(found.length + without.q, n({ q: '' }));
 }
 
