@@ -1082,7 +1082,7 @@ whenStaffReady((session) => {
   readCount(true).catch(() => {});
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
-    root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
+    root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')),
       el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), formsPlace, windowPlace, frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;

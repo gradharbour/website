@@ -6,6 +6,9 @@
 body.staff-page .s-view:not(.is-active) { display: none; }
 /* A page that is opened for the first time is drawn unseen while the one before stays, until its parts are here (staff-views.js). */
 body.staff-page .s-view.is-active.is-coming { position: fixed; top: 0; width: var(--coming); height: 0; overflow: clip; opacity: 0; pointer-events: none; }
+/* The server needs longer than that: the page shows its name, and the rest when all of it is here, so nothing is pushed away before one's eyes. */
+body.staff-page .s-view.is-filling > :not(:first-child), body.staff-page .s-view.is-filling > :first-child > :not(:first-child, .portal-feedback),
+body.staff-page .s-view.is-filling > .s-stack:first-child > .portal-panel > :not(:first-child, .portal-feedback), body.staff-page .s-view.is-filling > .s-stack ~ .s-stack > .portal-panel { opacity: 0; pointer-events: none; }
 body.staff-page .s-view.is-active {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 12px; align-items: start;
 }

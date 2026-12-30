@@ -2,7 +2,7 @@
 // In a real Chrome, with a small team's worth of made-up records (scripts/busy-site.mjs) and with every answer 80 ms late, as over a real connection.
 //   first visit    the page before stays until the new one is drawn, so nothing moves before one's eyes; the menu shows the new one at once
 //   second visit   nothing moves either
-//   a slow server  the new page comes after half a second at the latest, whatever is still missing
+//   a slow server  the new page comes after half a second at the latest, with its name; the rest follows in one go, so nothing moves then either
 //   in a hurry     three presses one after the other end on the last page, alone
 import assert from 'node:assert/strict';
 
@@ -69,7 +69,17 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   assert.deepEqual(seen.map((one) => one.now), ['today, database comes at 300', 'database at 0'], 'the page before stays where it is, then the new one stands alone: ' + JSON.stringify(seen));
   assert.equal(seen[0].marked, 'database', 'the menu shows the new page at once');
   assert.ok(seen[1].at > 300 && seen[1].at < 1200, 'a slow answer holds the page for half a second: ' + Math.round(seen[1].at) + ' ms');
+  const shown = `(({ children: [first] }) => [first.firstElementChild, first.lastElementChild].map((one) => getComputedStyle(one).opacity))(document.getElementById('database'))`;
+  assert.deepEqual(await view.run(shown), ['1', '0'], 'it shows its name, and not what is still being drawn');
+  await view.until(shown + ".join() === '1,1'", 'the rest of the page');
   browser.late('owner', 'GET /api/staff/data');
+  await view.quiet();
+  // A link to a part of a page (the emails under Growth): what stands above it comes later, and the window goes there again.
+  browser.late('owner', '*', 700);
+  await view.run("location.hash = '#mailings'; 1");
+  await view.until(`${names.active} === 'growth' && !document.querySelector('.is-filling')`, 'Growth');
+  await view.until("(({ top }) => top >= 0 && (top < 200 || scrollY + innerHeight >= document.documentElement.scrollHeight - 2))(document.getElementById('mailings').getBoundingClientRect())", 'the part that was asked for');
+  browser.late('owner', '*');
   await view.quiet();
   // Three presses in a hurry. The last one counts, and no page is left half open.
   await view.run("location.hash = '#growth'; setTimeout(() => { location.hash = '#team'; }, 40); setTimeout(() => { location.hash = '#contacts'; }, 90); 1");
@@ -94,6 +104,61 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   await view.quiet();
   assert.ok((await view.text('#today')).includes('Applications and answers by week'), 'Overview shows what it asked for');
   assert.deepEqual(view.problems, []);
+  await view.close();
+}
+
+// Every page with a server that needs 0.7 seconds for each answer, on a computer and a phone at the same time.
+browser.late('owner', '*', 700);
+await Promise.all([{ width: 1440, height: 900 }, { width: 390, height: 844, phone: true }].map(async (size) => {
+  const view = await browser.open('owner', '/staff', size);
+  await view.ask('Page.addScriptToEvaluateOnNewDocument', { source: WATCH });
+  await view.goto('/staff');
+  await view.quiet();
+  await moves(view);
+  for (const page of await view.run("[...document.querySelectorAll('#staff-tabs a:not([hidden])')].map((one) => one.hash.slice(1))")) {
+    await go(view, page);
+    await view.until("!document.querySelector('.is-filling')", page + ' with all it has');
+    assert.equal(await moves(view), '', page + ' moves when the server is slow, ' + size.width + ' wide');
+  }
+  assert.deepEqual(view.problems, []);
+  await view.close();
+}));
+browser.late('owner', '*');
+
+// The mouse rests on the name of a page: what the page asked the last time is asked before the press. Nothing opens by that, and nothing is asked twice.
+{
+  const view = await browser.open('owner', '/staff', { width: 1440, height: 900 }), name = '#staff-tabs a[href="#database"]';
+  await view.quiet();
+  await go(view, 'database');
+  const learnt = JSON.parse(await view.run("localStorage.getItem('gh-first-asks')")).database.map((path) => 'GET ' + path);
+  assert.ok(learnt.includes('GET /api/staff/data'), 'the browser wrote down what the page asked: ' + learnt);
+  const rest = async () => { // the page is loaded anew, and the mouse goes to the name
+    await view.goto('/staff');
+    await view.quiet();
+    const from = view.requests.length, { x, y } = await view.run(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('${name}').getBoundingClientRect())`);
+    await view.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 400 });
+    await view.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    return () => view.requests.slice(from).filter((one) => one.startsWith('GET /api/'));
+  };
+  const until = async (what, test) => { for (let i = 0; i < 250; i += 1) { if (test()) return; await new Promise((done) => setTimeout(done, 20)); } assert.fail(what); };
+  let asked = await rest();
+  await until('the questions go out before the press', () => learnt.every((one) => asked().includes(one)));
+  await view.quiet();
+  assert.equal(await view.run(names.active), 'my-work', 'resting on a name opens nothing');
+  browser.late('owner', 'GET /api/staff/data', 3000); // whoever asks now waits: the page has its answer already
+  await view.click(name);
+  await view.until(`${names.active} === 'database'`, 'the page');
+  assert.match(await view.text('#database'), /records/, 'the page is there with what it shows');
+  assert.deepEqual(asked().filter((one, at, all) => all.indexOf(one) !== at), [], 'no question goes out twice');
+  browser.late('owner', 'GET /api/staff/data');
+  // The early question failed: the page asks itself.
+  browser.answer('owner', 'GET /api/staff/data', 503, { error: 'A synthetic fault.' });
+  asked = await rest();
+  await until('the question that fails', () => asked().includes('GET /api/staff/data'));
+  await view.quiet();
+  browser.answer('owner', 'GET /api/staff/data');
+  await view.click(name);
+  await view.until("/records/.test(document.getElementById('database').innerText)", 'what the page asked itself');
   await view.close();
 }
 

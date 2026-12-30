@@ -147,7 +147,6 @@ function showView() {
   t.board.hidden = t.view !== 'board';
   t.table.hidden = t.view !== 'list';
   cal.box.hidden = t.view !== 'calendar';
-  byId('task-drag').hidden = t.view !== 'board';
   for (const choice of t.views.querySelectorAll('button')) choice.setAttribute('aria-pressed', String(choice.dataset.view === t.view));
 }
 

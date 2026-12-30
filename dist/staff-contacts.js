@@ -126,7 +126,7 @@ const OBJECTS = {
 function frame() {
   objects.append(...Object.entries(OBJECTS).filter(([, one]) => !one.in).map(([key, { label }]) => el('button', { type: 'button', 'data-object': key, text: label,
     onclick: () => { state.object = key; show(); } })));
-  root.append(el('div', { class: 'ct-head' }, el('h2', { id: 'contacts-title', class: 'lk-title' }, 'Contacts ', helpButton('contacts')), counts, actions), objects, feedback, body);
+  root.append(el('div', { class: 'ct-head' }, el('h2', { id: 'contacts-title', class: 'lk-title' }, 'Contacts ', helpButton('contacts')), objects, counts, actions), feedback, body);
 }
 
 const tabNow = () => OBJECTS[state.object].in || state.object;

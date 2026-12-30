@@ -20,7 +20,7 @@ html:root[data-theme] body.customer-page.dash.staff-page .customer-content .port
 /* A card in a card is a quiet surface: one glass is enough. */
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.d-card, .portal-panel) :is(.d-card, .portal-panel) { border-color: transparent; border-radius: 18px; background: var(--cg-row); box-shadow: none; }
 /* The name of a page stands large at its top, everywhere the same. */
-html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.f-cc-head h2, .cd-head h2, .wk-head h2, .s-view > .portal-panel > h2:first-child, .lk-title) { font: 700 28px/1.2 var(--font); letter-spacing: -.02em; }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.f-cc-head h2, .cd-head h2, .wk-head h2, :is(.s-view, .s-stack) > .portal-panel > h2:first-child, .lk-title) { font: 700 28px/1.2 var(--font); letter-spacing: -.02em; }
 html:root[data-theme] body.customer-page.dash.staff-page .d-card .d-card-head h2 { font: 650 17px/1.3 var(--font); letter-spacing: -.01em; }
 
 /* ---------- 3. Top bar and search ---------- */
@@ -356,7 +356,7 @@ body.staff-page .or-bar .os-begin { position: absolute; right: 0; bottom: calc(1
 @media (max-width: 480px) { body.staff-page .or-bar .os-begin { position: static; width: 100%; min-height: 44px; } }
 body.staff-page .ct-objects { margin-bottom: 12px; }
 @media (max-width: 760px) {
-  html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.f-cc-head h2, .cd-head h2, .wk-head h2, .s-view > .portal-panel > h2:first-child, .lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; }
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.f-cc-head h2, .cd-head h2, .wk-head h2, :is(.s-view, .s-stack) > .portal-panel > h2:first-child, .lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; }
   body.staff-page .ct-head { gap: 4px 8px; }
   body.staff-page .ct-head > .crm-counts { flex: 1 1 100%; order: 3; }
   body.staff-page .ct-head > .portal-actions { flex: none; width: auto; }
@@ -372,16 +372,15 @@ body.staff-page .crm-card.is-dragging.is-lifted { opacity: 1; rotate: 2deg; box-
 body.staff-page .customer-content #task-work.portal-panel { grid-template-columns: minmax(0, 1fr) auto auto; }
 body.staff-page .customer-content #task-work.portal-panel > #refresh-tasks { grid-column: 3; grid-row: 1; align-self: start; margin: 0; }
 /* One large title on a page; the panels under it are a step smaller. */
-html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.lk-title, .s-view > .portal-panel:not([hidden], .is-off)) ~ .portal-panel > h2:first-child { font-size: 21px; }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.lk-title, .portal-panel:not([hidden], .is-off), .s-stack:has(> .portal-panel:not([hidden]))) ~ .portal-panel > h2:first-child,
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-stack:has(> .portal-panel:not([hidden])) ~ .s-stack > .portal-panel > h2:first-child { font-size: 21px; }
 /* "All pages" on a phone: the tiles stand in the panel itself, without a frame around them. */
 @media (max-width: 720px) { html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs { align-items: end; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; } }
-/* Customers on a phone: the two buttons beside the title, the sentence under them. With a wide letter there is no room beside the title and its help, so the
+/* Customers on a phone: the two buttons beside the title, the tabs under them. With a wide letter there is no room beside the title and its help, so the
    buttons go under it: they lay over the help on the computers of GitHub, which have no other letter (30 Dec 2026). */
 @media (max-width: 760px) {
   body.staff-page #customers .cd-head { align-items: center; gap: 4px 8px; }
-  body.staff-page #customers .cd-head > div:first-child { display: contents; }
   body.staff-page #customers .cd-head h2 { flex: 1 0 auto; margin: 0; font-size: 24px; white-space: nowrap; }
-  body.staff-page #customers .cd-head p { order: 1; flex: 1 0 100%; }
   body.staff-page #customers .cd-head-side { flex: none; flex-wrap: nowrap; }
 }
 
@@ -642,3 +641,71 @@ html body.customer-page.dash.staff-page .ll-words { flex: 1 1 220px; width: auto
 }
 @media (prefers-reduced-motion: reduce) { body.staff-page .ll-dot { animation: none; } }
 body.staff-page .gh-link-button { color: var(--g-accent-text); } /* --action is too dark for words at night */
+
+/* ---------- 9. Compact, without empty areas (docs/LOOK.md, rule 9) ----------
+   What one does on a page is said by the "?" beside its name, not by a sentence under it. On a computer the name shares its row with the tabs, the numbers and the buttons. */
+body.staff-page .customer-content .portal-panel:has(> h2 + .button) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+body.staff-page .customer-content .portal-panel:has(> h2 + .button) > * { grid-column: 1 / -1; }
+body.staff-page .customer-content .portal-panel:has(> h2 + .button) > h2 { grid-column: 1; grid-row: 1; }
+body.staff-page .customer-content .portal-panel:has(> h2 + .button) > h2 + .button { grid-column: 2; grid-row: 1; align-self: center; margin: 0; }
+body.staff-page #customers .cd-head { align-items: center; margin-bottom: 12px; }
+body.staff-page #customers .cd-head h2 { margin: 0; }
+body.staff-page #customers .cd-head > .cb-bar { flex: 1 1 auto; align-items: center; margin: 0; }
+/* How many of each kind: a name with its number, in one line. */
+body.staff-page .ct-seg { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; padding: 7px 14px; }
+body.staff-page .ct-seg-count { font-size: 15px; }
+/* Two columns that each fill from the top, so nothing stays empty beside a long panel. An email that is being written has the whole width, and who may not give access has one column less. */
+body.staff-page .s-stack { display: contents; }
+@media (min-width: 1100px) {
+  body.staff-page #team.is-active:has(#access:not([hidden])):not(:has(.te-box:not([hidden]))) > .s-stack { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+  /* The chats get the room, and what is set for them stands in a narrow column. */
+  body.staff-page #whatsapp.is-active { grid-template-columns: minmax(0, 1fr) 320px; }
+}
+@media (min-width: 1024px) {
+  body.staff-page .customer-content :is(#workflow-steps, #wa-inbox).portal-panel { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
+  body.staff-page .customer-content #task-work.portal-panel { grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; }
+  body.staff-page .customer-content :is(#task-work, #workflow-steps, #wa-inbox).portal-panel > h2 + p { grid-column: 2; grid-row: 1; margin: 0; }
+  body.staff-page .customer-content :is(#task-work, #workflow-steps, #wa-inbox).portal-panel > h2 + p + .button { grid-column: 3; grid-row: 1; align-self: center; }
+  body.staff-page .customer-content #task-work.portal-panel > #refresh-tasks { grid-column: 4; align-self: center; }
+}
+@media (min-width: 1200px) {
+  body.staff-page :is(#messages, #hiring-contacts).is-active { grid-template-columns: auto minmax(0, 1fr); column-gap: 20px; }
+  body.staff-page :is(#messages, #hiring-contacts) > * { grid-column: 1 / -1; }
+  body.staff-page :is(#messages, #hiring-contacts) > .lk-title { grid-column: 1; align-self: center; margin: 0; }
+  body.staff-page :is(#messages, #hiring-contacts) > :is(.hp-line, .or-bar) { grid-column: 2; align-self: center; margin: 0; }
+  body.staff-page .or-bar .os-begin { position: static; flex: none; margin-left: auto; }
+  body.staff-page #hiring-contacts > .or-bar { flex-wrap: nowrap; }
+  body.staff-page #hiring-contacts > .or-bar > p { flex: 0 1 auto; min-width: 0; }
+}
+/* The dates of a list stand at the right of its title. */
+@media (min-width: 761px) {
+  body.staff-page .customer-content :is(#leads, #channels).portal-panel { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 16px; }
+  body.staff-page .customer-content :is(#leads, #channels).portal-panel > * { grid-column: 1 / -1; }
+  body.staff-page .customer-content :is(#leads, #channels).portal-panel > h2 { grid-column: 1; }
+  body.staff-page .customer-content :is(#leads, #channels).portal-panel > h2 + .crm-toolbar { grid-column: 2; align-items: center; justify-content: flex-end; margin: 0; }
+  body.staff-page :is(#leads, #channels) > .crm-toolbar > .crm-dates { display: flex; order: 1; align-items: center; gap: 8px; }
+}
+@media (min-width: 1200px) {
+  /* What the tool does and "Run now" stand beside the numbers. */
+  body.staff-page .ctl-customers { grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; }
+  body.staff-page .ctl-customers > * { grid-column: 1 / -1; }
+  body.staff-page .ctl-customers > .ctl-strip { grid-column: 1; }
+  body.staff-page .ctl-customers > .ctl-tool { grid-column: 2; justify-content: flex-end; }
+  body.staff-page .ctl-tool > p:first-child { flex: 0 1 auto; text-align: right; }
+  /* A role is one line: whose it is, what it is, what to do. */
+  body.staff-page .aq-list-wrap .aq-row { padding-block: 9px; }
+  body.staff-page .aq-list-wrap .aq-who { grid-template-columns: minmax(230px, 2fr) minmax(0, 3fr); align-items: center; column-gap: 20px; }
+  body.staff-page .aq-list-wrap .aq-who > * { grid-column: 1 / -1; }
+  body.staff-page .aq-list-wrap .aq-who > .aq-head { grid-column: 1; }
+  body.staff-page .aq-list-wrap .aq-who > .aq-role { grid-column: 2; }
+}
+@media (min-width: 1360px) {
+  body.staff-page .customer-content #jf-root.portal-panel { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 20px; }
+  body.staff-page .customer-content #jf-root.portal-panel > #jf-status { grid-column: 1 / -1; grid-row: 2; }
+  body.staff-page .customer-content #jf-root.portal-panel > .lk-refresh { grid-column: 3; grid-row: 1; align-self: center; }
+  body.staff-page .customer-content #jf-root.portal-panel > .jf-top { grid-column: 2; grid-row: 1; margin: 0; }
+}
+@media (max-width: 1199px) { body.staff-page #customers .cd-head > .cb-bar { order: 1; flex: 1 0 100%; } }
+body.staff-page .ct-head > .ct-objects { margin: 0; }
+@media (max-width: 760px) { body.staff-page .ct-head > .ct-objects { order: 2; } }
+body.staff-page .customer-content #access.portal-panel > h2 { margin-bottom: 8px; }
