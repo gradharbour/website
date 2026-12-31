@@ -183,7 +183,9 @@ const BROWSER_HELPERS = `
     return finalButton()?.scope || [...document.forms].map((form) => [form, boxes(form)]).filter(([, count]) => count).sort((a, b) => b[1] - a[1])[0]?.[0] || document;
   };
   const required = (el) => el.required || el.getAttribute('aria-required') === 'true' || /\\*|\\(required\\)/.test(describe(el));
-  const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) : combo(el) ? !picked(el) : !String(el.value || '').trim();
+  // Many pages take a file the moment it is chosen, show its name and empty the box again: with the name on the page the file is there.
+  const onPage = (name) => Boolean(name) && (document.body.innerText || '').includes(name);
+  const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) && !onPage(el.dataset.ghPut) : combo(el) ? !picked(el) : !String(el.value || '').trim();
 `;
 
 // What a person must do on this page and whether the form is filled and on its last step. Runs inside the page.
@@ -273,7 +275,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     if (box) { setValue(box, input.coverLetter); coverLetter = true; typed.push({ field: describe(box).slice(0, 200), kind: 'cover-letter', key: 'cover-letter', value: input.coverLetter }); }
   }
   let cv = false;
-  if (input.cv) {
+  if (input.cv && !onPage(input.cv.filename)) {
     const files = [...scope.querySelectorAll('input[type=file]')].filter((el) => !el.disabled && !(el.files && el.files.length) && !/cover|letter|photo|picture|portfolio/.test(describe(el)));
     const target = files.find((el) => /resume|\\bcv\\b|curriculum/.test(describe(el))) || (files.length === 1 ? files[0] : null);
     if (target) {
@@ -281,6 +283,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
       const box = new DataTransfer();
       box.items.add(new File([bytes], input.cv.filename, { type: input.cv.type || 'application/pdf' }));
       target.files = box.files;
+      target.dataset.ghPut = input.cv.filename;
       for (const name of ['input', 'change']) target.dispatchEvent(new Event(name, { bubbles: true }));
       cv = true;
       typed.push({ field: describe(target).slice(0, 200), kind: 'file', key: 'cv', value: input.cv.filename });
@@ -292,12 +295,13 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
 // Attaches the cover letter as a file, where the form asks for one. Its own step: one message carries one file.
 const BROWSER_LETTER = (letter) => `(() => {${BROWSER_HELPERS}
   const letter = ${JSON.stringify(letter)};
-  const target = [...place().querySelectorAll('input[type=file]')].find((el) => !el.disabled && !(el.files && el.files.length) && /cover.?letter|covering letter|motivation/.test(describe(el)));
+  const target = !onPage(letter.filename) && [...place().querySelectorAll('input[type=file]')].find((el) => !el.disabled && !(el.files && el.files.length) && /cover.?letter|covering letter|motivation/.test(describe(el)));
   if (!target) return null;
   const bytes = Uint8Array.from(atob(letter.base64), (c) => c.charCodeAt(0));
   const box = new DataTransfer();
   box.items.add(new File([bytes], letter.filename, { type: letter.type }));
   target.files = box.files;
+  target.dataset.ghPut = letter.filename;
   for (const name of ['input', 'change']) target.dispatchEvent(new Event(name, { bubbles: true }));
   return { field: describe(target).slice(0, 200), kind: 'file', key: 'cover-letter', value: letter.filename };
 })()`;
@@ -451,7 +455,7 @@ function applydeskSubmitConfirmed(before, after, form = {}) {
 // any other button. Same-origin iframes are searched too. Returns 'reject', 'accept' or null.
 const BROWSER_DISMISS = `(() => {
   const REJECT_IDS = ['#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline', '#CybotCookiebotDialogBodyLevelButtonDecline', '#didomi-notice-disagree-button'];
-  const REJECT = /^(reject all|reject|decline all|decline|only necessary|necessary only|use necessary cookies only|refuse)$/i;
+  const REJECT = /^(?:(?:reject|decline|refuse|deny)(?: all)?(?: (?:non[- ]?(?:necessary|essential)|unnecessary|optional|additional))?(?: cookies)?|(?:(?:use|accept|allow) )?(?:only )?(?:strictly )?(?:necessary|essential)(?: cookies)? only|(?:(?:use|accept|allow) )?only (?:strictly )?(?:necessary|essential)(?: cookies)?|continue without accepting)$/i;
   const ACCEPT = /^(accept all|accept|allow all|agree|ok|got it|i agree|close)$/i;
   const CONTEXT = /cookie|consent|gdpr|cmp|onetrust|cookiebot|didomi|usercentrics|truste/i;
   const docs = [document];

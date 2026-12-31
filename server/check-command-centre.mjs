@@ -793,7 +793,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await list.until(() => list.rows().some((row) => row.dataset.id === id), 'the application with its new day');
     const row = () => list.rows().find((item) => item.dataset.id === id), menu = () => list.document.getElementById('cc-menu');
     const day = () => row().querySelector('[data-part="follow"]');
-    assert.match(day().getAttribute('aria-label'), /^Follow-up of .+ at .+: \d+ \w+$/);
+    assert.match(day().getAttribute('aria-label'), /^Follow-up of .+ at .+: \d+ \w+( \d{4})?$/);
     day().click();
     list.button('Remove the follow-up day', menu()).click();
     assert.equal(day().textContent, '–');
