@@ -184,6 +184,26 @@ function fitWherever(text) {
   return { places, moves: wishes.some(move) };
 }
 const FIT_REMOTE = / (?:fully )?(?:remote|remotely|work from home|wfh|telecommute|home based) /;
+// The places of somebody who said which countries they look in: each belongs to its own country, so "Dublin" of who looks in the USA is the one in Ohio. A country without a
+// place, or with its own name as the place, is all of it. away: places that lie in another country than the one they stand under. Nobody said whether they may work there, so
+// no job there is suggested, and the details say it (details-checklist.mjs). null: the countries were never asked (landSaid), and everything stays as it was.
+const FIT_NAMESAKES = new Set(['US', 'CA', 'AU', 'NZ', 'ZA']); // countries whose towns have the names of others: Cambridge, Perth, Dublin
+function fitAbroad(profile) {
+  if (!landSaid(profile)) return null;
+  const places = [], away = [];
+  let moves = false;
+  for (const code of landsOf(profile)) {
+    const low = code.toLowerCase(), all = { name: landName(code), words: ' ' + jfWords(landName(code)).trim() + ' ', country: low, lands: [low], of: code }, said = fitWherever(landOf(profile, code).locations), own = [];
+    moves ||= said.moves;
+    for (const place of said.places) {
+      if (place.country === low || place.words.trim() === all.words.trim() || /^(?:anywhere|any|everywhere|worldwide)$/i.test(place.name)) own.push(all);
+      else if (place.lands.length && !place.lands.includes(low) && (place.country || !FIT_NAMESAKES.has(code))) away.push({ name: place.name, land: place.lands[0].toUpperCase() });
+      else own.push({ ...place, country: null, lands: [low], of: code });
+    }
+    places.push(...(own.some((one) => one.country) || !said.places.length ? [all] : own));
+  }
+  return { places, moves, away: away.filter((one) => !landsOf(profile).includes(one.land) || !places.some((place) => place.of === one.land && (place.country || place.name === one.name))) };
+}
 
 // ---------- The customer, once for all jobs ----------
 // profile: what they confirmed (application_permissions.profile_json). today: the Irish date. person.declined: fitDeclinedKeys.
@@ -207,10 +227,10 @@ function fitPerson(profile, today) {
   const chosen = profile.seniority ? FIT_WANTED[detailsLevel(profile.seniority)] : null;
   const named = roles.map((role) => FIT_RANK[role.level]).filter((rank) => rank !== undefined);
   const levels = chosen || named.length ? [Math.min(...(chosen || []), ...named), Math.max(...(chosen || []), ...named)] : null;
-  const { places, moves } = fitWherever(profile.locations);
+  const lands = landSaid(profile) ? landsOf(profile) : null, { places, moves } = fitAbroad(profile) || fitWherever(profile.locations);
   const skills = list(profile.skills).map((name) => ({ name, words: jfWords(name) })).filter((skill) => skill.words.length > 3 || /[^ a-z]/.test(skill.words)).slice(0, 60);
   const { speaks, starts } = fitSpeaks(profile.languages);
-  return { roles, tooWide: wishes.filter(wide).map((role) => role.name), levels, speaks, starts, skills, today, places, anywhere: places.some(({ name }) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: fitLand(jfWords(profile.city)).towns,
+  return { lands, roles, tooWide: wishes.filter(wide).map((role) => role.name), levels, speaks, starts, skills, today, places, anywhere: places.some(({ name }) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: lands ? lands.filter((code) => code === profile.lives).map((code) => code.toLowerCase()) : fitLand(jfWords(profile.city)).towns,
     ways: new Set([['remote', /remote/i], ['hybrid', /hybrid/i], ['office', /on.?site|office/i]].filter(([, words]) => words.test(profile.workModes || '')).map(([way]) => way)),
     moves: moves || profile.relocate === 'yes', sponsor: profile.sponsorship === 'needs', leftOut: list(profile.exclusions).map((name) => ({ key: applydeskCompanyKey(name), words: jfWords(name) })).filter(({ key }) => key.length > 1), declined: [] };
 }
@@ -222,13 +242,16 @@ const fitDeclinedKeys = (roles) => roles.map((role) => ({ reason: role.reason, c
 const FIT_LEVEL_SIGNS = { intern: ['intern', 'interns', 'internship'], graduate: ['graduate', 'trainee', 'grad'], junior: ['junior', 'jr', 'jnr', 'entry level'], mid: ['mid', 'intermediate', 'ii'], senior: ['senior', 'sr', 'snr', 'iii', 'iv', 'experienced'], lead: ['principal', 'lead', 'leader', 'supervisor'], head: ['director', 'head of', 'vice president', 'vp', 'general manager'] };
 const FIT_UNCLEAR = new Set(['grad', 'graduate', 'lead', 'leader', 'mid', 'ii', 'iii', 'iv', 'experienced', 'vp']); // may mean something else, so they never sort a job out
 const FIT_FAR = ['remote', 'remotely', 'work from home', 'wfh', 'telecommute', 'home based', 'hybrid', 'on site', 'onsite', 'multiple', 'various', 'several', 'nationwide', 'countrywide'];
-function fitSieve({ levels, places, home, anywhere, moves }) {
+function fitSieve({ lands: own, levels, places, home, anywhere, moves }) {
   const whole = (words) => words.map((word) => ' ' + word + ' '), out = (rank) => Boolean(levels) && Math.max(levels[0] - rank, rank - levels[1]) > 1;
   const far = Object.keys(FIT_RANK).filter((level) => out(FIT_RANK[level])), near = Object.keys(FIT_RANK).filter((level) => !out(FIT_RANK[level]));
   const lands = FIT_LANDS.filter(([id]) => home.includes(id) || places.some((place) => place.lands.includes(id))), whichever = moves || places.some((place) => place.country);
   const suburbs = FIT_SUBURBS.filter(([town]) => (whichever && lands.some(([id]) => id === 'ie')) || places.some(({ words }) => words === ' ' + town + ' ')).flatMap(([, parts]) => parts);
-  return { off: far, offWords: whole(far.flatMap((level) => FIT_LEVEL_SIGNS[level]).filter((word) => !FIT_UNCLEAR.has(word))), keepWords: whole(near.flatMap((level) => FIT_LEVEL_SIGNS[level])),
-    ...(anywhere ? {} : { places: [...places.map((place) => place.words), ...whole([...FIT_FAR, ...suburbs]), ...(whichever ? whole(lands.flatMap(([, names, towns]) => [...names, ...towns])) : [])], lands: whole(lands.flatMap(([, names]) => names)), towns: whole(lands.flatMap(([, , towns]) => towns)) }) };
+  // Who said their countries gets jobs of these alone, and of a place in them unless they look in all of one.
+  const only = own ? { only: whole([...own, 'WW', ...(own.some((code) => LAND_EUROPE.has(code)) ? ['EU'] : [])]) } : {}, names = own ? whole(own.map((code) => jfWords(landName(code)).trim())) : [];
+  if (own && whichever) anywhere = true;
+  return { ...only, off: far, offWords: whole(far.flatMap((level) => FIT_LEVEL_SIGNS[level]).filter((word) => !FIT_UNCLEAR.has(word))), keepWords: whole(near.flatMap((level) => FIT_LEVEL_SIGNS[level])),
+    ...(anywhere ? {} : { places: [...places.map((place) => place.words), ...whole([...FIT_FAR, ...suburbs]), ...(whichever ? whole(lands.flatMap(([, names, towns]) => [...names, ...towns])) : [])], lands: [...whole(lands.flatMap(([, called]) => called)), ...names], towns: whole(lands.flatMap(([, , towns]) => towns)) }) };
 }
 
 // A word is looked for at the start of a word. A short one (SDR, UX, PR) must be the whole word: PR is not "Production".
@@ -244,12 +267,24 @@ function fitNeedles(person) {
 }
 
 const FIT_MANY = / (?:multiple|various|several) (?:locations?|sites?|offices?|cities) | (?:nation|country)wide /;
+// The country of a job against the countries somebody named, first of all. Then the place in it. codes: those of the job (jpLands), "EU" and "WW" only when it is remote.
+function fitPlaceIn(codes, line, person, way, at) {
+  const own = codes.filter((code) => person.lands.includes(code)), lows = own.map((code) => code.toLowerCase());
+  if (!own.length) return codes.includes('WW') || (codes.includes('EU') && person.lands.some((code) => LAND_EUROPE.has(code))) ? at(15, 'Remote') : { stop: 'a country they did not name' };
+  const hit = person.places.find((place) => own.includes(place.of) && (place.country || line.includes(place.words)));
+  if (hit) return at(15, hit.name);
+  if (way === 'remote') return at(15, 'Remote');
+  if (!line.trim() || FIT_MANY.test(line) || fitOnlyLands(line, lows) || own.some((code) => line.trim() === jfWords(landName(code)).trim())) return at(8, 'Town not stated');
+  return person.moves ? at(5, 'They would have to move') : { stop: 'another place' };
+}
 function fitPlace(job, person) {
   const line = fitWhere(job.place), way = job.way ?? jpWay(job);
   const onlyRemote = person.ways.size === 1 && person.ways.has('remote');
   if (onlyRemote && way && way !== 'remote') return { stop: 'not remote' };
   const strange = onlyRemote && !way ? 'Remote not stated' : person.ways.size && way && !person.ways.has(way) ? { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' }[way] + ', not what they chose' : '';
   const at = (points, why) => ({ points: strange ? Math.min(points, 8) : points, why: strange ? [why, strange] : [why] });
+  const codes = person.lands ? String(job.country || '').split(' ').filter(Boolean) : [];
+  if (codes.length) return fitPlaceIn(codes, line, person, way, at);
   if (!line.trim()) return way === 'remote' ? at(15, 'Remote') : at(8, 'Place not stated');
   const land = fitLand(line, job.place), { named, towns } = land;
   if (FIT_MANY.test(line) && !named.length && !towns.length) return at(8, 'Place not stated');
@@ -343,7 +378,7 @@ const FIT_ROWS_A_DAY = 2000000;             // rows it may read in a day, of the
 const FIT_WAIT_MS = 60000;                   // a job is looked at when it is a minute old, so none that is just being saved is passed over
 const FIT_DECLINED_READ = 40;
 const FIT_SOURCE = 'Jobs found';
-const FIT_JOB = `j.id, j.title, j.company, j.place, j.way, j.department, j.url, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
+const FIT_JOB = `j.id, j.title, j.company, j.place, j.way, j.department, j.url, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.written_in AS writtenIn, j.visa, j.country, j.fresh_on AS freshOn, j.valid_until AS validUntil,
   j.updated_at AS updatedAt`;
 // How many other customers have this job on their list: a declined or stopped role does not count. job: its address.
 const fitOthers = (job, customer) => `(SELECT COUNT(DISTINCT o.candidate_id) FROM matches o WHERE o.url = ${job} AND o.candidate_id <> ${customer} AND o.decision <> 'declined' AND o.withdrawn_at IS NULL AND o.closed_at IS NULL)`;
@@ -375,6 +410,7 @@ const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, 
     AND (${fitTitleHas(needles) || '0'})
     AND (CASE WHEN j.level IS NOT NULL THEN j.level NOT IN (SELECT value FROM json_each(?10, '$.off'))
       ELSE NOT EXISTS (SELECT 1 FROM json_each(?10, '$.offWords') w WHERE instr(j.title_words, w.value) > 0) OR EXISTS (SELECT 1 FROM json_each(?10, '$.keepWords') w WHERE instr(j.title_words, w.value) > 0) END)
+    AND (?10 ->> '$.only' IS NULL OR COALESCE(j.country, '') = '' OR EXISTS (SELECT 1 FROM json_each(?10, '$.only') w WHERE instr(' ' || j.country || ' ', w.value) > 0))
     AND (?10 ->> '$.places' IS NULL OR COALESCE(j.place, '') = '' OR j.way = 'remote'
       OR EXISTS (SELECT 1 FROM json_each(?10, '$.places') w WHERE instr(j.more_words, w.value) > 0 OR instr(j.title_words, w.value) > 0)
       OR (EXISTS (SELECT 1 FROM json_each(?10, '$.lands') w WHERE instr(j.more_words, w.value) > 0) AND NOT EXISTS (SELECT 1 FROM json_each(?10, '$.towns') w WHERE instr(j.more_words, w.value) > 0)))

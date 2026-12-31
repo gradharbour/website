@@ -286,7 +286,7 @@ try {
     await page.click('.c-next-item', 'details to add');
     await page.sees('#details-state', '17 things still needed before we can apply.');
     assert.equal(await page.text('#mode-now'), 'Not on yet');
-    assert.deepEqual(await values(page, '#details-parts [data-group] .cp-fold-now'), ['3 needed', '3 needed', '4 needed', '6 needed', '']);
+    assert.deepEqual(await values(page, '#details-parts [data-group] .cp-fold-now'), ['3 needed', '3 needed', '', '4 needed', '6 needed', '']);
     const press = (id) => page.click('#' + id + ' button[type="submit"]');
     const feedback = (id, text) => page.sees('#' + id + ' .cp-save .portal-feedback', text);
     // Contact, and from there from part to part.
@@ -303,7 +303,7 @@ try {
     assert.equal(await page.text('#account-name'), 'Ben Test');
     await page.click('#your-contact .cp-save .cp-link');
     await page.gone('#your-contact form');
-    await page.until(`document.activeElement.name === 'visaType'`, 'the focus in the next part');
+    await page.until(`document.activeElement.name === 'country' && document.activeElement.value === 'IE'`, 'the focus in the next part, and Ireland until somebody says another country');
     await page.pick('#your-right-to-work [name="visaType"]', 'stamp-4');
     await page.gone('#your-right-to-work [name="visaExpiry"]');
     await page.pick('#your-right-to-work [name="visaType"]', 'stamp-1g');
@@ -349,7 +349,24 @@ try {
     await page.reload();
     await page.until(ready, 'the dashboard');
     assert.deepEqual(await values(page, '#details-parts [data-group] .cp-fold-now'),
-      ['Ben Test · +353 85 000 0000 · Dublin', 'Stamp 1G · ' + (await page.text('#your-right-to-work .cp-fold-now')).split(' · ')[1], 'Data Analyst, BI Analyst · Dublin · €42,000', "Master's degree · Data Analytics · Example College", '']);
+      ['Ben Test · +353 85 000 0000 · Dublin', 'Ireland · Stamp 1G · ' + (await page.text('#your-right-to-work .cp-fold-now')).split(' · ')[2], '', 'Data Analyst, BI Analyst · Dublin · €42,000', "Master's degree · Data Analytics · Example College", '']);
+    // Work in more than one country: each has its own permission and pay, in its own money (Deepak, 31 December 2026: "our customers can be from any part of world").
+    const row = (n, key) => `.land-row:nth-child(${n}) [data-key="${key}"]`, more = () => JSON.parse(permission('ben').profile_json).more;
+    await page.click('#your-countries summary', 'Other countries');
+    await page.click('#land-add'); await page.until(`document.activeElement.dataset.key === 'country'`, 'the focus in the new row');
+    await page.pick(row(1, 'country'), 'DE'); await page.sees('.land-row summary', 'Germany');
+    await page.type(row(1, 'locations'), 'Berlin'); await page.pick(row(1, 'authorised'), 'yes'); await page.pick(row(1, 'visaType'), 'eu-eea-uk'); await page.pick(row(1, 'sponsorship'), 'no'); await page.type(row(1, 'expectedPay'), '55000');
+    await page.click('#land-add'); await page.pick(row(2, 'country'), 'DE');
+    assert.equal(await page.run(`document.querySelector('${row(2, 'country')}').validationMessage`), 'Germany has its answers already.', 'one row for a country');
+    await page.pick(row(2, 'country'), 'IE'); assert.equal(await page.run(`document.querySelector('${row(2, 'country')}').validationMessage`), 'Ireland has its answers already.', 'and none for the first one');
+    await page.pick(row(2, 'country'), 'IN'); await page.sees('.land-row:nth-child(2) label', 'Expected salary (INR per year)');
+    await page.pick(row(2, 'visaType'), 'citizen'); await page.gone(row(2, 'visaExpiry')); await page.type(row(2, 'expectedPay'), '25000000');
+    await press('your-countries'); await feedback('your-countries', 'Saved.');
+    await page.until(`document.querySelector('#your-countries .cp-fold-now').textContent === 'Germany · India'`, 'both countries on the closed line');
+    assert.deepEqual(more().map((one) => [one.country, one.locations, one.visaType, one.expectedPay]), [['DE', 'Berlin', 'eu-eea-uk', 55000], ['IN', '', 'citizen', 25000000]]);
+    await page.sees('.land-why', 'Not answered yet: authorised to work there, sponsorship.');
+    await page.click('.land-row:nth-child(2) summary'); await page.click('.land-row:nth-child(2) .button', 'Remove'); await press('your-countries'); await page.until(`document.querySelector('#your-countries .cp-fold-now').textContent === 'Germany'`, 'one is left');
+    assert.deepEqual(more().map((one) => one.country), ['DE']);
     await page.click('.c-tabs a', 'Overview');
     await page.sees('.c-next', 'Nothing needs you right now.');
     assert.match(await page.text('#home-title'), /, Ben$/);

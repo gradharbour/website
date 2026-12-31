@@ -3,7 +3,7 @@
 // ticks. It asks for details only, never for a consent or an approval (Deepak, 23 Dec 2026). Each item is done, missing or out of date, with
 // a plain reason. The customer has the same list on their page, in GET /api/me/details (customer-dashboard.mjs).
 // Routes:
-//   GET  /api/staff/candidates/:id/details-checklist               'ops'  the list for the customer's window
+//   GET  /api/staff/candidates/:id/details-checklist               'ops'  the list for the customer's window, and twins: other customers with the same phone number ([name])
 //   POST /api/staff/candidates/:id/details-checklist/ask           'ops'  one email and one dashboard notice listing the open items, once a day
 //   POST /api/staff/candidates/:id/details-checklist/tick          'ops'  body { item, done } the team ticks "Job email added to LinkedIn" after a test
 // Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, answers }.
@@ -16,10 +16,11 @@
 // under the same name in small letters: visaType is visa-type.
 const DETAILS_FORM = [
   ['name', 'Full name', 'Contact', true], ['phone', 'Phone', 'Contact', true], ['city', 'City or county', 'Contact', true],
+  ['lives', 'Country you live in', 'Contact'],
   ['linkedin', 'LinkedIn profile', 'Contact'], ['portfolio', 'Portfolio or website', 'Contact'],
-  ['visaType', 'Visa or residence status', 'Right to work', true], ['visaExpiry', 'Permission valid until', 'Right to work', true],
+  ['country', 'Country you look for work in', 'Right to work', true], ['visaType', 'Visa or residence status', 'Right to work', true], ['visaExpiry', 'Permission valid until', 'Right to work', true],
   ['authorised', 'Authorised to work where you apply', 'Right to work', true], ['sponsorship', 'Sponsorship', 'Right to work', true],
-  ['workRight', 'Note on your right to work', 'Right to work', true],
+  ['workRight', 'Note on your right to work', 'Right to work', true], ['more', 'Other countries', 'Other countries'],
   ['roles', 'Target roles', 'Job wanted', true], ['locations', 'Locations', 'Job wanted', true], ['workModes', 'Work arrangements', 'Job wanted'],
   ['seniority', 'Experience level', 'Job wanted'], ['expectedPay', 'Expected salary (EUR per year)', 'Job wanted', true],
   ['minimumPay', 'Minimum salary (EUR per year)', 'Job wanted'], ['noticePeriod', 'Notice period', 'Job wanted', true],
@@ -39,6 +40,7 @@ const DETAILS_OPTIONAL_WHY = { currentTitle: 'Leave it blank if you are not work
 // Whether the form asks this: the end date only for a status that has one, the note only for "Other", which says nothing by itself.
 function detailsAsked(key, profile) {
   if (key === 'visaExpiry') return Boolean(profile.visaType) && !SERVICE_VISA_NO_EXPIRY.includes(profile.visaType);
+  if (key === 'more') return Boolean(profile.more?.length);
   return key !== 'workRight' || profile.visaType === 'other';
 }
 function detailsGiven(key, profile) {
@@ -46,10 +48,22 @@ function detailsGiven(key, profile) {
   if (key === 'sponsorship') return ['needs', 'no'].includes(value);
   if (key === 'authorised') return ['yes', 'no'].includes(value);
   if (['expectedPay', 'minimumPay', 'educationYear'].includes(key)) return Number.isSafeInteger(value);
-  if (key === 'languages') return Array.isArray(value) && value.length > 0;
+  if (key === 'languages' || key === 'more') return Array.isArray(value) && value.length > 0;
+  if (key === 'country') return true; // Ireland, until somebody chooses another one
   // The form's default is prefer-not-to-say, so an older form without the answer counts as that one.
   if (key === 'diversity') return true;
   return /[^\s,;]/.test(String(value ?? '')); // a list of only commas names no role
+}
+// Pay is in the money of the country it is for: "Expected salary (GBP per year)".
+const detailsLabel = (label, country) => label.replace('EUR', landMoney(country || 'IE') || 'EUR');
+const detailsKey = (key) => key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
+// The label of an answer that goes into a form in this country: the pay stands in the money of that country, as its amount does.
+const detailsLabelIn = (item, country) => detailsLabel(DETAILS_FORM.find(([key]) => detailsKey(key) === item.key)?.[1] || item.label, country);
+// What a further country still needs before a form there can be filled in without a person.
+function detailsLandGaps(row) {
+  const dated = row.visaType && !SERVICE_VISA_NO_EXPIRY.includes(row.visaType);
+  return [['authorised', 'authorised to work there'], ['visaType', 'visa or residence status'], ['visaExpiry', 'permission valid until', !dated], ['sponsorship', 'sponsorship'], ['expectedPay', 'expected salary']]
+    .filter(([key, , no]) => !no && (row[key] == null || row[key] === '')).map(([, words]) => words);
 }
 // The answers our team needs that are not there yet, as rows of DETAILS_FORM.
 function detailsMissing(profile) {
@@ -100,11 +114,19 @@ async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
   fill('linkedin', o.linkedin);
   fill('seniority', o.seniority);
   if (!blank(known.seniority)) known.seniority = detailsLevel(known.seniority);
-  if (o.currency === 'EUR') fill('minimumPay', o.minimumAnnualPay);
+  if (o.currency && o.currency === landMoney(known.country || 'IE')) fill('minimumPay', o.minimumAnnualPay);
   fill('visaType', KNOWN_VISA_FROM_PERMISSION[o.permissionType]);
   if (!SERVICE_VISA_NO_EXPIRY.includes(known.visaType)) fill('visaExpiry', o.permissionEnd);
   fill('educationLevel', KNOWN_EDUCATION_FROM_PROFILE[o.educationLevel]);
   return known;
+}
+
+// Other customers with this phone number. A number belongs to one person: the team looks whose it is before a form gets it. The customer's own page never says this.
+async function detailsTwins(db, candidateId, phone) {
+  const digits = String(phone ?? '').replace(/\D/g, '');
+  if (digits.length < 7) return [];
+  return (await all(stmt(db, `SELECT COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM application_permissions a JOIN candidates c ON c.id = a.candidate_id ${CUSTOMER_NAME_JOINS} WHERE a.candidate_id <> ?1
+    AND ${recLastDigits("a.profile_json ->> 'phone'")} = ?2 ORDER BY 1 LIMIT 3`, candidateId, digits.slice(-9)))).map((row) => row.name);
 }
 
 async function detailsChecklist(db, candidateId) {
@@ -132,16 +154,24 @@ async function detailsChecklist(db, candidateId) {
   if (permission && detailsDaysSince(text('jobWantedAt') || permission.updated_at) >= DETAILS_JOB_DAYS) {
     late.roles = late.locations = 'Not updated for over ' + DETAILS_JOB_DAYS + ' days. Check it is still what you want and save.';
   }
+  // A town of another country says nobody whether they may work there: that country gets its own answers.
+  const [away] = fitAbroad(p)?.away || [];
+  if (away) late.locations = `${away.name} is in ${landWords(away.land)}. Add that country under Other countries.`;
   if (text('startDate') && text('startDate') < todayInDublin()) late.startDate = 'This date is in the past. Enter a new one or clear it.';
   for (const [key, label, group, needed] of DETAILS_FORM) {
     // A date without a status is shown too: it was given in an older form.
     if (key === 'mail' || !(detailsAsked(key, p) || (key === 'visaExpiry' && until !== null && !text('visaType')))) continue;
     const why = DETAILS_OPTIONAL_WHY[key] || 'Not answered yet.';
     const given = detailsGiven(key, p);
-    add(group, key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase()), label, !given ? 'missing' : late[key] ? 'out-of-date' : 'done',
+    add(group, detailsKey(key), detailsLabel(label, p.country), !given ? 'missing' : late[key] ? 'out-of-date' : 'done',
       given ? late[key] : needed ? why : 'Optional. ' + why, needed);
   }
 
+  // One line for each further country. What is missing there stops nobody at home: a form in that country asks a person.
+  for (const row of p.more || []) {
+    const gaps = detailsLandGaps(row), left = row.visaExpiry ? detailsDaysUntil(row.visaExpiry) : null, old = left !== null && left < 0;
+    add('Other countries', 'country-' + row.country.toLowerCase(), landName(row.country), gaps.length ? 'missing' : old ? 'out-of-date' : 'done', gaps.length ? 'Not answered yet: ' + gaps.join(', ') + '.' : 'The permission date is in the past. Enter the new one.', false);
+  }
   if (!cv) add('CV', 'cv', 'CV uploaded', 'missing', 'Upload your CV.', true);
   else if (detailsDaysSince(cv.createdAt) >= DETAILS_CV_DAYS) add('CV', 'cv', 'CV uploaded', 'out-of-date', 'Your CV is over ' + DETAILS_CV_DAYS + ' days old. Upload a fresh one if anything changed.', true);
   else add('CV', 'cv', 'CV uploaded', 'done', '', true);
@@ -158,7 +188,7 @@ async function detailsChecklist(db, candidateId) {
 
   const open = items.filter((entry) => entry.required && entry.status !== 'done').length;
   // answers: the merged answers behind the list, so the form is filled with what was already given.
-  const { jobWantedAt: _jobWantedAt, country: _country, ...answers } = p;
+  const { jobWantedAt: _jobWantedAt, ...answers } = p;
   return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null, answers };
 }
 
@@ -218,7 +248,8 @@ async function detailsStaffRoute(request, env, url, user) {
   if (!await stmt(env.DB, 'SELECT id FROM candidates WHERE id = ?', id).first()) fail(404, 'No customer has this ID.');
   if (!match[2]) {
     if (request.method !== 'GET') fail(405, 'Use GET to read the details checklist.');
-    return json(await detailsChecklist(env.DB, id));
+    const list = await detailsChecklist(env.DB, id);
+    return json({ ...list, twins: await detailsTwins(env.DB, id, list.answers.phone) });
   }
   if (request.method !== 'POST') fail(405, 'Use POST for this action.');
   return match[2] === 'ask' ? detailsAsk(env, user, id) : detailsTick(request, env, user, id, true);

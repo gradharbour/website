@@ -6,7 +6,7 @@
 // Log-ins, new accounts and codes on career pages are in enter.js, and only where an owner switched them on for the customer.
 // What the program never does: solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor, press Submit.
 import { enter } from '/enter.js';
-import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydeskFormBank, applydeskIsBoard, applydeskSubmitConfirmed, browserEval, browserPage, cdpClient, formForAi } from '/engine.js';
+import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydeskFormBank, applydeskIsBoard, applydeskSubmitConfirmed, browserEval, browserPage, cdpClient, formForAi, formStranger } from '/engine.js';
 
 // ---------- The program behind the window ----------
 export async function ask(path, data) {
@@ -71,8 +71,6 @@ const YOU = {
 const FIELDS = { 'first-name': 'First name', 'last-name': 'Last name', 'full-name': 'Name', email: 'Email', phone: 'Phone', linkedin: 'LinkedIn', portfolio: 'Website', city: 'City', 'current-employer': 'Employer now', 'current-title': 'Job title now',
   'notice-period': 'Notice period', 'expected-pay': 'Expected pay', cv: 'CV', 'cover-letter': 'Cover letter' };
 // The email addresses that stand in the boxes of a page.
-const EMAILS = `[...document.querySelectorAll('input:not([type=password], [type=hidden])')].filter((one) => one.type === 'email' || /e-?mail/i.test(one.name + ' ' + one.id + ' ' + one.autocomplete))
-  .map((one) => one.value.trim()).filter((text) => /^[^@\\s]+@[^@\\s]+$/.test(text))`;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const MOST_OPEN = 5; // so many forms of one customer are begun by themselves and wait. The next one begins when one of them is sent
 const STOPPED = 'stopped by a person', TURN = 'Waits for its turn', HELD = 'Paused. It goes on after Start', FILE_MOST = 2.8e6; // a file goes to the browser as text, a third longer, and desk.py takes 4 MB in one piece
@@ -153,6 +151,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
   async function questions(job, asks) {
     const tries = asks.filter((one) => !job.tried.has(one.key) && formForAi(one));
     if (tries.length) {
+      if (job.stopped) throw new Error(STOPPED); // the AI is asked after Start, or after Go on
       tries.forEach((one) => job.tried.add(one.key));
       job.note = tries.length === 1 ? 'Looks in the facts for an answer' : 'Looks in the facts for ' + tries.length + ' answers'; changed();
       const known = [...keptOf(job.person).entries()].map(([, one]) => ({ question: one.question, answer: one.answer }));
@@ -176,7 +175,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       return set(job, 'new', error.message);
     }
     stop();
-    const { bank, fields } = paper.fields ? paper : fieldsOf(paper), email = fields.find((one) => one.key === 'email')?.value.toLowerCase();
+    const { bank, fields } = paper.fields ? paper : fieldsOf(paper);
     set(job, 'work', 'Opens the page');
     await ask('work', { person: job.person });
     // What somebody of the team answered for this customer before.
@@ -190,7 +189,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       did(job, 'Opened the page of ' + job.company);
     }
     // What enter.js needs to get into a form that stands behind a log-in. fields: the details that every form asks for. began: no code is older than that.
-    const tools = { stop, fields, began: job.began, look: () => filler.look(job.session), page: (work) => inTab(job, work), send: (what, data) => ask(what, { person: job.person, role: job.role, ...data }), say: (text) => { job.note = text; changed(); },
+    const tools = { stop, fields, began: job.began, look: () => filler.look(job.session), page: (work) => inTab(job, work), send: (what, data) => ask(what, { person: job.person, role: job.role, ...data }), say: (text) => { if (!job.stopped) { job.note = text; changed(); } },
       did: (text) => did(job, text), person: (reason, over, note) => person(job, filler, reason, { over, note }), again: () => filler.open({ url: job.url, sessionId: job.session }) };
     for (let round = 0; round < 12; round++) {
       stop();
@@ -208,9 +207,9 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       for (const one of done.typed) job.typed.set(one.key + '|' + one.field, { label: FIELDS[one.key] || one.field, value: String(one.value ?? ''), by: job.proofs.has(one.key) ? 'AI' : job.said.has(one.key) ? job.said.get(one.key) : 'details', proof: job.proofs.get(one.key) });
       if (done.typed.length) did(job, 'Filled in ' + done.typed.length + (done.typed.length === 1 ? ' box' : ' boxes'));
       stop();
-      // A page where somebody else is signed in fills in their address by itself: that form is never sent.
-      const other = email && (await inPage(job, EMAILS).catch(() => [])).find((text) => text.toLowerCase() !== email && ![...job.own.values()].some((answer) => answer.trim().toLowerCase() === text.toLowerCase()));
-      if (other) return set(job, 'stop', 'Another email address stands in this form: ' + other, { help: 'It has to be ' + email + '. Put it right on the page, or sign out there, then press Go on.', reason: 'mixed' });
+      // A page where somebody else is signed in fills in their address, name and phone by itself: that form is never sent.
+      const other = formStranger(await filler.who(job.session).catch(() => []), fields, [...job.own.values(), ...job.right, ...before.values(), ...[...job.typed.values()].map((one) => one.value)]);
+      if (other) return set(job, 'stop', `Another ${other.what} stands in this form: ${other.text}`, { help: `It has to be ${other.right}. Put it right on the page, or sign out there, then press Go on.`, reason: 'mixed', other: other.what === 'email address' ? '' : other.text });
       const after = await filler.look(job.session);
       if (applydeskCloudCheck(after)) continue;
       if (done.unanswered.length) { if (await questions(job, done.unanswered)) continue; return; }
@@ -319,7 +318,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
         const id = person.id + '/' + role.id;
         if (jobs.get(id)?.state === 'new') jobs.get(id).go = Boolean(role.go);
         if (!jobs.has(id)) jobs.set(id, { go: Boolean(role.go), itself: false, id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', since: Date.now(), note: '', help: '', asks: [], steps: [], fresh: [],
-          typed: new Map(), own: new Map(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), entered: {}, session: null, tab: null });
+          typed: new Map(), own: new Map(), right: new Set(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), entered: {}, session: null, tab: null });
       }
       for (const [id, job] of jobs) {
         const person = people.find((one) => one.id === job.person);
@@ -353,6 +352,8 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       }
       if (!on) next();
     },
+    // Somebody looked at the other name or phone number in a form, and it belongs to this customer: a middle name, a second number. An email address of somebody else never does.
+    right(job) { if (job.reason !== 'mixed' || !job.other) return; job.right.add(job.other); did(job, 'You said that this is right: ' + job.other); this.start([job]); },
     // A form that waits for somebody is not wanted any more. If they send it all the same, in the page that still stands there, that is noticed (watch).
     off(job, why) { set(job, 'stop', why, { help: 'Close its page and do not send it.' }); },
     answer(job, answers, from = '') {

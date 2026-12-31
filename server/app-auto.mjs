@@ -1,10 +1,11 @@
 // Two windows of the ApplyJet app (docs/APPLYJET-APP.md): "What runs by itself" (dist/staff-app-auto.js) and "Gmail accounts" (dist/staff-app-gmail.js). Owners and admins (staffNeed: 'ops').
 //   GET  /api/staff/app/auto                      when each automation ran last and how it went, how often the job pages of all employers are read, and what the hourly check found (owners)
+//                                                 jobs.keep: the countries whose jobs are kept. jobs.abroad: those that customers look in too, [{ code, name, customers: [name] }]
 //   GET  /api/staff/app/auto?part=jobs            only the reading of the employers: one short question, asked again and again while it runs
 //   GET  /api/staff/app/gmail                     every customer with a service: is their job Gmail connected, and when was it read last
 //   POST /api/staff/candidates/:id/connect-here   { url, address }: the page behind the button of the connect email (connect-link.mjs), to be opened in the customer's own browser on a
 //                                                 computer of the team. A link that still works is given again, so the button in an email that went out goes on working
-// How often the employers are read is changed where Operations changes it: POST /api/staff/scrapes, DELETE /api/staff/scrapes/:id.
+// How often the employers are read is changed where Operations changes it: POST /api/staff/scrapes, DELETE /api/staff/scrapes/:id. The countries too: POST /api/staff/scrape-keep.
 
 async function appAuto(env, user, part) {
   const { one, list } = readTogether(env.DB), day = todayInDublin();
@@ -13,13 +14,17 @@ async function appAuto(env, user, part) {
     return { ask: asks.map(jfAskOut).find((ask) => ask.repeat || ['waiting', 'taken'].includes(ask.state)) || null, last: last ? { at: last.doneAt, found: last.found, state: last.state, message: last.message } : null };
   });
   if (part === 'jobs') return json({ at: now(), jobs: await reading });
-  const [ops, jobs, gmail, sending] = await Promise.all([
-    opsAlertState(env), reading,
+  const [ops, jobs, kept, looks, gmail, sending] = await Promise.all([
+    opsAlertState(env), reading, one(SR_KEEP_ROW, SR_KEPT),
+    // Only who said a country: until 31 December 2026 every form wrote Ireland down (landSaid).
+    list(`SELECT COALESCE(${CUSTOMER_NAME}, c.email) AS name, a.profile_json AS profile FROM application_permissions a JOIN candidates c ON c.id = a.candidate_id ${CUSTOMER_NAME_JOINS} WHERE ${fitFor('a.candidate_id')} AND (a.profile_json ->> 'country' <> 'IE' OR json_array_length(a.profile_json, '$.more') > 0) ORDER BY 1 LIMIT 200`),
     one(`SELECT COUNT(*) AS customers, COUNT(b.address) AS connected, MAX(COALESCE(s.value, b.connected_at)) AS read FROM candidates c LEFT JOIN job_mailboxes b ON b.candidate_id = c.id AND b.disconnected_at IS NULL
       LEFT JOIN automation_state s ON s.key = 'applydesk-mail-cursor:' || b.candidate_id WHERE c.id IN (SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1)`, day),
     list(OUTREACH_SETTINGS_SQL),
   ]);
-  const open = (alert) => !alert.resolvedAt;
+  const open = (alert) => !alert.resolvedAt, { keep } = srSet(kept?.value), abroad = new Map();
+  for (const { name, profile } of looks) for (const code of landsOf(fitRows(profile))) if (!keep.includes(code)) abroad.set(code, [...(abroad.get(code) || []), name]);
+  Object.assign(jobs, { keep, abroad: [...abroad].map(([code, customers]) => ({ code, name: landWords(code), customers })) });
   return json({ at: now(), jobs, gmail, sending: outreachSettingsOf(sending).on === true, runs: ops.runs, checkedAt: ops.selfCheckAt, copies: ops.backup,
     // What is wrong is for the owners, as on the Overview: it can name a customer.
     alerts: user.isOwner ? ops.alerts.filter(open).map(({ key, level, title, detail, firstAt }) => ({ key, level, title, detail, firstAt })) : null });

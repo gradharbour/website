@@ -60,7 +60,7 @@ export const addedText = (queue) => ['Job match added.', queue?.state === 'close
 const YES_NO = { yes: 'Yes', no: 'No' };
 const ANSWER_WORDS = {
   'visa-type': { citizen: 'Citizen or permanent resident where I want to work', 'eu-eea-uk': 'EU, EEA or UK citizen', 'stamp-4': 'Stamp 4', 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2',
-    'critical-skills': 'Critical Skills Employment Permit', 'general-employment': 'General Employment Permit', other: 'Other' },
+    'critical-skills': 'Critical Skills Employment Permit', 'general-employment': 'General Employment Permit', other: 'Other', none: 'No permission yet' },
   'notice-period': { immediate: 'Immediate', '1-week': '1 week', '2-weeks': '2 weeks', '1-month': '1 month', '2-months': '2 months', '3-months': '3 months' },
   'education-level': { secondary: 'Secondary school', certificate: 'Certificate or diploma', bachelor: "Bachelor's degree", master: "Master's degree", phd: 'PhD', other: 'Other' },
   sponsorship: { needs: 'Needs sponsorship', no: 'Does not need sponsorship' }, relocate: YES_NO, 'driving-licence': YES_NO,

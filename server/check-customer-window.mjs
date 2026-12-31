@@ -299,7 +299,7 @@ const card = (id) => '[data-customer="' + id + '"]';
     await own.close();
     const page = await browser.open('owner', '/staff#customers?customer=ada&tab=details');
     await page.until(loaded, "ada's details");
-    const groups = ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'Only for our team', 'Email addresses'];
+    const groups = ['Contact', 'Right to work', 'Other countries', 'Job wanted', 'Experience and education', 'More answers', 'Only for our team', 'Email addresses'];
     // One after the other: the form of a group moves the groups below it.
     for (const [n, name] of groups.entries()) {
       await page.click('.cd-ws .cd-fold > summary', name);
@@ -310,7 +310,12 @@ const card = (id) => '[data-customer="' + id + '"]';
     assert.deepEqual(Object.keys(ours).filter((name) => !(name in theirs)).sort(), [...teamOnly].sort(), 'what only the team writes down');
     assert.deepEqual(Object.keys(theirs).filter((name) => !(name in ours)), [], 'every answer of the customer can be filled in by the team');
     for (const name of Object.keys(theirs)) assert.deepEqual(ours[name], theirs[name], name + ': the same label, box and choices');
-    assert.ok(Object.keys(theirs).length >= 25, Object.keys(theirs).length + ' answers compared');
+    assert.ok(Object.keys(theirs).length >= 27, Object.keys(theirs).length + ' answers compared');
+    // A further country, written down by the team: it stands on the customer's own page at once.
+    await page.click('.cd-ws .cd-form button', 'Add a country'); await page.pick('.cd-ws .land-row [data-key="country"]', 'GB'); await page.sees('.cd-ws .land-row label', 'Expected salary (GBP per year)');
+    await page.type('.cd-ws .land-row [data-key="locations"]', 'London'); await page.pick('.cd-ws .land-row [data-key="visaType"]', 'none'); await page.pick('.cd-ws .land-row [data-key="sponsorship"]', 'needs');
+    await page.run(`document.querySelector('.cd-ws .land-row').closest('form').requestSubmit(); 1`); await page.sees('.cd-ws-status', 'Other countries saved. The customer sees it on their dashboard');
+    const theirMore = await browser.open('ada', '/dashboard#profile'); await theirMore.until(`document.querySelector('#your-countries .cp-fold-now')?.textContent === 'United Kingdom'`, 'the country on their own page'); await theirMore.close();
     assert.deepEqual(page.problems, []);
     await page.close();
     console.log('Passed the Details tab against the customer\'s own page: ' + Object.keys(theirs).length + ' answers with the same names, labels, boxes and choices.');
@@ -925,6 +930,7 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.sees('.cd-ws .cd-fold', 'Emails from employers');
     // Job accounts: saved, shown for a moment, marked, handed over to the customer, removed. The page never holds a password it was not asked for.
     await tab(page, 'Account');
+    const news = () => page.run("new Promise((done) => { addEventListener('gh:live', () => setTimeout(done, 200), { once: true }); dispatchEvent(new Event('online')); })");
     await page.click('.cd-ws [data-site="indeed"] button', 'Add');
     await page.type('.cd-ws [data-site="indeed"] [name="loginEmail"]', 'ada.jobs@example.com');
     await page.type('.cd-ws [data-site="indeed"] [name="password"]', 'Correct-horse-9');
@@ -944,6 +950,22 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
     await page.sees('.cd-ws-status', 'Indeed marked.'); // the reason itself stands in the closed box before it is saved
     await page.sees('.cd-ws [data-site="indeed"]', 'It asks for a code');
+    // The line of this save comes back with the next news. It was saved right here, so nothing "changed meanwhile". Nor does an email that the system sent: this tab shows none.
+    put("INSERT INTO staff_activity (actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id) VALUES ('system', 'system', '', 'Service email sent', 'made-up', ?, 'ada')", new Date().toISOString());
+    await news(); await page.quiet();
+    assert.equal(await page.text('.cd-ws-status'), 'Indeed marked.');
+    // What a colleague saves in it does.
+    put("UPDATE applydesk_portal_accounts SET login_email = 'ada.other@example.com' WHERE candidate_id = 'ada'");
+    put("INSERT INTO staff_activity (actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id) VALUES ('staff', 'mate', 'mate@example.com', 'Indeed account marked connected', 'made-up', ?, 'ada')", new Date().toISOString());
+    await news(); await page.sees('.cd-ws-status', 'Something changed here meanwhile.');
+    await page.click('.cd-ws-status button', 'Show it'); await page.sees('.cd-ws [data-site="indeed"]', 'ada.other@example.com');
+    // Also right after a save of one's own that has come back as such: the next news is compared with what stands here since.
+    await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More'); await page.click('.cd-pop:popover-open button', 'It works again'); await page.sees('.cd-ws-status', 'Indeed is ready again.');
+    await news(); await page.quiet(); assert.equal(await page.text('.cd-ws-status'), 'Indeed is ready again.');
+    put("UPDATE applydesk_portal_accounts SET login_email = 'ada.third@example.com' WHERE candidate_id = 'ada'");
+    put("INSERT INTO staff_activity (actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id) VALUES ('staff', 'mate', 'mate@example.com', 'Indeed account marked connected', 'made-up', ?, 'ada')", new Date().toISOString());
+    await news(); await page.sees('.cd-ws-status', 'Something changed here meanwhile.');
+    await page.click('.cd-ws-status button', 'Show it'); await page.sees('.cd-ws [data-site="indeed"]', 'ada.third@example.com');
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     await page.click('.cd-pop:popover-open button', 'Link for the customer');
     await page.sees('.cd-ws [data-site="indeed"] .cd-secret code', '/collect-login#');

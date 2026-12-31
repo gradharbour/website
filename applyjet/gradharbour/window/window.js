@@ -1,7 +1,7 @@
 // The ApplyJet app in its own window on a computer of the team (../docs/APPLYJET-APP.md of the website). The app is the website's own (staff-app.js, packed by server/pack-computers.mjs). Here stands what
 // only a computer has: the program behind the window (desk.py), which asks GradHarbour with this computer's key and in the name of its person, the forms that are filled in here
 // (work.js, form.js), and the customers' own browsers.
-import { button, chip, el, firstName, line, note, round, sheet, sure, timeWords, toast } from '/staff-app-kit.js';
+import { button, calm, chip, el, firstName, line, note, round, sheet, sure, timeWords, toast } from '/staff-app-kit.js';
 import { MORE, startApp } from '/staff-app.js';
 import { connectGmail, gmailWords } from '/staff-app-gmail.js';
 import { doing } from '/staff-app-board.js';
@@ -16,7 +16,7 @@ let now = { people: [], sites: [], slots: 3, most: 4, day: null }, app = null, o
 let rests = false, far = false; // Pause: pressed in practice, and pressed for this computer in Operations or on a phone. Pressed here, this computer's day says it
 // side: what stands beside the app, which is narrow then: '', 'form', or the customer whose browser was opened by hand.
 const nameOf = (id) => now.people.find((one) => one.id === id)?.name || app?.customer(id)?.name || '';
-const changed = () => { if (planned) return; planned = true; setTimeout(() => { planned = false; hear(); view.draw(); }, 80); };
+const changed = () => { if (planned) return; planned = true; setTimeout(async () => { await calm(); planned = false; hear(); view.draw(); }, 80); }; // never under a finger
 const desk = office({ changed, slots: () => now.slots, most: () => now.most, aside: () => now.aside, sent: (job) => view.sent(job) });
 const operations = link(desk, { names: nameOf, practice: () => Boolean(now.practice), changed });
 const made = rehearsal(desk, () => now.people, changed, () => rests);
@@ -91,7 +91,8 @@ const engine = {
     const next = data.computers.find((one) => one.name === now.name)?.next;
     return { state: 'waits', text: day.text || 'Ready' + (next ? ', next look ' + timeWords(next) : '') };
   },
-  async pause() { if (now.practice) rests = true; else await ask('day', { what: 'pause' }); await load(); },
+  // The forms stop in the moment in which the bar says so.
+  async pause() { if (now.practice) { rests = true; desk.hold(true); } else await ask('day', { what: 'pause' }); await load(); },
   async start() {
     // This computer's key may not change who works (server/app-person.mjs).
     if (far) { await ask('operations', { place: 'computers' }); throw new Error('This computer was paused in Operations or on a phone. Let it work again there: the page is open in your browser.'); }

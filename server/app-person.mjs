@@ -18,6 +18,7 @@ const APP_PERSON_MAY = [
   'GET app/auto',
   'POST scrapes',
   'DELETE scrapes/:id',
+  'POST scrape-keep',
   'GET app/gmail',
   'POST candidates/:id/connect-here',
   // Applying: what the tool does for whom, and what a customer is applied for with.
@@ -25,6 +26,8 @@ const APP_PERSON_MAY = [
   'POST engine/orders',
   'DELETE engine/orders/:id',
   'GET PUT candidates/:id/autopilot',
+  'GET candidates/:id/details-checklist',
+  'PUT candidates/:id/details',
   'GET PUT candidates/:id/facts',
   // The jobs found for a customer: put one on their list, or skip it.
   'GET POST job-fits',

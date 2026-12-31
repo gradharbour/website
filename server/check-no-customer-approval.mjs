@@ -95,13 +95,13 @@ for (const name of ['confirmed', 'tailor', 'apply', 'consent']) {
   assert.ok(!new RegExp('elements\\.' + name + '\\b|[{,] *' + name + ':').test(page), 'the page sends no "' + name + '"');
 }
 assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)].map(([, id]) => id), ['tips-on', 'delete-sure'], 'two ticks on the page: whether they want tips and offers by email, and deleting the account');
-assert.equal((dashboard.match(/data-group="/g) || []).length, 5, 'five parts of details');
-assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 6, 'and each is only saved, like the two email addresses');
+assert.equal((dashboard.match(/data-group="/g) || []).length, 6, 'six parts of details');
+assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 7, 'and each is only saved, like the two email addresses');
 const teamForm = await read('dist/staff-customer-setup.js');
 assert.ok(teamForm.includes("person(pane.id, 'application-service')") && teamForm.includes("['visaType',"), "the team's form was found");
 for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!new RegExp("\\['" + name + "',|\\b" + name + ':').test(teamForm), 'the team form has no "' + name + '" tick');
 assert.ok(!/gradharbour-delegated|consent|checkbox/i.test(teamForm), 'the team script sends no consent');
-console.log('Passed the pages: no code box, no tick to approve, five parts of details.');
+console.log('Passed the pages: no code box, no tick to approve, six parts of details.');
 
 // ---------- 2. No route takes a code or a consent ----------
 customer('c-routes');

@@ -38,7 +38,31 @@ const FORM_COUNTRIES = [['Ireland', /(?<!northern )\bireland\b|\bROI\b/i, '353']
   ['Belgium', /\bbelgium\b/i, '32'], ['Switzerland', /\bswitzerland\b/i, '41'], ['Austria', /\baustria\b/i, '43'], ['Portugal', /\bportugal\b/i, '351'], ['Poland', /\bpoland\b/i, '48'], ['Denmark', /\bdenmark\b/i, '45'],
   ['Sweden', /\bsweden\b/i, '46'], ['Norway', /\bnorway\b/i, '47'], ['Finland', /\bfinland\b/i, '358'], ['Luxembourg', /\bluxembourg\b/i, '352'], ['India', /\bindia\b/i, '91'], ['Singapore', /\bsingapore\b/i, '65'],
   ['United Arab Emirates', /\bunited arab emirates\b|\bUAE\b/i, '971']];
-const formCountries = (text) => FORM_COUNTRIES.filter(([, words]) => words.test(String(text || ''))).map(([name]) => name);
+// Every other country of the world (dist/countries.js) by the names that forms and their lists use, the first one being the name we show and remember. Without a line here: its name alone.
+const FORM_ALSO = 'TR Turkey,Turkiye|CZ Czechia,Czech Republic|MK North Macedonia,Macedonia|HK Hong Kong|MO Macau,Macao|MM Myanmar,Burma|CD Democratic Republic of the Congo,Congo the Democratic Republic of the,Congo Kinshasa,DR Congo,DRC|CG Republic of the Congo,Congo Brazzaville|'
+  + 'CI Ivory Coast,Cote d’Ivoire|PS Palestine,Palestinian Territory,Palestinian Territories,State of Palestine|VN Vietnam,Viet Nam|KR South Korea,Republic of Korea,Korea Republic of,Korea South|LA Laos,Lao People’s Democratic Republic|TL Timor Leste,East Timor|VA Vatican City,Holy See|'
+  + 'BA Bosnia and Herzegovina,Bosnia Herzegovina|TT Trinidad and Tobago,Trinidad Tobago|BN Brunei|TW Taiwan|SM San Marino|FO Faroe Islands';
+// Names that are something else as well: a state or a town of the USA, a first name.
+const FORM_NOT = { GE: /[^\s,;/(]\s*,\s*georgia|georgia\s*,?\s*(?:usa?|united states)/i, MX: /new mexico/i, JE: /new jersey/i, PA: /panama city\s*,\s*(?:fl|florida)/i, LB: /lebanon\s*,\s*(?:pa|nh|tn|oh)\b/i, KR: /democratic people/i };
+let formLands = null;
+function formLandsRead() {
+  const also = new Map(FORM_ALSO.split('|').map((line) => [line.slice(0, 2), line.slice(3).split(',')])), own = new Map(FORM_COUNTRIES.map((one) => [one[0], one])), names = new Map(), codes = new Map();
+  for (const [code, { dial }] of LAND) {
+    const [name, ...rest] = also.get(code) || [landName(code)];
+    codes.set(code, { name, dial });
+    if (!own.has(name)) for (const each of [name, ...rest]) names.set(formWordsOnly(formPlain(each)), { name, code });
+  }
+  formLands = { codes, names, code: new Map([...codes].map(([code, { name }]) => [name, code])), words: new RegExp('(?:^| )(' + [...names.keys()].sort((a, b) => b.length - a.length).join('|') + ')(?= |$)', 'g') };
+  return formLands;
+}
+const formPlain = (text) => String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '');
+const formNameOf = (code) => (formLands || formLandsRead()).codes.get(code)?.name || '';
+const formCodeOf = (name) => (formLands || formLandsRead()).code.get(name) || '';
+function formCountries(text) {
+  const said = String(text || ''), { names, words } = formLands || formLandsRead(), found = FORM_COUNTRIES.filter(([, pattern]) => pattern.test(said)).map(([name]) => name);
+  for (const [, word] of formWordsOnly(formPlain(said)).matchAll(words)) { const { name, code } = names.get(word); if (!found.includes(name) && !FORM_NOT[code]?.test(said)) found.push(name); }
+  return found;
+}
 // Other words forms use for the same answer. Only words that mean exactly this: "four weeks" is not "one month".
 const FORM_SAME = new Map([['Immediate', ['Immediately', 'Immediately available', 'Available immediately', 'No notice period', 'No notice', 'None']], ['1 week', ['One week', '7 days']], ['2 weeks', ['Two weeks', '14 days', 'Fortnight']],
   ['1 month', ['One month', '30 days']], ['2 months', ['Two months', '60 days']], ['3 months', ['Three months', '90 days']],
@@ -69,8 +93,10 @@ function formPhoneWhole({ phone, city }) {
   const digits = String(phone || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
   return /^08[35679]\d{7}$/.test(digits) && formIrishTown(city) ? '+353' + digits.slice(1) : digits;
 }
-// Where the customer may work, as far as their saved answers name a country: their locations, else their Irish permission, else their phone.
+// Where the customer may work, as far as their saved answers name a country. Who was asked since 31 December 2026 has said it (lands). For everybody before: their locations, else
+// their Irish permission, else their phone.
 function formHome(bank) {
+  if (bank.lands) return Object.keys(bank.lands).map(formNameOf);
   const named = formCountries(bank.places);
   if (!named.includes('Ireland') && formIrishTown(bank.places)) named.push('Ireland');
   if (named.length) return named;
@@ -78,14 +104,29 @@ function formHome(bank) {
   const phone = formPhoneWhole(bank);
   return FORM_COUNTRIES.filter(([, , code]) => code && phone.startsWith('+' + code)).map(([name]) => name);
 }
+// The country a question is about: the one it names, else that of the job. What somebody may do in Ireland says nothing about Germany, so the saved answers of that country count
+// and no other (formHere). away: its name when it is not the customer's first country. A person's answer is remembered under that name, for that country alone.
+function formAway(bank, words) {
+  const first = bank.lands ? [formNameOf(bank.main)] : formHome(bank), named = formCountries(words), about = named.length ? named : bank.land && first.length ? [formNameOf(bank.land)] : [];
+  return about.find((name) => !first.includes(name)) || '';
+}
+// unsure: the job does not say where it is, and the customer said different things for their countries. Nobody can know which one counts, so a person says it for this form alone.
+function formHere(bank, words) {
+  const away = formAway(bank, words);
+  if (away) return { away, mark: ':' + away, ...(bank.lands?.[formCodeOf(away)] || {}) };
+  const { land, lands } = bank;
+  if (!lands || land || Object.keys(lands).length < 2 || formCountries(words).length) return { away, mark: '', ...(lands?.[bank.main] || bank) };
+  const all = Object.values(lands), same = Object.fromEntries(Object.keys(all[0]).map((key) => [key, all.every((one) => one[key] === all[0][key]) ? all[0][key] : null]));
+  return { away, mark: '', ...same, unsure: true };
+}
+const formOwn = (here, key) => (here.unsure ? { key: null, own: true } : { key: key + here.mark }); // under which name a person's answer is remembered
 // The country the customer lives in: written beside their city, else an Irish phone together with an Irish permission or a town in Ireland. Never from where they want to work.
 function formLives(bank) {
+  if (bank.lives) return formNameOf(bank.lives);
   const named = formCountries(bank.city).filter((name) => name !== 'EU')[0];
   if (named || !bank.city) return named;
   return formPhoneWhole(bank).startsWith('+353') && (formIrishTown(bank.city) || formHome({ visa: bank.visa })[0] === 'Ireland') ? 'Ireland' : undefined;
 }
-// "Authorised to work where you apply" says nothing about a country the customer does not apply in: such a question is asked, once for each country.
-const formAbroad = (bank, words) => formCountries(words).find((name) => !formHome(bank).includes(name)) || null;
 const formYesNo = (value) => ({ yes: true, no: false }[value]);
 const formSubject = (bank, words) => { const found = FORM_LANGUAGE.exec(words)?.[1].toLowerCase(); return found && { name: found, level: (bank.languages || []).find((entry) => String(entry?.language).trim().toLowerCase() === found)?.level }; };
 
@@ -93,25 +134,25 @@ const formSubject = (bank, words) => { const found = FORM_LANGUAGE.exec(words)?.
 // other words), date, amount, year, place, country, dial, heard, decline. Nothing in it: the saved answers do not say it, and a person is asked.
 // key: the name the person's answer is remembered under, when it is not that of the rule; null: under the words of the question.
 const FORM_RULES = [
-  ['dial', /country (?:calling |phone |dial(?:l?ing)? )?code|phone (?:country|code)|dial(?:l?ing)? code|calling code/i, (b) => ({ dial: formPhoneWhole(b) })],
+  ['dial', /country (?:calling |phone |dial(?:l?ing)? )?code|phone (?:country|code)|dial(?:l?ing)? code|calling code/i, (b) => ({ dial: formPhoneWhole(b), from: formLives(b) })],
   // Said by a person when the full name can be read in more than one way (applydeskFormNames), once for all forms, whatever a form calls the box.
   ['first-name', /^(?:your |legal )?(?:(?:first|given)[ -]?names?|forenames?)(?: ?\(s\))?$/i, () => ({})],
   ['last-name', /^(?:your |legal )?(?:(?:last|family)[ -]?names?|surnames?)(?: ?\(s\))?$/i, () => ({})],
-  ['visa-until', /(?:visa|permit|permission|stamp|\birp\b|leave to remain|work authori[sz]ation)\b.{0,60}(?:expir|valid until|end date|run out)|expir\w*(?: date)? (?:of|on) (?:your |the )?(?:current )?(?:visa|permit|permission|stamp|irp)/i, (b) => ({ date: formComing(b.visaUntil) })],
+  ['visa-until', /(?:visa|permit|permission|stamp|\birp\b|leave to remain|work authori[sz]ation)\b.{0,60}(?:expir|valid until|end date|run out)|expir\w*(?: date)? (?:of|on) (?:your |the )?(?:current )?(?:visa|permit|permission|stamp|irp)/i, (b, words) => { const here = formHere(b, words); return { ...formOwn(here, 'visa-until'), date: formComing(here.visaUntil) }; }],
   ['sponsorship', /sponsor/i, (b, words) => {
-    const needs = { needs: true, no: false }[b.sponsorship], abroad = formAbroad(b, words), right = FORM_RIGHT.test(words);
+    const here = formHere(b, words), needs = { needs: true, no: false }[here.sponsorship], right = FORM_RIGHT.test(words);
     // "Can you work here without sponsorship?" turns the answer round.
     const without = /without (?:[\w'-]+ ){0,6}sponsor|\bi (?:do|will|would) not (?:[\w'-]+ ){0,4}(?:require|need) (?:[\w'-]+ ){0,6}sponsor/i.test(words);
-    const key = 'sponsorship' + (without ? '-none' : '') + (abroad ? ':' + abroad : '');
+    const mine = formOwn(here, 'sponsorship' + (without ? '-none' : ''));
     if (!without && (/\bor (?:do|will|would) you\b/i.test(words) || (right && !/requir|need/i.test(words)))) return { key: null };
-    if (abroad || needs === undefined) return { key };
-    if (!without) return { key, yesNo: needs };
-    return { key, yesNo: needs ? false : right && b.authorised !== 'yes' ? undefined : true };
+    if (needs === undefined) return mine;
+    if (!without) return { ...mine, yesNo: needs };
+    return { ...mine, yesNo: needs ? false : right && here.authorised !== 'yes' ? undefined : true };
   }],
   ['right-to-work', FORM_RIGHT, (b, words) => {
     if (/restrict|limit|condition|which|what (?:type|kind|visa|permit)|how long|basis/i.test(words)) return { key: null };
-    const abroad = formAbroad(b, words);
-    return abroad ? { key: 'right-to-work:' + abroad } : { yesNo: formYesNo(b.authorised) };
+    const here = formHere(b, words);
+    return { ...formOwn(here, 'right-to-work'), yesNo: formYesNo(here.authorised) };
   }],
   ['relocate', /relocat/i, (b, words) => (/assist|support|package|help|cost|budget/i.test(words) || (/\bor\b/i.test(words) && b.relocate !== 'yes') ? { key: null } : { yesNo: formYesNo(b.relocate) })],
   // A licence is not a clean one, nor a car.
@@ -127,11 +168,11 @@ const FORM_RULES = [
   ['school', /^(?:school|university|college|institution)(?: name)?$|name of (?:your )?(?:school|university|college|institution)|which (?:school|university|college)|(?:college|school) or university|university or (?:college|school)/i, (b) => ({ text: b.school })],
   ['study-subject', /field of study|area of study|course of study|^(?:discipline|major|subject)$|(?:degree|study) subject|what did you study/i, (b) => ({ text: b.subject })],
   ['study-year', /graduat\w* year|year of graduation|year (?:you )?(?:graduated|finished|completed)|(?:when|what year|which year) did you graduate/i, (b) => ({ year: b.year })],
-  ['visa-type', /visa (?:type|status)|immigration status|residen(?:ce|cy) (?:status|permission)|which stamp|type of (?:work )?(?:permit|visa)|current (?:permit|visa)/i, (b) => ({ text: b.visa })],
+  ['visa-type', /visa (?:type|status)|immigration status|residen(?:ce|cy) (?:status|permission)|which stamp|type of (?:work )?(?:permit|visa)|current (?:permit|visa)/i, (b, words) => { const here = formHere(b, words); return { ...formOwn(here, 'visa-type'), text: here.permit || here.visa, any: here.permit ? [here.visa] : [] }; }],
   ['current-pay', /(?:current|present|last) (?:annual |base |gross )*(?:salary|pay|compensation|remuneration|package)/i, () => ({ key: null })],
-  ['minimum-pay', /(?:minimum|lowest) (?:acceptable |annual |base |gross )*(?:salary|pay)/i, (b, words) => (formEuroYear(words) ? { amount: b.minimumPay } : { key: null })],
+  ['minimum-pay', /(?:minimum|lowest) (?:acceptable |annual |base |gross )*(?:salary|pay)/i, (b, words) => formPay(b, words, 'minimum-pay', 'minimumPay')],
   ['expected-pay', /(?:expected|desired|target|preferred|required) (?:annual |base |gross |yearly )*(?:salary|pay|compensation|remuneration)|(?:salary|pay|compensation|remuneration) (?:expectation|requirement|aspiration)/i,
-    (b, words) => (formEuroYear(words) ? { amount: b.pay } : { key: null })],
+    (b, words) => formPay(b, words, 'expected-pay', 'pay')],
   ['language', /(?=.*(?:level|proficien|fluen|speak|command|written|spoken))/i, (b, words) => {
     const about = formSubject(b, words);
     if (!about) return null;
@@ -151,26 +192,52 @@ const FORM_RULES = [
   // Whoever finished a degree is of age. Anything less says nothing about it.
   ['over-18', /(?:over|at least|above|aged?) (?:the age of )?18|18 (?:years|or (?:older|over))/i, (b) => ({ yesNo: FORM_DEGREES.indexOf(b.education) >= 2 && b.year && b.year <= Number(formToday().slice(0, 4)) ? true : undefined })],
 ];
-// The saved pay is in euro for a year. Any other question about pay is another question.
-function formEuroYear(words) { return !/\bhour|\bdaily\b|\bday rate|per day|month|weekly|per week|£|\bgbp\b|\$|\busd\b|sterling|dollar|\bchf\b|₹|\binr\b/i.test(words); }
+// The saved pay is for a year, in the money of its country. Any other question about pay is another question: by the hour, in lakhs, in another money.
+const FORM_OTHER_PAY = /\bhour|\bdaily\b|\bday rate|per day|month|weekly|per week|\blpa\b|\blakhs?\b|\blacs?\b|crore|in thousands|\(k\)/i;
+const FORM_MONEY = [['EUR', /€|\beur\b|\beuros?\b/i], ['GBP', /£|\bgbp\b|sterling/i], ['CHF', /\bchf\b/i], ['INR', /₹|\binr\b/i], ['BRL', /R\$/], ['PLN', /zł|zloty/i], ['TRY', /₺/], ['ILS', /₪/], ['VND', /₫/], ['PHP', /₱/], ['THB', /฿/], ['NGN', /₦/], ['UAH', /₴/], ['KRW', /₩/]];
+let formMoneyCodes = null;
+// '' when it names none. A dollar is that of the job's country when it has one, else the American one.
+function formMoney(words, land) {
+  const sign = FORM_MONEY.find(([, pattern]) => pattern.test(words))?.[0];
+  if (sign) return sign;
+  formMoneyCodes ??= new RegExp('\\b(?:' + [...new Set([...LAND.values()].map(({ money }) => money))].filter((code) => code !== 'ALL').join('|') + ')\\b'); // "ALL" is a word before it is the money of Albania
+  const code = formMoneyCodes.exec(words)?.[0], home = landMoney(land);
+  return code || (/\$|dollar/i.test(words) ? (/^(?:USD|AUD|CAD|NZD|SGD|HKD|TWD|JMD|TTD|BBD|BSD|BMD|KYD|BZD|FJD|GYD|SRD|NAD|LRD|BND)$/.test(home) ? home : 'USD') : '');
+}
+function formPay(bank, words, key, name) {
+  if (FORM_OTHER_PAY.test(words)) return { key: null };
+  // Computers of the team with an older program get no money with the answers: those were all in euro.
+  const here = formHere(bank, words), named = formMoney(words, bank.land), money = named || landMoney(formCodeOf(here.away)) || (bank.land ? landMoney(bank.land) : '') || here.money || 'EUR';
+  if (money === (here.money || 'EUR') && !(here.away && !here.money)) return { ...formOwn(here, key), amount: here[name] };
+  return here.unsure ? { key: null, own: true } : { key: key + here.mark + (named && named !== landMoney(bank.land || bank.main || 'IE') ? ' ' + named : '') };
+}
+
+// The saved answers for the country of a job, in the shape they are saved in. Who was never asked for their countries said them for home: at a job in another country they do not count.
+function formAnswersAt(profile, land) {
+  if (landSaid(profile)) return landOf(profile, land);
+  return formAway(applydeskFormBank(profile, land), '') ? { ...profile, ...Object.fromEntries(LAND_ANSWERS.filter((key) => key !== 'locations').map((key) => [key, null])) } : profile;
+}
 
 // The customer's own labels for three of the saved answers. form-details.mjs shows them to the team.
 const FORM_VISA_LABELS = new Map([['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
-  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['citizen', 'Citizen or permanent resident where I want to work'], ['other', 'Other']]);
+  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['citizen', 'Citizen or permanent resident where I want to work'], ['other', 'Other'], ['none', 'No permission yet']]);
 const FORM_NOTICE_LABELS = new Map([['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']]);
 const FORM_EDUCATION_LABELS = new Map([['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', 'Bachelor\'s degree'],
   ['master', 'Master\'s degree'], ['phd', 'PhD'], ['other', 'Other']]);
 
 // The customer's saved answers in the words forms use (customerKnownAnswers). Nothing is invented: an answer the customer did not give is
-// left out, and a question that needs it goes to a person.
-function applydeskFormBank(profile = {}) {
+// left out, and a question that needs it goes to a person. land: the country of the job, by its two letters; '' when nobody can say.
+function applydeskFormBank(profile = {}, land = '') {
   const pick = (map, key) => (map.get(profile[key]) ?? null), text = (key) => String(profile[key] ?? '').trim() || null;
-  const whole = (key) => (Number.isSafeInteger(Number(profile[key])) && Number(profile[key]) > 0 ? Number(profile[key]) : null);
-  return { authorised: profile.authorised || null, sponsorship: profile.sponsorship || null, relocate: profile.relocate || null,
-    drivingLicence: profile.drivingLicence || null, notice: pick(FORM_NOTICE_LABELS, 'noticePeriod'), education: pick(FORM_EDUCATION_LABELS, 'educationLevel'),
-    visa: pick(FORM_VISA_LABELS, 'visaType'), diversity: profile.diversity || 'prefer-not',
-    phone: formPhone(profile.phone), city: text('city'), places: text('locations'), start: text('startDate'), visaUntil: text('visaExpiry'), pay: whole('expectedPay'), minimumPay: whole('minimumPay'),
-    school: text('educationSchool'), subject: text('educationSubject'), year: whole('educationYear'), modes: text('workModes'), languages: Array.isArray(profile.languages) ? profile.languages : [] };
+  const whole = (value) => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null), main = profile.country || 'IE';
+  // What counts in one country alone: permission, pay and its money.
+  // permit: "Other" by its name ("EU Blue Card"), when the note is no longer than a name.
+  const inLand = (one, code) => ({ authorised: one.authorised || null, sponsorship: one.sponsorship || null, visa: FORM_VISA_LABELS.get(one.visaType) ?? null, permit: (one.visaType === 'other' && /^.{3,60}$/.exec(String(one.workRight ?? '').trim())?.[0]) || null, visaUntil: String(one.visaExpiry ?? '').trim() || null,
+    pay: whole(one.expectedPay), minimumPay: whole(one.minimumPay), money: landMoney(code) });
+  return { ...inLand(profile, main), land: LAND.has(land) ? land : null, main, lives: profile.lives || null, lands: landSaid(profile) ? Object.fromEntries(landsOf(profile).map((code) => [code, inLand(landOf(profile, code), code)])) : null,
+    relocate: profile.relocate || null, drivingLicence: profile.drivingLicence || null, notice: pick(FORM_NOTICE_LABELS, 'noticePeriod'), education: pick(FORM_EDUCATION_LABELS, 'educationLevel'), diversity: profile.diversity || 'prefer-not',
+    phone: formPhone(profile.phone), city: text('city'), places: text('locations'), start: text('startDate'),
+    school: text('educationSchool'), subject: text('educationSubject'), year: whole(profile.educationYear), modes: text('workModes'), languages: Array.isArray(profile.languages) ? profile.languages : [] };
 }
 
 // The name for the boxes of a form: [{ key, label, value }]. "Riya Test" and "Seán Ó Súilleabháin" read one way only. In "María José García" and "Sai Teja Reddy Konda"
@@ -181,6 +248,29 @@ function applydeskFormNames(full) {
   if (!name) return [];
   const sure = !rest.length || FORM_LAST_NAME.test(rest.join(' '));
   return [...(sure && rest.length ? [{ key: 'last-name', label: 'Last name', value: rest.join(' ') }] : []), ...(sure ? [{ key: 'first-name', label: 'First name', value: first }] : []), { key: 'full-name', label: 'Full name', value: name }];
+}
+
+// ---------- Whose details stand in the page ----------
+// Read in the page itself: [{ kind: 'email' | 'phone' | 'name', text }] of the boxes that ask for the person. Those about somebody else (a referee, a manager) are left out.
+const FORM_WHO = `[...document.querySelectorAll('input')].flatMap((one) => {
+  if (['password', 'hidden', 'file', 'checkbox', 'radio', 'submit', 'button', 'search'].includes(one.type) || !one.value.trim()) return [];
+  const label = ((one.labels && one.labels[0] ? one.labels[0].textContent : '') || one.getAttribute('aria-label') || one.placeholder || '').replace(/[*✱]/g, ' ').replace(/\\s+/g, ' ').trim(), code = [one.name, one.id, one.autocomplete].join(' '), words = label + ' ' + code;
+  if (/refer|manager|supervisor|emergency|company|employer|school|universit|college|recruiter|friend|colleague|preferred|nick|middle|maiden|\\bcode\\b|country.?code|extension/i.test(words)) return [];
+  const kind = one.type === 'email' || /e-?mail/i.test(code) ? 'email' : one.type === 'tel' || /^(?:your )?(?:mobile|phone|telephone|cell)(?: ?phone)?(?: number| no.?)?$/i.test(label) ? 'phone' : /^(?:your |legal )?(?:first|given|last|family|full)[ -]?names?$|^(?:your )?(?:fore|sur)?name$/i.test(label) ? 'name' : '';
+  return kind ? [{ kind, text: one.value.trim().slice(0, 200) }] : [];
+})`;
+const formLetters = (text) => formWordsOnly(formPlain(text)).split(' ').filter((word) => /\p{L}/u.test(word));
+// The first of them that is not this customer's: { what, text, right }, or null. fields: the customer's own details, said: what the team answered or this program typed.
+function formStranger(boxes, fields, said = []) {
+  const own = (key) => String(fields.find((one) => one.key === key)?.value ?? '').trim(), known = new Set(said.map((one) => formFold(one)));
+  const names = new Set(['full-name', 'first-name', 'last-name'].flatMap((key) => formLetters(own(key))).concat(['na', 'lnu', 'fnu', 'none'])), digits = (text) => String(text).replace(/\D/g, '').slice(-7);
+  for (const { kind, text } of Array.isArray(boxes) ? boxes : []) {
+    if (known.has(formFold(text))) continue;
+    if (kind === 'email' && own('email') && /^[^@\s]+@[^@\s]+$/.test(text) && text.toLowerCase() !== own('email').toLowerCase()) return { what: 'email address', text, right: own('email') };
+    if (kind === 'phone' && own('phone') && digits(text).length === 7 && digits(text) !== digits(own('phone'))) return { what: 'phone number', text, right: own('phone') };
+    if (kind === 'name' && own('full-name') && !text.includes('@') && !formLetters(text).every((word) => names.has(word) || word.length === 1)) return { what: 'name', text, right: own('full-name') };
+  }
+  return null;
 }
 
 // What is asked: the one question of a longer text. "We do not offer sponsorship. Are you authorised to work here?" asks about the second.
@@ -229,9 +319,9 @@ function formOption(options, want) {
     const phone = String(want.dial).replace(/[^\d+]/g, '').replace(/^00/, '+');
     if (!/^\+\d/.test(phone)) return null;
     const codes = list.map((o) => [o, /\+\s?(\d{1,4})\b/.exec(o)?.[1]]).filter(([, code]) => code && phone.startsWith('+' + code));
-    const longest = Math.max(0, ...codes.map(([, code]) => code.length));
-    return codes.length ? formOnly(codes.filter(([, code]) => code.length === longest).map(([o]) => o))
-      : formOnly(list.filter((o) => FORM_COUNTRIES.some(([name, , code]) => code && phone.startsWith('+' + code) && formCountries(o).includes(name))));
+    const longest = Math.max(0, ...codes.map(([, code]) => code.length)), fits = codes.filter(([, code]) => code.length === longest).map(([o]) => o);
+    const named = codes.length ? fits : list.filter((o) => formCountries(o).some((name) => { const dial = formLands.codes.get(formCodeOf(name))?.dial; return dial && phone.startsWith('+' + dial); }));
+    return formOnly(named) ?? (want.from ? formOnly(named.filter((o) => formCountries(o).includes(want.from))) : null); // +1 is the USA, Canada and Jamaica, +44 also Jersey: the one they live in
   }
   if (want.place) {
     const [town, ...rest] = formFold(want.place).split(',').map((part) => part.trim()), land = formCountries(rest.join(' ')).concat(want.home || []);
@@ -284,10 +374,12 @@ function formPutPerson(q, answer) {
 
 // What the saved answers say to one question: { label, key, want, own }. want: null when no rule knows it. own: only for this form.
 const FORM_KEY_MAX = 200;
+const FORM_GROUND = /visa|permit|permission|citizen|nationalit|resid|passport|authori[sz]|eligib|entitle|right to|sponsor|relocat|commut|travel|locat|based|\blive|countr|salar|\bpay\b|compensat|remunerat|\btax|clearance|licen[cs]e/i;
 function formReading(q, bank, company = '') {
   const label = formClean(q.label).slice(0, 300), words = formAsked(label), about = formWordsOnly(company);
   const consent = FORM_CONSENT.test(label), own = consent || q.long === true || FORM_OWN.test(label) || Boolean(about && (' ' + formWordsOnly(label) + ' ').includes(' ' + about + ' '));
-  const plain = ('w:' + formWordsOnly(label)).slice(0, FORM_KEY_MAX);
+  // What a person says about papers, places and pay at a job in another country counts for that country alone.
+  const away = FORM_GROUND.test(label) ? formAway(bank, words || label) : '', plain = ('w:' + (away ? away.toLowerCase() + ': ' : '') + formWordsOnly(label)).slice(0, FORM_KEY_MAX);
   if (!label || FORM_PRIVATE.test(label) || ['file', 'odd'].includes(q.kind)) return { label, key: plain, want: null, own: true, byHand: true };
   if (consent && q.kind === 'checkbox') return { label, key: plain, want: null, own: true, consent: true }; // consent is a person's to give, every time
   // A list of phone codes says so itself, whatever it is called ("Country" beside the phone number).
@@ -295,7 +387,7 @@ function formReading(q, bank, company = '') {
   const rule = codes >= 2 && codes >= (q.options || []).length / 2 ? FORM_RULES[0] : words && FORM_RULES.find(([, pattern, read]) => pattern.test(words) && read(bank, words, q) !== null);
   if (!rule) return { label, key: plain, want: null, own };
   const want = rule[2](bank, words || label, q);
-  if (want.place) want.home = formHome(bank);
+  if (want.place) want.home = bank.lives ? [formNameOf(bank.lives)] : formHome(bank);
   const key = want.key === undefined ? rule[0] : want.key;
   return { label, key: key || plain, want, own: key ? false : own || Boolean(want.own), rule: rule[0] };
 }

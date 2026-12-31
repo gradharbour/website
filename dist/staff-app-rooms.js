@@ -1,6 +1,6 @@
 // "Rooms" in the ApplyJet app (docs/APPLYJET-APP.md, "Rooms"): the way of every job of every customer from found to sent, side by side. At the top the goal of the day of each customer,
 // over the first two rooms the rule of the door to the next one. A card that goes on flies to its next room. What the server says comes from server/app-rooms.mjs; the forms, live, from the host.
-import { ago, button, chip, dayWords, el, empty, face, firstName, icon, many, meter, note, place, round, sheet, sure, timeWords, toast, toggle } from '/staff-app-kit.js';
+import { ago, button, chip, dayWords, el, empty, face, firstName, icon, many, meter, moves, note, place, round, sheet, sure, timeWords, toast, toggle, uncounted } from '/staff-app-kit.js';
 import { score } from '/staff-app-turn.js';
 
 const ROOMS = { found: ['1', 'Jobs found', 'Found'], cv: ['2', 'CV for each job', 'CVs'], apply: ['3', 'Applying', 'Applying'], you: ['4', 'Needs you', 'You'], sent: ['5', 'Sent today', 'Sent'] }; // number, name, and the short one for a phone
@@ -349,7 +349,7 @@ export function rooms(app) {
   for (const end of ['pointerup', 'pointercancel']) addEventListener(end, release, true);
   addEventListener('blur', (event) => { if (event.target === window) release(); });
   for (const move of ['pointermove', 'wheel', 'scroll']) node.addEventListener(move, () => { used = Date.now(); }, { capture: true, passive: true });
-  node.addEventListener('click', (event) => { if (event.detail && performance.now() - shifted < STILL) { event.stopImmediatePropagation(); event.preventDefault(); } }, true);
+  node.addEventListener('click', (event) => { if (event.detail && performance.now() - shifted < STILL) uncounted(event); }, true);
   const under = () => { const it = spot && document.elementFromPoint(...spot), box = it?.closest('.slot, .goal'); return box && node.contains(box) ? [box.dataset.job, box.dataset.customer, box.matches('.slot') && it.closest('button')?.textContent].join('|') : ''; };
   function soon() {
     since ||= Date.now(); clearTimeout(timer);
@@ -410,6 +410,7 @@ export function rooms(app) {
     if (wrong) place(trouble, [wrong, !data], () => (data ? note(wrong, 'stop') : empty('The rooms do not open', wrong, button('Try again', 'main', () => read()))));
     if (!data) return;
     const at = under(), before = rects(), by = Map.groupBy(all(), (card) => card.room);
+    moves(); // a card that goes on takes the others along
     for (const one of cards.values()) one.seen = false;
     drawStrip();
     if (insight) { tiles.get(insight)?.node.scrollIntoView({ block: 'nearest', inline: 'nearest' }); insight = ''; }

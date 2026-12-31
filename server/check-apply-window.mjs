@@ -186,7 +186,7 @@ const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town:
   'practice-priya': { first: 'Priya', last: 'Muster', phone: '3', town: 'Galway, Ireland', python: 'Yes', notice: ['long', '3 months', '3 months'], pay: '55000', move: 'No', visa: 'Stamp 4', school: 'Example Institute', year: '2020', tools: 'Dotdigital', english: 'Advanced', licence: 'No', title: 'Support Engineer' } };
 async function compare(one) {
   const has = await inChrome(one.person, one.tab, 'window.filled()'), me = WHO[one.person], full = me.first + ' ' + me.last, mail = me.first.toLowerCase() + '@example.com', phone = '+353 85 000 000' + me.phone, cv = me.first + '-' + me.last + '-CV.pdf';
-  const want = { aldermoor: { first: me.first === 'Liam' ? 'Liam J.' : me.first, last: me.last, email: mail, phone, cv, dial: 'Ireland +353', town: me.town, letter: me.first + '-' + me.last + '-Letter.pdf', right: 'Yes', sponsor: 'No', python: me.python },
+  const want = { aldermoor: { first: me.first === 'Liam' ? 'Liam Quentin' : me.first, last: me.last, email: mail, phone, cv, dial: 'Ireland +353', town: me.town, letter: me.first + '-' + me.last + '-Letter.pdf', right: 'Yes', sponsor: 'No', python: me.python },
     brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
     'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
     fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa, adult: 'Yes', heard: 'Job posting' }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
@@ -266,8 +266,10 @@ try {
   await press('Stop'); await says('Stops'); await drop('hold');
   const stopped = await becomes(liam, 'paused', 8000);
   await says('Stopped. What is filled in stays');
-  await inChrome('practice-liam', stopped.tab, `(() => { const box = document.querySelector('[name=first]'); box.value = 'Liam J.'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await inChrome('practice-liam', stopped.tab, `(() => { const box = document.querySelector('[name=first]'); box.value = 'Liam Quentin'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await press('Go on');
+  // Another name than the customer's stops the form. Somebody who knows that it is theirs, a second name, says so, and it goes on.
+  const second = await becomes(liam, 'stop'); assert.deepEqual([second.reason, second.note], ['mixed', 'Another name stands in this form: Liam Quentin']); await page.sees('.form-say .small', 'It has to be Liam Sample.'); await press('This is right');
   // What no fact proves is asked here, and only a whole answer goes into the form.
   assert.deepEqual((await becomes(liam, 'ask')).asks.map((one) => one.question), ['Have you used Python at work?']);
   await press('Fill it in'); await toasted('Every question needs an answer.');
@@ -490,6 +492,12 @@ try {
   }
   // Somebody looks at a form from another device: whoever sits here can end it.
   await page.click('.notes button' + named('End the live look of Olga Owner')); assert.equal(await page.run('globalThis.ended'), true);
+  // The page comes beside the app in the very moment in which somebody presses an answer. The app gets another shape then, but not under the finger: the press counts.
+  await forms(`const show = applyjet.desk.show; applyjet.desk.show = (job) => new Promise((done) => { globalThis.comes = async () => { applyjet.desk.show = show; done(await show(job)); }; }); applyjet.open(job(${q(asks)}));`);
+  await page.sees('.form-asks label.pick', 'Less than 1 month'); await page.sees('.form-say', 'A picture of the page stands below.'); await wait(400);
+  const pick = "[...document.querySelectorAll('.form-asks label.pick')].find((one) => one.textContent.trim() === 'Less than 1 month')", aim = await page.run(`(() => { ${pick}.scrollIntoView({ block: 'center' }); const { left, top, height } = ${pick}.getBoundingClientRect(); return { x: left + 24, y: top + height / 2 }; })()`), mouse = (type) => page.ask('Input.dispatchMouseEvent', { type, ...aim, button: 'left', clickCount: 1 });
+  await page.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', ...aim }); await mouse('mousePressed'); await page.run('comes()'); await wait(250); await mouse('mouseReleased');
+  await page.sees('.form-say', 'The page stands beside this window.'); assert.equal(await page.run(`${pick}.querySelector('input').checked`), true, 'an answer that was pressed while the page came beside the app');
   await answer(await job(asks)); await becomes(asks, 'ready'); await back();
   step('beside the app');
 

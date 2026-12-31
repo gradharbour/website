@@ -39,7 +39,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   APPLYDESK_BROWSER: {
     async open({ url }) { const sessionId = 's' + (pages.size + 1); pages.set(sessionId, new URL(url).pathname.slice(1)); return { sessionId }; },
     async look() { return { text: 'Apply for Analyst', flags: [], atReview: true }; },
-    async fill(sessionId, { given }) { const form = pages.get(sessionId); fills.push(form); return { unanswered: FORMS[form].filter((one) => !given.own.has(one.key) && !(one.keep && given.kept.has(one.key))), byHand: BY_HAND[form] || [] }; },
+    async fill(sessionId, { given }) { const form = pages.get(sessionId); fills.push(form); return { unanswered: FORMS[form].filter((one) => !given.own.has(one.key) && !(one.keep && given.kept.has(one.key))), byHand: BY_HAND[form] || [] }; }, async who() { return []; },
     async liveView(sessionId) { return 'https://live.browser.example/view/' + sessionId; }, async submit() { throw new Error('nothing is sent'); }, async close() {},
   } };
 globalThis.fetch = async () => Response.json({ id: 'e' }); // the team's own email: nothing leaves the check

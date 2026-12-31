@@ -72,7 +72,7 @@ const opens = ({ currentTarget }) => { delete currentTarget.dataset.chosen; };
 export const select = (choices, chosen, change, more = {}) => el('select', { onpointerdown: opens, onkeydown: opens, onchange: (event) => { event.currentTarget.dataset.chosen = ''; return Promise.resolve(change(event.currentTarget.value)).catch((error) => toast(error.message, 'stop')); }, ...more }, Object.entries(choices).map(([value, text]) => el('option', { value, text, selected: value === String(chosen ?? '') })));
 
 // ---------- Words ----------
-export const many = (count, one, several = one + 's') => count + ' ' + (count === 1 ? one : several);
+export const many = (count, one, several = one + 's') => count.toLocaleString('en-IE') + ' ' + (count === 1 ? one : several);
 export const initials = (name) => name.replace(/[^\p{L}\s'-]/gu, '').split(/\s+/).filter(Boolean).map((word) => word[0]).slice(0, 2).join('').toUpperCase() || '?';
 export const face = (name, look = '') => el('span', { class: 'face ' + look, 'aria-hidden': 'true', text: initials(name) });
 export const firstName = (name) => name.split(/\s+/)[0];
@@ -115,20 +115,65 @@ export const sure = (title, text, yes, look = 'main') => new Promise((resolve) =
   let said = false;
   const box = sheet(title, el('p', { text }), el('div', { class: 'acts' }, button(yes, look, () => { said = true; box.close(); }), button('Cancel', 'soft', () => box.close())));
   box.classList.add('small-sheet'); box.addEventListener('close', () => resolve(said));
+  box.addEventListener('click', (event) => { if (event.detail > 1) { event.stopImmediatePropagation(); event.preventDefault(); } }, true); // the second half of a double click on what opened it is no answer
 });
 
 // ---------- Drawing again ----------
 // A part of the page is drawn again only when what it shows is different (key). While somebody holds a button down, writes in it or has a list of it open, it waits. What was open
 // stays open, the place in a list stays, and the keyboard stays where it was.
 let held = false, end = 0;
-const waits = new Set();
+const waits = new Set(), HOLDS = 4000; // HOLDS: whoever holds a button down for so long does not press it
 const letGo = () => { clearTimeout(end); held = false; for (const again of [...waits]) { waits.delete(again); again(); } };
-addEventListener('pointerdown', () => { clearTimeout(end); held = true; }, true);
-addEventListener('click', letGo); // the button has done its work by now, and what it changed is there in the same moment
+addEventListener('pointerdown', (event) => { clearTimeout(end); held = !event.button; missed = elsewhere(event); }, true);
+// The browser ticks a choice, sends a form and opens a fold after the click itself, and only while they are on the page: what waits is drawn right after that.
+addEventListener('click', () => { clearTimeout(end); end = setTimeout(letGo); });
 for (const name of ['pointerup', 'pointercancel', 'blur']) addEventListener(name, (event) => { if (name === 'blur' && event.target !== window) return; clearTimeout(end); end = setTimeout(letGo, 60); }, true); // a finger that moved: no click comes
+// What comes from outside, an answer of the server or a form that went on, changes the page only after this: when a press has done its work, and with what stands where written down.
+export async function calm() {
+  if (held) await new Promise((done) => { waits.add(done); setTimeout(done, HOLDS); });
+  moves();
+}
 const placed = new WeakMap(), wishes = new WeakMap();
 // How a button is known when its part is drawn again. data-look: one whose word changes, as Show and Hide.
 const markOf = (one) => one.dataset.look || one.getAttribute('aria-label') || one.textContent;
+
+// ---------- A press and a page that moves ----------
+// News come at any moment, also in the one when somebody presses. Nobody sees a change sooner than SEEN ms, so a press in that time was meant for what stood at this spot before. When
+// something else stands there now, it does not count, and the app says so. moves(): called before anything goes to another place; it writes down what stands where. What came within one
+// STEP is one move. Several lists are kept, for what stood there SEEN ms ago counts, however often something else moved since.
+const SEEN = 300, STEP = 100, PRESSED = 'a, button, label, summary', MOVED = 'The page moved just then. Press again.';
+let stood = [], missed = false;
+// Whose button it is, and which: by its words without their numbers, which change while it is read. A whole tile or cell of a table is known by its place in its row.
+const known = (one) => {
+  const row = one.closest('[data-job], [data-customer], [data-form], li, .line, .card'), said = one.dataset.look || one.getAttribute('aria-label') || (one.className && !one.matches('.btn, .fold *') && one.tagName === 'BUTTON' ? one.className.split(' ')[0] + [...one.parentElement.children].indexOf(one) : one.textContent);
+  return (row ? row.dataset.job || row.dataset.customer || row.dataset.form || row.querySelector('b, h1, h2, h3')?.textContent || '' : '') + '|' + said.replace(/\d+/g, '');
+};
+export function moves() {
+  const now = performance.now();
+  if (now - (stood.at(-1)?.at ?? -STEP) < STEP) return;
+  const list = [...top().querySelectorAll(PRESSED)].map((one) => [one, one.getBoundingClientRect()]).filter(([, box]) => box.width && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth);
+  stood = [...stood.filter((one) => now - one.at < SEEN), { at: now, list: list.map(([one, box]) => ({ one, box, name: known(one) })) }];
+}
+function elsewhere({ target, clientX: x, clientY: y }) {
+  const since = performance.now() - SEEN, then = stood.find((was) => was.at > since), one = then && !target.matches?.('input:not([type=checkbox], [type=radio]), textarea, select') && (target.closest?.('label') || target.closest?.(PRESSED));
+  if (!one) return false;
+  const name = known(one);
+  return !then.list.some((was) => (was.one === one || was.name === name) && x >= was.box.left && x <= was.box.right && y >= was.box.top && y <= was.box.bottom);
+}
+// The window got another width: everything stands somewhere else, and no list says where.
+let wide = innerWidth;
+addEventListener('resize', () => { if (innerWidth === wide) return; wide = innerWidth; stood = [{ at: performance.now(), list: [] }]; });
+export function uncounted(event) {
+  event.stopImmediatePropagation(); event.preventDefault();
+  if (event.detail === 1) toast(MOVED);
+  dispatchEvent(new Event('gh:missed'));
+}
+// A key, and a press by a program, name what they press: they count always (detail is 0). The second half of a double click is no new press, so nothing is said about it.
+addEventListener('click', (event) => {
+  if (!missed || !event.detail) { const said = document.getElementById('app-toast'); if (said?.textContent === MOVED) said.hidden = true; return; } // pressed again: that is done
+  uncounted(event);
+}, true);
+
 export function place(box, key, build) {
   const word = typeof key === 'string' ? key : JSON.stringify(key), wish = {}, later = () => { if (wishes.get(box) === wish) place(box, key, build); }; // one that waited never draws over a newer one
   wishes.set(box, wish);
@@ -136,6 +181,7 @@ export function place(box, key, build) {
   if (held) { waits.add(later); return false; }
   const at = document.activeElement, mine = at && box.contains(at) && at !== box, typing = mine && at.matches('input:not([type=checkbox], [type=radio]), textarea, select:not([data-chosen])');
   if (typing) { at.addEventListener('blur', () => setTimeout(later, 80), { once: true }); return false; }
+  moves();
   const mark = mine ? markOf(at) : null, open = [...box.querySelectorAll('details[open]')].map((one) => one.dataset.keep), rolls = [...box.querySelectorAll('[data-rolls]')].map((one) => [one.dataset.rolls, one.scrollTop, one.scrollLeft]), high = box.scrollTop;
   placed.set(box, word);
   box.replaceChildren(...[build()].flat(3).filter(Boolean));

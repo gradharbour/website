@@ -25,9 +25,10 @@ import { accountTab } from '/staff-customer-account.js';
 import { timelineTab } from '/staff-timeline.js';
 
 // Each tab: its name in an address, its label, its module, and the answers it needs first.
-const TABS = [['overview', 'Overview', overviewTab, ['board', 'progress', 'file']], ['jobs', 'Pipeline', jobsTab, ['progress']], ['timeline', 'Timeline', timelineTab, ['timeline']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
-  ['services', 'Services', servicesTab, ['services', 'progress']], ['resume', 'CVs', cvsTab, ['file', 'progress']], ['emails', 'Emails & reports', mailTab, ['file']],
-  ['account', 'Account', accountTab, ['connections', 'vault', 'file', 'job-mailbox']]];
+// What a tab is made of: the answers it asks for, and of the large ones only what it shows. News about anything else is none for whoever is at work in it.
+const TABS = [['overview', 'Overview', overviewTab, ['board', 'progress', ['file', ({ customer, linkedin, tasks, before }) => [customer.phone, linkedin, tasks, before]]]], ['jobs', 'Pipeline', jobsTab, ['progress']], ['timeline', 'Timeline', timelineTab, ['timeline']],
+  ['details', 'Details', detailsTab, ['details-checklist', 'application-service']], ['services', 'Services', servicesTab, ['services', 'progress']], ['resume', 'CVs', cvsTab, [['file', ({ resumes }) => resumes], 'progress']], ['emails', 'Emails & reports', mailTab, ['file']],
+  ['account', 'Account', accountTab, ['connections', 'vault', ['file', ({ account, service }) => [account, service.history]], 'job-mailbox']]];
 const PLACE = '#customers?';
 // These answers have the record inside a key of the same name.
 const INSIDE = new Set(['file', 'autopilot']);
@@ -207,7 +208,7 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
     box.showModal();
   }
   // The answers of the first tab are asked for at the same time as the customer.
-  if (pane.id) for (const need of TABS.find(([name]) => name === win.tab)?.[3] || []) pane.ask(need).catch(() => {});
+  if (pane.id) for (const need of TABS.find(([name]) => name === win.tab)?.[3] || []) pane.ask([need].flat()[0]).catch(() => {});
   if (!row) {
     at('head').replaceChildren(el('h2', { id: 'cd-ws-title', text: 'Loading…' }), act('Close', () => box.close(), { class: 'button secondary compact cd-ws-close' }));
     at('tabs').replaceChildren();
@@ -234,15 +235,15 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
   if (win.tab === 'overview') showNews();
 }
 
-// A change here or on another screen: this customer's line is asked for again. The tab that saved something shows it itself. When it was
+// A change here or on another screen: this customer's line is asked for again. The tab that saved something shows it itself (own). When it was
 // somebody else (live) and the answers of the open tab are other ones now, the tab is drawn again as long as nobody did anything in it. After
 // that it stays as it is, with what was typed and opened in it, and a line under the tabs offers what is new.
 const needs = () => TABS.find(([id]) => id === win.tab)[3];
-const answersOf = (pane, parts) => Promise.all(parts.map((part) => pane.ask(part).then(JSON.stringify, () => null)));
+const answersOf = (pane, parts) => Promise.all(parts.map((one) => { const [part, shown = (answer) => answer] = [one].flat(); return pane.ask(part).then((answer) => JSON.stringify(shown(answer)), () => null); }));
 async function follow({ detail, timeStamp }, old = null) {
   const { pane } = win;
   if (!pane?.row || (detail?.id !== pane.id && !detail?.all)) return;
-  const [tab, parts] = [win.tab, detail.live ? needs() : []];
+  const [tab, parts] = [win.tab, detail.live && !detail.own ? needs() : []];
   const rowOf = () => (tab === 'overview' ? JSON.stringify(pane.row) : ''); // the Overview shows the line itself too
   const before = old?.tab === tab ? old.before : [rowOf(), ...await answersOf(pane, parts)];
   // News is told once. When the server does not answer now, it is asked again as soon as it is heard again.
@@ -251,7 +252,8 @@ async function follow({ detail, timeStamp }, old = null) {
   try { pane.row = await customerRow(pane.id, timeStamp); } catch { later(); return; }
   if (win.pane !== pane) return;
   paintHeadAgain(pane);
-  if (!detail.live) return;
+  // The next news is compared with what the tab shows since this save: asked for now, not when that news is here already.
+  if (!detail.live || detail.own) { answersOf(pane, needs()); return; }
   const now = [rowOf(), ...await answersOf(pane, parts)];
   if (now.includes(null)) { later(); return; }
   if (win.pane !== pane || win.tab !== tab || now.every((answer, index) => answer === before[index])) return;

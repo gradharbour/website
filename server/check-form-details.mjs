@@ -152,7 +152,7 @@ const savedService = sql.prepare('SELECT mode, profile_json FROM application_per
 assert.equal(savedService.mode, 'active');
 const savedAnswers = JSON.parse(savedService.profile_json);
 for (const [key, value] of Object.entries(answers)) assert.deepEqual(savedAnswers[key], value, key);
-assert.deepEqual((await call('/api/me/details', { headers: customer })).answers, { ...shared, ...own }, 'the customer sees every answer as typed');
+assert.deepEqual((await call('/api/me/details', { headers: customer })).answers, { country: 'IE', lives: '', more: [], ...shared, ...own }, 'the customer sees every answer as typed');
 assert.equal(sql.prepare('SELECT id FROM candidate_cvs WHERE candidate_id = ?').get(customerId).id, cv.id);
 assert.deepEqual(Buffer.from(files.get('candidate-cvs/' + cv.id)), pdf);
 assert.equal(sql.prepare('SELECT message FROM support_messages WHERE candidate_id = ?').get(customerId).message, 'Can you check my LinkedIn headline?');

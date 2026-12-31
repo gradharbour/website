@@ -40,7 +40,8 @@ const quote = (...values) => values.filter((value) => value !== undefined).map((
 
 // In every page: sight(css, text) is the first element of that selector which a person can see, with that text in it when one is given.
 const SIGHT = `globalThis.sight = (css, text) => [...document.querySelectorAll(css)].find((node) => node.checkVisibility({ visibilityProperty: true }) && node.getClientRects().length
-  && (text === undefined || (node.innerText ?? node.textContent).includes(text))) ?? null;`;
+  && (text === undefined || (node.innerText ?? node.textContent).includes(text))) ?? null;
+  addEventListener('gh:missed', () => { globalThis.missed = true; });`; // the ApplyJet app did not count a press: something else stood there a moment ago (dist/staff-app-kit.js)
 
 export async function openBrowser(check, { worker, env, people, flags = [] }) {
   const program = PLACES.find((path) => path && existsSync(path));
@@ -182,12 +183,17 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
         if (performance.now() > end && looks >= LOOKS) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
       }
     }
+    // A press that did not count, because the page moved in the same moment, is made again a moment later, as a person does it.
     async function click(css, text) {
-      const { x, y } = await spotOf(css, text);
-      const at = { x, y, button: 'left', clickCount: 1 };
-      await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      await ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
-      await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+      for (let tries = 1; ; tries += 1) {
+        const { x, y } = await spotOf(css, text);
+        const at = { x, y, button: 'left', clickCount: 1 };
+        await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+        await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+        if (tries > 4 || !await run('globalThis.missed ? !(globalThis.missed = false) : false').catch(() => false)) return;
+        await sleep(320);
+      }
     }
     // Takes hold of an element and lets it go somewhere else, in small steps as a hand does it. halfway() runs before it is let go.
     async function drag(css, text, across, down, halfway = null) {

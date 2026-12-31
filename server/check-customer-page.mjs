@@ -309,7 +309,7 @@ const get = (id) => call(DETAILS, { headers: person(id) });
 const put = (id, values, status = 200) => call(DETAILS, { method: 'PUT', headers: person(id), data: { values } }, status);
 const permission = (id) => one('SELECT * FROM application_permissions WHERE candidate_id = ?', id);
 const profile = (id, table = 'application_permissions') => JSON.parse(one(`SELECT profile_json FROM ${table} WHERE candidate_id = ?`, id)?.profile_json || 'null');
-const FORM = ['name', 'phone', 'city', 'linkedin', 'portfolio', 'visaType', 'visaExpiry', 'authorised', 'sponsorship', 'workRight', 'roles', 'locations', 'workModes', 'seniority',
+const FORM = ['name', 'phone', 'city', 'lives', 'linkedin', 'portfolio', 'country', 'more', 'visaType', 'visaExpiry', 'authorised', 'sponsorship', 'workRight', 'roles', 'locations', 'workModes', 'seniority',
   'expectedPay', 'minimumPay', 'noticePeriod', 'startDate', 'relocate', 'exclusions', 'experience', 'facts', 'skills', 'currentTitle', 'currentEmployer', 'educationLevel',
   'educationSubject', 'educationSchool', 'educationYear', 'languages', 'drivingLicence', 'diversity', 'mail'];
 const contact = { name: 'Riya Test', phone: '+353 85 000 0000', city: 'Dublin', linkedin: '', portfolio: '' };
@@ -499,14 +499,14 @@ for (const [, group, form] of html.matchAll(/<details class="cp-fold"[^>]* data-
     shown.set(control.match(/name="([^"]+)"/)[1], [label.trim(), group, control.includes(' required'), Boolean(small)]);
   }
 }
-for (const [key, label, group, needed] of LIST) if (!['languages', 'mail'].includes(key)) {
+for (const [key, label, group, needed] of LIST) if (!['languages', 'more', 'mail'].includes(key)) { // languages and further countries have rows of their own
   const field = shown.get(key);
   assert.ok(field, key + ' is on the page');
   assert.deepEqual([field[0], field[1]], [label, group], key);
   // The end date and the note depend on the status: the page asks for them when the status does.
   if (!['visaExpiry', 'workRight'].includes(key)) assert.deepEqual([field[2], field[3]], [Boolean(needed), !needed], key + ': needed or optional');
 }
-assert.equal(shown.size, LIST.length - 2, 'and nothing else is asked');
+assert.equal(shown.size, LIST.length - 3, 'and nothing else is asked');
 console.log('Passed Details: saved part by part, checked, kept, and on as soon as everything is there.');
 
 // ---------- 4. What the old page used is gone ----------

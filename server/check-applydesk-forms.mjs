@@ -31,7 +31,7 @@ assert.deepEqual(answersOf(B), { authorised: 'yes', sponsorship: 'no', relocate:
   visa: 'Stamp 1G', diversity: 'prefer-not' }, 'the bank is the saved answers in the words forms use');
 assert.deepEqual(answersOf(bank({})), { authorised: null, sponsorship: null, relocate: null, drivingLicence: null, notice: null, education: null, visa: null,
   diversity: 'prefer-not' }, 'nothing saved: nothing invented');
-assert.ok(Object.entries(bank({})).every(([key, value]) => value === null || (key === 'diversity' && value === 'prefer-not') || (key === 'languages' && !value.length)), 'and nothing in the other details');
+assert.ok(Object.entries(bank({})).every(([key, value]) => value === null || (key === 'diversity' && value === 'prefer-not') || (key === 'languages' && !value.length) || (key === 'main' && value === 'IE') || (key === 'money' && value === 'EUR')), 'and nothing in the other details: a country and its money alone say nothing about anybody');
 const q = (kind, label, options = [], extra = {}) => ({ id: 'q' + label.length + kind, kind, label, options, required: true, answered: false, ...extra });
 const one = (question, b = B) => plan([question], b);
 const pick = (question, b) => one(question, b).answers[0]?.option ?? one(question, b).answers[0]?.value ?? one(question, b).answers[0]?.check ?? null;
@@ -340,7 +340,7 @@ let pageLook = { text: 'Apply', flags: [], atReview: true };
 const browser = {
   async open() { return { sessionId: 'ps-' + crypto.randomUUID().slice(0, 8) }; },
   async look() { return pageLook; },
-  async fill(sessionId, input) { fills.push(input); return fillResult; },
+  async fill(sessionId, input) { fills.push(input); return fillResult; }, async who() { return []; },
   async liveView(sessionId) { return 'https://live.browser.example/view/' + sessionId; },
   async submit() { throw new Error('Submit must never be pressed in this check'); },
   async close() {},
@@ -365,7 +365,7 @@ unanswered: [{ key: 'w:do you hold a forklift licence', question: 'Do you hold a
   { key: 'w:i agree to the privacy notice', question: 'I agree to the privacy notice', kind: 'consent', options: [], keep: false }] };
 const paused = await start('mq1');
 assert.equal(paused.session.state, 'paused');
-assert.deepEqual(fills[0].bank, __probe.bank(FORM), 'the cloud input carries the bank from the customer\'s saved answers');
+assert.deepEqual(fills[0].bank, __probe.bank(FORM, 'IE'), 'the cloud input carries the bank from the customer\'s saved answers, for a job in Ireland');
 const queued = sql.prepare('SELECT state, reason, note, task_id FROM applydesk_queue WHERE match_id = ?').get('mq1');
 assert.deepEqual([queued.state, queued.reason], ['needs-person', 'unreadable']);
 assert.equal(queued.note, 'Answer in Operations, on the Apply queue page (no saved answer, so nothing was guessed): Do you hold a forklift licence?; I agree to the privacy notice');

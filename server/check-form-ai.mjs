@@ -54,6 +54,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
       while (at.page < FORMS[at.form].length && FORMS[at.form][at.page].every(has)) at.page++;
       return { unanswered: (FORMS[at.form][at.page] || []).filter((one) => !has(one)), byHand: [] };
     },
+    async who() { return []; },
     async liveView(sessionId) { return 'https://live.browser.example/view/' + sessionId; }, async submit() { submitted.push(1); throw new Error('nothing is sent'); }, async close() {},
   } };
 

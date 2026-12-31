@@ -181,7 +181,9 @@ try {
       await page.press('Escape');
       await page.gone('.ctl-bulk');
       await page.quiet();
-      assert.deepEqual(asks(page, from), ['POST /api/staff/engine/bulk', 'POST /api/staff/engine/bulk', 'GET /api/staff/engine'], 'preview, result, and the list once');
+      // The live signal comes every five seconds. When it falls into this moment it names 99 changes as one, and the list is read once more for it.
+      const done = asks(page, from), signal = page.requests.slice(from).some((item) => item.includes('/api/staff/changes')); if (signal && done.length === 4) assert.equal(done.pop(), 'GET /api/staff/engine');
+      assert.deepEqual(done, ['POST /api/staff/engine/bulk', 'POST /api/staff/engine/bulk', 'GET /api/staff/engine'], 'preview, result, and the list once');
       assert.match(await page.text('.ctl-strip'), /^4 running 100 blocked/, 'paused, and without a CV nobody can start them again');
     } else {
       // These have a permission, but no CV and no answers: each refusal stands with its name and the reason.

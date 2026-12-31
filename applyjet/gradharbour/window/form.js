@@ -1,6 +1,6 @@
 // One form, in the ApplyJet app on a computer. The real page stands beside it, in the customer's own Chrome: there a person reads it, does the human check and presses Submit. Here stands
 // whose form it is, how far it is, what it asks and what was filled in. When it is sent, the next one that waits for a person comes by itself.
-import { button, chip, el, face, fold, note, place, round, toast } from '/staff-app-kit.js';
+import { button, calm, chip, el, face, fold, moves, note, place, round, toast } from '/staff-app-kit.js';
 import { FORM } from '/staff-app-live.js';
 import { score } from '/staff-app-turn.js';
 
@@ -27,13 +27,13 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
   async function stand(loud = false) {
     const mine = job;
     page = mine.tab;
-    try { const box = await desk.show(mine); if (mine !== job) { if (box && !job) await whole(); return; } near = Boolean(box); beside(near); } catch (error) { if (loud) toast(error.message, 'stop'); }
+    try { const box = await desk.show(mine); await calm(); if (mine !== job) { if (box && !job) await whole(); return; } near = Boolean(box); beside(near); } catch (error) { if (loud) toast(error.message, 'stop'); }
     draw(); shoot();
   }
   async function open(next, paper) {
     const last = job;
     if (next !== last) { said.clear(); picture.removeAttribute('src'); }
-    job = next; page = null; clearTimeout(timer);
+    moves(); job = next; page = null; clearTimeout(timer);
     if (paper?.cv || paper?.score) papers.set(job.id, paper);
     document.body.classList.add('in-form'); node.hidden = false; body.scrollTop = 0; draw();
     if (last && last !== job && !job.tab) await desk.hide(last);
@@ -41,14 +41,14 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
   async function close(back = true) {
     if (!job) return;
     const last = job;
-    job = null; clearTimeout(timer); node.hidden = true; document.body.classList.remove('in-form');
+    moves(); job = null; clearTimeout(timer); node.hidden = true; document.body.classList.remove('in-form');
     await desk.hide(last);
     if (near) { near = false; beside(false); if (back) await whole(); }
   }
   function sent(one) {
     if (one !== job) return;
     draw();
-    timer = setTimeout(() => { if (job !== one) return; const [next] = waits(); if (next) open(next); else { close(); toast('Sent. No other form waits for you.'); } }, NEXT_MS);
+    timer = setTimeout(async () => { await calm(); if (job !== one) return; const [next] = waits(); if (next) open(next); else { close(); toast('Sent. No other form waits for you.'); } }, NEXT_MS);
   }
 
   // ---------- What it asks ----------
@@ -75,7 +75,7 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
   // ---------- What can be pressed ----------
   function acts() {
     const again = (text = 'Go on') => button(text, 'main', () => desk.start([job])), halt = button('Stop', 'soft', () => desk.pause([job])), show = job.tab && !near ? button('Show the page', 'soft', () => stand(true), { sign: 'open' }) : null;
-    return { new: () => [again('Start')], queue: () => [job.held ? again() : halt], work: () => [halt, show], ready: () => [show], sent: () => [], paused: () => [again(), show], stop: () => [again(), show],
+    return { new: () => [again('Start')], queue: () => [job.held ? again() : halt], work: () => [halt, show], ready: () => [show], sent: () => [], paused: () => [again(), show], stop: () => [again(), job.reason === 'mixed' && job.other ? button('This is right', 'soft', () => desk.right(job)) : null, show],
       you: () => (job.reason === 'board' ? [button('Open it by hand', 'main', () => byHand(job.person, { url: job.url }))] : ['by-hand', 'look', 'gone'].includes(job.reason) ? [again(), show] : [show, halt]) }[job.state]?.() || [];
   }
   // Where the page is stands there from the start and always takes its line, so nothing moves under a hand that answers already.
@@ -85,7 +85,9 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
     if (job.tab && job.tab !== page) stand();
     const where = job.tab ? (near ? 'The page stands beside this window.' : 'A picture of the page stands below.') + (job.state === 'ready' ? ' Submit is yours.' : '') : '', who = person(job.person), [word, tone] = FORM[job.state], rest = waits(), paper = papers.get(job.id), typed = [...job.typed.values()], closed = !practice() && !['sent', 'work'].includes(job.state);
     place(head, [rest.length, rest[0]?.id], () => [round('back', 'Back to all customers', () => close()), el('h2', { class: 'grow', text: 'The form' }), rest.length ? button('Next, ' + rest.length + (rest.length === 1 ? ' waits' : ' wait'), 'soft', () => open(rest[0]), { sign: 'next', 'aria-label': 'The next form' }) : null]);
-    place(body, [job.id, job.state, job.note, job.help, job.reason, job.asks.map((one) => one.key), typed.length, job.steps.length, near, Boolean(job.tab), who, paper?.score], () => [
+    place(body, [job.id, job.state, job.note, job.help, job.reason, job.asks.map((one) => one.key), typed.length, job.steps.length, near, Boolean(job.tab), who, paper?.score], () => {
+      shot.hidden = near || !job.tab; // it stands beside the form, so it comes and goes with it
+      return [
       el('div', { class: 'card form-card', 'data-state': job.state }, el('div', { class: 'form-who' }, face(who.name), el('div', { class: 'grow' }, el('b', { text: who.name }), el('span', { class: 'small', text: who.email })), chip(word, tone)),
         el('div', { class: 'form-what' }, el('div', { class: 'grow' }, el('h1', { text: job.company }), el('span', { class: 'small', text: job.title })), paper?.score ? score(paper.score) : null),
         el('div', { class: 'form-say ' + tone }, el('b', { text: job.state === 'sent' ? 'Sent' : job.note || 'It is filled in while you watch. You press Submit.' }), job.help || (where && ['ready', 'you', 'ask'].includes(job.state)) ? el('span', { class: 'small', text: [job.help, ['ready', 'you', 'ask'].includes(job.state) && where].filter(Boolean).join(' ') }) : null),
@@ -93,8 +95,8 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
         el('div', { class: 'acts' }, acts(), paper?.cv ? button('Read the CV', 'link', () => turn().read({ ...paper, id: paper.id, kind: 'decide' })) : null, closed ? button('Job is closed', 'link', async () => { const mine = job; await turn().gone({ kind: 'person', id: mine.role, customer: mine.person }); desk.pause([mine]); const [next] = waits(); if (next) open(next); else close(); }) : null)),
       shot,
       typed.length || job.steps.length ? el('div', { class: 'card' }, typed.length ? part('What it filled in', typed.map((one) => el('li', {}, el('span', { class: 'small', text: one.label }), el('b', { text: one.value.length > 240 ? one.value.slice(0, 240) + '…' : one.value }), one.by === 'details' ? null : el('span', { class: 'small', text: 'From ' + BY[one.by] + (one.proof ? ': “' + one.proof + '”' : '') })))) : null,
-        job.steps.length ? part('Step by step', job.steps.map((one) => el('li', {}, el('span', { class: 'small num', text: clock(one.at) }), el('span', { text: one.text })))) : null) : null]);
-    shot.hidden = near || !job.tab;
+        job.steps.length ? part('Step by step', job.steps.map((one) => el('li', {}, el('span', { class: 'small num', text: clock(one.at) }), el('span', { text: one.text })))) : null) : null];
+    });
   }
   setInterval(shoot, 1500);
   addEventListener('keydown', (event) => { if (event.key === 'Escape' && job && !document.querySelector('dialog[open]') && !event.target.matches?.('input, textarea, select')) close(); });

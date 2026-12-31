@@ -1,7 +1,7 @@
 // The ApplyJet app (docs/APPLYJET-APP.md): every customer with the five services on one screen, what waits for a person, and the forms live. The same files run in two places:
 // on the website at /staff/app, for a phone, a tablet or any browser (staff-app-web.js), and in the window on a computer of the team (applyjet/gradharbour/window). What differs
 // stands in the host: { here, logo, api(method, path, body), file(path), open(url, customer), operations(place), engine, forms, tools, mark?, notes?, person?, signIn? }.
-import { button, copy, el, firstName, icon, place, sheet, timeWords, toast } from '/staff-app-kit.js';
+import { button, calm, copy, el, firstName, icon, moves, place, sheet, timeWords, toast } from '/staff-app-kit.js';
 import { board, canWork, doing, factsWait, SERVICES } from '/staff-app-board.js';
 import { live } from '/staff-app-live.js';
 import { person, TABS } from '/staff-app-person.js';
@@ -20,7 +20,9 @@ const ADDRESS = /^#(?:c\/([^/]+)(?:\/(\w+))?|(turn|live|rooms|customers))$/, FOR
 export const MORE = (app) => [['What runs by itself', 'Every automation, and when it ran last', app.auto], ['Gmail accounts', 'Which are read by themselves, and who is signed in', app.gmail]];
 // born: hears of the app before its first numbers are there.
 export function startApp(host, born = () => {}) {
-  const app = { here: host.here, data: null, api: host.api, file: host.file, open: host.open, operations: (page, ...about) => host.operations(PLACES[page](...about)), forms: host.forms, copy, extra: (one) => host.person?.(app, one) || [],
+  // An answer changes the page: never under a finger.
+  const api = async (...asked) => { try { return await host.api(...asked); } finally { await calm(); } };
+  const app = { here: host.here, data: null, api, file: host.file, open: host.open, operations: (page, ...about) => host.operations(PLACES[page](...about)), forms: host.forms, copy, extra: (one) => host.person?.(app, one) || [],
     customer: (id) => app.data?.customers.find((one) => one.id === id),
     go(id, tab = 'jobs') { location.hash = id ? `#c/${encodeURIComponent(id)}/${tab}` : '#customers'; },
     back: () => { location.hash = from; },
@@ -32,23 +34,23 @@ export function startApp(host, born = () => {}) {
     look: () => read(), changed: () => { app.presses += 1; return read(); }, // changed: somebody pressed something, and what a tab has read is old
     // What still stands in the way is said in full, with the way to it. told: the caller says it (the tab "HR emails").
     async turnOn(one, on, told = false) {
-      const path = `candidates/${encodeURIComponent(one.id)}/autopilot`, { autopilot } = await host.api('GET', path);
+      const path = `candidates/${encodeURIComponent(one.id)}/autopilot`, { autopilot } = await api('GET', path);
       if (on && !told && autopilot.state !== 'running' && autopilot.missing.length) {
         const [first] = autopilot.missing, box = sheet(firstName(one.name) + ' cannot start yet', autopilot.missing.map((text) => el('p', { text })), el('div', { class: 'acts' },
           button('Put it right in Operations', 'main', () => { box.close(); app.operations(/ profile/.test(first) ? 'details' : /service|Support/.test(first) ? 'services' : 'customer', one.id); }, { sign: 'open' })));
         return box.classList.add('small-sheet');
       }
-      await host.api('PUT', path, { version: autopilot.version, action: on ? 'start' : 'pause' });
+      await api('PUT', path, { version: autopilot.version, action: on ? 'start' : 'pause' });
       toast(!on ? 'Off. Nothing more is done for ' + firstName(one.name) + '.' : factsWait((app.customer(one.id) || one).cv || {}) ? 'On. It begins as soon as the facts of their CV are confirmed.' : 'On. The computer works for ' + firstName(one.name) + ' now.');
       await read();
     },
     async cap(one, dailyCap) {
-      const path = `candidates/${encodeURIComponent(one.id)}/autopilot`, { autopilot } = await host.api('GET', path);
-      await host.api('PUT', path, { version: autopilot.version, action: 'cap', dailyCap }); toast('Saved: up to ' + dailyCap + ' CVs a day.'); await read();
+      const path = `candidates/${encodeURIComponent(one.id)}/autopilot`, { autopilot } = await api('GET', path);
+      await api('PUT', path, { version: autopilot.version, action: 'cap', dailyCap }); toast('Saved: up to ' + dailyCap + ' CVs a day.'); await read();
     },
     async run(list) {
       if (!list.length) throw new Error('Nobody can be worked for now. Switch a customer on, or confirm the facts that wait.');
-      await host.api('POST', 'engine/orders', { customers: list.map((one) => one.id), kind: 'run' }); app.wake();
+      await api('POST', 'engine/orders', { customers: list.map((one) => one.id), kind: 'run' }); app.wake();
       toast(app.data.computers.some((one) => one.on) ? 'It starts now.' : 'Ordered. It starts as soon as a computer is on.'); await read();
     },
     give(one, key) {
@@ -100,7 +102,7 @@ export function startApp(host, born = () => {}) {
     drawNotes();
     if (!app.data) return;
     const { id, tab, part } = where(), known = app.customer(id);
-    app.shown = known ? id : ''; halls.dataset.show = part;
+    moves(); app.shown = known ? id : ''; halls.dataset.show = part;
     if (!known) from = '#' + part;
     for (const [key, { node }] of Object.entries(parts)) node.classList.toggle('here', key === part && !(key === 'customers' && known));
     one.node.classList.toggle('here', part === 'customers' && Boolean(known)); parts.customers.node.hidden = Boolean(known);
@@ -123,8 +125,8 @@ export function startApp(host, born = () => {}) {
     return true;
   }
   async function numbers() {
-    const at = Date.now(), known = app.data, today = known && at - pastAt < PAST ? await host.api('GET', 'app?part=now') : null;
-    if (today && onto(today, known)) app.data = today; else { app.data = await host.api('GET', 'app'); pastAt = at; }
+    const at = Date.now(), known = app.data, today = known && at - pastAt < PAST ? await api('GET', 'app?part=now') : null;
+    if (today && onto(today, known)) app.data = today; else { app.data = await api('GET', 'app'); pastAt = at; }
     wholeAt = at;
   }
   async function read() {
@@ -138,7 +140,7 @@ export function startApp(host, born = () => {}) {
     if (asking || going) return;
     asking = true;
     try {
-      const said = await host.api('GET', 'app/pulse?since=' + app.data.news), runs = new Map(said.runs.map(({ id, ...run }) => [id, run]));
+      const said = await api('GET', 'app/pulse?since=' + app.data.news), runs = new Map(said.runs.map(({ id, ...run }) => [id, run]));
       trouble.hidden = true;
       for (const one of app.data.customers) one.jobs.now = runs.get(one.id) || null;
       app.data.computers = said.computers;
@@ -167,7 +169,7 @@ export function startApp(host, born = () => {}) {
     } catch (error) { toast(error.message, 'stop'); }
   }
   addEventListener('hashchange', () => { if (FORM.test(location.hash)) return arrive(); draw(); if (where().part === 'rooms') parts.rooms.open(); });
-  host.forms.changed(() => draw());
-  host.engine.changed?.(() => app.data && drawTop());
+  host.forms.changed(async () => { await calm(); draw(); });
+  host.engine.changed?.(async () => { await calm(); if (app.data) drawTop(); });
   return read().then(arrive).then(() => app);
 }
