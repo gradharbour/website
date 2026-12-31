@@ -34,9 +34,9 @@ const AGENT_SYNC_CALLS = 45;
 const AGENT_RECORD_CALLS = 9;
 // The ATS Hound score a tailored CV needs (apply-desk core.ATS_FLOOR). Only a past application's CV, sent before the person
 // joined, may be lower: it is kept as it was sent and can never be used for a new application (audit 16 Dec 2026, item 47).
-// 60, not 85 (audit item 60): truthful tailored CVs score 60-93 on real jobs (median 78); 85 is the target the named
-// checker sees, never a reason to add advert words the person's record does not prove.
-const AGENT_ATS_FLOOR = 60;
+// 85 since 30 December 2026 (Deepak: "minimum while applying is 85+"); it was 60. A job whose advert the confirmed facts can't reach
+// waits with the words a person may confirm (applyjet/gradharbour/truth.py, thin), and no CV gets words that nobody confirmed.
+const AGENT_ATS_FLOOR = 85;
 const AGENT_COVER_MAX = 6000;
 // The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job Search Support or Application Support;
 // tailoring a CV for one job and applying are Application Support; each deliverable has its own services. When the
@@ -105,9 +105,9 @@ const AGENT_PAUSED = 'EXISTS (SELECT 1 FROM applydesk_autopilot z WHERE z.candid
 async function agentPerson(db, candidateId, email) {
   const id = typeof candidateId === 'string' ? candidateId.trim() : '';
   const address = cleanEmail(email);
-  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, c.created_at AS createdAt, p.name, s.mode, ${AGENT_PAUSED} AS paused,
+  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, c.created_at AS createdAt, ${CUSTOMER_NAME} AS name, s.mode, ${AGENT_PAUSED} AS paused,
       EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
-    FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+    FROM candidates c ${CUSTOMER_NAME_JOINS}
     LEFT JOIN application_permissions s ON s.candidate_id = c.id
     WHERE c.id = ? AND c.email = ? COLLATE NOCASE`, id, address).first() : null;
   if (!person) fail(404, 'No person with this candidate id and email.');
@@ -899,9 +899,9 @@ async function agentRoster(env, agent) {
   const weekStart = agentWeekStart();
   const at = now();
   const [people, roles, leases, autopilots, built, bulk, settings, services, shared, newest, version] = await Promise.all([
-    all(stmt(db, `SELECT c.id AS candidateId, c.email, ${applicationEmailSql('c')} AS applicationEmail, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}, ${ENGINE_LOOKED} AS lookedAt
+    all(stmt(db, `SELECT c.id AS candidateId, c.email, ${applicationEmailSql('c')} AS applicationEmail, ${CUSTOMER_NAME} AS name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}, ${ENGINE_LOOKED} AS lookedAt
       FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
-      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+      ${CUSTOMER_NAME_JOINS}
       LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
       WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
       ORDER BY c.email`)),
@@ -963,12 +963,16 @@ async function agentContext(request, env, candidateId, since = null) {
     listDeliverables(db, person.candidateId), linkedinFor(db, person.candidateId), updatesFor(db, person.candidateId),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', person.candidateId).first(),
     all(stmt(db, "SELECT id, decline_reason AS reason FROM matches WHERE candidate_id = ? AND decision = 'declined' AND decline_reason IS NOT NULL", person.candidateId)),
-    all(stmt(db, `SELECT w.value ->> 'matchId' AS id, w.value ->> 'text' AS text FROM engine_runs e, json_each(COALESCE(e.waits_json, '[]')) w
-      WHERE e.candidate_id = ? AND e.state <> 'working' AND w.value ->> 'kind' IN ('form', 'login') ORDER BY e.started_at DESC LIMIT 200`, person.candidateId)),
+    // The newest word about each role, out of the last runs that left something.
+    all(stmt(db, `SELECT w.value ->> 'matchId' AS id, w.value ->> 'text' AS text, w.value ->> 'kind' AS kind, w.value ->> 'app' AS app, e.rev, MAX(e.at) AS at
+      FROM (SELECT waits_json, settings_rev AS rev, started_at AS at FROM engine_runs WHERE candidate_id = ? AND state <> 'working' AND waits_json LIKE '%matchId%' ORDER BY started_at DESC LIMIT 60) e, json_each(e.waits_json) w
+      WHERE w.value ->> 'kind' IN ('form', 'login', 'cv', 'fact') GROUP BY 1`, person.candidateId)),
     all(stmt(db, WRITER_RULES_SQL)), cvTemplatesOf(db, person.candidateId),
   ]);
   // waitsFor: why the last run left a role without a CV to a person. A computer that keeps nothing reads it here, and does not begin the role again.
-  const stands = new Map(waits.reverse().map((row) => [row.id, row.text]));
+  // When no true CV was good enough, that lasts until the facts or the settings change. waitsApp: the version of the program that gave up.
+  const settingsRev = engineRev(parts, person.services, shared?.updatedAt);
+  const stands = new Map(waits.filter((row) => !['cv', 'fact'].includes(row.kind) || engineCvRev(row.rev) === engineCvRev(settingsRev)).map((row) => [row.id, { waitsFor: row.text, waitsApp: row.app }]));
   // declineReason: why the team declined a role (audit item 56), so the run ranks similar roles lower. Team-only: never on a customer page.
   const declined = new Map(declines.map((row) => [row.id, row.reason]));
   // form: the answers the customer gave on the service form (city, right to work, visa, sponsorship, phone, notice, pay, roles,
@@ -982,7 +986,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const byTool = new Set(tools.map((row) => row.id));
   // A role that came in between these reads has no row here yet: it is sent, and the next jobsRev is newer.
   const fresh = (matchId) => since === null || !role.has(matchId) || role.get(matchId).changedAt >= since;
-  return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest,
+  return json({ knowledgeVersion: version, settingsRev, jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest,
     settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson), templates), writer: writerRulesOf(rules), facts: engineFactsView(facts),
     // applicationEmail: the address for the CV and the forms. email stays the one that names the person in every call.
     person: { ...summary, applicationEmail: parts?.applicationEmail || person.email, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
@@ -990,7 +994,7 @@ async function agentContext(request, env, candidateId, since = null) {
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     // queue: where the role stands in the team's queue, or null. addedBy: 'tool' for a role an agent brought, else 'team'.
     matches: matches.filter((match) => fresh(match.id)).map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null,
-      queue: role.get(match.id)?.queue || null, addedBy: byTool.has(match.id) ? 'tool' : 'team', ...(!match.reviewCvId && stands.has(match.id) ? { waitsFor: stands.get(match.id) } : {}),
+      queue: role.get(match.id)?.queue || null, addedBy: byTool.has(match.id) ? 'tool' : 'team', ...(!match.reviewCvId && stands.has(match.id) ? stands.get(match.id) : {}),
       ...(declined.has(match.id) ? { declineReason: declined.get(match.id) } : {}) })) });
 }
 

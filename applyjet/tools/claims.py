@@ -84,7 +84,7 @@ def jobs_of(text):
             sec, cur = line.lstrip("# ").lower(), None
             continue
         left = plain.split("\t")[0].strip()  # the title, or in the layout "company" of a .docx the company; an old one-line heading has both
-        hit = next((h for h in heads if h[0] == plain or left == h[1].split("|")[0].strip() or (h[2] and [x.strip() for x in plain.split("|")][:2] == [h[0], h[1].split("|")[0].strip()])), None)
+        hit = next((h for h in heads if h[0] == plain or left in (h[0], h[1].split("|")[0].strip()) or (h[2] and [x.strip() for x in plain.split("|")][:2] == [h[0], h[1].split("|")[0].strip()])), None)
         if hit:
             if cur is None or cur[3] != hit:
                 cur = [hit[0], hit[1].split("|")[0].strip(), [], hit]

@@ -415,11 +415,11 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   const judged = async (path = '/api/staff/overview') => (await get(path)).pipeline.find((item) => item.id === due.id).atsLimits;
   assert.equal(await judged(), null, 'no CV, nothing to judge');
   sql.prepare("UPDATE applications SET cv_version_id = 'cv-c1' WHERE id = ?").run(due.id);
-  assert.deepEqual(await judged(), { goal: 85, lowest: 60 }, 'the values for everybody');
-  insert("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('cian', ?, 1, 'owner@example.com', ?)", JSON.stringify({ 'resume.limits.aim': 90, 'resume.limits.ats': 70 }), at);
-  assert.deepEqual([await judged(), await judged('/api/staff/overview?customer=cian')], [{ goal: 90, lowest: 70 }, { goal: 90, lowest: 70 }], 'their own');
+  assert.deepEqual(await judged(), { goal: 90, lowest: 85 }, 'the values for everybody');
+  insert("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('cian', ?, 1, 'owner@example.com', ?)", JSON.stringify({ 'resume.limits.aim': 95, 'resume.limits.ats': 90 }), at);
+  assert.deepEqual([await judged(), await judged('/api/staff/overview?customer=cian')], [{ goal: 95, lowest: 90 }, { goal: 95, lowest: 90 }], 'their own');
   sql.exec("UPDATE application_cv_versions SET ats_detail_json = '{\"goal\":80}' WHERE id = 'cv-c1'");
-  assert.deepEqual(await judged(), { goal: 80, lowest: 70 }, 'the goal it was measured against');
+  assert.deepEqual(await judged(), { goal: 80, lowest: 90 }, 'the goal it was measured against');
   sql.exec("UPDATE application_cv_versions SET ats_detail_json = NULL WHERE id = 'cv-c1'; DELETE FROM engine_settings WHERE candidate_id = 'cian'");
   sql.prepare('UPDATE applications SET cv_version_id = NULL WHERE id = ?').run(due.id);
   const dan = row('dan', await get('/api/staff/progress'));
@@ -793,7 +793,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await list.until(() => list.rows().some((row) => row.dataset.id === id), 'the application with its new day');
     const row = () => list.rows().find((item) => item.dataset.id === id), menu = () => list.document.getElementById('cc-menu');
     const day = () => row().querySelector('[data-part="follow"]');
-    assert.match(day().getAttribute('aria-label'), /^Follow-up of .+ at .+: \d+ \w+$/);
+    assert.match(day().getAttribute('aria-label'), /^Follow-up of .+ at .+: \d+ \w+( \d{4})?$/);
     day().click();
     list.button('Remove the follow-up day', menu()).click();
     assert.equal(day().textContent, '–');

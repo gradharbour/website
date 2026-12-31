@@ -24,7 +24,7 @@ Projects, certificates and the last section
 - Never a wish or a plan: no "willing to", no "looking for", no qualification that is only planned, no hours, start date, notice period or availability. The form asks for those. An exam that has begun is a fact and may stand with its state.
 Build
 - The order of the sections, the contact line and the line under the name are set by the builder. Do not write a headline. No table, no icon.
-- The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones. A word once in a true line is enough. Never repeat it for a score.
+- The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones. A word with a number behind it stands so often in the advert: use it in as many true lines, each about another thing, and never twice in one line. The lowest score decides whether the team may apply at all.
 Before you hand it over
 - Read the top third of page one for ten seconds as the person who hires. Are the deciding things there, with proof? If not, move the proof up.
 - Read each bullet beside its line of the facts: the number counts the same thing, the job is the right one, no word makes it bigger. Then ask whether the customer could talk about it for two minutes in an interview. If not, make it plainer or take it out.

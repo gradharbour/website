@@ -561,7 +561,7 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
     // The CV and its score are the CV panel's (dist/staff-cv-panel.js): its parts, the words it lacks, and no zero for what was never measured.
-    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'File checked: no traces of tools', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 85', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'File checked: no traces of tools', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
     assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
     await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');

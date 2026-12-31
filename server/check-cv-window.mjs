@@ -323,7 +323,7 @@ console.log('Passed a pasted link: scored for one customer, only by the key that
   assert.equal((await agent('/roster')).people.find((one) => one.candidateId === 'brian').builtToday, 4);
   // The tool writes them: each counts in the day, and one asked for by itself does not.
   const pdf = (text) => Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /T (' + text + ') >>\nstartxref\n29\n%%EOF\n');
-  const upload = (match, text, status = 201) => { const body = pdf(text); return agent('/cv', { method: 'PUT', body, headers: { ...who(B), 'content-type': 'application/pdf', 'x-filename': 'Brian.pdf', 'x-record-key': sha(match + text).slice(0, 32), 'x-content-sha256': sha(body), 'x-job-url': 'https://jobs.example.com/' + match, 'x-ats-score': '81' } }, status); };
+  const upload = (match, text, status = 201) => { const body = pdf(text); return agent('/cv', { method: 'PUT', body, headers: { ...who(B), 'content-type': 'application/pdf', 'x-filename': 'Brian.pdf', 'x-record-key': sha(match + text).slice(0, 32), 'x-content-sha256': sha(body), 'x-job-url': 'https://jobs.example.com/' + match, 'x-ats-score': '88' } }, status); };
   // One that a person waits for goes before the many of another customer.
   const [{ id: first }] = (await askTool({ customers: ['aoife'], kind: 'letter', matchId: match5 })).asked;
   assert((await beat(2)).orders.some((order) => order.id === first));
@@ -416,7 +416,7 @@ console.log('Passed every waiting CV again: counted first, within the limit of t
     put("UPDATE engine_orders SET state = 'waiting' WHERE id = ?", id);
   }
   // The tool: only the key that holds it reads the words. It can not say "done" without a new version.
-  const upload = (name, status = 201, { key, score = '81' } = {}) => { const body = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /T (' + name + ') >>\nstartxref\n29\n%%EOF\n');
+  const upload = (name, status = 201, { key, score = '88' } = {}) => { const body = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /T (' + name + ') >>\nstartxref\n29\n%%EOF\n');
     return agent('/cv', { method: 'PUT', key, body, headers: { ...who(A), 'content-type': 'application/pdf', 'x-filename': 'Aoife.pdf', 'x-record-key': sha(name).slice(0, 32), 'x-content-sha256': sha(body), 'x-job-url': 'https://jobs.example.com/e1', 'x-ats-score': score } }, status); };
   assert((await beat()).orders.some((order) => order.id === id && order.kind === 'edit' && order.matchId === 'e1'));
   await agent('/orders/' + id + '?candidateId=aoife', { key: 'tool-2', headers: { 'x-candidate-email': A.email } }, 404);

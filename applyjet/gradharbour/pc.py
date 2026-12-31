@@ -13,6 +13,7 @@ is. This program writes the answer into the files, runs the checks (run.py) and 
 What is written into log/ and state.json never names a customer. Only the standard library is used, so an update can change the packages.
 """
 import argparse
+import collections
 import contextlib
 import datetime as dt
 import hashlib
@@ -44,6 +45,7 @@ BEAT = 100                     # seconds between two signs of life
 ANSWER = 600                   # seconds that one answer of Claude may take
 OVERLOAD = (300, 300, 300)     # waits when Claude is too busy
 TRIES = 3                      # answers in a wrong shape before a role is given up
+PAGES = 14                     # pages about one role before a person takes it: the advert, five versions of the CV and of the letter, and some to spare
 FORMS = 60                     # seconds between two looks for a form that waits, in the middle of a customer's work
 AWAY = 3                       # exit code of "try" when GradHarbour can't be reached
 RENEW = 30 * DAY               # the key gets a new one when it ends sooner than this
@@ -525,6 +527,7 @@ class Computer:
     def customer(self, cid):
         """From the first page to the last. True when no role is left."""
         code, p = self.program("run.py", "next", cid, "--json")
+        asked = collections.Counter()
         with self.talk() as talk:
             while True:
                 then = THEN.search(p.get("page") or "")
@@ -533,6 +536,13 @@ class Computer:
                 self.look()
                 self.waiting_forms()
                 what, role, page = then[1], then[3], p["page"]
+                asked[role] += 1
+                if asked[role] > PAGES:                          # the tools count the versions. Whatever goes wrong there, nobody is asked for ever
+                    self.program("few.py", "give", cid, role, "CV")
+                    p = self.program("run.py", "next", cid, "--json")[1]
+                    if asked[role] > PAGES + 1:
+                        return True
+                    continue
                 want = "EVALUATION" if what == "fit" else "LETTER" if "WRITE THE LETTER:" in page else "CV"
                 message = self.whole(page, cid, role)
                 p = self.answered(talk, cid, what, role, want, message)
@@ -634,7 +644,8 @@ class Computer:
                 why = str(e)
             try:
                 done = self.program("run.py", "finish", cid, "--cloud", *(["--failed", why] if why else []), "--json")[1]
-                self.log(f"finished: {len((done.get('clients') or [{}])[0].get('sent') or [])} things sent" + (f". {why}" if why else ""))
+                said = (done.get("clients") or [{}])[0]
+                self.log(f"finished: {len(said.get('sent') or [])} things sent" + (f". {why}" if why else "") + "".join(f". PROBLEM {str(x)[:600]}" for x in said.get("problems") or []))
             finally:
                 self.tidy()
         if trouble:

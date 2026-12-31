@@ -98,7 +98,7 @@ function engineBeatRun(run, at) {
   for (const name of ['steps', 'waits']) if (run[name] !== undefined && run[name] !== null && (!Array.isArray(run[name]) || run[name].some((item) => !engineObject(item)))) fail(422, 'Send ' + name + ' as a list of objects.');
   const steps = (run.steps || []).filter((item) => ENGINE_STEPS.includes(item.step)).slice(-40)
     .map((item) => ({ step: item.step, at: engineTime(item.at), seconds: engineCount(item.seconds), count: engineCount(item.count) }));
-  const waits = (run.waits || []).slice(0, 20).map((item) => ({ kind: ENGINE_WAITS.includes(item.kind) ? item.kind : 'other', matchId: engineLine(item.matchId, 100), text: engineLine(item.text, 200) })).filter((item) => item.text);
+  const waits = (run.waits || []).slice(0, 20).map((item) => ({ kind: ENGINE_WAITS.includes(item.kind) ? item.kind : 'other', matchId: engineLine(item.matchId, 100), text: engineLine(item.text, 200), ...(engineLine(item.app, 40) ? { app: engineLine(item.app, 40) } : {}) })).filter((item) => item.text);
   return { id, candidateId: run.candidateId, email: cleanEmail(run.email), orderId: engineOrderId(run.orderId), step, done: engineCount(run.done) ?? 0, total: engineCount(run.total),
     note: engineLine(run.note, 200) || null, steps: engineFit(steps, 8000), waits: engineFit(waits, 6000, 'end'), rev: engineRevText(run.settingsRev),
     // A clock that runs ahead does not put a run in the future.
@@ -288,12 +288,16 @@ async function engineBeat(request, env, agent) {
 
 // ---------- The end of a run (POST /api/agent/runs, agentRun in agents.mjs) ----------
 // The statements that close the run's row, or make it when no beat ever came, and end its order. They go in one batch with the report.
+// A computer that was switched off in the middle says so when it is on again (leftovers in pc.py). The order was not done then, so it waits again, for any computer.
+const ENGINE_BROKE_OFF = 'The computer was switched off in between.';
 function engineRunEnds(db, agent, { runId, candidateId, orderId, rev, failed, reason, startedAt, finishedAt }, at) {
   return [stmt(db, `INSERT INTO engine_runs (id, candidate_id, agent, order_id, state, settings_rev, started_at, beat_at, finished_at) SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?9, ?8 FROM candidates WHERE id = ?2
       ON CONFLICT(id) DO UPDATE SET state = excluded.state, order_id = COALESCE(excluded.order_id, engine_runs.order_id), settings_rev = COALESCE(excluded.settings_rev, engine_runs.settings_rev),
         beat_at = excluded.beat_at, finished_at = excluded.finished_at
       WHERE engine_runs.candidate_id = excluded.candidate_id AND engine_runs.agent = excluded.agent`, runId, candidateId, agent.name, orderId, failed ? 'failed' : 'done', rev, startedAt, finishedAt, at),
-  ...(orderId ? [stmt(db, `UPDATE engine_orders SET ${engineEnded('?1', 'COALESCE(?2, message)')}, run_id = ?3, done_at = ?4, lease_until = NULL
+  ...(orderId && failed && reason === ENGINE_BROKE_OFF ? [stmt(db, `UPDATE engine_orders SET state = CASE WHEN tries >= ${ENGINE_TRIES} THEN 'failed' ELSE 'waiting' END, message = CASE WHEN tries >= ${ENGINE_TRIES} THEN ?2 END,
+      done_at = CASE WHEN tries >= ${ENGINE_TRIES} THEN ?3 END, run_id = ?1, lease_until = NULL WHERE id = ?4 AND candidate_id = ?5 AND taken_by = ?6 AND state IN ('taken', 'waiting')`, runId, reason, at, orderId, candidateId, agent.name)]
+  : orderId ? [stmt(db, `UPDATE engine_orders SET ${engineEnded('?1', 'COALESCE(?2, message)')}, run_id = ?3, done_at = ?4, lease_until = NULL
       WHERE id = ?5 AND candidate_id = ?6 AND taken_by = ?7 AND state NOT IN ('done', 'cancelled')`, failed ? 'failed' : 'done', engineLine(reason, 300) || null, runId, at, orderId, candidateId, agent.name)] : [])];
 }
 

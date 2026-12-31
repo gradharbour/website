@@ -91,7 +91,7 @@ const FORM = {
   'sean-isleworth': { ...NAME('sean'), email: 'sean.jobs@example.com', phone: '085 000 0001', right: 'Yes', sponsor: 'No, I do not', pay: '36000', notice: '1 month' },
   'maria-aldermoor': { ...NAME('maria'), email: 'maria@example.com', dial: 'Ireland +353', phone: '+353 85 000 0002', town: 'Cork, Ireland', right: 'Yes', sponsor: 'Yes', python: 'No', heard: 'Company website', gender: 'Decline To Self Identify', letter: 'Letter María.pdf' },
   'maria-dunmarrow': { ...NAME('maria'), email: 'maria@example.com', phone: '+353 85 000 0002', title: '', years: '0', education: 'Master degree', start: soon, pay: '38500', licence: 'n' },
-  'maria-fennimore': { ...NAME('maria'), email: 'maria@example.com', right: 'Yes', visa: 'Stamp 1G' },
+  'maria-fennimore': { ...NAME('maria'), email: 'maria@example.com', right: 'Yes', visa: 'Stamp 1G', adult: 'Yes', heard: 'Job posting' },
   'maria-glenhaven': { ...NAME('maria'), email: 'maria@example.com', phone: '+353 85 000 0002', country: 'Ireland', post: 'T12 X000', school: 'Universidad Inventada de Sevilla', degree: "Master's", subject: 'Marketing', year: '2023', pay: '€30,000 - €40,000' },
   'maria-juniper-lane': { full: 'María José García-Márquez de la Cruz', email: 'maria@example.com', again: 'maria@example.com', trap: '', promo: '', post: 'T12 X000', tools: 'Mailchimp', english: 'Advanced', licence: 'No', car: '' },
   'sunita-brindlewick': { full: 'Sunita', email: 'sunita@example.com', phone: '+353 85 000 0003', company: '', linkedin: '', notice: 'none', why: WHY, consent: true },

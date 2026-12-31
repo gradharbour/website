@@ -314,8 +314,8 @@ async function computersList(env, user, at) {
   const { one, list } = readTogether(env.DB);
   const [keys, requests, waiting, joining, mailed, team] = await Promise.all([
     list(`SELECT k.name, k.holder, k.label, k.system, k.works, k.problem_json AS problem, k.last_seen_at AS lastSeenAt, k.next_run_at AS nextRunAt, k.app_version AS version, k.created_at AS createdAt,
-        r.candidate_id AS customer, p.name AS customerName, r.step, r.note
-      FROM agent_keys k LEFT JOIN engine_runs r ON r.agent = k.name AND r.state = 'working' AND r.beat_at > ?1 LEFT JOIN candidate_profiles p ON p.candidate_id = r.candidate_id
+        r.candidate_id AS customer, ${CUSTOMER_NAME} AS customerName, r.step, r.note
+      FROM agent_keys k LEFT JOIN engine_runs r ON r.agent = k.name AND r.state = 'working' AND r.beat_at > ?1 ${customerNameJoins('r.candidate_id')}
       WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL ORDER BY k.last_seen_at DESC, k.name`, engineLater(at, -ENGINE_SILENT_MINUTES)),
     list(`SELECT id, holder, system, label, used_at AS usedAt FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?1 ORDER BY used_at`, at),
     // No computer may take the order of a customer whose applying is paused, so it is counted apart.

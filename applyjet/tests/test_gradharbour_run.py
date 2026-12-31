@@ -91,10 +91,10 @@ class Repairs(Engine):
             self.assertEqual(gh.engine(cid)["gh.note"], want["gh.note"])
         with ws.acting(cid):                                     # somebody changes a copy here: it is never the master
             config.put("resume.limits.ats", 40)
-        self.op("settings", id="p-nora", settings={"resume.limits.ats": 75, "resume.font": None})
+        self.op("settings", id="p-nora", settings={"resume.limits.ats": 95, "resume.limits.aim": 95, "resume.font": None})
         self.tool("pull", cid)
         with ws.acting(cid):
-            self.assertEqual(config.get("resume.limits.ats"), 75)
+            self.assertEqual(config.get("resume.limits.ats"), 95)
 
     def test_only_one_side(self):
         """a setting that is newer than this tool stops nothing: it is left out, said in one line and told GradHarbour, and so is one that only the tool has"""
@@ -188,7 +188,7 @@ class Repairs(Engine):
         self.push()
         cv, = self.there("p-nora")["cvs"]
         report = json.loads(cv["detail"])
-        self.assertEqual((report["scorer"], report["pages"], report["goal"], cv["runId"]), ("ATS Hound", 1, 85, "aj-test-0001"))
+        self.assertEqual((report["scorer"], report["pages"], report["goal"], cv["runId"]), ("ATS Hound", 1, 90, "aj-test-0001"))
         self.assertEqual(report["audit"], {"score": 78, "verdict": "passed"})        # under 80, and the team sees why it may go
         self.assertEqual([(c["name"], c["ok"], c["note"] or "") for c in report["checks"]],
                          [("pages", True, ""), ("audit", True, "missing: one date"), ("facts", True, ""), ("red_flags", True, "")])
@@ -200,13 +200,13 @@ class Repairs(Engine):
         self.assertLessEqual(len(gh.Job.pack(json.loads(json.dumps(big)))), 8000)
 
     def test_lowest_scores(self):
-        """the lowest ATS score and our own check are what the team set, 60 at least, and no CV goes before the facts are confirmed"""
+        """the lowest ATS score and our own check are what the team set, 85 at least, and no CV goes before the facts are confirmed"""
         self.customers("p-nora")
         job = self.job("p-nora", "Acme Foods")
-        with unittest.mock.patch.object(gh.ats_hound, "score", lambda *_, real=gh.ats_hound.score: {**real(*_), "overall": 64}):
-            self.op("settings", id="p-nora", settings={"resume.limits.ats": 65})
-            self.assertIn("the CV scores 64 on ATS Hound and needs 65", self.push()[1])
-            self.op("settings", id="p-nora", settings={"resume.limits.ats": 60})
+        with unittest.mock.patch.object(gh.ats_hound, "score", lambda *_, real=gh.ats_hound.score: {**real(*_), "overall": 86}):
+            self.op("settings", id="p-nora", settings={"resume.limits.ats": 90})
+            self.assertIn("the CV scores 86 on ATS Hound and needs 90", self.push()[1])
+            self.op("settings", id="p-nora", settings={"resume.limits.ats": 85})
             self.checked("p-nora", job, 79)
             self.assertIn("our own check of the CV gives 79 and it needs 80: python tools/applyjet.py gates", self.push()[1])
             path = self.home / "clients" / "nora-byrne" / "data" / "checks" / f"{job}.json"
@@ -217,7 +217,7 @@ class Repairs(Engine):
             self.assertIn("this CV has not passed our own checks: python tools/applyjet.py gates", self.push()[1])
             self.checked("p-nora", job, 79, "one date is missing")
             self.assertEqual(self.push()[0], {("cv", job): "created"})
-        self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 64)
+        self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 86)
 
     def test_customer_applied_alone(self):
         """a customer who applied by themselves: nobody approves that, and it is kept also while the daily work is paused"""

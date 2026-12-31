@@ -22,6 +22,7 @@ confirmed. The keywords of the advert count only when these facts prove them: no
 """
 import contextlib
 import datetime as dt
+import functools
 import hashlib
 import os
 import re
@@ -51,10 +52,10 @@ import world  # noqa: E402
 import ws  # noqa: E402
 
 # What the team sends when it set nothing (server/engine-settings.mjs of the website). GradHarbour's list is always complete.
-STANDARD = {"gh.titles": "official", "gh.headline": "official", "gh.length": "by-experience", "gh.order": "by-field", "gh.summary": 40,
+STANDARD = {"gh.titles": "official", "gh.headline": "role", "gh.length": "by-experience", "gh.order": "by-field", "gh.summary": 40,
             "gh.skills": 3, "gh.bullets": "full", "gh.letter": "asked", "gh.audit": 80, "gh.style": ""}
 LETTER = (220, 300)            # words of a cover letter
-TRIES = 3                      # so many versions of one CV may fail, then a person takes it
+TRIES = 5                      # so many versions of one CV may fail, then a person takes it
 SHORT_BY = 10                  # so far under the lowest score a CV may be when only the customer can fill the gap, and never under 70
 ONE_PAGE = 5                   # years of work that fit on one page
 OLD = 10                       # a job that ended more than so many years ago gets one line
@@ -286,6 +287,22 @@ def for_another_thing(text, rec):
     return out
 
 
+MASTERS, BACHELORS = {"msc", "ma", "meng", "mba", "mcomm", "llm"}, {"bsc", "ba", "beng", "bcomm", "bcom", "bbs", "bba", "bed", "bmus", "llb", "btech", "be"}
+OF_DEGREE = MASTERS | BACHELORS | {"master", "masters", "bachelor", "bachelors", "degree", "honours", "hons", "s"}
+
+
+def degrees_in(line):
+    """({"master", "bachelor"}, {"msc"}): the levels of the degrees that a line names, and their short names without dots."""
+    words = set(re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])\.(?=[a-z])", "", ats_hound.norm(line))))
+    return {k for k, short, long in (("master", MASTERS, r"masters?"), ("bachelor", BACHELORS, r"bachelors?")) if words & short or any(re.fullmatch(long, w) for w in words)}, words & (MASTERS | BACHELORS)
+
+
+def one_degree(a, b):
+    """May two lines speak of the same degree? "Master's degree" and "MSc" may. "MSc" and "MBA" may not, and a master's and a bachelor's neither."""
+    (levels, names), (others, known) = degrees_in(a), degrees_in(b)
+    return bool(levels) and levels == others and (not names or not known or names == known)
+
+
 def moved(text, rec):
     """Dates of a degree or a certificate that the line about it in the facts does not have."""
     parts = [x for x in re.split(r"(?<=\))\s*[,;]\s*|;\s*", text) if x.strip()]
@@ -293,13 +310,16 @@ def moved(text, rec):
         return [x for part in parts for x in moved(part, rec)]
     name, dates = words_in(re.sub(r"\(.*?\)", " ", text.split("|")[0]), 3), [*DATE.findall(text), *re.findall(r"\b(?:19|20)\d\d\b", DATE.sub(" ", text))]
     lines = [x for x in rec.lines if name and len(knows(name, x)) >= 0.6 * len(name) and re.search(r"\b(?:19|20)\d\d\b", x)]
+    subject = [w for w in name if w not in OF_DEGREE]            # the facts may name one degree twice, once with a year and once with its months
+    lines += [x for x in rec.lines if lines and subject and x not in lines and len(knows(subject, x)) == len(subject) and one_degree(text, x)]
     return [f"{d} for {text.split('|')[0].strip()}" for d in dates if lines and not any(has(d, normal(x)) or d[-4:] in x and len(d) == 4 for x in lines)]
 
 
 def in_one_line(phrase, rec):
     """Do all the words of this name stand in one line of the facts, in any order? "NMBI Registered General Nurse", "BSc General Nursing"."""
     words = set(re.findall(r"[^\W_]+", normal(UNDER_WAY.sub(" ", phrase)))) - {"in", "of", "with", "the", "and", "since", "until", "valid"}
-    return bool(words) and any(words <= set(re.findall(r"[^\W_]+", normal(x))) for x in rec.lines)
+    there = lambda x: set(re.findall(r"[^\W_]+", normal(x)))
+    return bool(words) and any(words <= there(x) or words - OF_DEGREE and words - OF_DEGREE <= there(x) and one_degree(phrase, x) for x in rec.lines)
 
 
 def better_level(md, rec):
@@ -311,9 +331,23 @@ def better_level(md, rec):
 PLAIN = {"and", "the", "for", "with", "from", "into", "other", "skills", "skill"}
 
 
+# Soft skills say how somebody works. They claim no job, tool, number or result, so a CV may use the ones of the advert without a line of the facts (Deepak,
+# 15 December 2026: "just add next time dont ask"). The ones in SHOWN say that a person did something, and need their proof as every other skill does.
+SHOWN = {"leadership", "team leadership", "people management", "mentoring", "delegation", "public speaking", "presentation skills", "conflict resolution", "influencing", "confidentiality"}
+
+
+@functools.lru_cache(maxsize=1)
+def worn():
+    """The skills of ATS Hound that our own checks refuse as praise ("innovative", "results-driven"): never asked for, and never counted as a way to a better score."""
+    return frozenset(x.lower() for x in ats_hound.D["abilities"] if any(w in x.lower() for w in [*tells(), *humanize_check.CLICHES]) or x.lower() in resume_audit.BUZZ)
+
+
+SOFT = frozenset(x.lower() for x in ats_hound.D["abilities"]) - SHOWN
+
+
 def skill_proven(skill, rec):
     """Does every word of this skill stand in the facts, in any form ("reporting" for "reports", "team leadership" for "lead a team")?"""
-    if has(skill, rec.text):
+    if skill.strip(" .").lower() in SOFT or has(skill, rec.text):
         return True
     for tool in tools_in("x " + skill):
         if tool_proven(tool, rec):
@@ -449,9 +483,73 @@ def _any(forms, text):
     return any(ats_hound.count(f, low) for f in forms)
 
 
+ENDING = re.compile(r"(?:ings?|ed|ers?|ions?|e?s)$")
+
+
+@functools.lru_cache(maxsize=64)
+def stems(text):
+    """The words of a text without their endings, one blank between them: "forecasts" and "forecasting" are one word, and so are "advertisers" and "advertising"."""
+    out = []
+    for w in re.findall(r"[a-z0-9+#]+", ats_hound.norm(text)):
+        short = ENDING.sub("", w)
+        short = w if len(short) < 4 else short[:-1] if short[-1] == short[-2] and len(short) > 4 else short
+        out.append(short.removesuffix("e"))
+    return f" {' '.join(out)} "
+
+
+def in_facts(term, rec):
+    """Does this skill of the advert stand in the facts, in this form or in another one, its words side by side? A soft skill needs no line there (SOFT)."""
+    return term.lower() in SOFT or _any({term, term + "s", term.removesuffix("s")}, rec.raw) or stems(term) in stems(rec.raw)
+
+
+def ats_room(cv, jd, rec, role=""):
+    """What true words can still do for the score of ATS Hound: (the most that a CV of this customer can reach, [(points, word, times in the CV, times in the
+    advert)] of the skills that the facts prove, the same of those that they do not have), the best first. A skill counts there as often as the advert says
+    it, and one that the facts do not have may not stand in a CV (gates, "words"). An everyday word counts once, or as often as the CV has it already: six real
+    CVs of 30 December 2026 came to 57, 62, 57, 51, 65 and 56 where this says 62, 66, 56, 52, 65 and 59."""
+    r, parts = ats_hound.score(cv, jd), (("technical", ats_hound.W_TECH), ("abilities", 1.0), ("other", ats_hound.W_OTHER))
+    whole, best, good, gaps, title = sum(w * r[k]["total"] for k, w in parts), 0, [], [], r["title"]["detected"]
+    for k, w in parts:
+        for word, have, wants in r[k]["rows"]:
+            if word.lower() in worn():
+                continue
+            known = in_facts(word, rec)
+            best += w * known * (wants if k != "other" else max(min(have, wants), 1))
+            if have < wants and k != "other":
+                (good if known else gaps).append((ats_hound.K * w * (wants - have) / whole, word, have, wants))
+    most = ats_hound.BASE + ats_hound.K * (best / whole if whole else 1) + ats_hound.W_TITLE * (r["title"]["in_cv"] or ats_hound.title_in_cv(title, rec.raw) or setting("gh.headline") == "role" and ats_hound.title_in_cv(title, role_name(role))) \
+        + ats_hound.W_DEGREE * (r["degree"]["ok"] or ats_hound.names_degree(rec.raw))
+    order = lambda x: (-x[0], x[1].lower())
+    return min(100, round(most)), sorted(good, key=order), sorted(gaps, key=order)
+
+
+THIN = "The facts are too thin for this advert"
+
+
+def to_confirm(gaps, room=200):
+    """The skills of the advert that a person may confirm for this customer, in one line: the ones with the most points first, as many as there is room for."""
+    words = []
+    for _, word, *_ in gaps:
+        if len(", ".join([*words, word])) > room:
+            break
+        words.append(word)
+    return ", ".join(words)
+
+
+def thin(jd, rec=None, reached=None, role=""):
+    """Why nobody writes a CV for this advert: even with every true word it stays under the lowest score. "" when there is a way, or when it is so close that
+    only the CV can tell. reached: the score of the CV that was written, when the checks refused it for that alone."""
+    most, _, gaps = ats_room("", jd, rec or record(), role)
+    least = config.limits()["ats"]
+    if not reached and most + 1 >= least or not gaps:
+        return ""
+    said = f"{THIN}: {f'the CV has {reached}' if reached else f'it can reach {most}'} on ATS Hound, {least:g} is the lowest. Confirm what is true: "
+    return said + to_confirm(gaps, 200 - len(said))
+
+
 def unproven(cv, jd, rec):
-    """Skills that stand in the CV and in the advert, and nowhere in the facts."""
-    return sorted((t for t, forms in terms(jd).items() if ats_hound.count(t, ats_hound.norm(cv)) and not _any(forms, rec.raw)
+    """Skills that stand in the CV and in the advert, and nowhere in the facts. A soft skill needs no line there (SOFT)."""
+    return sorted((t for t in terms(jd) if ats_hound.count(t, ats_hound.norm(cv)) and not in_facts(t, rec)
                    and not (len(t) > 5 and t.endswith("s") and proven(t, rec))), key=str.lower)       # "care plans" for "care planning", as in proven()
 
 
@@ -612,9 +710,20 @@ def layout(sections, role="", rec=None):
     return sorted(sections, key=lambda s: min([place[k] for k in docstyle.keys_of(s[0]) if k in place] or [99]))
 
 
-def headline(sections, rec=None):
-    """The line under the name: the real title of the job now (or the last one), with the bracket of its heading when the team allows one."""
+def role_name(role):
+    """The title of an advert as a CV names it: without its brackets, its place and its team, "Rep" written out."""
+    text = " ".join(re.sub(r"\([^)]*\)", " ", role or "").split())
+    first = re.split(r"\s+[-\u2013\u2014|@/]\s*|[-\u2013\u2014|]\s+|,\s*", text)[0].strip()
+    text = first if len(first.split()) > 1 else text                 # "Manager, Account Executives" keeps its second half
+    return re.sub(r"\bRep\b\.?", "Representative", text)[:60].strip(" -,/|")
+
+
+def headline(sections, rec=None, role=""):
+    """The line under the name: the job they apply for, said as that, or the real title of the job now (or the last one), with the bracket of its heading when the
+    team allows one."""
     mode, jobs = setting("gh.headline"), (rec or record()).jobs
+    if mode == "role" and role_name(role):
+        return f"Applying for: {role_name(role)}"
     if mode == "none" or not jobs:
         return ""
     now = max(jobs, key=lambda j: ((9999, 0) if j["end"] == "now" else j["end"] or (0, 0), j["start"] or (0, 0)))
@@ -671,12 +780,13 @@ def private(lines):
     return [f"never in a CV or a letter: {x.strip()[:50]}" for x in lines if PRIVATE.search(x)][:3]
 
 
-def wording(lines, allowed=()):
-    """What reads as if a machine wrote it, in these lines of prose (bullets and sentences, not headings or skills): [text]."""
+def wording(lines, allowed=(), jobs=None):
+    """What reads as if a machine wrote it, in these lines of prose (bullets and sentences, not headings or skills): [text]. jobs: the bullets of each
+    job of a CV. Only there two beginnings are compared: a list of certificates may name Google twice."""
     text, out = "\n".join(lines).lower(), []
     out += [f"\"{w}\"" for w in tells() if w in text and not any(w in a.lower() for a in allowed)]
-    first = [re.sub(r"[^a-z]", "", x.split()[0].lower()) for x in lines if x.split()]
-    out += [f"two bullets one after the other begin with \"{a}\"" for a, b in zip(first, first[1:]) if a and a == b][:1]
+    first = [[re.sub(r"[^a-z]", "", x.replace("**", "").split()[0].lower()) for x in some if x.split()] for some in ([lines] if jobs is None else jobs)]
+    out += [f"two bullets one after the other begin with \"{a}\"" for some in first for a, b in zip(some, some[1:]) if a and a == b][:1]
     ends = [[w for w in TAIL.findall(x) if w.lower() not in NO_TAIL] for x in lines]
     out += [f"\"not this, but that\": {x[:50]}" for x in lines if REVEAL.search(x)][:1]
     threes = [x for x in lines if TRIPLE.search(PLAIN_LIST.sub(r"\1:", x))]
@@ -719,7 +829,17 @@ def squash(text):
     return re.sub(r"[\s|\u2022*]+", " ", unicodedata.normalize("NFKC", text)).strip().lower()
 
 
-def read_back(docx, sections):
+def on_paper(sections):
+    """[(title, [line])]: the lines of a CV as the builder prints them in the look of this customer. The looks with short rows put the dates beside the first
+    line of a job, so there no line of the Word file is a line of the .md."""
+    s = docstyle.spec("resume")
+    if not s.rows:
+        return [(title, [t for _, t in lines]) for title, lines in sections]
+    return [(title, ["  |  ".join(filter(None, (left, middle))) + (f"\t{right}" if right else "") for _, left, middle, right in lines])
+            for title, lines in docstyle.dress(sections, "company" if s.company else "title")]
+
+
+def read_back(docx, sections, role=""):
     """Read the Word file as an employer's system does. Everything that the .md has must be there, and nothing of our own notes."""
     text = ats_hound.read(docx)
     flat, out = squash(re.sub(r"^- ", "", text, flags=re.M)), []
@@ -727,14 +847,15 @@ def read_back(docx, sections):
     for what, value in (("name", config.author()), ("email", contact.get("email")), ("phone", contact.get("phone"))):
         if value and squash(value) not in flat:
             out.append(f"the {what} is missing")
-    for title, lines in sections:
-        out += [f"missing: {t[:60]}" for t in (title, *(t for _, t in lines)) if squash(t.replace("**", "")) not in flat]
+    printed = on_paper(sections)
+    for title, lines in printed:
+        out += [f"missing: {t[:60]}" for t in (title, *lines) if squash(t.replace("**", "")) not in flat]
     if re.search("[\ue000-\uf8ff]", text):
         out.append("signs of a symbol font, which a system reads as boxes")
     if NOTES.search(text):
         out.append(f"a note of ours is in the file: {NOTES.search(text).group()[:40]}")
     # the other way round: a Word file that was not built again still says what was taken out of the text
-    known = squash(" ".join([config.author(), config.display_name(), headline(sections), docstyle.contact_line(True), *(t.replace("**", "") for title, lines in sections for t in (title, *(t for _, t in lines)))]))
+    known = squash(" ".join([config.author(), config.display_name(), headline(sections, role=role), docstyle.contact_line(True), *(t.replace("**", "") for title, lines in printed for t in (title, *lines))]))
     out += [f"in the Word file and not in the text, build it again: {x.strip()[:60]}" for x in re.sub(r"^- ", "", text, flags=re.M).splitlines() if squash(x) and squash(x) not in known and not NOTES.search(x)]
     with zipfile.ZipFile(docx) as z:
         parts = {n: z.read(n) for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)}
@@ -930,9 +1051,15 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     bad = {"facts": private(text.splitlines()) + unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"), role)}
     bad["words"] = [f"in the CV and not in the facts: {', '.join(x)}" for x in [unproven(text, jd, rec)] if x] + \
                    [f"in the facts and not in the CV: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
-    bad["read_back"] = read_back(docx, printed)
+    more = []
+    for r in rows:                                               # the number alone helps nobody: say which true words lift it
+        if r["gate"] == "ats_hound" and r["status"] == "FAIL":
+            more = [f"{word} (in the CV {have} of {wants} times)" for _, word, have, wants in ats_room(text, jd, rec)[1][:8]]
+            r["detail"] += ". " + (f"True words that the advert says more often than the CV: {', '.join(more)}. Use them in more true lines, the first ones first"
+                                   if more else "The CV already says every true word of the advert as often as the advert does")
+    bad["read_back"] = read_back(docx, printed, role)
     same = twins(sections)
-    bad["wording"] = wording(prose(sections), allowed) + ([f"{same} lines stand in the CV of another customer too: write them anew"] if same else [])
+    bad["wording"] = wording(prose(sections), allowed, [bullets for *_, bullets in job_blocks(sections)]) + ([f"{same} lines stand in the CV of another customer too: write them anew"] if same else [])
     bad["format"] = form(printed, rec, setting("gh.summary"), setting("gh.skills"), setting("gh.bullets")) + outside(printed)
     bad["details"], bad["length"] = details(docx), ["LibreOffice made no PDF, so the pages can't be read"]
     with contextlib.suppress(Exception, SystemExit):
@@ -961,7 +1088,8 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
         notes["audit"] = f"missing: {asks}"
     elif not ok:
         notes["audit"] = ", ".join(low)
-    return {"score": points, "asks": asks, "parts": parts, "general": int(general.group()) if general else None, "notes": notes, "least": least}
+    return {"score": points, "asks": asks, "parts": parts, "general": int(general.group()) if general else None, "notes": notes, "least": least,
+            **({"thin": thin(jd, rec, reached=ats, role=role), "spent": not more} if "ats_hound" in notes else {})}
 
 
 def sha(path):
@@ -975,17 +1103,22 @@ def kept(id):
 
 
 def keep(id, found, rows, ok, docx, md_path, handoff=None):
-    """Write down what the gates found, for GradHarbour's team. After three versions that failed it returns why a person has to take the CV."""
+    """Write down what the gates found, for GradHarbour's team. After TRIES versions that failed it returns why a person has to take the CV, and at once when only
+    the score is missing and no true word is left that would lift it (spent). A version is a file that was written: the same words once more are one more try, else
+    a writer who sees nothing wrong would be asked for ever."""
     old = kept(id)
     tries = [] if len(old.get("tries") or []) >= TRIES and not handoff else old.get("tries") or []       # a person gave it back: count anew
     faults = [r for r in rows if r["status"] == "FAIL" and r["required"] and r["gate"] != "where"]        # the place of a job is no fault of its CV
-    if faults and sha(md_path) not in tries:
-        tries = [*tries, sha(md_path)]
+    version = f"{sha(md_path)[:16]} {os.stat(md_path).st_mtime_ns}"
+    if faults and version not in tries:
+        tries = [*tries, version]
     ws.save_json(ws.path("data", "checks", f"{id}.json"), {
         "docx": sha(docx), "verdict": "passed" if ok else "not passed", **found, "tries": [] if ok else tries})
     faults.sort(key=lambda r: r["gate"] == "audit")            # the reason comes before the number that it made
-    if len(tries) >= TRIES and faults and not ok:
-        return f"The CV failed our checks {TRIES} times: {faults[0]['gate']}, {faults[0]['detail']}"[:200]
+    # nothing is wrong with the CV itself: the facts have too few words of the advert
+    poor = found.get("thin") if len(faults) == 1 and faults[0]["gate"] == "ats_hound" else None
+    if faults and not ok and (len(tries) >= TRIES or poor and found.get("spent")):
+        return poor or f"The CV failed our checks {TRIES} times: {faults[0]['gate']}, {faults[0]['detail']}"[:200]
 
 
 # ------------------------------------------------------------------ the letter -------
@@ -1106,8 +1239,15 @@ def words_of(keywords, jd, rec):
 
 
 def words_told(keywords, jd, rec):
-    good, bad, phrases = words_of(keywords, jd, rec)
-    return ["Words of the advert that the facts prove. Use each one in a true line: " + (", ".join(good) or "none"),
+    good, bad, phrases = ([w for w in words if w.lower() not in worn()] for words in words_of(keywords, jd, rec))
+    text = ats_hound.norm(jd)
+    counted = lambda words: ", ".join(f"{w} ({n})" if n > 1 else w for w in words for n in [ats_hound.count(w, text)])
+    here = {x.lower() for x in good}
+    good = [*good, *(w for w in terms(clean_advert(jd)) if w.lower() not in SOFT and w.lower() not in here and in_facts(w, rec))]         # in another form there
+    soft = [w for w in terms(clean_advert(jd)) if w.lower() in SOFT - worn() and w.lower() not in here]
+    return ["Words of the advert that the facts prove. Use each one in a true line, and one with a number in as many true lines as the number says (so often the advert has it): "
+            + (counted(good) or "none"),
+            *(["Soft skills of the advert. They need no proof, only the right place, a line about work that asks for them or Key Skills, as often as the number says: " + counted(soft)] if soft else []),
             "Skills of the advert that the facts do not prove. Never write them: " + (", ".join(bad) or "none"),
             *(["Phrases of the advert that do not stand in the facts word for word. Use one only where a line of the facts means the same: " + ", ".join(phrases)] if phrases else [])]
 

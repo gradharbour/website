@@ -114,7 +114,7 @@ Leave it out and write why:
 `CV-RULES.md` counts for every CV and letter. At least:
 1. Read the advert and the confirmed facts beside each other (`python gradharbour/run.py next <client>` prints both), and judge the role first. `run.py fit` prints the words of the advert that the facts prove, and those that they do not.
 2. Write only from the confirmed facts: real work, in the words of the advert. Never a tool, number, employer, title, date or degree that is not there.
-3. Build it and run the checks (`python gradharbour/run.py check <client> <id>`). The lowest scores are settings: ATS 60 (`resume.limits.ats`), the scorecard 80 (`gh.audit`). A gap that the customer truly has stays a gap. Never lift a score with something untrue.
+3. Build it and run the checks (`python gradharbour/run.py check <client> <id>`). The lowest scores are settings: ATS 85 (`resume.limits.ats`), the scorecard 80 (`gh.audit`). A gap that the customer truly has stays a gap. Never lift a score with something untrue.
 4. It reads as if a person wrote it: plain verbs, no buzzwords, no em dash, as many pages as the team set (one up to 5 years of work, else two at most).
 5. LinkedIn Easy Apply uses the CV on the customer's LinkedIn. Choose the newest right one.
 

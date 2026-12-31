@@ -39,7 +39,7 @@ Something is missing? Build the CV from what is confirmed. Write under `## Key O
 - **Up to 5 years of work: one full page. More: at most two full pages** (setting: `gh.length`, by experience; checked). A page two never has only education and certificates (checked): cut, or fill it with real work.
 - **Order:** name and contact, headline, summary, key skills, then experience and education as the field and level want it. Licences near the top where the field needs one. The builder sorts the sections, and the team can switch a section off.
 - **Contact in one line:** city, phone, email, short LinkedIn link (`linkedin.com/in/<name>`).
-- **Headline:** the real title of the job now, or of the last one (setting: `gh.headline`: the title, the title with a word in brackets that says what fits, or none). The builder writes it.
+- **Headline:** "Applying for:" and the title of the advert (setting: `gh.headline`: that, the real title of the job now or of the last one, the real title with a word in brackets that says what fits, or none). It never says that somebody had this job. The builder writes it.
 - **A4, one clear font, no tables, columns, photos, icons or graphics.** The builder does it, and the Word file is read back to be sure (checked).
 
 ### Summary
@@ -88,7 +88,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 2. The words of the advert that the facts prove are in the CV, and none of the others. Share: 95% (setting: `resume.limits.keywords`), counted only over the words that the facts prove. Nobody has to write something untrue for a number.
 3. The wording is human, the pages are right, and the Word file and the PDF read back whole.
 4. No note of ours is in the text. The details of both files name only the customer: no program, no other author.
-5. ATS score at least 60 (setting: `resume.limits.ats`, never under 60), aim 85 (`resume.limits.aim`).
+5. ATS score at least 85 (setting: `resume.limits.ats`, never under 85: "minimum while applying is 85+", Deepak, 30 December 2026), aim 90 (`resume.limits.aim`).
 6. The scorecard below at least 80 (setting: `gh.audit`).
 
 `python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order (the hourly run prints it with `fit`). **After three versions that fail, a person takes the CV.**

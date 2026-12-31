@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import zipfile
 from unittest import mock
@@ -24,13 +25,14 @@ _HOME = tempfile.mkdtemp(prefix="aj-truth-")
 os.environ.update(APPLYJET_CLIENTS=os.path.join(_HOME, "clients"), APPLYJET_DB=os.path.join(_HOME, "applyjet.db"))
 os.environ.pop("APPLYJET_CLIENT", None)
 import docx  # noqa: E402
+import gradharbour  # noqa: E402
 import one_role  # noqa: E402
 import pagecount  # noqa: E402
 import progress  # noqa: E402
 import truth  # noqa: E402
 import ws  # noqa: E402
 
-ME, OTHER, JOB = "nora-byrne", "omar-haddad", "fernway-digital-marketing-executive"
+ME, OTHER, JOB, ROLE = "nora-byrne", "omar-haddad", "fernway-digital-marketing-executive", "Digital Marketing Executive"
 OFFICE = pagecount.office()
 KNOWS = "SEO, paid search, email campaigns, email marketing, content marketing, A/B testing, copywriting, landing pages, content calendar, CRM, " \
         "campaign performance, social media, attention to detail, communication skills, "
@@ -155,6 +157,15 @@ def team(cid=ME, **settings):
                  {"rev": "r1", "writer": writer, "settings": {**truth.STANDARD, **{k.replace("gh_", "gh.").replace("__", "."): v for k, v in settings.items()}}})
 
 
+def facts_of(home, change):
+    """The facts of this customer with other words in them."""
+    text = (home / "profile" / "facts.md").read_text(encoding="utf-8")
+    for old, new in change:
+        assert old in text, old
+        text = text.replace(old, new)
+    return text
+
+
 class Words(unittest.TestCase):
     """The parts that need no files."""
 
@@ -219,6 +230,65 @@ class Words(unittest.TestCase):
         for name in ("BSc", "BComm", "MSc", "Level 9", "Bachelor of Arts", "PhD", "MBA"):
             self.assertTrue(truth.degrees(TRUE + f"\n- {name}", self.rec), name)
 
+    def test_a_degree_named_twice(self):
+        """the facts often name a degree twice, once with its year and once with its months: both dates are true, and those of another degree are not"""
+        twice = truth.record(FACTS.replace("2021 (Level 8)\n", "2021 (Level 8)\n- Bachelor's degree in Electronic Engineering, Example Institute of Technology, Sep 2017 - Jun 2021\n- MSc in Data Analytics, Example University, Sep 2022 - Aug 2023\n"))
+        line = "- BEng in Electronic Engineering | Example Institute of Technology | 2021"
+        for new, true in ((line.replace("2021", "Sep 2017 \u2013 Jun 2021"), True), (line.replace("2021", "Sep 2016 \u2013 Jun 2021"), False), (line.replace("2021", "Sep 2022 \u2013 Aug 2023"), False),
+                          (line.replace("BEng in Electronic Engineering", "MEng in Electronic Engineering"), False)):
+            with self.subTest(new=new):
+                text = TRUE.replace(line, new)
+                self.assertEqual(truth.unsupported(text, twice) + truth.degrees(text, twice) == [], true)
+
+    def test_room_for_a_better_score(self):
+        """which true words lift the score of ATS Hound, how far they can lift it, and what a person would have to confirm first"""
+        jd = "Zendesk. Zendesk. Zendesk. Salesforce. Python. Python. Tableau.\n"
+        with mock.patch.object(truth.config, "limits", lambda: {"ats": 60}):
+            most, good, gaps = truth.ats_room(TRUE, jd, self.rec)
+            self.assertEqual([x[1:] for x in good], [("zendesk", 2, 3)])
+            self.assertEqual([x[1:] for x in gaps], [("python", 0, 2), ("tableau", 0, 1)])
+            self.assertEqual(most, truth.ats_room("", jd, self.rec)[0])       # it depends on the facts, not on the version
+            better = TRUE.replace("weekly churn reports in Excel", "weekly churn reports in Excel and Zendesk")
+            self.assertEqual(truth.ats_hound.score(better, jd)["overall"], most)
+            self.assertEqual(truth.ats_room(better, jd, self.rec)[1], [])
+            self.assertEqual(truth.thin(jd, self.rec), "")
+            many = jd + "Python, Tableau, Kubernetes, Docker and Terraform every day. Account management. " * 4
+            said = truth.thin(many, self.rec)
+            self.assertRegex(said, r"^The facts are too thin for this advert: it can reach \d\d on ATS Hound, 60 is the lowest\. Confirm what is true: (?:[a-z ]+, )+[a-z ]+$")
+            self.assertLess(int(re.search(r"reach (\d+)", said)[1]), 60)
+            self.assertLessEqual(len(said), 200)
+            self.assertNotIn("zendesk", said)
+            self.assertIn("the CV has 58 on ATS Hound", truth.thin(many, self.rec, reached=58))
+        told = truth.words_told("", jd, self.rec)
+        self.assertIn("salesforce, zendesk (3)", told[0])
+        self.assertIn("python, tableau", told[1])
+
+    def test_a_word_in_another_form(self):
+        """the facts say "forecasts" and "advertisers", the advert "forecasting" and "advertising": the same work. Two words from two lines are no skill"""
+        rec = truth.record(FACTS.replace("- Built weekly", "- Sales forecasts for 50 advertisers\n- Managed the product team\n- Cross-sell to old customers\n- Built weekly"))
+        for word, known in (("forecasting", True), ("advertising", True), ("cross-selling", True), ("product management", False), ("underwriting", False)):
+            self.assertEqual(truth.in_facts(word, rec), known, word)
+        self.assertEqual(truth.unproven("Forecasting, product management", "Forecasting and product management.", rec), ["product management"])
+        self.assertIn("forecasting", truth.words_told("", "Forecasting and product management.", rec)[0])
+
+    def test_soft_skills_need_no_proof(self):
+        """a soft skill of the advert may stand in a CV without a line of the facts and counts for the score. Leading people and every hard skill need their proof"""
+        jd = "Proactive, proactive and collaborative. Mentoring. Python."
+        cv = TRUE + "Proactive, collaborative, mentoring, Python"
+        self.assertEqual(truth.unproven(cv, jd, self.rec), ["mentoring", "python"])
+        self.assertTrue(truth.skill_proven("Collaborative", self.rec))
+        self.assertFalse(truth.skill_proven("Mentoring", self.rec))
+        good, gaps = truth.ats_room("", jd, self.rec)[1:]
+        self.assertEqual(({x[1] for x in good}, {x[1] for x in gaps}), ({"proactive", "collaborative"}, {"mentoring", "python"}))
+        told = truth.words_told("", jd, self.rec)
+        self.assertIn("proactive (2)", told[1])
+        self.assertIn("mentoring, python", told[2])
+        self.assertNotIn("proactive", told[2])
+        jd = "Innovative, passionate, innovative and reliable. Python."          # praise that our own checks refuse is not asked for, not counted and not to be confirmed
+        self.assertTrue({"innovative", "passionate", "results-driven"} <= truth.worn() and not {"reliable", "driven", "proactive"} & truth.worn())
+        self.assertEqual([[x[1] for x in rows] for rows in truth.ats_room("", jd, self.rec)[1:]], [["reliable"], ["python"]])
+        self.assertNotRegex(" ".join(truth.words_told("innovative, reliable", jd, self.rec)), "innovative|passionate")
+
     def test_words_of_the_advert(self):
         """skills of the advert: not proven but written, proven but left out. The benefits of the employer are no skills"""
         jd = "We need Salesforce, Zendesk, Python and Tableau.\nBenefits:\nFree Kubernetes courses\n"
@@ -255,8 +325,15 @@ class Words(unittest.TestCase):
         wants = truth.sections_of(TRUE.replace("Customer Success Associate who", "Experienced Data Analyst who"))
         self.assertIn("Data Analyst", " ".join(truth.titles(wants, self.rec, role="Data Analyst")))
         self.assertEqual(truth.titles(truth.sections_of(TRUE), self.rec, role="Customer Success Associate"), [])
-        self.assertIn("without company, place and dates", " ".join(truth.titles(truth.sections_of(TRUE.replace("Example Software Ltd | Dublin", "Example Software Ltd, Dublin")), self.rec)))
+        self.assertIn("without company, place and dates", " ".join(truth.titles(truth.sections_of(TRUE.replace("Example Software Ltd | Dublin | ", "Example Software Ltd, Dublin, ")), self.rec)))
         self.assertIn("no table of official titles", truth.titles(truth.sections_of(TRUE), truth.record("## Proof I can use\n\n- Example Software Ltd"))[0])
+
+    def test_a_job_without_a_place(self):
+        """a customer does not always say the town of a job: company and dates are enough for every check"""
+        bare = TRUE.replace("Example Software Ltd | Dublin | ", "Example Software Ltd | ")
+        self.assertEqual([x[:3] for x in truth.job_blocks(truth.sections_of(bare))], [("Customer Success Associate", "Example Software Ltd", "Jan 2022 - Mar 2024"), ("Sales Assistant", "Corner Shop Example", "Jun 2019 - Dec 2021")])
+        self.assertEqual((truth.titles(truth.sections_of(bare), self.rec), truth.unsupported(bare, self.rec)), ([], []))
+        self.assertIn("official title is", truth.titles(truth.sections_of(bare.replace("**Customer Success Associate**", "**Account Manager**")), self.rec)[0])
 
     def test_titles_look_like_titles(self):
         """capitals as a title has them, whatever the facts wrote; and the line under the name takes them from the CV"""
@@ -346,6 +423,9 @@ class Words(unittest.TestCase):
         self.assertIn("Planned, ran", truth.wording(threes)[0])
         self.assertEqual(truth.wording([*threes[:1], "Modules: Databases, Applied Statistics, Data Analytics.", "Counted the stock, with Excel and a scanner."]), [])
         self.assertIn("begin with \"built\"", truth.wording(["Built a list.", "Built a much longer list of names for the team."])[0])
+        work, papers = ["Built a list.", "Kept notes."], ["Kept a course book.", "Google Analytics | Google | 2024", "Google Ads | Google | 2023"]
+        self.assertEqual(truth.wording([*work, *papers], jobs=[work]), [])      # only two bullets of one job are compared
+        self.assertIn("begin with \"kept\"", truth.wording([*work, *papers], jobs=[[*work, "**Kept** the till."]])[0])
         self.assertIn("end with the result", " ".join(truth.wording([f"{a} the list of names, {b} it later." for a, b in (("Kept", "checking"), ("Took", "sorting"), ("Wrote", "reading"))])))
         self.assertIn("as long as each other", " ".join(truth.wording([f"{w} the list of names for all teams." for w in ("Kept", "Took", "Wrote", "Read", "Sent", "Made")])))
 
@@ -550,9 +630,9 @@ class Files(unittest.TestCase):
         return [p.text for p in docx.Document(path).paragraphs]
 
     def test_word_file(self):
-        """the builder sets the order, prints the real present title under the name, and leaves nothing about the program in the file"""
+        """the builder sets the order, prints the job they apply for under the name, and leaves nothing about the program in the file"""
         lines = self.text(self.build())
-        self.assertEqual(lines[1], "Digital Marketing Executive")
+        self.assertEqual(lines[1], f"Applying for: {ROLE}")
         heads = [x for x in lines if x.isupper()]
         self.assertEqual(heads[1:], ["PROFESSIONAL SUMMARY", "KEY SKILLS", "PROFESSIONAL EXPERIENCE", "EDUCATION"])
         team(gh_order="graduate", gh_headline="none")
@@ -572,7 +652,11 @@ class Files(unittest.TestCase):
         with ws.acting(ME):
             for mode, line in (("official", "Digital Marketing Executive"), ("official-fit", "Digital Marketing Executive (Email campaigns)"), ("none", "")):
                 team(gh_headline=mode)
-                self.assertEqual(truth.headline(fit), line)
+                self.assertEqual(truth.headline(fit, role="Sales Rep"), line)
+            team(gh_headline="role")
+            for role, line in (("Enterprise Business Development Rep", "Applying for: Enterprise Business Development Representative"), ("Account Executive, SMB (DACH)", "Applying for: Account Executive"),
+                               ("Account Executive - Capital IM- Blanchardstown", "Applying for: Account Executive"), ("Manager, Account Executives", "Applying for: Manager, Account Executives"), ("", "Digital Marketing Executive")):
+                self.assertEqual(truth.headline(fit, role=role), line)
 
     def test_details(self):
         """what a program writes into a file is found, and taken out"""
@@ -656,26 +740,26 @@ class Files(unittest.TestCase):
         path = self.build()
         with ws.acting(ME):
             s = truth.sections_of(CV)
-            self.assertEqual(truth.read_back(str(path), s), [])
+            self.assertEqual(truth.read_back(str(path), s, ROLE), [])
             more = truth.sections_of(CV.replace("- Scheduled", "- A line that got lost.\n- Scheduled"))
-            self.assertEqual(truth.read_back(str(path), more), ["missing: A line that got lost."])
+            self.assertEqual(truth.read_back(str(path), more, ROLE), ["missing: A line that got lost."])
             d = docx.Document(path)
             d.add_paragraph("Key Optimizations Summary")
             d.save(path)
-            self.assertIn("a note of ours", truth.read_back(str(path), s)[0])
+            self.assertIn("a note of ours", truth.read_back(str(path), s, ROLE)[0])
 
     def test_old_word_file(self):
         """a line that was taken out of the text and still stands in the Word file is found: the file was not built again"""
         (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("- Scheduled", "- Lifted sales by 300% with Marketo.\n- Scheduled"), encoding="utf-8")
         path = self.build()
         with ws.acting(ME):
-            said = truth.read_back(str(path), truth.sections_of(CV))
+            said = truth.read_back(str(path), truth.sections_of(CV), ROLE)
             self.assertEqual(said, ["in the Word file and not in the text, build it again: Lifted sales by 300% with Marketo."])
             clean = docx.Document(self.build_of(CV))
             clean.add_table(1, 1).cell(0, 0).text = "Head of Marketing"
             clean.sections[0].header.paragraphs[0].text = "Head of Marketing"
             clean.save(path)
-            self.assertIn("a table, a header or a text box that the builder does not make", truth.read_back(str(path), truth.sections_of(CV)))
+            self.assertIn("a table, a header or a text box that the builder does not make", truth.read_back(str(path), truth.sections_of(CV), ROLE))
 
     def build_of(self, text):
         (self.home / "resumes_md" / "Fernway.md").write_text(text, encoding="utf-8", newline="\n")
@@ -808,15 +892,15 @@ class Files(unittest.TestCase):
 
     @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
     def test_blocked(self):
-        """one invented fact: the CV has no points and does not pass. After three versions a person takes it, and then it counts anew"""
-        for n, tool in enumerate(("Marketo", "Salesforce", "Tableau"), 1):
+        """one invented fact: the CV has no points and does not pass. After five versions a person takes it, and then it counts anew"""
+        for n, tool in enumerate(("Marketo", "Salesforce", "Zendesk", "Pardot", "Tableau"), 1):
             (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", f"Canva, {tool},"), encoding="utf-8")
             rows = self.gates(code=1)
             self.assertEqual((rows["facts"]["status"], rows["audit"]["status"]), ("FAIL", "FAIL"))
             self.assertIn(tool, rows["facts"]["detail"])
             self.assertTrue(rows["audit"]["detail"].startswith("0/100"))
-            self.assertEqual("handoff" in self.job(), n == 3)
-        self.assertRegex(self.job()["handoff"], "The CV failed our checks 3 times: facts, Tableau")
+            self.assertEqual("handoff" in self.job(), n == truth.TRIES)
+        self.assertRegex(self.job()["handoff"], "The CV failed our checks 5 times: facts, Tableau")
         with ws.acting(ME):
             self.assertIn("Tableau", truth.kept(JOB)["notes"]["facts"])
             import tracker
@@ -825,6 +909,62 @@ class Files(unittest.TestCase):
         (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", "Canva, Jira,"), encoding="utf-8")
         self.gates(code=1)
         self.assertNotIn("handoff", self.job())
+
+    def test_the_same_words_again(self):
+        """a writer who sees nothing wrong gives the same words again: that is a try too, else nobody would ever be asked. Looking twice at one file is none"""
+        path, wrong = self.home / "resumes_md" / "Fernway.md", [dict(gate="facts", status="FAIL", detail="Tableau", required=True)]
+        file = str(self.build())
+        with ws.acting(ME):
+            for n in range(1, truth.TRIES + 1):
+                for _ in range(2 if n < truth.TRIES else 1):     # the last one goes to a person, and what a person gives back counts anew
+                    said = truth.keep(JOB, {"score": 0}, wrong, False, file, str(path))
+                    self.assertEqual((len(truth.kept(JOB)["tries"]), bool(said)), (n, n == truth.TRIES))
+                os.utime(path, ns=(n * 10 ** 9, n * 10 ** 9))
+            self.assertEqual(said, "The CV failed our checks 5 times: facts, Tableau")
+            thin, checks = f"{truth.THIN}: the CV has 57 on ATS Hound, 60 is the lowest. Confirm what is true: python", self.home / "data" / "checks"
+            score = [dict(gate="ats_hound", status="FAIL", detail="57% (gate 60)", required=True)]
+            for faults, says in ((score, thin), ([*wrong, *score], "The CV failed our checks 5 times: facts, Tableau")):       # the words are missing in the facts, or the CV is wrong
+                shutil.rmtree(checks)
+                for n in range(1, truth.TRIES + 1):
+                    os.utime(path, ns=(n * 10 ** 9, n * 10 ** 9))
+                    said = truth.keep(JOB, {"score": 70, "thin": thin, "spent": False}, faults, False, file, str(path))
+                    self.assertTrue(n == truth.TRIES or said is None)
+                self.assertEqual(said, says)
+            for faults, says in ((score, thin), ([*wrong, *score], None)):                              # no true word is left: nobody is asked twice for nothing
+                shutil.rmtree(checks)
+                self.assertEqual(truth.keep(JOB, {"score": 70, "thin": thin, "spent": True}, faults, False, file, str(path)), says)
+
+    @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
+    def test_every_look(self):
+        """a true CV passes every gate in each look that the team can choose. The standard look of GradHarbour puts the dates beside the title, and for three days
+        every CV of every customer was refused in it, because only the look of ApplyJet stood in these tests. With the job facts that real people have:
+        a company with its unit in brackets, a title with a bracket, a job without a town"""
+        home, change = self.home, (("Quillstone Media | Marketing Assistant |", "Quillstone Media (Harbour Ads) | Marketing Assistant (Social Media, B2B) |"),
+                                   ("### Marketing Assistant | Quillstone Media, Cork |", "### Marketing Assistant (Social Media, B2B) | Quillstone Media (Harbour Ads), Cork |"))
+        facts, text = (home / "profile" / "facts.md").read_text(encoding="utf-8"), facts_of(home, change)
+        self.addCleanup((home / "profile" / "facts.md").write_text, facts, encoding="utf-8", newline="\n")
+        (home / "profile" / "facts.md").write_text(text, encoding="utf-8", newline="\n")
+        cv = CV.replace("**Marketing Assistant**\nQuillstone Media | Cork, Ireland |", "**Marketing Assistant (Social Media, B2B)**\nQuillstone Media (Harbour Ads) |").replace("Brookfield Books | Cork, Ireland |", "Brookfield Books |")
+        self.assertEqual(cv.count("Cork, Ireland"), 1)
+        (home / "resumes_md" / "Fernway.md").write_text(cv, encoding="utf-8", newline="\n")
+        self.addCleanup(self.look, None)
+        for name in truth.docstyle.TEMPLATES:
+            with self.subTest(look=name):
+                self.look(name)
+                rows = self.gates(code=None)
+                self.assertEqual({k: r["detail"] for k, r in rows.items() if r["required"] and r["status"] != "PASS"}, {})
+                gradharbour.Job.checked(types.SimpleNamespace(run=types.SimpleNamespace(cid=ME, records=None)), self.home / self.job()["resume"])     # nothing holds it back on its way
+        self.look("gradharbour")                                 # and what is wrong is still found there
+        for old, new, gate in (("(Social Media, B2B)**", "(Head of Media)**", "titles"), ("Raised the open rate of the newsletters from 21% to 31%", "Raised the open rate of the newsletters from 21% to 91%", "facts")):
+            with self.subTest(new=new):
+                (home / "resumes_md" / "Fernway.md").write_text(cv.replace(old, new), encoding="utf-8", newline="\n")
+                self.assertEqual(self.gates(code=1)[gate]["status"], "FAIL")
+
+    def look(self, name):
+        with ws.acting(ME):
+            truth.config.save("resume", None)
+            if name:
+                truth.config.put("resume.template", name)
 
     @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
     def test_settings_count(self):

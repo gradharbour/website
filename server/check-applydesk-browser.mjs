@@ -92,6 +92,16 @@ const pages = {
   '/cookie-accept-only': `<!doctype html><title>Apply</title><div id="onetrust-banner-sdk"><p>Cookies</p>
     <button onclick="window.__c='accept';document.getElementById('onetrust-banner-sdk').remove()">Accept all</button></div><p>Sales role</p>`,
   '/cookie-frame': `<!doctype html><title>Apply</title><iframe srcdoc="<div class='cookie-notice'><button onclick='parent.__c=&quot;frame&quot;'>Reject</button></div>"></iframe><p>Role</p>`,
+  // As Teamtailor does it: the page takes a file the moment it is chosen, shows its name and empties the box again. Its banner has words of its own.
+  '/takes-file': `<!doctype html><title>Apply</title><div id="tt"><p>This site uses cookies</p><button onclick="window.__c='accept'">Accept all cookies</button>
+    <button onclick="window.__c='reject';document.getElementById('tt').remove()">Decline all non-necessary cookies</button></div>
+    <form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
+    <label for="up">Upload CV*</label><p id="name">Drop your file</p><input id="up" type="file" onchange="window.__up=(window.__up||0)+1;document.getElementById('name').textContent=this.files[0].name;this.value=''">
+    <button type="submit">Submit application</button></form>`,
+  // A list that takes no letters and stays empty: only the hidden box beside it says that an answer is needed.
+  '/closed-list': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
+    <div><span>*</span><span id="q">Which of our shops is next to you?</span><div><label><input role="combobox" aria-haspopup="listbox" aria-labelledby="q" placeholder="Select an option…" readonly></label>
+    <input name="shop" required aria-hidden="true" tabindex="-1" style="position:absolute;opacity:0;width:1px;height:1px"></div></div><button type="submit">Submit application</button></form>`,
   '/accept-outside': `<!doctype html><title>Apply</title><button type="button" onclick="window.__c='bad'">Accept</button>
     <form onsubmit="return false"><label>Email <input name="email" required></label><label>Phone <input name="phone" required></label>
     <button type="button" onclick="window.__c='bad'">Accept</button><button type="submit">Submit application</button></form>`,
@@ -249,6 +259,17 @@ try {
   assert.equal(await peek(acceptOnly.sessionId, 'window.__c'), 'accept', 'Accept is clicked inside a #onetrust-banner-sdk with no reject');
   const framed = await local.open({ url: origin + '/cookie-frame' });
   assert.equal(await peek(framed.sessionId, 'window.__c'), 'frame', 'a same-origin cookie frame is cleared');
+  // A page that takes the CV and empties the box again gets it once, also when the filler comes back with the answers of a person.
+  const takes = await local.open({ url: origin + '/takes-file' });
+  assert.equal(await peek(takes.sessionId, 'window.__c'), 'reject', 'the words of Teamtailor for "reject" are known');
+  assert.equal((await local.look(takes.sessionId)).atReview, false, 'no CV yet: not ready');
+  assert.equal((await local.fill(takes.sessionId, input)).cv, true, 'the CV is attached');
+  assert.equal((await local.look(takes.sessionId)).atReview, true, 'the page shows the name of the CV: that box is not empty');
+  await local.fill(takes.sessionId, input);
+  assert.equal(await peek(takes.sessionId, 'window.__up'), 1, 'the CV went up once');
+  const closed = await local.open({ url: origin + '/closed-list' }), left = await local.fill(closed.sessionId, input);
+  assert.equal((await local.look(closed.sessionId)).atReview, false, 'a needed list without an answer: never "filled in"');
+  assert.deepEqual([...left.byHand, ...left.unanswered.map((one) => one.question)], ['Which of our shops is next to you?'], 'and a person hears of it');
   const outside = await local.open({ url: origin + '/accept-outside' });
   await local.look(outside.sessionId);
   await local.fill(outside.sessionId, input);

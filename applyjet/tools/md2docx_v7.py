@@ -95,6 +95,7 @@ def modern(d):
 
 
 BULLET, SMALL = re.compile(r'\s{0,3}[-*•]\s+(.*)'), re.compile(r'#{3,}\s+(.*)')
+DATED = re.compile(r'[^|]+\|(?=[^|]*\d{4})(?:[\s\d.,/–—-]|\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|present|now|today|current|ongoing|to|until|since)\b)+', re.I)
 
 
 def read(lines):
@@ -115,7 +116,7 @@ def read(lines):
             kind, text = 'li', li.group(1)
         elif h3 or re.fullmatch(r'\*\*.+\*\*', ln):  # designation
             kind, text = 'job', (h3.group(1) if h3 else ln).strip('*')
-        elif prev == 'job' and ln.count('|') >= 2:  # company | location | dates, dates right-aligned
+        elif prev == 'job' and (ln.count('|') >= 2 or DATED.fullmatch(ln)):  # company | location | dates, or company | dates; dates right-aligned
             *who, dates = [x.strip() for x in ln.split('|')]
             kind, text = 'co', f"{'  |  '.join(who)}\t{dates}"
         out[-1][1].append((kind, text))
@@ -195,11 +196,11 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
         return p
 
     if S.rows:
-        _rows(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _rows(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
     else:
         add('name', C.display_name(), bold=True)
-        if ours and ours.headline(sections):
-            add('contact', ours.headline(sections), bold=True)
+        if ours and ours.headline(sections, role=role):
+            add('contact', ours.headline(sections, role=role), bold=True)
         add('contact', docstyle.contact_line(relocate))
         for title, lines in sections:
             p = add('h', title.upper() if S.caps else title, RGBColor.from_string(S.color), bold=True)

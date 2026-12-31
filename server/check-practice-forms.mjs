@@ -147,7 +147,7 @@ const PRACTICE = [
   ['calder-finch', [], { right: 'Yes', without: 'Yes', python: 'Yes', adult: 'Yes', move: 'Yes' }],
   ['dunmarrow', [['How many years have you worked in finance?', 'number', '2', true]], { ...only('first', 'last', 'email', 'phone', 'cv'), title: 'Data Assistant', years: '2', education: 'Master degree', start, pay: '42000', licence: 'y' }],
   ['everleigh', [], { ...only('full', 'email', 'phone', 'cv'), country: 'Ireland' }],
-  ['fennimore', [], { ...only('first', 'last', 'email', 'cv'), right: 'Yes', visa: 'Stamp 1G' }],
+  ['fennimore', [], { ...only('first', 'last', 'email', 'cv'), right: 'Yes', visa: 'Stamp 1G', adult: 'Yes', heard: 'Job posting' }],
   ['glenhaven', [['Postal code', 'text', 'D02 X285', true]], { ...only('first', 'last', 'email', 'phone', 'cv'), country: 'Ireland', post: 'D02 X285', school: 'Fictional University', degree: 'Master\'s', subject: 'Business Analytics', year: '2022', pay: '€40,000 - €50,000' }],
   ['harrowgate', [['Which days can you work?', 'choices', 'Weekdays\nSaturdays', true], ['I consent to Harrowgate Trust processing my personal data for this application', 'consent', 'Yes', false]],
     { ...only('full', 'email', 'cv'), start: start.split('-').reverse().join('/'), adult: 'yes', days: ['week', 'sat'], gender: 'Prefer not to say', disability: 'quiet', consent: true }],

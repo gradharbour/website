@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "3fcfa8d19925655d77a3e4b777a3d7e3b5dbb3f0b4f421f2d06fd61957c655ef",
-  "changes.txt": "fb5b6dabdd89427151015d48673b5f3b949d20d6f9387c5bc1b3074d47d5ceee"
+  "changes.txt": "743717f592aae3760989ee5952033f3370b15ebabc8621115d2df66a4e5dc17a"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "c8f5200ca888fdba5297dcdc0d0e6a69b21974ccdafe95b41d17541f47f42bc7",
@@ -130,7 +130,7 @@
   "tools/board_readers.py": "b403535970b9532515974e40159aa2db8ad628a0528dafa7e98d6d8ecc182bb3",
   "tools/check_agents.py": "062e9c8316550ae973c9e5caa61c6df73d701a45bdac635eb92438b0c3384d5f",
   "tools/check_links.py": "096ec20f060a2669bb06fe4a5bd95dd4cc0dd28e595a14cc784e18d7e3ddff22",
-  "tools/claims.py": "1567e3c41fbad5f8af5855fa8cfad6b103f9bc690826bbfe354a1cdc7f4fea1d",
+  "tools/claims.py": "1a350c3d820a8e74dda46302c7d83360a25cfbff80dcd279ddc1298c235b6dcc",
   "tools/clients.py": "65411338c4bc544144bed24ed7178c79ada77d748f59e021d4c369b45dc7fd2a",
   "tools/companies.py": "34ebb54c3e3d9dd166bcdfb77cb4c3e3b72eecea7cb30346c4cbb9cce1254ab9",
   "tools/config.py": "de36ce145f814b91641f5d2a031908974ab20ba0cfea19337afe0d87c9c9e536",
@@ -149,15 +149,15 @@
   "tools/keyword_score.py": "5c211f9b898855f61ea6dc2a493e6afef88e37079964c9c0d6d4c62a87f0fe7c",
   "tools/letter2docx.py": "9394ddea36fed9bc85871437f6bd42135909b19408228441b7f845455602050c",
   "tools/linkedin_scan.py": "655f197a41800b243b421bfb2be7c9b1120ce5a0df766c84a900ce736d262bdd",
-  "tools/md2docx_v7.py": "6e3f9ce01a5c49cd8f3196a6f953b9b7af8dac62768ef93fdfdea3e3b479c9ac",
+  "tools/md2docx_v7.py": "a1ba06bdc57cea02d1f6ab4a8f2e219272eadb8818a0e4526fe429bf2fd35f3c",
   "tools/netcall.py": "45e8e1cbd6d864087cdf81d82f249dddf7b25b478acac01569efb9d8e33e12ae",
   "tools/open_check.py": "d01e33a8e9b8511880e6efed954ddad626c59566bbc30f1dd8a12911577e7155",
   "tools/page_fill.py": "65466aa17de3ac075b04049ad31ca20f73ca1420161c641913030aad64883a07",
-  "tools/pagecount.py": "47f734579516a014a3e3ad2cffb0abfffdc3dfad6e459c60352ad94ebd31f852",
+  "tools/pagecount.py": "05604dc70a81c205dec703493c3bb51443ecca80a0f24f8cc52532524dfa74a3",
   "tools/pick_projects.py": "b567eee787b9074bd66a5e2690be4d1ac93f57542529705095b85e1f6ef9f228",
   "tools/profile.py": "8db5f1228821e52e738538b10670c057bd19480fe261c2cc5bc609f84d5661df",
   "tools/remote_feeds.py": "48b2f84171b5134154bf9353ee3a36a734f76e705f7d1bf94759de024942dc73",
-  "tools/resume_audit.py": "5885fd1525363aa72e1497f25da782148acabcfc0dc704f31020253d653a5092",
+  "tools/resume_audit.py": "bc4fc98344c94a9b45b5453d6f58e960c349b26420841412efd9c0a1220647aa",
   "tools/run_schedule.py": "903a4d1d1b386eecc88f8fcf2765fc531266c971b9fbdb788a87bc86d42707af",
   "tools/selfcheck.py": "11000148ac8d14de73d0ee8472540bb5f5b623dbea6746c2078e4cdf01f3f82c",
   "tools/tracker.py": "ab3ad27bd4f8e48228128019cca6570f4d4ff8501a9782ab9b3e378446252aad",

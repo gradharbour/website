@@ -30,7 +30,7 @@ from collections import Counter
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
-import guard, keyword_score, world, ws  # noqa: E402
+import config, guard, keyword_score, world, ws  # noqa: E402
 
 
 
@@ -150,6 +150,9 @@ def load_facts(path):
         pairs.append((tt, co.strip()))
         if tt not in titles:
             titles.append(tt)
+    heads = [[x.strip() for x in line.lstrip("# ").split("|")] for line in block.splitlines() if line.startswith("### ") and line.count("|") > 1]
+    if heads:  # '### Title | Company, City | Dates' leaves no doubt, so nothing is guessed from words in brackets
+        pairs, titles = [(x[0], x[1].split(",")[0].strip()) for x in heads], list(dict.fromkeys(x[0] for x in heads))
     verified -= unconfirmed
     unconfirmed = {x for x in unconfirmed if not __import__('re').fullmatch(r'[1-9]', x)}
     return {"verified": verified, "unconfirmed": unconfirmed, "titles": titles, "pairs": pairs}
@@ -166,8 +169,9 @@ SECTION = re.compile(r"#*\s*(?:(?:professional |career |executive )?(?:summary|p
 def job_headings(lines):
     """(heading, company line, one_line) triples. v8 format: a heading line followed by 'Company | Location | Dates'
     (.md) or 'Company  |  Location<TAB>Dates' (built .docx). The layout "company" of a built .docx has 'Company<TAB>Dates' and
-    then 'Title  |  Location'; it comes back in the same form. Old format, one line: 'Title (x) | Company, City | Dates'."""
-    out, company_lines = [], set()
+    then 'Title  |  Location', the layout "role" has 'Title<TAB>Dates' and then 'Company  |  Location'; both come back in the same
+    form, and so does a job without a location. Old format, one line: 'Title (x) | Company, City | Dates'."""
+    out, company_lines, first = [], set(), config.cfg("resume").get("layout")
     for i in range(len(lines)):
         if i in company_lines:
             continue
@@ -178,9 +182,13 @@ def job_headings(lines):
             continue
         if tab and "|" not in who and DATES_RX.search(dates) and nxt and "\t" not in nxt and not nxt.startswith(("-", "#", "[")) and not SECTION.fullmatch(nxt):
             head, _, place = nxt.partition("|")
+            if first == "role":
+                head, who = who, head
             out.append((head.strip().strip("*").strip(), f"{who.strip()}  |  {place.strip()}\t{dates.strip()}", False))
             company_lines.add(i + 1)
             continue
+        if first == "title" and "\t" in nxt and "|" not in nxt:  # 'Company<TAB>Dates': a job without a location
+            nxt = nxt.replace("\t", "  |  \t", 1)
         if ("|" in nxt and DATES_RX.search(nxt) and ("\t" in nxt or nxt.count("|") > 1 or ONLY_DATES.fullmatch(nxt.rpartition("|")[2]))
                 and line and "|" not in line and not line.startswith(("-", "#", "[")) and len(line.split()) <= 12):
             out.append((line, nxt, False))
@@ -206,11 +214,12 @@ def check_designations(lines, pairs):
         elif "/" in head:
             fixes.append(f"Heading '{head}' has a slash: use one title (resume_prompt.md section 6.4).")
         co_low = co_line.lower()
-        official = next((t for t, c in pairs if c.lower() in co_low or c.lower().split(" (")[0] in co_low), None)
+        there = [t for t, c in pairs if c.lower() in co_low or c.lower().split(" (")[0] in co_low]
+        official = next((t for t in there if t.lower() in head.lower()), next(iter(there), None))
         if not official:
             continue
         matched += 1
-        h, o = re.sub(r"\(.*?\)|\[.*?\]", " ", head).lower(), official.lower()
+        h, o = (re.sub(r"\(.*?\)|\[.*?\]", " ", x).strip().lower() or x.lower() for x in (head, official))
         for w in SENIORITY:
             pat = r"\b" + w + r"\b" + (LEAD_NOT_RANK if w == "lead" else "")
             if re.search(pat, h) and not re.search(r"\b" + w + r"\b", o):

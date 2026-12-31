@@ -555,8 +555,8 @@ async function fitClosedRoles(db, ids, at) {
     applydeskTaskDone(db, id, at), trackActivity(db, 'system', system, 'Role closed with its advert', id, at)]));
 }
 // Those of the last day, for the page: { match, role, company, customer, name, at }.
-const fitClosedLately = (list, at) => list(`SELECT m.id AS match, m.role, m.company, c.id AS customer, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, m.closed_at AS at FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-    JOIN candidates c ON c.id = m.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+const fitClosedLately = (list, at) => list(`SELECT m.id AS match, m.role, m.company, c.id AS customer, COALESCE(${CUSTOMER_NAME}, c.email) AS name, m.closed_at AS at FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
+    JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
   WHERE q.state = 'closed' AND q.state_at >= ? AND m.closed_reason = '${FIT_ADVERT_CLOSED}' ORDER BY m.closed_at DESC LIMIT 50`, new Date(Date.parse(at) - FIT_BACK_HOURS * 3600000).toISOString());
 
 // ---------- For the team: /api/staff/job-fits ----------
@@ -571,9 +571,9 @@ const FIT_PAGE = 25;
 const FIT_SHOW = 200; // the most in one answer: the page reads again as many as it shows
 const FIT_MOST = 100;
 const FIT_STATES = { suggested: ['suggested'], added: ['added'], skipped: ['skipped', 'undone'] };
-const fitPersonSql = () => `SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, s.mode, s.profile_json AS profile, e.settings_json AS own, COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS cap,
+const fitPersonSql = () => `SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name, s.mode, s.profile_json AS profile, e.settings_json AS own, COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS cap,
     k.value AS looked, k.updated_at AS lookedAt, a.running <> 1 AND a.started_at IS NOT NULL AS stopped, EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS leaving, ${fitFor('c.id')} AS acting
-  FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_permissions s ON s.candidate_id = c.id LEFT JOIN engine_settings e ON e.candidate_id = c.id
+  FROM candidates c ${CUSTOMER_NAME_JOINS} LEFT JOIN application_permissions s ON s.candidate_id = c.id LEFT JOIN engine_settings e ON e.candidate_id = c.id
     LEFT JOIN applydesk_autopilot a ON a.candidate_id = c.id LEFT JOIN automation_state k ON k.key = '${FIT_MARK}:' || c.id WHERE c.id = ?1`;
 // Why nothing may be done for a customer today, or null.
 const fitWhyNot = (row) => (row.acting ? null : row.leaving ? 'They asked us to delete their data.' : !row.mode ? 'Their application service is not set up yet.'

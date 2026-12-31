@@ -67,6 +67,44 @@ customElements.define('gh-yesno', class extends HTMLElement {
   }
 });
 
+// As Workable draws its choices: each one is named by the question and by itself, and its picture holds words for old browsers.
+customElements.define('gh-drawn', class extends HTMLElement {
+  connectedCallback() {
+    const id = this.getAttribute('name'), group = make('fieldset', '', { role: 'radiogroup', 'aria-labelledby': id + '-label' }), question = make('span', this.getAttribute('words') + ' *', { id: id + '-label', class: 'name' });
+    optionsOf(this).forEach((text, i) => {
+      const row = make('label', '', { role: 'presentation', class: 'choice' }), dot = make('div', '', { role: 'radio', 'aria-checked': 'false', 'aria-labelledby': id + '-label ' + id + '-' + i, tabindex: '0', style: 'display:inline-block;width:16px;height:16px;border:1px solid' });
+      const picture = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      picture.textContent = 'SVGs not supported by this browser.';
+      picture.setAttribute('width', '10'); picture.setAttribute('height', '10');
+      dot.append(make('input', '', { type: 'radio', name: id + '-box', class: 'away', tabindex: '-1', 'aria-hidden': 'true' }), picture);
+      row.addEventListener('click', (event) => { event.preventDefault(); this.value = text; for (const other of this.querySelectorAll('[role=radio]')) other.setAttribute('aria-checked', String(other === dot)); });
+      row.append(dot, make('span', text, { id: id + '-' + i }));
+      group.append(row);
+    });
+    this.append(question, group);
+  }
+});
+// And its lists: a box that opens on a click and takes no letters. That an answer is needed says only the hidden box beside it.
+customElements.define('gh-closed', class extends HTMLElement {
+  connectedCallback() {
+    const id = this.getAttribute('name'), question = make('span', '', { class: 'name' }), open = make('label'), kept = make('input', '', { name: id + '-kept', class: 'away', tabindex: '-1', 'aria-hidden': 'true' });
+    const box = make('input', '', { id, role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': id + '-listbox', 'aria-autocomplete': 'list', 'aria-labelledby': id + '-label', placeholder: 'Select an option…', type: 'text', autocomplete: 'off' });
+    box.readOnly = true; kept.required = true;
+    question.append(make('strong', '*'), make('span', this.getAttribute('words'), { id: id + '-label' }));
+    open.append(box); this.append(question, open, kept);
+    let list = null;
+    const close = () => { list?.remove(); list = null; box.setAttribute('aria-expanded', 'false'); };
+    open.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (list) return close();
+      list = make('ul', '', { role: 'listbox', class: 'select__menu', id: id + '-listbox' });
+      for (const text of optionsOf(this)) { const one = make('li', text, { role: 'option', class: 'select__option' }); one.addEventListener('click', () => { this.value = kept.value = box.value = text; close(); }); list.append(one); }
+      this.append(list); box.setAttribute('aria-expanded', 'true');
+    });
+    box.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+  }
+});
+
 // A file takes a moment to upload, as it does on a real site.
 document.addEventListener('change', (event) => {
   if (event.target.type !== 'file' || !event.target.files.length) return;
@@ -77,9 +115,9 @@ document.addEventListener('change', (event) => {
 // What stands in the form now, by the name of each control.
 window.filled = () => {
   const all = {};
-  for (const el of document.querySelectorAll('gh-list, gh-menu, gh-yesno')) all[el.getAttribute('name')] = el.value || '';
+  for (const el of document.querySelectorAll('gh-list, gh-menu, gh-yesno, gh-drawn, gh-closed')) all[el.getAttribute('name')] = el.value || '';
   for (const el of document.querySelectorAll('form [name]')) {
-    if (el.matches('gh-list, gh-menu, gh-yesno, .away')) continue;
+    if (el.matches('gh-list, gh-menu, gh-yesno, gh-drawn, gh-closed, .away')) continue;
     if (el.type === 'radio') { if (el.checked) all[el.name] = el.value; else all[el.name] ??= ''; }
     else if (el.type === 'checkbox') { if (document.getElementsByName(el.name).length > 1) { all[el.name] ??= []; if (el.checked) all[el.name].push(el.value); } else all[el.name] = el.checked; }
     else all[el.name] = el.type === 'file' ? [...el.files].map((file) => file.name).join() : el.value;

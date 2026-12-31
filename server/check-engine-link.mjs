@@ -73,14 +73,14 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   // Default, then everybody's value, then the own value. A value nobody chose and the look decides is left out.
   const nobody = list.engineShared(null);
   const plain = list.engineMerge(nobody, {});
-  assert.deepEqual([plain['schedule.min_fit'], plain['resume.limits.ats'], plain['resume.limits.aim'], plain['gh.jobs'], plain['sources.sites.workday.on'], plain['resume.sections.projects.on']], [70, 60, 85, 'suggest', false, true]);
+  assert.deepEqual([plain['schedule.min_fit'], plain['resume.limits.ats'], plain['resume.limits.aim'], plain['gh.jobs'], plain['sources.sites.workday.on'], plain['resume.sections.projects.on']], [70, 85, 90, 'suggest', false, true]);
   assert(!('resume.font' in plain) && !('running' in plain) && !('dailyCap' in plain));
-  const shared = list.engineShared(JSON.stringify({ customer: { 'schedule.min_fit': 80, 'resume.limits.aim': 80, 'gh.note': 'x', 'gh.gone': 1, 'gh.skills': 9 }, team: { sameJob: 3, nothing: 1 } }));
-  assert.deepEqual(shared, { customer: { 'schedule.min_fit': 80, 'resume.limits.aim': 80, 'gh.note': 'x' }, team: { sameJob: 3 } }, 'an unknown key and a value outside the choices count as not saved');
+  const shared = list.engineShared(JSON.stringify({ customer: { 'schedule.min_fit': 80, 'resume.limits.aim': 85, 'gh.note': 'x', 'gh.gone': 1, 'gh.skills': 9 }, team: { sameJob: 3, nothing: 1 } }));
+  assert.deepEqual(shared, { customer: { 'schedule.min_fit': 80, 'resume.limits.aim': 85, 'gh.note': 'x' }, team: { sameJob: 3 } }, 'an unknown key and a value outside the choices count as not saved');
   assert.deepEqual(list.engineTeamValues(shared), { autoStart: false, autoConnect: true, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 3 });
-  const both = list.engineMerge(shared, { 'schedule.min_fit': 90, 'resume.limits.ats': 85, 'sources.sites.linkedin.on': false });
+  const both = list.engineMerge(shared, { 'schedule.min_fit': 90, 'resume.limits.ats': 90, 'sources.sites.linkedin.on': false });
   assert.deepEqual([both['schedule.min_fit'], both['gh.note'], both['sources.sites.linkedin.on']], [90, 'x', false]);
-  assert.equal(both['resume.limits.aim'], 85, 'a goal for everybody that lies under one customer\'s lowest score is lifted to it');
+  assert.equal(both['resume.limits.aim'], 90, 'a goal for everybody that lies under one customer\'s lowest score is lifted to it');
   for (const broken of ['{', '[]', 'null', '"x"']) assert.deepEqual(list.engineShared(broken), { customer: {}, team: {} });
   // Refusals.
   const change = (values, saved = {}) => list.engineChange(saved, values, own);
@@ -89,7 +89,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   refused(() => change({ constructor: 1 }), /no setting/);
   refused(() => change({ 'schedule.min_fit': 75 }), /"Lowest fit" is one of: 60, 70, 80, 90/);
   refused(() => change({ 'schedule.min_fit': '70' }), /Lowest fit/);
-  for (const low of [59, 55, 0, 90]) refused(() => change({ 'resume.limits.ats': low }), /under 60 is never accepted/);
+  for (const low of [84, 60, 0, 100]) refused(() => change({ 'resume.limits.ats': low }), /under 85 is never accepted/);
   refused(() => change({ 'gh.note': 'n'.repeat(601) }), /600 characters/);
   refused(() => change({ 'schedule.days': [] }), /at least one/);
   refused(() => change({ 'schedule.days': ['mon', 'someday'] }), /at least one/);
@@ -105,8 +105,8 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   for (const nothing of [null, [], {}, 'x']) refused(() => change(nothing), /Send the settings/);
   assert.deepEqual(change({ 'schedule.days': ['sun', 'mon', 'mon'] })['schedule.days'], ['mon', 'sun'], 'the days in their order, each once');
   assert.deepEqual(change({ 'schedule.slots': [{ start: '09:00', end: '24:00', more: 1 }] })['schedule.slots'], [{ start: '09:00', end: '24:00' }]);
-  assert.equal(list.engineScoresFit(nobody, { 'resume.limits.ats': 85 }), true);
-  assert.equal(list.engineScoresFit(shared, { 'resume.limits.ats': 85 }), false, 'the goal for everybody is 80');
+  assert.equal(list.engineScoresFit(nobody, { 'resume.limits.ats': 90 }), true);
+  assert.equal(list.engineScoresFit(shared, { 'resume.limits.ats': 90 }), false, 'the goal for everybody is 85');
   // settingsRev is short and changes with each part.
   const parts = { revPermission: 12, revSwitch: 4, revSettings: 3, revGoal: 25, revCv: '1f2e3d4a', revFacts: 2 };
   const rev = list.engineRev(parts, [{ expiresOn: '2027-01-31' }, { expiresOn: '2026-12-31' }], '2026-12-24T10:00:00.000Z');
@@ -227,7 +227,7 @@ assert.equal(get('SELECT run_id AS id FROM matches WHERE id = ?', a1).id, 'r-old
   assert.equal(whole.settingsRev, before.settingsRev, 'the roster and the file name the same version');
   assert.equal(whole.jobsRev, before.jobsRev);
   assert.deepEqual(whole.facts, { state: 'none', version: 0, text: '', cvId: null, draftCvId: null });
-  assert.deepEqual([whole.settings['schedule.min_fit'], whole.settings['resume.limits.ats'], whole.settings['resume.limits.aim']], [70, 60, 85]);
+  assert.deepEqual([whole.settings['schedule.min_fit'], whole.settings['resume.limits.ats'], whole.settings['resume.limits.aim']], [70, 85, 90]);
   assert.deepEqual(whole.matches.map((match) => [match.id, match.queue, match.addedBy]).sort(), [[a1, 'ready-to-decide', 'tool'], [a2, 'ready-to-decide', 'tool'], ['hand', null, 'team']].sort());
   // An own value reaches only its customer, and changes only that customer's settingsRev.
   const other = (await onRoster(B)).settingsRev;
@@ -564,6 +564,38 @@ const summaries = (who) => get('SELECT COUNT(*) AS n FROM applydesk_runs WHERE c
   await beat();
   await ended(A, { runId: 'r-aoife-0007', orderId: late, state: 'failed', errors: ['The job boards did not answer.'] });
   assert.deepEqual([runRow('r-aoife-0007').state, orderRow(late).state, orderRow(late).message], ['failed', 'failed', 'The job boards did not answer.']);
+  // A computer that was switched off in the middle says so later. Nobody did the order, so it waits again and any computer may take it, three times at most.
+  const broken = order(A, 'run'), off = { orderId: broken, state: 'failed', errors: ['The computer was switched off in between.'] };
+  for (const [n, key, state] of [[1, undefined, 'waiting'], [2, key2, 'waiting'], [3, undefined, 'failed']]) {
+    await beat({}, { key });
+    assert.deepEqual([orderRow(broken).state, orderRow(broken).tries], ['taken', n], 'the order can be taken a ' + n + '. time');
+    await ended(A, { runId: 'r-aoife-off-' + n, ...off }, 201, key);
+    assert.deepEqual([runRow('r-aoife-off-' + n).state, orderRow(broken).state, orderRow(broken).message], ['failed', state, state === 'failed' ? off.errors[0] : null]);
+  }
+  {
+    // What a run left to a person comes back with the role, the newest word about it. What only our program could not do (kinds cv and fact) lasts until the
+    // facts or the settings change, and never because somebody pressed Start or Pause.
+    const one = 'left-1', two = 'left-2';
+    for (const id of [one, two]) put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, 'aoife', ?, 'Analyst', 'Dublin', ?, '', 'pending', ?)", id, id, job(id), minutes(-600));
+    const left = async () => Object.fromEntries((await file(A)).matches.filter((match) => match.waitsFor).map((match) => [match.id, [match.waitsFor, match.waitsApp]]));
+    const run = (id, minute, rev, waits) => put("INSERT INTO engine_runs (id, candidate_id, agent, state, waits_json, settings_rev, started_at, beat_at, finished_at) VALUES (?, 'aoife', 'desk-1', 'done', ?, ?, ?, ?, ?)", id, JSON.stringify(waits), rev, minutes(minute), minutes(minute), minutes(minute));
+    assert.deepEqual(await left(), {});
+    await beat({ runs: [work(A, 'r-aoife-left', { waits: [{ kind: 'cv', matchId: one, text: 'The CV failed our checks 3 times: facts, Tableau', app: '0a1b2c3d4e5f' }, { kind: 'other', matchId: two, text: 'Left alone: in Cork' }] })] });
+    assert.deepEqual(JSON.parse(get("SELECT waits_json AS waits FROM engine_runs WHERE id = 'r-aoife-left'").waits)[0].app, '0a1b2c3d4e5f', 'a run says which version of the program gave up');
+    await ended(A, { runId: 'r-aoife-left' });
+    const rev = (await file(A)).settingsRev;
+    put("UPDATE engine_runs SET settings_rev = ? WHERE id = 'r-aoife-left'", rev);
+    assert.deepEqual(await left(), { [one]: ['The CV failed our checks 3 times: facts, Tableau', '0a1b2c3d4e5f'] }, 'a role that was only left alone is looked at again by itself');
+    run('r-aoife-left-1', -500, rev, [{ kind: 'form', matchId: two, text: 'unreadable: an old word' }, { kind: 'login', matchId: one, text: 'an old word' }]);
+    run('r-aoife-left-2', -400, rev, [{ kind: 'login', matchId: two, text: 'The form asks for a log-in', app: 'v2' }]);
+    assert.deepEqual((await left())[two], ['The form asks for a log-in', 'v2'], 'the newest word counts');
+    put("INSERT INTO applydesk_autopilot (candidate_id, running, version, daily_cap, updated_by, updated_at) VALUES ('aoife', 1, 9, 4, 'x', ?) ON CONFLICT(candidate_id) DO UPDATE SET version = version + 1", minutes(0));
+    assert.equal(Object.keys(await left()).length, 2, 'Start and Pause change nothing about a CV');
+    put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('aoife', '{\"schedule.min_fit\":71}', 91, 'owner@example.com', ?) ON CONFLICT(candidate_id) DO UPDATE SET version = 91", minutes(0));
+    assert.deepEqual(await left(), { [two]: ['The form asks for a log-in', 'v2'] }, 'after a change the CV is tried again, and the log-in still waits for a person');
+    put("DELETE FROM engine_settings WHERE candidate_id = 'aoife' AND version = 91");
+    put("DELETE FROM engine_runs WHERE id LIKE 'r-aoife-left%'"); put("DELETE FROM matches WHERE id LIKE 'left-%'");
+  }
   // An order of another customer is not touched by this customer's run.
   const brians = order(B, 'find');
   await beat();
@@ -728,7 +760,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   between = () => put("UPDATE crm_settings SET updated_at = '2099-01-01T00:00:00.000Z', updated_by = 'other@example.com' WHERE key = 'engine'");
   assert.match((await save(second.version, { customer: { 'schedule.min_fit': 60 } }, 409)).error, /^Changed by other@example\.com on 1 Jan at/);
   put("UPDATE crm_settings SET updated_at = ? WHERE key = 'engine'", second.version);
-  await save(second.version, { customer: { 'resume.limits.ats': 85, 'resume.limits.aim': 80 } }, 422);
+  await save(second.version, { customer: { 'resume.limits.ats': 90, 'resume.limits.aim': 85 } }, 422);
   await save(second.version, { customer: { sameJob: 3 } }, 422);
   await save(second.version, {}, 422);
   await save(undefined, { team: { sameJob: 2 } }, 422);
@@ -755,13 +787,13 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   const cara = before.customers.find((row) => row.id === 'cara');
   assert.deepEqual([cara.version, cara.state, cara.running, cara.dailyCap, cara.goal, cara.facts, cara.ownSettings, cara.jobs, cara.minFit], ['0.0', 'ready', false, 12, null, 'none', 0, { mode: 'add', mostToday: 12, waiting: 0 }, 70]);
   // What the grid says beside the numbers: the customer's own limits for a score, how many jobs wait, and what ended when. Of nobody else.
-  assert.deepEqual([cara.cvLimits, cara.visaEnded, cara.endedOn, before.tool.reads], [{ goal: 85, lowest: 60 }, false, null, true]);
+  assert.deepEqual([cara.cvLimits, cara.visaEnded, cara.endedOn, before.tool.reads], [{ goal: 90, lowest: 85 }, false, null, true]);
   put("INSERT INTO job_finds (id, link, studio_id, title, company, url, fresh_on, title_words, more_words, sent_by, received_at, updated_at) SELECT 900 + value, 'found.example.com/' || value, 'st-' || value, 'Analyst', 'Company', 'https://found.example.com/' || value, '2026-12-24', ' analyst ', ' company ', 'studio', ?1, ?1 FROM json_each('[1,2,3]')", minutes(-9));
   put("INSERT INTO job_fits (candidate_id, job_id, score, state, changed_by, created_at, updated_at) SELECT CASE value WHEN 3 THEN 'dan' ELSE 'cara' END, 900 + value, 80, CASE value WHEN 2 THEN 'skipped' ELSE 'suggested' END, 'system', ?1, ?1 FROM json_each('[1,2,3]')", minutes(-9));
   put("UPDATE customer_services SET expires_on = '2026-12-20' WHERE candidate_id = 'dan'");
-  put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('dan', '{\"resume.limits.aim\":90}', 1, 'o', ?)", minutes(0));
+  put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('dan', '{\"resume.limits.aim\":95}', 1, 'o', ?)", minutes(0));
   const [one, two] = [await grid('cara'), await grid('dan')];
-  assert.deepEqual([one.jobs.waiting, two.jobs.waiting, two.state, two.endedOn, two.cvLimits], [1, 1, 'service-ended', '2026-12-20', { goal: 90, lowest: 60 }]);
+  assert.deepEqual([one.jobs.waiting, two.jobs.waiting, two.state, two.endedOn, two.cvLimits], [1, 1, 'service-ended', '2026-12-20', { goal: 95, lowest: 85 }]);
   put('DELETE FROM job_fits'); put('DELETE FROM job_finds'); put("DELETE FROM engine_settings WHERE candidate_id = 'dan'"); put("UPDATE customer_services SET expires_on = '2099-12-31' WHERE candidate_id = 'dan'");
   assert.deepEqual(before.tool.agents.map((item) => item.name).sort(), ['desk-1', 'desk-2'], 'the scraper is not the tool');
   await staff(E + '?customer=nobody', {}, 404);
@@ -840,8 +872,8 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.equal((await bulk([['dan', '3.3']], { clear: 'all' })).changed, 1);
   assert.deepEqual([(await grid('dan')).ownSettings, (await grid('dan')).minFit, (await grid('cara')).minFit], [0, 70, 90]);
   // A lowest score over the goal is refused for the customer it does not fit, not for the others.
-  put("UPDATE engine_settings SET settings_json = '{\"resume.limits.aim\":80}' WHERE candidate_id = 'dan'");
-  const scores = await bulk([['dan', '3.4'], ['cara', '9.3']], { settings: { 'resume.limits.ats': 85 } });
+  put("UPDATE engine_settings SET settings_json = '{\"resume.limits.aim\":85}' WHERE candidate_id = 'dan'");
+  const scores = await bulk([['dan', '3.4'], ['cara', '9.3']], { settings: { 'resume.limits.ats': 90 } });
   assert.deepEqual([scores.customers, scores.refused.map((item) => item.code)], [['cara'], ['scores']]);
   // What is not asked for properly.
   for (const change of [{}, { running: 1 }, { running: true, dailyCap: 3 }, { dailyCap: 0 }, { dailyCap: 21 }, { goal: 0 }, { goal: 251 }, { settings: {} }, { settings: { 'resume.limits.ats': 55 } }, { settings: { sameJob: 2 } }, { clear: [] }, { clear: ['x'] }, { copyFrom: 3 }, { apply: true }, null]) await bulk([['cara', '9.4']], change, { status: 422 });
@@ -877,7 +909,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   // At the very same moment.
   between = () => put("UPDATE engine_settings SET version = 6, settings_json = '{\"schedule.min_fit\":70}' WHERE candidate_id = 'cara'");
   assert.equal((await save('9.5', { settings: { 'schedule.min_fit': 60 } }, 409)).current.own['schedule.min_fit'], 70);
-  await save('9.6', { settings: { 'resume.limits.ats': 85, 'resume.limits.aim': 80 } }, 422);
+  await save('9.6', { settings: { 'resume.limits.ats': 90, 'resume.limits.aim': 85 } }, 422);
   await save('9.6', { settings: { 'gh.unknown': 1 } }, 422);
   assert.equal((await save('9.6', { settings: { 'schedule.min_fit': 70 } })).version, '9.6', 'the same value again changes nothing');
   assert.equal(logOf('cara', 'Changed the engine settings').at(-1).who, 'mate@example.com');
@@ -1127,14 +1159,14 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.equal(logOf('gus', 'Changed the engine settings')[0].details, '{"truncated":true}');
   await staff(E + '/defaults', { method: 'PUT', data: { version: (await staff(E + '/defaults')).version, change: { customer: { 'gh.note': null } } } });
 
-  // A goal of her own of 80, then everybody's lowest score goes over it: the tool gets 85 for both, and other settings can still be changed.
+  // A goal of her own of 85, then everybody's lowest score goes over it: the tool gets 90 for both, and other settings can still be changed.
   const forAll = async (change) => staff(E + '/defaults', { method: 'PUT', data: { version: (await staff(E + '/defaults')).version, change: { customer: change } } });
-  await save('fay', '0.3', { settings: { 'resume.limits.aim': 80 } });
-  await forAll({ 'resume.limits.ats': 85 });
-  assert.equal((await staff(own('fay'))).settings['resume.limits.aim'], 85);
+  await save('fay', '0.3', { settings: { 'resume.limits.aim': 85 } });
+  await forAll({ 'resume.limits.ats': 90 });
+  assert.equal((await staff(own('fay'))).settings['resume.limits.aim'], 90);
   assert.equal((await save('fay', '0.4', { settings: { 'schedule.min_fit': 80 } })).version, '0.5');
   assert.equal((await save('fay', '0.5', { clear: ['schedule.min_fit'] })).version, '0.6');
-  await save('fay', '0.6', { settings: { 'schedule.min_fit': 80, 'resume.limits.ats': 85 } }, 422);
+  await save('fay', '0.6', { settings: { 'schedule.min_fit': 80, 'resume.limits.ats': 90 } }, 422);
   await save('fay', '0.6', { clear: ['resume.limits.aim'] });
   await forAll({ 'resume.limits.ats': null });
 }

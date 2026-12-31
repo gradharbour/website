@@ -589,11 +589,11 @@ why: for a customer of GradHarbour the team sets the order of the sections and t
     else:
         add('name', C.display_name(), bold=True)
 ====
-        _company(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _company(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
     else:
         add('name', C.display_name(), bold=True)
-        if ours and ours.headline(sections):
-            add('contact', ours.headline(sections), bold=True)
+        if ours and ours.headline(sections, role=role):
+            add('contact', ours.headline(sections, role=role), bold=True)
 >>>>
 
 === tools/md2docx_v7.py
@@ -2621,10 +2621,10 @@ why: the look GradHarbour, our standard, and its layout: the job title first wit
 why: the look GradHarbour, our standard, and its layout: the job title first with the dates
 <<<<
     if S.company:
-        _company(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _company(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
 ====
     if S.rows:
-        _rows(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _rows(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
 >>>>
 
 === docs/resume_rules.md
@@ -2653,4 +2653,143 @@ why: the look GradHarbour prints a line under the name too
 `python tools/docstyle.py` says how resumes look now. When it prints "the job title first with the dates", write the .md as above and put one line above its first section: `Headline: <the direction in 3-7 words>`. Leave it out when the rules of the team say that the builder writes it. Nothing else changes.
 
 When it prints "the company first" (Recruiter), write the .md with the same job headings as above (the builder turns them round) and with three differences:
+>>>>
+
+# --- the checks read every look, and a job without a place (30 December 2026)
+
+=== tools/md2docx_v7.py
+why: a job without a place is a job too: "Company | Jul 2023 – Aug 2024" stood in the CV as a line of text, and its bullets counted for the job before
+<<<<
+BULLET, SMALL = re.compile(r'\s{0,3}[-*•]\s+(.*)'), re.compile(r'#{3,}\s+(.*)')
+====
+BULLET, SMALL = re.compile(r'\s{0,3}[-*•]\s+(.*)'), re.compile(r'#{3,}\s+(.*)')
+DATED = re.compile(r'[^|]+\|(?=[^|]*\d{4})(?:[\s\d.,/–—-]|\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|present|now|today|current|ongoing|to|until|since)\b)+', re.I)
+>>>>
+
+=== tools/md2docx_v7.py
+why: a job without a place is a job too: "Company | Jul 2023 – Aug 2024" stood in the CV as a line of text, and its bullets counted for the job before
+<<<<
+        elif prev == 'job' and ln.count('|') >= 2:  # company | location | dates, dates right-aligned
+====
+        elif prev == 'job' and (ln.count('|') >= 2 or DATED.fullmatch(ln)):  # company | location | dates, or company | dates; dates right-aligned
+>>>>
+
+=== tools/resume_audit.py
+why: the checks read the look GradHarbour too: the job title with the dates, and the company in the line below
+<<<<
+import guard, keyword_score, world, ws  # noqa: E402
+====
+import config, guard, keyword_score, world, ws  # noqa: E402
+>>>>
+
+=== tools/resume_audit.py
+why: "### Title | Company (Unit) | dates" in the facts says what is what. "Quillstone Media (Harbour Ads)" was read as the title "Quillstone Media" at "Harbour Ads"
+<<<<
+        pairs.append((tt, co.strip()))
+        if tt not in titles:
+            titles.append(tt)
+====
+        pairs.append((tt, co.strip()))
+        if tt not in titles:
+            titles.append(tt)
+    heads = [[x.strip() for x in line.lstrip("# ").split("|")] for line in block.splitlines() if line.startswith("### ") and line.count("|") > 1]
+    if heads:  # '### Title | Company, City | Dates' leaves no doubt, so nothing is guessed from words in brackets
+        pairs, titles = [(x[0], x[1].split(",")[0].strip()) for x in heads], list(dict.fromkeys(x[0] for x in heads))
+>>>>
+
+=== tools/resume_audit.py
+why: the checks read the look GradHarbour too: the job title with the dates, and the company in the line below
+<<<<
+    (.md) or 'Company  |  Location<TAB>Dates' (built .docx). The layout "company" of a built .docx has 'Company<TAB>Dates' and
+    then 'Title  |  Location'; it comes back in the same form. Old format, one line: 'Title (x) | Company, City | Dates'."""
+    out, company_lines = [], set()
+====
+    (.md) or 'Company  |  Location<TAB>Dates' (built .docx). The layout "company" of a built .docx has 'Company<TAB>Dates' and
+    then 'Title  |  Location', the layout "role" has 'Title<TAB>Dates' and then 'Company  |  Location'; both come back in the same
+    form, and so does a job without a location. Old format, one line: 'Title (x) | Company, City | Dates'."""
+    out, company_lines, first = [], set(), config.cfg("resume").get("layout")
+>>>>
+
+=== tools/resume_audit.py
+why: the checks read the look GradHarbour too: the job title with the dates, and the company in the line below
+<<<<
+            head, _, place = nxt.partition("|")
+            out.append((head.strip().strip("*").strip(), f"{who.strip()}  |  {place.strip()}\t{dates.strip()}", False))
+            company_lines.add(i + 1)
+            continue
+====
+            head, _, place = nxt.partition("|")
+            if first == "role":
+                head, who = who, head
+            out.append((head.strip().strip("*").strip(), f"{who.strip()}  |  {place.strip()}\t{dates.strip()}", False))
+            company_lines.add(i + 1)
+            continue
+        if first == "title" and "\t" in nxt and "|" not in nxt:  # 'Company<TAB>Dates': a job without a location
+            nxt = nxt.replace("\t", "  |  \t", 1)
+>>>>
+
+=== tools/resume_audit.py
+why: two jobs at one company have two titles: the one that the heading names counts, not the first one
+<<<<
+        official = next((t for t, c in pairs if c.lower() in co_low or c.lower().split(" (")[0] in co_low), None)
+====
+        there = [t for t, c in pairs if c.lower() in co_low or c.lower().split(" (")[0] in co_low]
+        official = next((t for t in there if t.lower() in head.lower()), next(iter(there), None))
+>>>>
+
+=== tools/resume_audit.py
+why: the words in brackets behind an official title are not its level
+<<<<
+        h, o = re.sub(r"\(.*?\)|\[.*?\]", " ", head).lower(), official.lower()
+====
+        h, o = (re.sub(r"\(.*?\)|\[.*?\]", " ", x).strip().lower() or x.lower() for x in (head, official))
+>>>>
+
+=== tools/claims.py
+why: the checks read the look GradHarbour too: the job title with the dates, and the company in the line below
+<<<<
+        hit = next((h for h in heads if h[0] == plain or left == h[1].split("|")[0].strip() or (h[2] and [x.strip() for x in plain.split("|")][:2] == [h[0], h[1].split("|")[0].strip()])), None)
+====
+        hit = next((h for h in heads if h[0] == plain or left in (h[0], h[1].split("|")[0].strip()) or (h[2] and [x.strip() for x in plain.split("|")][:2] == [h[0], h[1].split("|")[0].strip()])), None)
+>>>>
+
+=== tools/pagecount.py
+why: LibreOffice writes 132 characters below its settings folder, and a path in Windows ends at 260: a long folder stopped it with the code 127
+<<<<
+import os, pathlib, shutil, subprocess, sys, tempfile
+====
+import hashlib, os, pathlib, shutil, subprocess, sys, tempfile
+>>>>
+
+=== tools/pagecount.py
+why: LibreOffice writes 132 characters below its settings folder, and a path in Windows ends at 260: a long folder stopped it with the code 127
+<<<<
+    """LibreOffice's own settings folder for one client: two conversions at the same time need two of them."""
+    return os.path.join(tempfile.gettempdir(), "applyjet-soffice", cid)
+====
+    """LibreOffice's own settings folder for one client: two conversions at the same time need two of them. Its name is short, because
+    LibreOffice writes 132 characters below it and a path in Windows ends at 260."""
+    return os.path.join(tempfile.gettempdir(), "lo", hashlib.sha256(cid.encode()).hexdigest()[:8])
+>>>>
+
+=== tools/pagecount.py
+why: a settings folder that an interrupted run left behind stops LibreOffice every time: once more, with a new one
+<<<<
+    own = [] if ws.client() == ws.ME else [f"-env:UserInstallation={pathlib.Path(office_home(ws.client())).as_uri()}"]
+    subprocess.run([soffice(), *own, "--headless", "--convert-to", "pdf", "--outdir", out_dir, docx_path],
+                   check=True, capture_output=True, timeout=180)
+    return os.path.join(out_dir, os.path.splitext(os.path.basename(docx_path))[0] + ".pdf")
+====
+    own = [] if ws.client() == ws.ME else [f"-env:UserInstallation={pathlib.Path(office_home(ws.client())).as_uri()}"]
+    for again in (True, False) if own else (False,):  # a settings folder that an interrupted run left behind stops it every time: once more, with a new one
+        try:
+            subprocess.run([soffice(), *own, "--headless", "--convert-to", "pdf", "--outdir", out_dir, docx_path],
+                           check=True, capture_output=True, timeout=180)
+            if os.path.isfile(out) or not again:
+                break
+        except subprocess.SubprocessError:
+            if not again:
+                raise
+        shutil.rmtree(office_home(ws.client()), ignore_errors=True)
+    return out
 >>>>

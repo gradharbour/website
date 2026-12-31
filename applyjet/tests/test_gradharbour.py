@@ -718,7 +718,7 @@ class Limits(World):
         queue = self.op("state")["queue"]
         self.assertEqual({q["reason"] for q in queue.values()} - {None, ""}, {"captcha"})
         self.op("cap", id="p-nora", dailyCap=12)
-        self.op("settings", id="p-nora", settings={"resume.limits.ats": 85})     # 60 is the standard, and the team may ask for more
+        self.op("settings", id="p-nora", settings={"resume.limits.ats": 85})     # the standard, and nobody may ask for less
         low, unchecked, plain_http = self.job("p-nora", "Initech"), self.job("p-nora", "Hooli", gates_passed=False), self.job("p-nora", "Vandelay", link="http://jobs.example.com/v")
         self.job("p-nora", "Umbrella (Ireland) Ltd")             # "Umbrella Corp" is on their list of employers they never want
         (self.home / "clients" / "nora-byrne" / "jobs" / "jd-initech.txt").write_text(
@@ -1039,10 +1039,10 @@ class Rest(World):
         self.assertIsInstance(self.tool("connections", "nora-byrne")["connections"], list)
 
     def test_no_name(self):
-        """a customer who has no name at GradHarbour yet: check and roster go on, and show the email address"""
-        self.person("p-nora")
-        self.person("p-omar", name=None, autopilot=False)
-        self.person("p-mei", name=None)
+        """a customer whose name stands only in their own form is called by it. One who has no name at GradHarbour yet: check and roster go on, and show the email address"""
+        self.person("p-nora", name=None)
+        self.op("person", id="p-omar", email="omar.haddad@example.com", joinedOn="2026-12-01", autopilot=False)
+        self.op("person", id="p-mei", email="mei.lin@example.com", joinedOn="2026-12-01")
         out = self.tool("check")
         self.assertEqual((out["not_here_yet"], out["autopilot_off"]), (["Nora Byrne", "mei.lin@example.com", "omar.haddad@example.com"], ["omar.haddad@example.com"]))
         text = io.StringIO()

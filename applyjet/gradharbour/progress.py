@@ -145,15 +145,17 @@ def end_order(gh, store, id, state, message, run_id=None):
 
 
 def waits_of(gh, store, cid, run):
-    """What can't go on without a person: [{kind, matchId, text}]."""
-    out = list(run.get("waits") or [])
+    """What can't go on without a person: [{kind, matchId, text, app}]. GradHarbour takes twenty: first what this run found, then what it knows already.
+    app: the version of the program that gave up. A newer one tries the role once more (gradharbour.py, OUR_LIMIT)."""
+    new, known = list(run.get("waits") or []), []
     for id, d in (ws.read_json(ws.path("data", "applications.json", cid=cid)) or {}).items():       # the folder: the work in progress is there
         why = str(d.get("handoff") or "")
         if why and d.get("status") in ("shortlisted", "tailored") and not why.startswith(gh.batch.READY):
-            person = next((name for name, rx in gh.NEEDS_PERSON if re.search(rx, why, re.I)), "")
-            out.append({"kind": "login" if person in ("sign-in", "account", "code", "captcha") else "form", "text": gh.plain(why, 200),
-                        "matchId": (store.remote(cid, gh.CONN, "applications", id) or {}).get("remote_id") or ""})
-    return out[:20]
+            person, text = next((name for name, rx in gh.NEEDS_PERSON if re.search(rx, why, re.I)), ""), gh.plain(why, 200)
+            (known if text == ((d.get("external") or {}).get(gh.CONN) or {}).get("waits") else new).append(
+                {"kind": gh.our_limit(why) or ("login" if person in ("sign-in", "account", "code", "captcha") else "form"), "text": text, "app": version(),
+                 "matchId": (store.remote(cid, gh.CONN, "applications", id) or {}).get("remote_id") or ""})
+    return [*new, *known][:20]
 
 
 def beat(link, store, take=5, force=False):

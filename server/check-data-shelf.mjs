@@ -10,6 +10,8 @@ import { MARKED, WORDS, day, inside, iso, makeWorld, worker } from '../scripts/d
 const RealDate = Date;
 // Always late in the evening: what is "today" for a page is then the same at every hour this check runs (30 December 2026: it failed after 21:00 only).
 let clock = RealDate.parse(new RealDate().toISOString().slice(0, 10) + 'T22:00:00Z'), running = '';
+// And always the evening before a working day: on days off nobody gets the email about their work (31 December 2026: it failed the day before New Year's Day).
+for (let next = clock + 864e5; [0, 6].includes(new RealDate(next).getUTCDay()) || inside.holidays(new RealDate(next).getUTCFullYear()).has(new RealDate(next).toISOString().slice(0, 10)); next += 864e5) clock = next;
 globalThis.Date = class extends RealDate { constructor(...args) { if (args.length) super(...args); else super(clock); } static now() { return clock; } };
 const names = ['use', 'del', 'arc'], sites = {}, emails = { use: [], del: [], arc: [] }, questions = { use: [], del: [], arc: [] }; // what leaves each site
 globalThis.fetch = async (url, init) => {

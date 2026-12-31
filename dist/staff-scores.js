@@ -4,7 +4,7 @@
 // Two scorers: ATS Hound gives points out of 100 to a CV made for one job. The application engine counts the share of the advert's
 // listed requirements it finds in the CV. The two are never averaged together, and the scorer's name stands beside every score.
 export const SCORERS = {
-  'ats-hound': { name: 'ATS Hound', unit: '', goal: 85, lowest: 60, low: 'Not accepted', about: 'ATS Hound score out of 100', column: 'ATS Hound (out of 100)' },
+  'ats-hound': { name: 'ATS Hound', unit: '', goal: 90, lowest: 85, low: 'Not accepted', about: 'ATS Hound score out of 100', column: 'ATS Hound (out of 100)' },
   requirements: { name: 'Requirements', unit: '%', goal: 80, lowest: 65, low: 'Low', about: 'share of the advert’s listed requirements found in the CV', column: 'Requirements found (%)' },
 };
 export const scorer = (kind) => SCORERS[kind]?.name || 'Unknown scorer';
