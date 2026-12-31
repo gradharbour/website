@@ -4,8 +4,9 @@
 //   cut       words that are longer than their button, tab or title and end without "…"
 //   covered   two things to press that lie on each other, or a button on the word that says how something stands
 //   outside   something to press that stands beyond the edge of the window, where nothing scrolls sideways
+//   squeezed  a panel so thin that nobody can read it, because its neighbours took the room
 //   empty     a place of the page with nothing in it: under a panel while the next one stands far below, or at the end of a panel (docs/LOOK.md, rule 9)
-const ROOM = 100;
+const ROOM = 100, THIN = 150;
 export const faultsOf = (page) => `(() => {
   const ROOM = ${ROOM};
   const root = document.getElementById(${JSON.stringify(page)}), said = [], name = (one) => '"' + (one.textContent.trim() || one.getAttribute('aria-label') || one.className || one.tagName).replace(/\\s+/g, ' ').slice(0, 40) + '"';
@@ -42,6 +43,7 @@ export const faultsOf = (page) => `(() => {
   const panels = [...root.querySelectorAll('.portal-panel, .d-card, .lk-folds, .s-band')].filter((one) => seen(one) && getComputedStyle(one).position !== 'fixed' && !one.parentElement.closest('.portal-panel, .d-card, .lk-folds, .s-band')).map((one) => ({ one, at: one.getBoundingClientRect() }));
   const called = (one) => name(one.querySelector('h2, h3') || one);
   for (const { one, at } of panels) {
+    if (at.width < ${THIN}) said.push(called(one) + ' is squeezed to ' + Math.round(at.width) + ' points');
     const under = panels.filter((two) => two.at.top >= at.bottom - 2 && Math.min(two.at.right, at.right) - Math.max(two.at.left, at.left) > 40).map((two) => two.at.top), next = Math.min(...under);
     if (under.length && next - at.bottom > ROOM) said.push('under ' + called(one) + ' stand ' + Math.round(next - at.bottom) + ' points of nothing');
     let end = at.top;

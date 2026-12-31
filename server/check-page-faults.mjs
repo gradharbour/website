@@ -1,7 +1,8 @@
 // What a person sees at once and a program does not: a button pulled out of shape, words cut off, two buttons on each other, something beyond the edge, an empty place. Every page of Operations is measured
 // (scripts/page-faults.mjs) at the sizes people have: a founder's laptop with its low window first, a small one, tablets, the narrowest phone, a phone lying down. check-pages-steady does the same at 1440 and 390.
 // In a real Chrome, with a small team's worth of made-up records (scripts/busy-site.mjs), whose names are as long as in real life, and on a quiet site with next to nothing on it, where the empty places are.
-// The pages are taken from the menu itself.
+// The pages are taken from the menu itself. On a wide screen each is measured twice: as it opens, and with everything unfolded, because what is unfolded changes how a page lies (an
+// alert unfolds itself, 31 December 2026: it squeezed a panel of the Overview to 42 points on the live site, and no made-up site had an alert).
 import assert from 'node:assert/strict';
 
 process.env.SLOW ||= '10';
@@ -28,7 +29,12 @@ const everyPage = async (on, kind, width, height) => {
   assert.ok(pages.length > 15, 'the menu has its pages');
   for (const page of pages) {
     await go(view, page);
-    found.push(...(await view.run(faultsOf(page))).map((one) => `${kind}, ${width} by ${height}, ${page}: ${one}`));
+    // With everything unfolded a long column may stand beside a short one, so then only what is wrong with a panel itself counts.
+    const measure = async (how) => found.push(...(await view.run(faultsOf(page))).filter((one) => !how || !one.startsWith('under ')).map((one) => `${kind}, ${width} by ${height}, ${page}${how}: ${one}`));
+    await measure('');
+    if (width < 1000 || !await view.run(`(() => { const folds = [...document.querySelectorAll('#${page} details:not([open])')].filter((one) => one.checkVisibility()); for (const one of folds) one.open = true; return folds.length; })()`)) continue;
+    await view.quiet();
+    await measure(' unfolded');
   }
   assert.deepEqual(view.problems, [], 'no page has a problem');
   await view.close();
@@ -49,6 +55,7 @@ assert.deepEqual(found, [], 'every page looks right');
   assert.match(await after('html body.staff-page .ctl-strip button { overflow: hidden !important; width: 40px !important; min-width: 0 !important; }'), /to decide" is cut off: \d+ in 40/, 'words longer than their button');
   assert.match(await after('html body.staff-page .ctl-strip button + button { margin-left: -60px !important; }'), /lie on each other/, 'two buttons on each other');
   assert.match(await after('html body.staff-page .ctl-strip { transform: translateX(3000px) !important; }'), /stands beyond the edge/, 'a button beyond the edge');
+  assert.match(await after('html body.staff-page #control .portal-panel { width: 42px !important; }'), /is squeezed to 42 points/, 'a panel without room');
   assert.match(await after('html body.staff-page #control .portal-panel { padding-bottom: 300px !important; }'), /ends with \d+ points of nothing/, 'an empty place at the end of a panel');
   await view.close();
 }
