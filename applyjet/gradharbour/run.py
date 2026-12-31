@@ -409,7 +409,7 @@ def built(store, cid, id, d, files, text):
         code = d.get("resume_code") or one_role.code(d, [x for k, x in clients.rows(cid, store).items() if k != id])
         advert = one_role.read(d.get("jd_file") or "")
     if not advert:                                               # written on another computer: the advert is read again
-        read_advert(cid, {**d, "step": "jd"}, id, "")
+        read_advert(cid, {**d, "step": "jd"}, id, *kept_advert(store, cid, d))
         now = clients.rows(cid, store)[id]
         with ws.acting(cid):
             advert = one_role.read(now.get("jd_file") or "")
@@ -745,9 +745,26 @@ def finish(a):
 
 
 # ------------------------------------------------------------------ next, watch ----
-def read_advert(cid, d, id, text):
+def kept_advert(store, cid, d):
+    """(the text of this advert as GradHarbour keeps it, True when a person of the team pasted it). ("", False) when nothing is kept."""
+    there = (d.get("external") or {}).get(gh.CONN) or {}
+    if not there.get("advert") or not there.get("match"):
+        return "", False
+    who = gh.linked(store)[cid]
+    try:
+        got = gh.Link(*gh.settings()).call("GET", f"/api/agent/roles/{gh.urllib.parse.quote(there['match'], safe='')}/advert?candidateId={gh.urllib.parse.quote(who['id'], safe='')}",
+                                           headers={"X-Candidate-Email": who["email"]})
+    except gh.LinkError as e:
+        if e.status not in (403, 404):
+            raise
+        return "", False
+    return str(got.get("text") or ""), bool(there.get("pasted"))
+
+
+def read_advert(cid, d, id, text, pasted=False):
     """What no model is needed for: is the advert open, its text into our folder, and does it fit what the customer said on the form. text: the
-    advert as the list had it where we found it, at most two hours ago. It is used when no program can read the page."""
+    advert as the list had it where we found it, at most two hours ago, or as GradHarbour keeps it. It is used when no program can read the page,
+    and before the page when a person of the team pasted it: they saw the whole advert."""
     link, hand = d.get("link") or "", lambda why: tool(cid, "applyjet.py", "set", id, f"handoff={why}")
     if d["step"] != "jd":
         said = tool(cid, "applyjet.py", "open-check", link, "--id", id)[1]
@@ -758,7 +775,7 @@ def read_advert(cid, d, id, text):
         elif not re.match(r"open\b", said, re.I):
             return hand(UNREADABLE)
     save = ("applyjet.py", "jd", link, "--id", id, "--json")
-    code, said = tool(cid, *save)
+    code, said = (1, "{}") if pasted else tool(cid, *save)
     first = said
     if code and text:
         path = ws.path("tmp", f"{id}.txt", cid=cid)
@@ -831,7 +848,8 @@ def go_on(store, cid):
             if (r["id"], r["step"]) in seen:                     # it would go round for ever
                 tool(cid, "applyjet.py", "set", r["id"], f"handoff={UNREADABLE}")
             seen.add((r["id"], r["step"]))
-            read_advert(cid, {**d, "step": r["step"]}, r["id"], lists.get(db.job_link(d.get("link"))) or "")
+            kept, pasted = kept_advert(store, cid, d)
+            read_advert(cid, {**d, "step": r["step"]}, r["id"], pasted and kept or lists.get(db.job_link(d.get("link"))) or kept, pasted)
             continue
         team, run = gh.engine(cid), gh.run_now(store, cid)
         if r["step"] == "evaluate" and not r["asked"] and r["id"] not in (run.get("late") or []) and too_thin(cid, d.get("role"), file=d.get("jd_file")):

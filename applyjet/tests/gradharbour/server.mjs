@@ -132,6 +132,8 @@ const OPS = {
   },
   async readFacts({ id }) { return site('GET', `/api/staff/candidates/${encodeURIComponent(id)}/facts`, owner); },
   async order(order) { return site('POST', '/api/staff/engine/orders', owner, order); },
+  // The advert of a role that no program can read, pasted by a person of the team.
+  async paste({ match, text }) { return site('PUT', `/api/staff/roles/${match}/advert`, owner, { text }); },
   // Words of a CV that somebody of the team changed in its window: { cv, lines: [{ n, text }], takeBack }.
   async edit({ cv, ...data }) { return site('POST', `/api/staff/cvs/${cv}/edit`, owner, data); },
   async window({ cv }) { return { ...await site('GET', `/api/staff/cvs/${cv}`, owner), words: (await site('GET', `/api/staff/cvs/${cv}/words`, owner)).lines }; },

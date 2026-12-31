@@ -17,7 +17,7 @@ import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
 import { whenShown } from '/staff-views.js';
-import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, FILLS, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { REASONS, ADVERT_LEAST, cvMissing, wordsOf, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, FILLS, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 let STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -155,6 +155,7 @@ function stepTaken(ids) {
   for (const id of new Set(ids.filter(Boolean))) customerChanged(id);
   ownStep = false;
 }
+// verb: a step of the queue, or a function that does something else with this role and brings the server's answer.
 async function act(item, verb, data, done, follow = true) {
   if (busy.has(item.matchId)) return undefined;
   busy.add(item.matchId);
@@ -163,7 +164,7 @@ async function act(item, verb, data, done, follow = true) {
   let fresh;
   try {
     // The cloud browser fills a whole form in one step, and may wait for an emailed code.
-    saved = await api(path(item, verb), { method: 'POST', data: data ?? {}, ...(verb.startsWith('cloud/') ? { timeout: 150000 } : {}) });
+    saved = typeof verb === 'function' ? await verb() : await api(path(item, verb), { method: 'POST', data: data ?? {}, ...(verb.startsWith('cloud/') ? { timeout: 150000 } : {}) });
     tell(saved.already ? 'Somebody decided this role before you. It was ' + saved.match.decision + '.' : done);
     stepTaken([item.candidateId]);
   } catch (error) {
@@ -358,6 +359,38 @@ const takeForm = (item) => openForm(item, 'Take', () => [el('p', { text: 'Look a
   if (await act(item, 'open', {}, 'Posting recorded as open.', false)) await take(item);
 });
 
+// A computer of the team writes the CV of this role as the next thing, whatever its clock says.
+async function orderCv(item) {
+  const { asked: [made], refused: [no] } = await api('/api/staff/engine/orders', { method: 'POST', data: { kind: 'cv', customers: [item.candidateId], matchId: item.matchId } });
+  if (!made && no?.code !== 'open') throw new Error(no?.why || 'Not asked.');
+  return {};
+}
+const askCv = (item) => act(item, () => orderCv(item), {}, 'Asked. The next computer of the team that is on writes the CV.');
+// Some pages let no program read them. A person copies the advert out of the browser, and the CV is written from that.
+const askPaste = (item) => () => openForm(item, 'Paste the advert', () => [el('p', {}, isLink(item.jobUrl) ? ['Open ', el('a', { href: item.jobUrl, target: '_blank', rel: 'noopener noreferrer', text: 'the posting' }), ', copy the whole advert and paste it here.'] : 'Copy the whole advert and paste it here.'),
+  labelled('Text of the advert', el('textarea', { name: 'advert', rows: '4', maxlength: '60000' }))], 'Write the CV', (form) => {
+  const text = form.querySelector('textarea').value, words = wordsOf(text);
+  if (words < ADVERT_LEAST) return words ? 'This is not the whole advert: it has only ' + plural(words, 'word') + '. Copy all of it.' : 'Paste the text of the advert first.';
+  return async () => {
+    const saved = await act(item, async () => {
+      await api('/api/staff/roles/' + encodeURIComponent(item.matchId) + '/advert', { method: 'PUT', data: { text } });
+      try { return await orderCv(item); } catch (error) { throw new Error('The advert is saved. The CV is not asked for yet: ' + error.message); }
+    }, {}, 'Saved. The next computer of the team that is on writes the CV.');
+    if (!saved) return;
+    const kept = leftOn(item); // the role stays where it is, so its form is folded here
+    kept.form = null;
+    kept.forms.delete('Paste the advert');
+    paintRows();
+  };
+});
+// The next step of a role that has no CV yet, and "Add the CV" for somebody who has one.
+function cvSteps(item, primary) {
+  const { step } = cvMissing(item), add = (main) => choice('Add the CV', () => showJob(item), main ? { main: true, primary } : {});
+  const first = { facts: () => choice(item.factsWait ? 'Confirm the facts' : 'Add true skills', () => openCustomer({ id: item.candidateId, tab: 'details', part: 'Facts for the CV' }), { main: true, primary }),
+    paste: () => choice('Paste the advert', askPaste(item), { main: true, primary }), again: () => choice('Write it again', () => askCv(item), { main: true, primary }) }[step];
+  return first ? [first(), add()] : [add(step !== 'wait')];
+}
+
 // In the order of the work. main: the next steps of the person who holds the role; the rest waits under "More" (see actionParts).
 const choicesFor = (item) => [...stepsFor(item), ...(canGive(item) ? [{ ...choice('Give to', ({ currentTarget }) => giveFrom(currentTarget, openGive, [item])), last: true }, { ...choice('Due day', ({ currentTarget }) => giveFrom(currentTarget, openDue, [item])), last: true }] : [])];
 function stepsFor(item) {
@@ -389,8 +422,7 @@ function stepsFor(item) {
     const atOnce = !low && takesAtOnce(item, me.email);
     return [flagged ? markGone() : null, atOnce ? choice('Approve and take', () => approveTake(item), { main: true, primary: true }) : null,
       low ? improve() : item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, FILLS[item.fills]?.[0] || 'Role approved.'), { main: true, primary: !flagged && !atOnce })
-      : item.factsWait ? choice('Confirm the facts', () => openCustomer({ id: item.candidateId, tab: 'details', part: 'Facts for the CV' }), { main: true, primary: !flagged })
-      : choice('Add the CV', () => showJob(item), { main: true, primary: !flagged }), item.factsWait && !item.cvId ? choice('Add the CV', () => showJob(item)) : null, choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
+      : null, ...(item.cvId ? [] : cvSteps(item, !flagged)), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
       el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), [...Object.entries(DECLINE_REASONS), [JOB_GONE, 'The job is closed']].map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
       const reason = form.querySelector('select').value;
       if (reason === JOB_GONE) return () => jobGone(item);
@@ -581,7 +613,8 @@ function rowFor(item) {
   const [bar, more] = actionParts(item);
   const open = opened === item.matchId;
   const details = el('button', { type: 'button', class: 'button secondary compact aq-details', 'aria-expanded': String(open), 'aria-label': 'Details of ' + about, text: 'Details', onclick: () => toggleRole(item) });
-  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' + (item.factsWait ? ': the facts are not confirmed' : item.employerFull ? ': ' + item.employerFull : '') }) : null, details, bar);
+  const lacks = cvMissing(item);
+  const side = el('div', { class: 'aq-side' }, lacks ? el('span', { class: 'cd-ws-sub', title: lacks.said || null, text: 'No tailored CV yet' + (lacks.why ? ': ' + lacks.why : '') }) : null, details, bar);
   for (const part of [side, more, kept.forms.get(kept.form), newsLine(item.matchId), codeLine(item), cloudPanel(item), open ? insideOf(item) : null]) if (part) row.append(part);
   if (busy.has(item.matchId)) row.setAttribute('aria-busy', 'true');
   return row;

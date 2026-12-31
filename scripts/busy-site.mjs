@@ -37,6 +37,9 @@ export function busy({ add, put }) {
     }
     add('support_messages', { id: 'busy-s-' + n, candidate_id: id, message: 'Which of these roles did you send this week? I am away on Thursday.', created_at: iso(-n / 3 - 0.2), ...(n % 2 ? { reply: 'Three of them, and the others follow tomorrow.', replied_at: iso(-n / 4) } : {}) });
   }
+  // What the last run left to a person: an advert no program can read, facts that are too thin for it, and a CV that did not pass.
+  for (const [n, kind, text] of [[1, 'form', 'The page of the advert let no program read it.'], [2, 'fact', 'The facts are too thin for this advert: it can reach 74 on ATS Hound, 85 is the lowest. Confirm what is true: forecasting, stakeholder management, power bi.'], [3, 'cv', 'The CV did not pass its check three times.']])
+    add('engine_runs', { id: 'busy-run-' + n, candidate_id: 'busy-' + n, agent: 'gradharbour-laptop-k7x2m9qp4w', state: 'done', waits_json: JSON.stringify([{ kind, matchId: `busy-${n}-m${8 - n}`, text }]), started_at: iso(-0.8), beat_at: iso(-0.75) });
   // The team's computer, off since the night, with the long name and version that programs give, and the job mailboxes of two customers.
   add('agent_keys', { name: 'gradharbour-laptop-k7x2m9qp4w', key_hash: 'c'.repeat(64), created_by: team[0], created_at: iso(-9), last_seen_at: iso(-0.7), app_version: '4c1f0b7e92aa', holder: team[0], label: 'LAPTOP-K7X2M9QP4W', system: 'Windows' });
   for (const n of [0, 2]) add('job_mailboxes', { candidate_id: 'busy-' + n, address: mail(n, 'mailbox.example'), encrypted_token: 'made up', connected_at: iso(-3) });

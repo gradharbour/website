@@ -543,15 +543,32 @@ async function queueAdvertsClosed(list, items) {
   return new Map(items.map((item) => [item.matchId, closed.get(links.get(item.matchId))]).filter(([, at], i) => at && !(items[i].openCheckedAt >= at)));
 }
 
+// Why a role has no CV yet, as the last run that looked at it said (engine_runs.waits_json): form or login (no program can read the page of its advert), cv (no version
+// passed our checks) or fact (the confirmed facts are too thin). What was said before somebody confirmed other facts, or pasted the advert, is over. asked: a person asked for
+// this CV, and a computer of the team has it before it. Answer: Map matchId -> { kind, text }.
+const QUEUE_LEFT_DAYS = 30;
+async function queueLeft(list, roles) {
+  if (!roles.length) return new Map();
+  const people = JSON.stringify([...new Set(roles.map((role) => role.candidateId))]), at = now(), here = new Set(roles.map((role) => role.matchId));
+  const [said, asked] = await Promise.all([
+    list(`SELECT w.value ->> 'matchId' AS id, w.value ->> 'kind' AS kind, w.value ->> 'text' AS text, MAX(e.started_at) AS at
+      FROM json_each(?1) who CROSS JOIN engine_runs e ON e.candidate_id = who.value AND e.started_at > ?2 JOIN json_each(e.waits_json) w
+      LEFT JOIN customer_facts f ON f.candidate_id = e.candidate_id LEFT JOIN role_adverts d ON d.match_id = w.value ->> 'matchId' AND ${ADVERT_PASTED()}
+      WHERE e.state <> 'working' AND e.waits_json LIKE '%matchId%' AND w.value ->> 'kind' IN ('form', 'login', 'cv', 'fact') AND COALESCE(d.read_at, '') < e.started_at
+        AND (w.value ->> 'kind' IN ('form', 'login') OR COALESCE(f.confirmed_at, '') < e.started_at) GROUP BY 1`, people, engineLater(at, -QUEUE_LEFT_DAYS * 1440)),
+    list(`SELECT o.match_id AS id FROM engine_orders o WHERE o.candidate_id IN (SELECT value FROM json_each(?1)) AND o.kind = 'cv' AND o.state IN ('waiting', 'taken') AND o.expires_at > ?2`, people, at)]);
+  return new Map([...said.map(({ id, kind, text }) => [id, { kind, text }]), ...asked.map(({ id }) => [id, { kind: 'asked', text: '' }])].filter(([id]) => here.has(id)));
+}
+
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 // others: customers whose answer the caller needs as well, so all are asked about in one call. eligible holds every answer.
 // atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
   const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
   const noCv = items.filter((item) => item.state === 'ready-to-decide' && !item.cvId);
-  const [eligible, adverts, limits, full, days, facts] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+  const [eligible, adverts, limits, full, days, left, facts] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
     employerFull(list, noCv),
-    roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId)),
+    roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId)), queueLeft(list, noCv),
     noCv.length ? list('SELECT candidate_id AS id FROM customer_facts WHERE candidate_id IN (SELECT value FROM json_each(?1)) AND draft_text IS NOT NULL AND confirmed_text IS NULL', JSON.stringify([...new Set(noCv.map((item) => item.candidateId))])) : []]);
   const unread = new Set(facts.map((row) => row.id));
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
@@ -559,7 +576,8 @@ async function queueShown(db, items, others = []) {
     const own = item.atsKind === 'ats-hound' && limits.get(item.candidateId);
     item.advertClosedAt = adverts.get(item.matchId) ?? null;
     Object.assign(item, days.get(item.matchId));
-    // Why its CV is not written yet: too many open at this employer, or nobody has confirmed the facts.
+    // Why its CV is not written yet: too many open at this employer, nobody has confirmed the facts, or what the last run said about it.
+    item.left = left.get(item.matchId);
     item.employerFull = full.get(item.matchId);
     item.factsWait = (item.state === 'ready-to-decide' && !item.cvId && unread.has(item.candidateId)) || undefined;
     item.atsLimits = own ? { goal: item.atsGoal ?? own.goal, lowest: own.lowest } : null;

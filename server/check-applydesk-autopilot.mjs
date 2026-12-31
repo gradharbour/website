@@ -3208,6 +3208,26 @@ delete env.GRADHARBOUR_RESEND_KEY;
     sql.prepare("DELETE FROM customer_facts WHERE candidate_id = 'c-ann'").run();
     sql.prepare("UPDATE matches SET review_cv_id = 'v-' || id WHERE id = ?").run(three);
   });
+  await qa('a role without a CV says what the last run said about it', async () => {
+    const minutes = (n) => new Date(Date.now() + n * 60000).toISOString(), left = async () => (await read()).items.find((item) => item.matchId === three).left;
+    const ran = (id, minute, kind, text, state = 'done') => sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, state, waits_json, started_at, beat_at) VALUES (?, 'c-ann', 'desk-1', ?, ?, ?, ?)")
+      .run('left-run-' + id, state, JSON.stringify([{ kind, matchId: three, text }, { kind: 'cv', matchId: one, text: 'It has its CV' }]), minutes(minute), minutes(minute));
+    ran(1, -90, 'form', 'unreadable: a program can\'t read it');
+    assert.equal(await left(), undefined, 'it has its CV');
+    sql.prepare('UPDATE matches SET review_cv_id = NULL WHERE id = ?').run(three);
+    assert.deepEqual(await left(), { kind: 'form', text: 'unreadable: a program can\'t read it' });
+    ran(2, -60, 'fact', 'The facts are too thin for this advert: it can reach 69 on ATS Hound'); ran(3, -2, 'cv', 'Not said yet', 'working'); ran(4, -60 * 24 * 40, 'login', 'Long ago');
+    assert.equal((await left()).kind, 'fact', 'the newest run that is over');
+    assert.deepEqual((await read()).items.filter((item) => item.left).map((item) => item.matchId), [three]);
+    sql.prepare("INSERT INTO customer_facts (candidate_id, confirmed_text, confirmed_at, updated_at) VALUES ('c-ann', '# Ann', ?, ?)").run(minutes(-30), minutes(-30));
+    assert.equal((await left()).kind, 'form', 'other facts since then: what was said about them is over, the page is as unreadable as before');
+    sql.prepare("INSERT INTO role_adverts (match_id, body, agent, read_at) VALUES (?, 'You bring Excel', 'ben@example.com', ?)").run(three, minutes(-20));
+    assert.equal(await left(), undefined, 'a person pasted the advert');
+    sql.prepare("INSERT INTO engine_orders (candidate_id, kind, match_id, asked_by, asked_at, expires_at) VALUES ('c-ann', 'cv', ?, 'ben@example.com', ?, ?)").run(three, minutes(-1), minutes(60));
+    assert.deepEqual(await left(), { kind: 'asked', text: '' });
+    sql.exec("DELETE FROM engine_orders; DELETE FROM role_adverts; DELETE FROM engine_runs WHERE id LIKE 'left-run-%'; DELETE FROM customer_facts WHERE candidate_id = 'c-ann'");
+    sql.prepare("UPDATE matches SET review_cv_id = 'v-' || id WHERE id = ?").run(three);
+  });
   await qa('one customer: their roles, and the numbers of them', async () => {
     const all = await read();
     assert.deepEqual(all.customers.map(({ id, name, open }) => [id, name, open]), [['c-bo', 'Bo Brook', 3], ['c-ann', 'Órla Ann', 3]]);

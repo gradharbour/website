@@ -341,6 +341,33 @@ console.log('Passed the reasons: they come with one opened role and with no list
   for (const headers of [bookings, alice]) await call('/api/staff/roles/r1/advert', { headers }, 403);
   assert.equal(one('SELECT COUNT(*) AS n FROM role_adverts').n, 1, 'nothing that was refused was kept');
   await put('r1', 'You bring Excel', 201);
+
+  // A page that lets no program read it: a person pastes the advert. The role is not "Page unreadable" any more, and the tool reads the text here.
+  const whole = 'Analyst\r\n' + 'You build reports in Excel for the finance team. '.repeat(8) + '\u0000', path = '/api/staff/roles/open/advert';
+  write("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES ('open', 'alice', 'Wall', 'Analyst', 'Berlin', 'https://jobs.example.com/open', '', 'pending', ?)", iso(-1));
+  table('applydesk_queue', { match_id: 'open', candidate_id: 'alice', state: 'ready-to-decide', reason: 'unreadable', note: 'A program can\'t read the page', state_at: at(-1), updated_at: at(-1) });
+  const read = async (id, status, who = 'alice') => {
+    const response = await worker.fetch(new Request(origin + '/api/agent/roles/' + id + '/advert?candidateId=' + who, { headers: { Authorization: 'Bearer ' + key, 'X-Candidate-Email': who + '@example.com', 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
+    assert.equal(response.status, status, id + ' for ' + who);
+    return response.json();
+  };
+  await read('open', 404);
+  assert.match((await call(path, { method: 'PUT', data: { text: 'You build reports.' } }, 422)).error, /not the whole advert: it has only 3 words/);
+  assert.match((await call(path, { method: 'PUT', data: { text: 'one '.repeat(16000) } }, 422)).error, /longer than one advert/);
+  await call(path, { method: 'PUT', data: { text: 7 } }, 422);
+  await call(path, { method: 'POST', data: { text: whole } }, 405);
+  for (const headers of [bookings, alice]) await call(path, { method: 'PUT', headers, data: { text: whole } }, 403);
+  assert.match((await call('/api/staff/roles/r2/advert', { method: 'PUT', data: { text: whole } }, 409)).error, /already applied for/);
+  assert.equal(one("SELECT reason FROM applydesk_queue WHERE match_id = 'open'").reason, 'unreadable', 'nothing of what was refused changed the role');
+  await call(path, { method: 'PUT', headers: mate, data: { text: whole } }, 201);
+  const clean = whole.replace('\r\n', '\n').replace('\u0000', '').trim();
+  assert.deepEqual({ ...one("SELECT body, agent FROM role_adverts WHERE match_id = 'open'") }, { body: clean, agent: 'mate@example.com' });
+  assert.deepEqual({ ...one("SELECT state, reason, note FROM applydesk_queue WHERE match_id = 'open'") }, { state: 'ready-to-decide', reason: null, note: null });
+  assert.equal((await read('open', 200)).text, clean);
+  await read('open', 404, 'bob');
+  assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Advert pasted' AND candidate_id = 'alice'").n, 1);
+  for (const from of ['role_adverts', 'applydesk_queue']) write('DELETE FROM ' + from + " WHERE match_id = 'open'");
+  write("DELETE FROM role_notes WHERE match_id = 'open'"); write("DELETE FROM matches WHERE id = 'open'");
   console.log('Passed the advert: one text for a role, the same twice is no change, and another customer, an ended service or a wrong text is refused.');
 }
 

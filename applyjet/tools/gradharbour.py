@@ -988,6 +988,9 @@ def old_job(store, cid, d, t, base, out, part):
         told.append(f"{d['status']} to {status}")
     if status == t["status"] == part and not d.get("handoff"):
         change["handoff"] = WITH_TEAM
+    if t["info"].get("pasted") and was.get("advert") != t["info"].get("advert") and str(d.get("handoff") or "").startswith("unreadable"):
+        change["handoff"] = None                                 # a person pasted the advert that no program could read (run.py, kept_advert)
+        told.append("the advert was pasted")
     if was != t["info"]:
         change["external"] = {**(d.get("external") or {}), CONN: t["info"]}
         told += [f"decision: {t['decision']}"] * (was.get("decision", "pending") != t["decision"])
@@ -1052,7 +1055,8 @@ def jobs_there(ctx):
         info = {"match": m["id"], "application": a.get("id"), "decision": m.get("decision"), "declined": m.get("declineReason"), "waits": left and plain(left, 200),
                 "withdrawn": m.get("withdrawnAt"),               # the customer took the approval back
                 "over": m.get("queue") == "closed" or None,      # the team closed it, also after it was sent
-                "cv": m.get("reviewCvFilename"), "notes": a.get("notes"), "updates": updates}
+                "cv": m.get("reviewCvFilename"), "notes": a.get("notes"), "updates": updates,
+                "advert": m.get("advertAt"), "pasted": m.get("advertBy") == "team" or None}      # its text is kept there, and pasted: by a person
         out.append({
             "id": m["id"], "url": m["url"], "status": status, "sent": done, "application": a.get("id"), "decision": m.get("decision"),
             "cv": m.get("reviewCvSha256"), "cv_id": m.get("reviewCvId"), "waits": left, "news": updates, "info": {k: v for k, v in info.items() if v not in EMPTY},

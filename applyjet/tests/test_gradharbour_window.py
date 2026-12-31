@@ -314,7 +314,7 @@ class Edit(Written):
         self.assertIn("advert can't be read", self.orders()[id]["message"])
         id = self.change(cv, [{"n": n, "text": "Keeps the WordPress website up to date"}])
 
-        def again(cid, d, id, text):
+        def again(cid, d, id, text, pasted=False):
             (folder / "jobs").mkdir(exist_ok=True)
             (folder / "jobs" / "jd_again.txt").write_text(hours.AD, encoding="utf-8")
             self.edit(cid, id, jd_file="jobs/jd_again.txt")
