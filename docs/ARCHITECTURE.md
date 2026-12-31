@@ -419,6 +419,7 @@ Set outside the Worker:
 | `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `windowFor` | same row | nobody | The customers whose real forms the ApplyJet window on a computer of the team may fill in (`server/window-link.mjs`), switched one by one with `PUT /api/staff/applydesk/window`. For everybody else: made-up customers only |
+| `gptFor` | same row | nobody | The customers whose confirmed facts may also go to OpenAI, switched one by one with `PUT /api/staff/applydesk/gpt`; the roster tells the computers (`gpt`). Nobody goes on it before the privacy page names OpenAI and a founder said yes in writing |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
 | `ownerWhatsapp` | same row | none | Number for needs-you alerts |
 | `applydesk_autopilot.running` | Per customer | off | Autopilot on or paused for one customer |

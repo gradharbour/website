@@ -1,15 +1,16 @@
-// The work of the ApplyJet window (desk.py): it brings the orders of the form filler to the Chrome of the right customer and takes each form from the
+// The work of the ApplyJet app on a computer (desk.py): it brings the orders of the form filler to the Chrome of the right customer and takes each form from the
 // first page to the last. engine.js is the website's own form filler, so a form is filled in here exactly as in the cloud browser.
 //
-// One customer has one form at a time in hand, several customers go side by side. While a form waits for an answer the customer's next one begins. What the
-// program never does: type a password or a code, solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor, press Submit.
+// Every form has a window of its own, out of sight until somebody wants it. For one customer one form is filled in at a time, several customers go side by side. While a form
+// waits for a person the next one begins, as many as this computer has memory for, and whoever has the fewest open comes first: one customer's trouble never stops the others.
+// What the program never does: solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor, press Submit.
 import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydeskFormBank, applydeskIsBoard, applydeskSubmitConfirmed, browserEval, browserPage, cdpClient, formForAi } from '/engine.js';
 
 // ---------- The program behind the window ----------
 export async function ask(path, data) {
   const answer = await fetch('/' + path, data === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   const said = await answer.json().catch(() => ({ error: 'The program behind this window has ended. Open ApplyJet again.' }));
-  if (!answer.ok) throw new Error(said.error || 'That did not work. Try again.');
+  if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status });
   return said;
 }
 
@@ -21,6 +22,8 @@ export function line(person, send = (message) => ask('cdp', { person, messages: 
   const ears = new EventTarget(), pages = new Set();
   let open = true;
   const hear = (message) => ears.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+  // Nobody sees the window of a form while it is filled in, and the keyboard is somewhere else. The page is not to notice: many boxes check what was typed only when they lose it.
+  const awake = (sessionId) => send({ id: number += 1, method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true }, sessionId }).catch(() => {});
   const self = {
     addEventListener: (...words) => ears.addEventListener(...words),
     send(text) {
@@ -30,7 +33,7 @@ export function line(person, send = (message) => ask('cdp', { person, messages: 
       if (message.method === 'Browser.close') return void setTimeout(() => hear({ id: message.id, result: {} }));
       const id = number += 1;
       asked.set(id, (said) => {
-        if (message.method === 'Target.attachToTarget' && said.result) { if (open) pages.add(said.result.sessionId); else leave(said.result.sessionId); }
+        if (message.method === 'Target.attachToTarget' && said.result) { if (open) { pages.add(said.result.sessionId); awake(said.result.sessionId); } else leave(said.result.sessionId); }
         if (open) hear({ ...said, id: message.id });
       });
       send({ ...message, id }).catch((error) => { asked.delete(id); hear({ id: message.id, error: { message: error.message } }); });
@@ -54,36 +57,45 @@ export function heard(text) {
 
 // ---------- The forms ----------
 export const WAITS = new Set(['ask', 'you', 'ready', 'paused', 'stop']);
+const GOES_ON = 'The form goes on by itself.';
 const YOU = {
-  captcha: ['The page asks whether you are human', 'Do that in the window of the customer. The form goes on by itself.'],
-  code: ['The page asks for a code from an email', 'Type the code into the window of the customer. The form goes on by itself.'],
-  account: ['This employer wants an account', 'Make it in the window of the customer, or sign in. The form goes on by itself.'],
-  'sign-in': ['The page asks you to sign in', 'Sign in yourself, in the window of the customer. The form goes on by itself, and next time you are still signed in.'],
-  board: ['This is a job site', 'A person applies there. Do it in the window of the customer.'],
+  captcha: ['The page asks whether you are human', 'Do that on the page. ' + GOES_ON],
+  code: ['The page asks for a code from an email', 'Type the code into the page. ' + GOES_ON],
+  account: ['This employer wants an account', 'Make it on the page, or sign in. ' + GOES_ON],
+  'sign-in': ['The page asks you to sign in', 'Sign in on the page. ' + GOES_ON + ' Next time this customer is still signed in.'],
+  board: ['This is a job site', 'A person applies there, in the customer’s own browser.'],
 };
 // The words for what every form asks. A question of an employer is shown as the employer wrote it.
 const FIELDS = { 'first-name': 'First name', 'last-name': 'Last name', 'full-name': 'Name', email: 'Email', phone: 'Phone', linkedin: 'LinkedIn', portfolio: 'Website', city: 'City', 'current-employer': 'Employer now', 'current-title': 'Job title now',
   'notice-period': 'Notice period', 'expected-pay': 'Expected pay', cv: 'CV', 'cover-letter': 'Cover letter' };
+// The email addresses that stand in the boxes of a page.
+const EMAILS = `[...document.querySelectorAll('input:not([type=password], [type=hidden])')].filter((one) => one.type === 'email' || /e-?mail/i.test(one.name + ' ' + one.id + ' ' + one.autocomplete))
+  .map((one) => one.value.trim()).filter((text) => /^[^@\\s]+@[^@\\s]+$/.test(text))`;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const MOST_OPEN = 5; // so many forms of one customer stand open and wait. The next one begins by itself when one of them is sent
-const STOPPED = 'stopped by a person', FILE_MOST = 2.8e6; // a file goes to the browser as text, a third longer, and desk.py takes 4 MB in one piece
+const MOST_OPEN = 5; // so many forms of one customer are begun by themselves and wait. The next one begins when one of them is sent
+const STOPPED = 'stopped by a person', TURN = 'Waits for its turn', HELD = 'Paused. It goes on after Start', FILE_MOST = 2.8e6; // a file goes to the browser as text, a third longer, and desk.py takes 4 MB in one piece
+const SENT_MS = 20000, IDLE_MS = 60000, ASK_MS = 15000, OLD_MS = 90000; // when the page of a form that was sent goes, the browser of a customer without a form, and a page that nobody looks at while others wait: of a question first, its answers are kept and the form is filled in again in seconds
 
-export function office({ changed, box, slots = () => 3 }) {
-  const jobs = new Map(), kept = new Map(), hands = new Map(); // hands: customer -> the form that has their browser just now
-  const mine = (person) => [...jobs.values()].filter((job) => job.person === person);
+// slots: forms filled in at the same time. most: forms open at the same time. aside: where a window stands out of sight, or null. sent: a form has just gone.
+export function office({ changed, slots = () => 3, most = () => 4, aside = () => null, sent = () => {} }) {
+  const jobs = new Map(), kept = new Map(), hands = new Map(), idle = new Map(), back = new Set(); // hands: customer -> the form that is filled in just now. idle: customer -> since when their browser has nothing to do. back: forms whose person is done and that want to go on
+  let shown = null, holds = false; // shown: the form whose window stands beside the app. holds: this computer is paused
+  const all = () => [...jobs.values()], mine = (person) => all().filter((job) => job.person === person);
   const keptOf = (person) => { if (!kept.has(person)) kept.set(person, new Map()); return kept.get(person); };
-  const set = (job, state, note = '', more = {}) => { Object.assign(job, { state, note, asks: [], help: '', reason: null, ...more }); changed(); };
+  const set = (job, state, note = '', more = {}) => { if (job.state !== state) job.since = Date.now(); Object.assign(job, { state, note, asks: [], help: '', reason: null, ...more }); changed(); };
   const did = (job, text) => { job.steps.push({ at: new Date(), text }); changed(); };
+  const forgetPage = (job) => { job.tab = null; job.session = null; };
 
   function browser(job) {
     const connect = async () => { const one = line(job.person); job.lines.add(one); one.addEventListener('close', () => job.lines.delete(one)); return one; };
     return applydeskBrowserProvider({
-      // A tab for each form: the empty one Chrome began with, or a new one.
+      // A window for each form.
       async acquire() {
         const cdp = cdpClient(await connect());
         try {
-          const taken = new Set(mine(job.person).map((one) => one.tab)), { targetInfos = [] } = await cdp.send('Target.getTargets');
-          job.tab = targetInfos.find((one) => one.type === 'page' && one.url === 'about:blank' && !taken.has(one.targetId))?.targetId || (await cdp.send('Target.createTarget', { url: 'about:blank' })).targetId;
+          const box = aside() || [440 + (jobs.size % 6) * 28, (jobs.size % 6) * 28, 1100, 860];
+          job.tab = (await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true, left: box[0], top: box[1], width: box[2], height: box[3] })).targetId;
+          await ask('place', { person: job.person, how: 'quiet' });
           return 'chrome|' + job.tab;
         } finally { await cdp.close(); }
       },
@@ -97,13 +109,25 @@ export function office({ changed, box, slots = () => 3 }) {
       return bytes;
     }, FILE_MOST);
   }
-  // One order to the tab of a form, outside of the form filler.
+  // One order to the window of a form, outside of the form filler.
   async function inTab(job, work) {
+    if (!job.tab) throw new Error('The page of this form is closed.');
     const cdp = cdpClient(line(job.person));
     try { return await work(cdp, job.tab); } finally { await cdp.close(); }
   }
-  const there = (job) => inTab(job, async (cdp, tab) => (await cdp.send('Target.getTargets')).targetInfos.some((one) => one.targetId === tab)).catch(() => false);
-  const front = (job) => inTab(job, (cdp, tab) => cdp.send('Target.activateTarget', { targetId: tab }));
+  const inPage = (job, script, ms = 5000) => inTab(job, async (cdp, tab) => browserEval(cdp, (await browserPage(cdp, tab)).sessionId, script, ms));
+  const there = (job) => (job.tab ? inTab(job, async (cdp, tab) => (await cdp.send('Target.getTargets')).targetInfos.some((one) => one.targetId === tab)).catch(() => false) : Promise.resolve(false));
+  const stand = (job, box) => inTab(job, async (cdp, tab) => {
+    const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId: tab });
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    if (box) await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: box[0], top: box[1], width: box[2], height: box[3] } });
+  });
+  async function shut(job) {
+    const tab = job.tab;
+    if (shown === job) shown = null;
+    if (tab) await inTab(job, (cdp) => cdp.send('Target.closeTarget', { targetId: tab })).catch(() => {});
+    forgetPage(job);
+  }
 
   // For the made-up customers. Of a real role GradHarbour sends the same, ready to fill in.
   function fieldsOf({ profile, name, email }) {
@@ -121,9 +145,9 @@ export function office({ changed, box, slots = () => 3 }) {
       job.note = tries.length === 1 ? 'Looks in the facts for an answer' : 'Looks in the facts for ' + tries.length + ' answers'; changed();
       const known = [...keptOf(job.person).entries()].map(([, one]) => ({ question: one.question, answer: one.answer }));
       const { answers, why } = await ask('answers', { person: job.person, role: job.role, known, questions: tries.map(({ key, question, kind, options }) => ({ id: key, question, kind, options })) });
-      if (job.stopped) throw new Error(STOPPED);
       for (const { id, answer, proof } of answers) { job.own.set(id, answer); job.proofs.set(id, proof); did(job, 'Answered from the facts: ' + tries.find((one) => one.key === id).question + ' ' + answer.split('\n').join(', ')); }
       if (why) did(job, 'The AI did not answer: ' + why);
+      if (job.stopped) throw new Error(STOPPED); // not before: what it found counts after Go on
       if (answers.length) return true;
     }
     set(job, 'ask', asks.length === 1 ? 'One question for you' : asks.length + ' questions for you', { asks });
@@ -133,32 +157,32 @@ export function office({ changed, box, slots = () => 3 }) {
   async function form(job) {
     const filler = browser(job), stop = () => { if (job.stopped) throw new Error(STOPPED); };
     let paper;
-    // First of all it is this computer's, or somebody else has it already. Of one that began by itself nobody has to hear that.
+    // First of all it is this computer's, or somebody else has it already. Of one that began by itself nobody has to hear that, but always of papers that are not its own (424).
     try { paper = await ask('role?' + new URLSearchParams({ person: job.person, role: job.role })); } catch (error) {
-      if (!job.itself || job.stopped) throw error;
+      if (!job.itself || job.stopped || error.status === 424) throw error;
       job.go = false;
       return set(job, 'new', error.message);
     }
     stop();
-    const { bank, fields } = paper.fields ? paper : fieldsOf(paper);
+    const { bank, fields } = paper.fields ? paper : fieldsOf(paper), email = fields.find((one) => one.key === 'email')?.value.toLowerCase();
     set(job, 'work', 'Opens the page');
-    await ask('work', { person: job.person, box: box(job.person) });
+    await ask('work', { person: job.person });
     // What somebody of the team answered for this customer before.
     for (const [key, answer] of paper.given?.own || []) if (!job.own.has(key)) job.own.set(key, answer);
     const before = new Map(paper.given?.kept || []);
     stop();
     if (!job.session || !await there(job)) {
+      forgetPage(job);
       job.session = (await filler.open({ url: job.url })).sessionId;
       did(job, 'Opened the page of ' + job.company);
     }
-    await front(job);
     for (let round = 0; round < 12; round++) {
       stop();
       const page = await filler.look(job.session);
       if (applydeskIsBoard(null, page.url)) return set(job, 'you', YOU.board[0], { help: YOU.board[1], reason: 'board' });
       const reason = applydeskCloudCheck(page);
       if (reason) { await person(job, filler, reason); continue; }
-      if (page.gone) return set(job, 'you', "The employer's page says that this job is gone", { help: 'Look at it in the window of the customer. If it is gone, press "Mark job closed" at the role in the Apply queue.', reason: 'look' });
+      if (page.gone) return set(job, 'you', "The employer's page says that this job is gone", { help: 'Look at the page. If it is gone, press "Job is closed".', reason: 'gone' });
       stop();
       job.note = 'Fills in the form'; changed();
       const kind = (name) => paper.files[name] && { kind: name, filename: paper.files[name].name, contentType: paper.files[name].type };
@@ -167,101 +191,144 @@ export function office({ changed, box, slots = () => 3 }) {
       for (const one of done.typed) job.typed.set(one.key + '|' + one.field, { label: FIELDS[one.key] || one.field, value: String(one.value ?? ''), by: job.proofs.has(one.key) ? 'AI' : job.said.has(one.key) ? job.said.get(one.key) : 'details', proof: job.proofs.get(one.key) });
       if (done.typed.length) did(job, 'Filled in ' + done.typed.length + (done.typed.length === 1 ? ' box' : ' boxes'));
       stop();
+      // A page where somebody else is signed in fills in their address by itself: that form is never sent.
+      const other = email && (await inPage(job, EMAILS).catch(() => [])).find((text) => text.toLowerCase() !== email && ![...job.own.values()].some((answer) => answer.trim().toLowerCase() === text.toLowerCase()));
+      if (other) return set(job, 'stop', 'Another email address stands in this form: ' + other, { help: 'It has to be ' + email + '. Put it right on the page, or sign out there, then press Go on.', reason: 'mixed' });
       const after = await filler.look(job.session);
       if (applydeskCloudCheck(after)) continue;
       if (done.unanswered.length) { if (await questions(job, done.unanswered)) continue; return; }
-      if (done.byHand.length) return set(job, 'you', 'Only you can fill this in: ' + done.byHand.join('; '), { help: 'Do it in the window of the customer. Then press Go on.', reason: 'by-hand' });
+      if (done.byHand.length) return set(job, 'you', 'Only you can fill this in: ' + done.byHand.join('; '), { help: 'Do it on the page. Then press Go on.', reason: 'by-hand' });
       // Its own human check stands in the way to the next page. At the end it comes last, with Submit: a tick is good for about two minutes only.
       if (!after.atReview && after.human) { await person(job, filler, 'captcha', true); continue; }
-      if (!after.atReview) return set(job, 'you', 'Have a look at the page', { help: 'Something on it is not as expected. Put it right in the window of the customer. Then press Go on.', reason: 'look' });
-      job.print = await inTab(job, async (cdp, tab) => browserEval(cdp, (await browserPage(cdp, tab)).sessionId, BROWSER_PRINT));
+      if (!after.atReview) return set(job, 'you', 'Have a look at the page', { help: 'Something on it is not as expected. Put it right there. Then press Go on.', reason: 'look' });
+      job.print = await inPage(job, BROWSER_PRINT);
       did(job, 'Everything is filled in');
-      if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'It is in the window of the customer. The tick is good for about two minutes, so read first.', reason: 'captcha' });
-      return set(job, 'ready', 'Filled in. Read it, then press Submit yourself', { help: 'It is in the window of the customer.' });
+      if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'The tick is good for about two minutes, so read first.', reason: 'captcha' });
+      return set(job, 'ready', 'Filled in. Read it, then press Submit yourself');
     }
     set(job, 'you', 'Have a look at the page', { help: 'It asks the same thing again and again.', reason: 'look' });
   }
   // A step that is a person's. Nothing is typed or read out of a box meanwhile: only whether the page still asks for it. own: the form's own human check.
+  // Until it is done the customer's next form goes on.
   async function person(job, filler, reason, own = false) {
     set(job, 'you', YOU[reason][0], { help: YOU[reason][1], reason });
     did(job, YOU[reason][0]);
+    leave(job);
     for (let clear = 0; clear < 2;) {
       await wait(1500);
       if (job.stopped) throw new Error(STOPPED);
       try { clear = applydeskCloudCheck(await filler.look(job.session), own) ? 0 : clear + 1; } catch (error) { if (job.stopped || !await there(job)) throw error; clear = 0; }
     }
     did(job, 'Done, it goes on');
+    // Before any other form begins: a tick is good for about two minutes only.
+    back.add(job);
+    try { while (hands.has(job.person) || hands.size >= slots()) { await wait(300); if (job.stopped) throw new Error(STOPPED); } } finally { back.delete(job); }
+    hands.set(job.person, job);
     set(job, 'work', 'Goes on');
   }
 
+  const leave = (job) => { if (hands.get(job.person) === job) hands.delete(job.person); next(); };
   async function begin(job) {
-    hands.set(job.person, job);
-    job.stopped = false;
+    hands.set(job.person, job); idle.delete(job.person);
+    job.stopped = false; job.running = true;
     try { await form(job); } catch (error) {
-      if (job.stopped) set(job, 'paused', 'Stopped. What is filled in stays');
-      else set(job, 'stop', error.message === 'The browser connection closed.' || error.message === 'The browser is closed.' ? 'The window of the customer was closed' : error.message, { help: 'Press Go on to try again.' });
+      const closed = ['The browser connection closed.', 'The browser is closed.', 'The page of this form is closed.', 'The application tab has closed.'].includes(error.message);
+      if (job.stopped && job.held) { job.held = holds; set(job, 'queue', holds ? HELD : TURN); } // Start may have come before it had stopped
+      else if (job.stopped) set(job, 'paused', 'Stopped. What is filled in stays');
+      else set(job, 'stop', closed ? 'The page of this form was closed' : error.message, { help: 'Press Go on to try again.' });
       did(job, job.note);
     } finally {
       job.lines.forEach((one) => one.close());
-      hands.delete(job.person);
+      job.running = false;
       changed();
-      next();
+      leave(job);
     }
   }
-  // Who is next: one form for each customer, as many customers as there are slots.
+  // Who is next. After the forms whose person is done, the one that has its page open already. A new one needs room, and the customer with the fewest forms open comes first.
+  const open = (job) => job.running || (job.tab && ['queue', 'ask', 'you', 'ready'].includes(job.state));
   function next() {
-    for (const job of jobs.values()) {
-      if (hands.size >= slots()) return;
-      if (job.state === 'queue' && !hands.has(job.person)) begin(job);
+    for (;;) {
+      const soon = [...back], free = slots() - hands.size - soon.filter((job) => !hands.has(job.person)).length, room = all().filter(open).length < most();
+      const waits = all().filter((job) => job.state === 'queue' && !job.held && !job.running && !hands.has(job.person) && !soon.some((other) => other.person === job.person));
+      const one = free > 0 && (waits.find((job) => job.tab) || (room && waits.map((job) => [job, mine(job.person).filter(open).length]).sort((a, b) => a[1] - b[1])[0]?.[0]));
+      if (!one) return;
+      begin(one);
     }
   }
-  const queue = (job, itself = false) => { job.itself = itself; set(job, 'queue', 'Waits for its turn'); next(); };
+  const queue = (job, itself = false) => { Object.assign(job, { itself, held: false }); set(job, 'queue', TURN); next(); };
+  const halt = (job) => { job.stopped = true; job.note = 'Stops'; job.lines.forEach((one) => one.close()); changed(); }; // at once, or as soon as the AI has answered
 
-  // Somebody pressed Submit in the window of the customer: the page says thank you, and the form counts as sent.
+  // ---------- What goes on beside the filling in ----------
+  // Somebody pressed Submit: the page says thank you, and the form counts as sent. A page that somebody closed is noticed. What nobody needs any more goes.
   async function watch() {
     for (;;) {
       await wait(2000);
-      const filled = (one) => one.print && ['ready', 'stop'].includes(one.state);
-      for (const job of [...jobs.values()].filter(filled)) {
-        const now = await inTab(job, async (cdp, tab) => browserEval(cdp, (await browserPage(cdp, tab)).sessionId, BROWSER_PRINT, 5000)).catch(() => null);
-        if (filled(job) && now && applydeskSubmitConfirmed(job.print, now)) { did(job, 'You sent it. The employer has it'); set(job, 'sent', 'Sent'); }
+      const filled = (one) => one.print && ['ready', 'stop'].includes(one.state), crowded = () => all().some((job) => job.state === 'queue' && !job.held && !job.tab) && all().filter(open).length >= most(); // asked anew for each page: only as many close as others need
+      for (const job of all().filter((one) => one.tab && !one.running)) {
+        if (filled(job)) {
+          const now = await inPage(job, BROWSER_PRINT).catch(() => null);
+          if (filled(job) && now && applydeskSubmitConfirmed(job.print, now)) { did(job, 'You sent it. The employer has it'); set(job, 'sent', 'Sent'); sent(job); continue; }
+          if (now) continue;
+        }
+        const old = Date.now() - job.since;
+        if (job.running) continue;
+        if (job.state === 'sent' ? old > SENT_MS : job !== shown && (job.state === 'ask' ? old > ASK_MS : old > OLD_MS && (['paused', 'stop'].includes(job.state) || ['gone', 'board'].includes(job.reason))) && crowded()) await shut(job);
+        else if (!await there(job) && !job.running) {
+          forgetPage(job); if (shown === job) shown = null;
+          if (['you', 'ready'].includes(job.state)) { set(job, 'stop', 'The page of this form was closed', { help: 'Go on opens it again and fills it in again.' }); did(job, job.note); }
+        }
+      }
+      next();
+      for (const [person, since] of idle) if (Date.now() - since > IDLE_MS) { idle.delete(person); ask('shut', { person, use: 'work' }).catch(() => {}); }
+      for (const person of new Set(all().map((job) => job.person))) {
+        const busy = mine(person).some((job) => job.running || job.tab || job.state === 'queue');
+        if (busy) idle.delete(person); else if (!idle.has(person) && mine(person).some((job) => job.steps.length && !job.rested)) { mine(person).forEach((job) => { job.rested = true; }); idle.set(person, Date.now()); }
       }
     }
   }
   watch();
 
   return {
-    jobs: mine,
-    all: () => [...jobs.values()],
+    jobs: mine, all,
     // The roles as the program gives them. What is under way stays as it is.
     roles(people) {
       for (const person of people) for (const role of person.roles) {
         const id = person.id + '/' + role.id;
         if (jobs.get(id)?.state === 'new') jobs.get(id).go = Boolean(role.go);
-        if (!jobs.has(id)) jobs.set(id, { go: Boolean(role.go), itself: false, id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', note: '', help: '', asks: [], steps: [], fresh: [],
-          typed: new Map(), own: new Map(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), session: null, tab: null });
+        if (!jobs.has(id)) jobs.set(id, { go: Boolean(role.go), itself: false, id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', since: Date.now(), note: '', help: '', asks: [], steps: [], fresh: [],
+          typed: new Map(), own: new Map(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), entered: {}, session: null, tab: null });
       }
       for (const [id, job] of jobs) {
         const person = people.find((one) => one.id === job.person);
         // Not begun, and not on the list any more: a colleague has it, or its approval was taken back.
-        if (person ? job.state === 'new' && !person.roles.some((role) => role.id === job.role) : !hands.has(job.person)) jobs.delete(id);
+        if (person ? job.state === 'new' && !person.roles.some((role) => role.id === job.role) : !job.running) jobs.delete(id);
       }
     },
-    // After Approve a form begins by itself (go: server/window-link.mjs). Not while somebody has the customer's browser open by hand, and never one that a person stopped.
+    // After Approve a form begins by itself (go: server/window-link.mjs), but never one that a person stopped.
     itself(people) {
-      for (const { id, open } of people) {
-        if (open === 'hand') continue;
-        const all = mine(id), room = MOST_OPEN - all.filter((job) => ['queue', 'work', 'ask', 'you', 'ready'].includes(job.state)).length;
-        for (const job of all.filter((one) => one.go && one.state === 'new' && !one.board).slice(0, Math.max(0, room))) { did(job, 'Begins by itself, because the role was approved'); queue(job, true); }
+      for (const { id } of people) {
+        const own = mine(id), room = MOST_OPEN - own.filter((job) => ['queue', 'work', 'ask', 'you', 'ready'].includes(job.state)).length;
+        for (const job of own.filter((one) => one.go && one.state === 'new' && !one.board).slice(0, Math.max(0, room))) { did(job, 'Begins by itself, because the role was approved'); queue(job, true); }
       }
     },
-    start(list) { for (const job of list) if (['new', 'paused', 'stop', 'you'].includes(job.state) && !job.board && hands.get(job.person) !== job) queue(job); },
+    start(list) { for (const job of list) if ((job.held || ['new', 'paused', 'stop', 'you'].includes(job.state)) && !job.board && !job.running) { job.rested = false; queue(job); } },
     // Stops at once, in the middle of a form too. What stands in the form stays, and Go on fills in the rest.
     pause(list) {
       for (const job of list) {
-        if (hands.get(job.person) === job) { job.stopped = true; job.lines.forEach((one) => one.close()); }
-        else if (job.state === 'queue') set(job, 'paused', 'Stopped before it began');
+        job.held = false;
+        if (job.running) halt(job); else if (job.state === 'queue') set(job, 'paused', 'Stopped before it began');
       }
+    },
+    // Pause and Start of the whole computer. What is filled in just now stops, stays as it is and stands in the line until Start, also when the app was closed meanwhile. What waits for a
+    // person waits on, and a form that somebody starts by hand is filled in all the same.
+    hold(on) {
+      if (on === holds) return;
+      holds = on;
+      for (const job of all().filter((one) => (on ? ['queue', 'work'].includes(one.state) : one.held && !one.running))) {
+        job.held = on;
+        if (job.running) halt(job); else set(job, 'queue', on ? HELD : TURN);
+      }
+      if (!on) next();
     },
     // A form that waits for somebody is not wanted any more. If they send it all the same, in the page that still stands there, that is noticed (watch).
     off(job, why) { set(job, 'stop', why, { help: 'Close its page and do not send it.' }); },
@@ -274,7 +341,30 @@ export function office({ changed, box, slots = () => 3 }) {
       }
       queue(job);
     },
-    show: (job) => front(job),
+    // The window of a form beside the app, which goes to the left side of the screen. Before that whichever form stood there goes out of sight again.
+    async show(job) {
+      if (!await there(job)) { forgetPage(job); throw new Error('The page of this form is closed. Press Go on: it opens again.'); }
+      const last = shown, { box } = await ask('place', { how: 'beside' });
+      shown = job;
+      await stand(job, box);
+      await ask('place', { person: job.person, how: 'front' });
+      if (last && last !== job) await this.hide(last);
+      return box;
+    },
+    async hide(job) {
+      if (shown === job) shown = null;
+      const box = aside();
+      if (!box || !job.tab) return;
+      await stand(job, box).catch(() => {});
+      await ask('place', { person: job.person, how: 'quiet' }).catch(() => {});
+    },
+    shown: () => shown,
+    // What the page looks like now, as the address of a picture. null: there is no page.
+    async picture(job) {
+      if (!job.tab) return null;
+      const { data } = await inTab(job, async (cdp, tab) => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 45, optimizeForSpeed: true }, (await browserPage(cdp, tab)).sessionId, 5000));
+      return 'data:image/jpeg;base64,' + data;
+    },
     note: did,
     tab: inTab,
     // Somebody looks at this form from another device (look.js). end: closes that look.
@@ -282,6 +372,5 @@ export function office({ changed, box, slots = () => 3 }) {
       if (on) job.watch.set(by, end); else job.watch.delete(by);
       did(job, by + (on ? ' looks at this form live' : ' has closed the live look'));
     },
-    busy: (person) => hands.has(person) || mine(person).some((job) => ['ask', 'you', 'ready', 'queue'].includes(job.state)),
   };
 }

@@ -1,0 +1,34 @@
+// The ApplyJet app on the website, at /staff/app: for a phone, a tablet or any browser. It asks the server as the person who is logged in here. The forms stand on the computers of the
+// team; this page sees them live and lends them a hand (staff-live-look.js, server/window-link.mjs).
+import { round, sheet, el, button } from '/staff-app-kit.js';
+import { startApp } from '/staff-app.js';
+
+async function api(method, path, body) {
+  let answer;
+  try { answer = await fetch('/api/staff/' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' }); } catch { throw new Error('No connection. Is this device online?'); }
+  const said = await answer.json().catch(() => ({}));
+  if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status });
+  return said;
+}
+const operations = (place) => window.open('/staff' + (place && '#' + place), '_blank', 'noopener');
+
+let list = [], tell = () => {};
+const readForms = () => api('GET', 'window').then(({ forms }) => { list = forms.map(({ form, ...rest }) => ({ ...rest, customer: rest.customerId, match: rest.matchId })); tell(); }, () => {}); // without its number on that computer (form)
+const forms = { list: () => list.filter((form) => form.on), read: readForms, changed: (hear) => { tell = hear; }, // read: the app hears that a form changed (staff-app.js, news)
+  show: async (form) => { const known = list.find((one) => [form.form, form.id].includes(one.id)); if (!known) throw new Error('This form is not open any more.'); (await import('/staff-live-look.js')).liveLook(known, readForms); } };
+
+// The computers of the team, from here: every one that this person may change.
+const works = (app, value) => Promise.all(app.data.computers.filter((one) => one.on).map((one) => api('PATCH', 'computers/' + encodeURIComponent(one.name), { works: value })));
+const engine = { pause: (app) => works(app, 'paused'), start: (app) => works(app, 'auto') };
+const tools = { list: (app) => round('more', 'More', () => { const box = sheet('More', [['Operations', 'Everything else: services, access, settings', 'home'], ['Your alerts', 'How this device tells you that a form waits', 'alerts'], ['Computers', 'Add a computer of the team', 'computers']]
+  .map(([title, text, page]) => el('div', { class: 'line' }, el('div', { class: 'grow' }, el('b', { text: title }), el('span', { class: 'small', text })), button('Open', 'soft', () => { box.close(); app.operations(page); }, { 'aria-label': 'Open ' + title })))); }) };
+
+// A link such as /staff/app#form/<id> keeps its place through the log-in (login.js).
+try {
+  const place = sessionStorage.getItem('gh-place-app');
+  sessionStorage.removeItem('gh-place-app');
+  if (place && !location.hash) history.replaceState(null, '', location.pathname + place);
+} catch { /* this browser keeps nothing: the first page opens */ }
+
+readForms();
+startApp({ here: 'web', logo: '/apple-touch-icon.png', api, file: (path) => '/api/staff/' + path, open: (url) => window.open(url, '_blank', 'noopener'), operations, engine, forms, tools, signIn: () => { location.href = '/login?area=app' + location.hash; } });

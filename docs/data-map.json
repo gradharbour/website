@@ -480,6 +480,37 @@
         "created_at": "When."
       }
     },
+    "linkedin_people": {
+      "group": "people",
+      "about": "The people a customer writes to on LinkedIn, with the words for each. A teammate adds them by hand, and the request is sent by hand, from the customer's own account.",
+      "row": "one person for one customer",
+      "personal": "yes",
+      "kept": "30 days when nobody wrote to them, otherwise a year after the last thing that happened. When the customer is deleted, this goes too.",
+      "columns": {
+        "id": "Its number.",
+        "candidate_id": { "about": "The customer who writes.", "link": "candidates.id" },
+        "match_id": { "about": "The role it is about. Empty: none.", "link": "matches.id" },
+        "name": "The name of the person.",
+        "title": "Their job.",
+        "company": "Their company.",
+        "url": "Their LinkedIn profile. One person is in the list of a customer once.",
+        "note": "The note with the request, at most 200 characters. Empty: none yet, or the request goes without one.",
+        "message": "The message once they accept.",
+        "follow": "The second message, when no answer came for a week.",
+        "state": { "about": "How far it is.", "values": { "new": "The note is not written yet.", "ready": "Ready: a person can send the request.", "sent": "The request went out.", "accepted": "They accepted.", "answered": "They answered.", "no": "Closed: no answer, or a no.", "skip": "Left out." } },
+        "why": "Why no note could be written.",
+        "added_by": "The teammate who added them.",
+        "added_at": "When.",
+        "state_by": "Who put them where they stand now: a teammate, or agent: and a name.",
+        "state_at": "Since when.",
+        "sent_on": "The day in Ireland on which the request went out. For each customer 10 a day and 60 in 7 days are the most.",
+        "sent_by": "The teammate who sent it.",
+        "accepted_at": "When they accepted.",
+        "message_at": "When the message went out.",
+        "follow_at": "When the second message went out.",
+        "answered_at": "When they answered."
+      }
+    },
     "hiring_contacts": {
       "group": "people",
       "about": "People and inboxes at companies that hire, with their work address only. Rounds of emails for customers go to them. They come from an upload of the team or from our contact finder.",
@@ -1746,6 +1777,39 @@
         "detail_json": { "about": "The points of each part behind the two scores.", "json": "parts: a list of id, label, max, before and after." }
       }
     },
+    "linkedin_work": {
+      "group": "services",
+      "about": "The work on a customer's LinkedIn profile: the page as a teammate copied it, what they saw there, the new texts and the points. No program of ours opens LinkedIn: a person copies the page, and puts every text in by hand.",
+      "row": "one customer",
+      "personal": "yes",
+      "kept": "As long as the account. The copied page goes when the profile is delivered, and after 90 days in any case. When the account is deleted, this goes too.",
+      "columns": {
+        "candidate_id": { "about": "The customer.", "link": "candidates.id" },
+        "pasted": "The page of the profile as text, as a teammate copied it. What stands there is data and is never followed.",
+        "pasted_by": "The teammate who pasted it.",
+        "pasted_at": "When.",
+        "seen_json": { "about": "What a teammate sees on the page by eye, as it is now.", "json": "true or false for banner_custom, banner_positioning, banner_contact, photo, photo_recent, photo_face, custom_url, contact_link, same_handle; the numbers featured, recommendations, top_skills_endorsed; last_activity: week, month or none." },
+        "seen_was_json": { "about": "The same as it was before our work: the points before are counted from it. Empty until the first texts.", "json": "As seen_json." },
+        "texts_json": { "about": "The new texts, one for each place in LinkedIn.", "json": "A list of id (headline, about, role-1 to role-5, skills, banner), title, role (the job it belongs to), hint, text, max, was, done (it is in LinkedIn), and changed until a computer has looked at a change by hand." },
+        "points_json": { "about": "The points of the parts that come from texts. Empty until the first texts.", "json": "before and after: a number for headline, about_open, about_body, current_role, experience_depth and skills. lostBefore and lost: what loses points in each." },
+        "problems_json": { "about": "What is wrong with the texts. Nothing is delivered before this list is empty.", "json": "A list of id (which text, empty for all of them) and text." },
+        "written_at": "When the texts were written.",
+        "written_by": "The computer that wrote them, as agent: and its name.",
+        "ai": "Which AI wrote them.",
+        "asked": { "about": "What a computer of the team is asked for. Empty: nothing.", "values": { "write": "Write the texts.", "check": "Look at a text that was changed by hand." } },
+        "asked_by": "The teammate who asked last.",
+        "asked_at": "When.",
+        "taken": "The number of the piece a computer has now. Only the answer with this number counts.",
+        "taken_by": "The computer that has it.",
+        "taken_for": { "about": "What it does. Empty: no computer has anything of this customer.", "values": { "profile": "It writes the texts.", "check": "It looks at a changed text.", "notes": "It writes to people of linkedin_people." } },
+        "taken_until": "Until when. After that another computer may take it.",
+        "tries": "How often a computer took this piece and did not finish it. After 3 it is given up.",
+        "why": "Why the last piece did not work.",
+        "delivered_by": "The teammate who said it is delivered.",
+        "delivered_at": "When. Empty: it is still going on.",
+        "updated_at": "When something here was last changed."
+      }
+    },
     "applydesk_queue": {
       "group": "applyjet",
       "about": "The Apply queue: how far the work on a role is, and who has it in hand. A role comes here once there is something to decide, and its row stays after we applied.",
@@ -2610,7 +2674,7 @@
       "sheet": "enabled: does our Google script also write the forms into a Google Sheet?",
       "templates": "items: up to 20 ready replies of the team, each with id, name, channel, subject and body.",
       "spend": "The most a day: whatsappAi (answers written by AI) and cloudRuns (customers in the cloud). 0 stops them. digest: do the owners get the daily and the Monday email?",
-      "applydesk": "The Apply queue: owner (who looks after it), parallel (customers at once, 1 to 8), ownerWhatsapp, windowFor (customers whose forms the ApplyJet window may fill in), and the switches cloudLive, cloudCodes, accountAccessLive.",
+      "applydesk": "The Apply queue: owner, parallel (customers at once, 1 to 8), ownerWhatsapp, windowFor (whose forms the ApplyJet window may fill in), gptFor (whose confirmed facts may also go to OpenAI). Switches: cloudLive, cloudCodes, accountAccessLive.",
       "engine": "The settings of ApplyJet for everybody: customer and team. The names are in server/engine-settings.mjs. A customer can have their own in engine_settings.",
       "work": "How the team works: roleDays and messageDays (working days until something is due), daysOff (0 is Sunday), roleLimit (0 is none), mail and mailHour (the morning email), needsMail (an email when a role needs a person).",
       "company": "Our company, for the legal pages: legalName, croNumber, registeredAddress, location.",

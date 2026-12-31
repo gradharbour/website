@@ -4,7 +4,7 @@ const ACCOUNT_SIGN_OUT = '/api/auth/sign-out';
 const ACCOUNT_STATE_COOKIE = '__Host-gh_login';
 const ACCOUNT_SESSION_COOKIE = '__Host-gh_session';
 const ACCOUNT_GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs';
-const ACCOUNT_DESTINATIONS = {customer:'/dashboard',staff:'/staff'}; // the Overview: it says what is new and what is needed next
+const ACCOUNT_DESTINATIONS = {customer:'/dashboard',staff:'/staff',app:'/staff/app'}; // the Overview: it says what is new and what is needed next. app: the ApplyJet app of the team
 const ACCOUNT_LOGIN_MINUTES = 10;
 const ACCOUNT_SESSION_MINUTES = 12 * 60;
 
@@ -175,9 +175,11 @@ async function accountOpenSession(request,env,user,method) {
   return accountCookie(ACCOUNT_SESSION_COOKIE,session,ACCOUNT_SESSION_MINUTES*60);
 }
 
+// Which of the team's two pages a log-in leads to, or null: it is a customer's.
+const accountTeamArea=(url)=>['staff','app'].find((area)=>url.searchParams.get('area')===area) || null;
 async function accountAuthRoute(request,env,url) {
   if (ACCOUNT_EMAIL_ROUTES.includes(url.pathname)) return accountEmailRoute(request,env,url);
-  const destination=url.searchParams.get('area')==='staff' ? ACCOUNT_DESTINATIONS.staff : ACCOUNT_DESTINATIONS.customer;
+  const destination=ACCOUNT_DESTINATIONS[accountTeamArea(url) || 'customer'];
   if (url.pathname===ACCOUNT_SIGN_OUT) {
     if (request.method!=='POST') fail(405,'Use POST to log out.');
     checkOrigin(request);

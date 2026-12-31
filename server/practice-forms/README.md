@@ -8,7 +8,7 @@ the computer, and the check fails when anything is sent. The way the browser fil
 | --- | --- |
 | `01-aldermoor` | Lists that open on a click, the code of a phone, a town that is searched for, a cover letter as a file |
 | `02-brindlewick` | The advert comes first; a question about this employer; a box that gives consent |
-| `03-calder-finch` | Yes and No as buttons; "without sponsorship" |
+| `03-calder-finch` | Yes and No as buttons; "without sponsorship"; the page itself sends the form and says thank you where the form was |
 | `04-dunmarrow` | Three steps; a number, a day, an amount |
 | `05-everleigh` | A code by email before the form |
 | `06-fennimore` | A code by email in the middle, in six boxes; choices that the page draws itself; a list that takes no letters, where only a hidden box says that it is needed |

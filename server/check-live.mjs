@@ -67,6 +67,7 @@ const VALUES = {
   "applydesk-vault.mjs label + (data.needsAttention ? ' account marked needs attention' : ' account marked connected')": lines(sites.flatMap((site) => [site + ' account marked needs attention', site + ' account marked connected'])),
   "applydesk-vault.mjs site === 'other' ? 'Portal password viewed' : connectionSite(site).label + ' password viewed'": lines(sites.map((site) => site + ' password viewed')),
   "applydesk-connections.mjs connectionLabelOf(link) + ' login received from the customer'": lines(sites.map((site) => site + ' login received from the customer')),
+  "applydesk-autopilot.mjs log + (on ? 'on' : 'off')": lines([...sources.get('applydesk-autopilot.mjs').matchAll(/ log: '([^']+ )' }/g)].flatMap(([, words]) => [words + 'on', words + 'off'])),
   "customer-mail.mjs label + ' turned ' + (data[name] ? 'on' : 'off')": lines([...sources.get('customer-mail.mjs').matchAll(/_SWITCH, '([^']+)'\]/g)].map((match) => match[1] + ' turned on')),
   'customer-file.mjs FILE_OPENED': lines(['Customer file opened']), 'customer-view.mjs VIEW_OPENED': lines(['Customer dashboard viewed']), 'customer-file.mjs action': [], // trackAccountEvent itself
   'employer-mail.mjs action': [], // its own log, read below
@@ -110,8 +111,9 @@ assert.deepEqual(unread, [], 'log lines whose words this check can not read: lis
 // "Decline for many" in the Apply queue (feat/cv-panel) writes all its lines in one statement. So this holds before and after that merge.
 const many = /INSERT INTO staff_activity/.test(sources.get('applydesk-autopilot.mjs')) ? ['applydesk-autopilot.mjs'] : [];
 if (many.length) add(lines(['ApplyJet team declined a role', 'ApplyJet declined a role after the block: ']), 'applydesk-autopilot.mjs, many at once');
+add(lines(['ApplyJet team rule approved a role']), 'app-rooms.mjs, many at once');
 // Lines written without one of the helpers. A new place belongs in the list above.
-assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', ...Array(4).fill('engine-staff.mjs'), 'staff.mjs', 'team-work.mjs']);
+assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), ['app-rooms.mjs', ...many, 'common.mjs', 'customer-view.mjs', ...Array(4).fill('engine-staff.mjs'), 'staff.mjs', 'team-work.mjs']);
 const engineLabels = /const label = \{([\s\S]*?)\}\[kind\]/.exec(sources.get('engine-staff.mjs'))?.[1] || '';
 for (const [, words] of engineLabels.matchAll(/'([A-Z][^']*)'/g)) assert(!liveArea(words).unknown, 'engine-staff.mjs writes "' + words + '"');
 const table = liveTable();

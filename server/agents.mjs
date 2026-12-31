@@ -928,11 +928,13 @@ async function agentRoster(env, agent) {
   // elsewhere: kept for another computer that is on, so this one begins nothing for them.
   // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
   // lookedAt: when a run of any computer that ended well looked for roles for them, so a fresh computer does not search again. null: not in the last days.
+  // gpt: an owner allowed that this person's confirmed facts may also go to OpenAI (gptFor). It is only there when it is true, so an older tool never finds it.
   const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, lookedAt, ...parts }) => {
     const live = services.get(candidateId) || [];
     return { candidateId, email, applicationEmail, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
       autopilot: autopilot.get(candidateId)?.running === 1, elsewhere: Boolean(autopilot.get(candidateId)?.kept), paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
-      builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null, lookedAt };
+      builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null, lookedAt,
+      ...(settings.gptFor.includes(candidateId) ? { gpt: true } : {}) };
   }).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: version,
     logId: newest, sameJob: engineTeamValues(engineShared(shared?.value)).sameJob });
@@ -1064,8 +1066,12 @@ async function agentRoute(request, env, url) {
   if (computerResponse) return computerResponse;
   const windowResponse = await windowAgentRoute(request, env, url, agent); // the ApplyJet window on it (window-link.mjs)
   if (windowResponse) return windowResponse;
+  const personResponse = await appPersonRoute(request, env, url, agent); // what the app on it does for its person (app-person.mjs)
+  if (personResponse) return personResponse;
   const linkResponse = engineLinkRoute(request, env, url, agent);
   if (linkResponse) return linkResponse;
+  const linkedinResponse = await linkedinAgentRoute(request, env, url, agent); // texts for a LinkedIn profile, notes for people there (linkedin.mjs)
+  if (linkedinResponse) return linkedinResponse;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env, agent);
   if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);

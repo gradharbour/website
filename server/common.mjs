@@ -261,7 +261,8 @@ function trackingId(at) {
 
 function trackActivity(db, kind, actor, action, subjectId, at, { candidateId = null, details = null, afterWrite = false, onceSince = null, newCandidate = null } = {}) {
   actor.tracked = true;
-  const text = details ? JSON.stringify(details) : null;
+  // Somebody who works in the app on their computer: the line says which computer it was (app-person.mjs).
+  const about = actor.computer ? { ...details, computer: actor.computer } : details, text = about ? JSON.stringify(about) : null;
   const params = [trackingId(at), kind, actor.id, actor.email, action, String(subjectId ?? ''), at, candidateId,
     text && text.length > 4000 ? '{"truncated":true}' : text];
   const conditions = [afterWrite ? 'changes() > 0' : '1'];

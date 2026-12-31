@@ -35,7 +35,6 @@ async function show(job, by, channel, peer, desk) {
   try {
     await desk.tab(job, async (cdp, tab) => {
       const { sessionId } = await browserPage(cdp, tab), size = () => browserEval(cdp, sessionId, '({ w: innerWidth, h: innerHeight, url: location.href, title: document.title })', SOON);
-      await cdp.send('Target.activateTarget', { targetId: tab });
       let at = await size(), hand = Date.now(), got = true, soon = true, before = '', hidden = false, missed = 0;
       const orders = [];
       channel.addEventListener('message', ({ data }) => { let one; try { one = JSON.parse(data); } catch { return; } if (one.t === 'got') got = true; else { hand = Date.now(); orders.push(one); } });

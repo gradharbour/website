@@ -3,29 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f9f9fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
 <title>ApplyJet</title>
-<link rel="icon" href="logo.png">
-<link rel="stylesheet" href="window.css">
-<script type="module" src="window.js"></script>
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/staff-app.css">
+<link rel="stylesheet" href="/window.css">
+<script type="module" src="/window.js"></script>
 </head>
-<body>
-<header class="bar">
-  <button class="back" id="back" type="button" aria-label="All customers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-  <img src="logo.png" alt="" width="28" height="28">
-  <strong>ApplyJet</strong>
-  <span class="chip" id="mode" hidden>Practice</span>
-  <span class="grow"></span>
-  <button class="soft" id="stop-all" type="button" hidden>Stop all</button>
-  <button class="soft" id="mind-open" type="button" aria-haspopup="dialog">AI<span id="mind-name"></span></button>
-  <button class="soft round" id="refresh" type="button" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg></button>
-</header>
-<div class="notes" id="notes" role="status"></div>
-<main>
-  <nav class="people" id="people" aria-label="Customers"></nav>
-  <section class="one" id="one" aria-live="off"></section>
-</main>
-<dialog id="mind" aria-labelledby="mind-title"></dialog>
-<div class="toast" id="toast" role="alert" hidden></div>
-</body>
+<body></body>
 </html>

@@ -7,10 +7,12 @@
 //   POST /api/staff/outreach/rounds             { name, customers: 'all' | [ids], lead, kind, per, upload, tag, people: [ids], cv } -> a draft
 //   POST /api/staff/outreach/rounds/:id/plan    the next 10 customers; /start { plan }, /stop, /go; GET and DELETE (a draft) without a word behind the id
 //   POST /api/staff/outreach/mails              { matchId, contactId }: one email to send by hand, for a sent application
+//   GET  /api/staff/outreach/mails?show=        the emails behind a number, 50 a page (customer, round, page); show=left is all that left
 //   PATCH /api/staff/outreach/mails/:id         { act: 'text' | 'leave-out' | 'tick' | 'by-hand' | 'was-sent' | 'not-sent' }
+//   GET  /api/staff/outreach/numbers?customer=  14 days for the graphs, of all together or of one customer
 //   GET, PUT /api/staff/outreach/customers/:id  on or off, the written yes, the best result, where they work now, companies left out; /go-on lets a stopped mailbox send again
 //   POST /api/staff/outreach/stop-all           at once, every owner and admin; /allow, /test and PUT /settings only owners
-//   GET  /api/staff/outreach/answers, POST /answers/:id: outreach-read.mjs. People and uploads: outreach-people.mjs
+//   GET  /api/staff/outreach/answers?customer=, POST /answers/:id: outreach-read.mjs. People and uploads: outreach-people.mjs
 const OUTREACH_DEFAULTS = { firm: '', legal: '', address: '', everybody: false, rest: 30, perMailbox: 5, perDay: 50, follow: 7, mornings: false, wordings: {} };
 const OUTREACH_CHOICES = { rest: [30, 60, 90], perMailbox: [3, 5, 10], perDay: [25, 50, 100], follow: [7, 10, 0] };
 const OUTREACH_FIRM_DAYS = 30, OUTREACH_NEW_DAYS = 21, OUTREACH_WARM_DAYS = 28, OUTREACH_LATE_DAYS = 10, OUTREACH_START_DAYS = 45, OUTREACH_APART = 20, OUTREACH_TAKE = 3, OUTREACH_SILENT = 10;
@@ -238,13 +240,14 @@ async function outreachRoundView(env, id, page = 0) {
 // One condition for each number, and the list behind a number uses the same one (outreachMailList).
 const OUTREACH_NUMBERS = { planned: "m.step = 1 AND m.state = 'planned'", held: "m.step = 1 AND m.state = 'held'", sent: "m.step = 1 AND m.state = 'sent' AND m.by_hand = 0", byHand: "m.step = 1 AND m.state = 'sent' AND m.by_hand = 1", follow: "m.step = 2 AND m.state = 'sent'", ours: "m.step > 2 AND m.state = 'sent'",
   answered: "m.step = 1 AND m.answer IS NOT NULL AND m.answer <> 'away'", interested: "m.step = 1 AND m.answer = 'interested'", bounced: "m.step IN (1, 2) AND m.state = 'bounced'", unsure: "m.step > 0 AND m.state = 'unsure'", out: "m.step IN (1, 2) AND m.state IN ('sending', 'unsure')" };
+const OUTREACH_LEFT = "m.step > 0 AND m.state = 'sent'"; // all that left for one customer: first and second emails, by the mailbox and by hand, and our answers
 const OUTREACH_SUMS = Object.entries(OUTREACH_NUMBERS).map(([key, when]) => `COALESCE(SUM(${when}), 0) AS ${key}`).join(', ');
 const outreachCountsOf = (row) => Object.fromEntries(Object.keys(OUTREACH_NUMBERS).map((key) => [key, row?.[key] || 0]));
 const outreachCounts = async (db, { round = null, customer = null, from = '', to = '9999' } = {}) => outreachCountsOf(await stmt(db, `SELECT ${OUTREACH_SUMS} FROM outreach_mails m WHERE (?1 IS NULL OR m.round_id = ?1) AND (?2 IS NULL OR m.candidate_id = ?2) AND COALESCE(m.sent_at, m.made_at) >= ?3 AND COALESCE(m.sent_at, m.made_at) < ?4`, round, customer, from, to).first());
 const OUTREACH_MAIL_VIEW = `m.id, m.round_id AS round, m.candidate_id AS customer, ${CUSTOMER_NAME} AS name, h.full_name AS person, h.title, m.email, m.company, m.kind, m.step, m.match_id AS matchId, m.subject, m.body, m.reason, m.cv_id IS NOT NULL AS cv, m.state, m.why, m.not_before AS notBefore, m.taken_at AS takenAt, m.sent_at AS sentAt, m.by_hand AS byHand,
     m.answer, m.answer_text AS answerText, m.answer_from AS answerFrom, m.answer_at AS answerAt, m.answered_by AS answeredBy, m.updated_at AS version FROM outreach_mails m LEFT JOIN candidates c ON c.id = m.candidate_id LEFT JOIN hiring_contacts h ON h.id = m.contact_id ${customerNameJoins('c.id')}`;
 async function outreachMailList(env, url) {
-  const ask = url.searchParams, what = OUTREACH_NUMBERS[ask.get('show')] || fail(422, 'Choose a number.'), page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0));
+  const ask = url.searchParams, what = ask.get('show') === 'left' ? OUTREACH_LEFT : OUTREACH_NUMBERS[ask.get('show')] || fail(422, 'Choose a number.'), page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0));
   return json({ mails: await all(stmt(env.DB, `SELECT ${OUTREACH_MAIL_VIEW} WHERE ${what} AND (?1 IS NULL OR m.round_id = ?1) AND (?2 IS NULL OR m.candidate_id = ?2) ORDER BY COALESCE(m.sent_at, m.made_at) DESC, m.id LIMIT 50 OFFSET ?3`, ask.get('round') || null, ask.get('customer') || null, page * 50)) });
 }
 
@@ -508,10 +511,11 @@ async function outreachMailNew(request, env, user) {
 
 // ---------- One customer's card, and the switches ----------
 async function outreachCustomerView(env, id) {
-  const db = env.DB, at = now(), [row, counts, facts, settings] = await Promise.all([stmt(db, OUTREACH_CUSTOMER_SQL + ' WHERE c.id = ?', id).first(), outreachCounts(db, { customer: id }), stmt(db, 'SELECT confirmed_text AS text FROM customer_facts WHERE candidate_id = ?', id).first(), outreachSettings(db)]);
+  const db = env.DB, at = now(), [row, counts, facts, settings, box] = await Promise.all([stmt(db, OUTREACH_CUSTOMER_SQL + ' WHERE c.id = ?', id).first(), outreachCounts(db, { customer: id }), stmt(db, 'SELECT confirmed_text AS text FROM customer_facts WHERE candidate_id = ?', id).first(), outreachSettings(db),
+    stmt(db, 'SELECT COALESCE((SELECT helper_address FROM job_inboxes WHERE candidate_id = ?1 AND helper_key_hash IS NOT NULL), (SELECT address FROM job_mailboxes WHERE candidate_id = ?1 AND disconnected_at IS NULL)) AS address', id).first()]);
   if (!row) fail(404, 'This customer was not found.');
   const one = outreachCustomer(row, at);
-  return { id, name: one.name, on: one.on, yesOn: one.own.yesOn || null, result: one.own.result || '', from: one.own.from || '', resultLost: one.resultLost, employer: one.employer, leaveOut: outreachList(one.own.leaveOut).join('\n'), version: one.own.version || 0, waits: one.waits, stopped: row.stopped || null, counts, sendingOn: settings.on,
+  return { id, name: one.name, on: one.on, yesOn: one.own.yesOn || null, result: one.own.result || '', from: one.own.from || '', resultLost: one.resultLost, employer: one.employer, leaveOut: outreachList(one.own.leaveOut).join('\n'), version: one.own.version || 0, waits: one.waits, stopped: row.stopped || null, mailbox: box?.address || '', counts, sendingOn: settings.on,
     lines: String(facts?.text || '').split('\n').map((line) => outreachLine(line.replace(/^[\s*#-]+/, ''), 400)).filter((line) => /\d/.test(line) && line.length > 15).slice(0, 40) };
 }
 async function outreachCustomerSave(request, env, user, id) {
@@ -598,9 +602,9 @@ async function outreachHome(env, asked = '') {
     rounds: rounds.map((row) => ({ id: row.id, name: row.name, state: row.state === 'running' && !row.open ? 'done' : row.state, madeBy: row.madeBy, madeAt: row.madeAt, startedAt: row.startedAt, stoppedAt: row.stoppedAt, customers: row.customers, counts: outreachCountsOf(row) })), waiting: waiting.n, people,
     customers: customers.map((one) => ({ id: one.id, name: one.name || one.mailbox, lead: one.lead, on: one.on, waits: one.waits, stopped: one.stopped || null, helper: Boolean(one.helper), missing: one.employer ? '' : 'employer', cannot: one.cannot, repair: outreachRepair(one.cannot || one.waits) })) };
 }
-// 14 days for the graphs: what was sent, answered and interested on each day.
-async function outreachNumbers(env) {
-  const db = env.DB, today = todayInDublin(), days = Array.from({ length: 14 }, (_, index) => outreachNextDay(today, index - 13)), rows = await all(stmt(db, `SELECT m.sent_at AS sent, m.answer_at AS answered, m.answer FROM outreach_mails m WHERE ${OUTREACH_NUMBERS.sent} AND (m.sent_at >= ?1 OR m.answer_at >= ?1)`, dublinMidnight(days[0])));
+// 14 days for the graphs: what was sent, answered and interested on each day. customer: only the emails of this one, and all that left.
+async function outreachNumbers(env, customer) {
+  const db = env.DB, today = todayInDublin(), days = Array.from({ length: 14 }, (_, index) => outreachNextDay(today, index - 13)), rows = await all(stmt(db, `SELECT m.sent_at AS sent, m.answer_at AS answered, m.answer FROM outreach_mails m WHERE ${customer ? OUTREACH_LEFT : OUTREACH_NUMBERS.sent} AND (m.sent_at >= ?1 OR m.answer_at >= ?1) AND (?2 IS NULL OR m.candidate_id = ?2)`, dublinMidnight(days[0]), customer || null));
   const on = (iso) => iso && todayInDublin(Date.parse(iso));
   return json({ days: days.map((day) => ({ day, sent: rows.filter((row) => on(row.sent) === day).length, answered: rows.filter((row) => row.answer && row.answer !== 'away' && on(row.answered) === day).length, interested: rows.filter((row) => row.answer === 'interested' && on(row.answered) === day).length })) });
 }
@@ -611,7 +615,7 @@ async function outreachStaffRoute(request, env, url, user) {
   const [, part = '', raw, act = ''] = found, id = raw && decodePath(raw), way = request.method + ' ' + part + (raw ? '/x' : '') + (act ? '/' + act : '');
   switch (way) {
     case 'GET ': return json(await outreachHome(env, url.searchParams.get('customers')));
-    case 'GET numbers': return outreachNumbers(env);
+    case 'GET numbers': return outreachNumbers(env, url.searchParams.get('customer'));
     case 'GET people': return outreachPeople(env, url);
     case 'PATCH people': return outreachPeopleFill(request, env, user);
     case 'POST uploads': return outreachUpload(request, env, user);

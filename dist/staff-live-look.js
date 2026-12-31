@@ -5,7 +5,7 @@ import { api } from '/portal-shared.js';
 import { act, chip, el } from '/staff-customer-kit.js';
 import { FORM_STATE } from '/staff-apply-queue-rules.js';
 
-const BASE = '/api/staff/window', NOT_FOUND = 'This device and the computer do not find each other. That happens on mobile data. Use the same Wi-Fi as the computer, or do it there.', NO_RELAY = ' An owner can set mobile data up once: the bell, then Your alerts.';
+const BASE = '/api/staff/window', NOT_FOUND = 'This device and the computer do not find each other. That happens on mobile data. Use the same Wi-Fi as the computer, or do it there.', NO_RELAY = ' An owner can set mobile data up once, in Your alerts.';
 const PASSWORD = 'Passwords are typed at the computer, never here.';
 // What to do about it from here. The window on the computer has its own words for whoever sits there.
 const HERE = { captcha: 'Do it here in the picture. The form goes on by itself.', code: 'Tap the box, type the code below and press Type it. The form goes on by itself.', account: PASSWORD, 'sign-in': PASSWORD,

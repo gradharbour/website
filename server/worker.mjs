@@ -50,6 +50,27 @@ async function fiveMinutes(env, time) {
 // time: the database gets them as one batch (gatherReads, job-updates.mjs), one trip instead of four to eleven.
 const READ_TOGETHER = new Set(['contact', 'tasks', 'apply-queue', 'progress', 'alerts', 'application-service', 'whatsapp'].map((name) => '/api/staff/' + name));
 
+// An address of Operations, for a person of the team: with their own log-in (api), or in the app on their computer (app-person.mjs).
+async function staffAnswer(request, env, url, user) {
+  const { pathname } = url;
+  // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
+  const role = await operationsRole(env, user);
+  if (!role) fail(403, 'Staff access is required.');
+  const need = staffNeed(pathname, request.method);
+  if (!roleCan(role).includes(need)) {
+    fail(403, ['team', 'delete', 'service-control', 'settings', 'export', 'knowledge-publish'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+  }
+  // With 'apply' alone (the access "Applications") a role must be this person's to work on (apply-level.mjs).
+  if (need === 'apply' && applyOnly(roleCan(role))) await applyGate(env, url, user);
+  const answering = request.method === 'GET' && READ_TOGETHER.has(pathname) ? { ...env, DB: gatherReads(env.DB) } : env;
+  const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(answering, user, role)
+    : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
+      : pathname === '/api/staff/application-service/integrations' ? await jobToggle(request, env, user)
+        : await staffRoute(request, answering, url, user);
+  await trackRequest(env, 'staff', user, request, pathname, response);
+  return teamAnswer(response, pathname);
+}
+
 async function api(request, env, url) {
   const { pathname } = url;
   await securityRateLimit(request, env, pathname);
@@ -115,24 +136,7 @@ async function api(request, env, url) {
     fail(401, 'Log in to continue.');
   }
 
-  if (pathname.startsWith('/api/staff/')) {
-    // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
-    const role = await operationsRole(env, user);
-    if (!role) fail(403, 'Staff access is required.');
-    const need = staffNeed(pathname, request.method);
-    if (!roleCan(role).includes(need)) {
-      fail(403, ['team', 'delete', 'service-control', 'settings', 'export', 'knowledge-publish'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
-    }
-    // With 'apply' alone (the access "Applications") a role must be this person's to work on (apply-level.mjs).
-    if (need === 'apply' && applyOnly(roleCan(role))) await applyGate(env, url, user);
-    const answering = request.method === 'GET' && READ_TOGETHER.has(pathname) ? { ...env, DB: gatherReads(env.DB) } : env;
-    const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(answering, user, role)
-      : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
-        : pathname === '/api/staff/application-service/integrations' ? await jobToggle(request, env, user)
-          : await staffRoute(request, answering, url, user);
-    await trackRequest(env, 'staff', user, request, pathname, response);
-    return teamAnswer(response, pathname);
-  }
+  if (pathname.startsWith('/api/staff/')) return staffAnswer(request, env, url, user);
   // Our own mailbox has no dashboard, and opening one would make it a customer (facts.mjs).
   if (isCompanyEmail(env, user.email)) fail(403, 'This is the GradHarbour company mailbox, not a customer account.');
   const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
@@ -302,7 +306,8 @@ export function createWorker(assets) {
       }
       // The signed-in pages live at /dashboard and /staff. Their .html and trailing-slash addresses, and the old
       // /sample-dashboard.html, move there with the query kept (the browser keeps any #section).
-      const signedInPage = url.pathname === '/sample-dashboard.html' ? [url.pathname, 'dashboard', '.html'] : url.pathname.match(/^\/(dashboard|staff)(\/|\.html)?$/);
+      // The team's other page is the ApplyJet app at /staff/app (staff-app.html, docs/APPLYJET-APP.md).
+      const signedInPage = url.pathname === '/sample-dashboard.html' ? [url.pathname, 'dashboard', '.html'] : url.pathname === '/staff-app.html' ? [url.pathname, 'staff/app', '.html'] : url.pathname.match(/^\/(dashboard|staff\/app|staff)(\/|\.html)?$/);
       if (signedInPage?.[2]) {
         url.pathname = '/' + signedInPage[1];
         // Never stored, so a rollback can not meet a cached redirect and loop.
@@ -312,13 +317,14 @@ export function createWorker(assets) {
       // Signed-in pages: no session means no dashboard markup at all, only a redirect to the log-in page.
       const dashboard = Boolean(signedInPage);
       const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
-      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff' ? '/login?area=staff' : '/login');
-      if (url.pathname === '/staff' && !await operationsRole(env, signedIn)) return noAccessPage();
+      const forTeam = dashboard && url.pathname.startsWith('/staff');
+      if (dashboard && !signedIn) return privateRedirect(forTeam ? '/login?area=' + (url.pathname === '/staff/app' ? 'app' : 'staff') : '/login');
+      if (forTeam && !await operationsRole(env, signedIn)) return noAccessPage();
       // /dashboard?customer=<id> is the team's read-only look at one customer's dashboard (customer-view.mjs): anyone who may
       // not look goes to their own dashboard.
       if (url.pathname === '/dashboard' && url.searchParams.has('customer') && !roleCan(await operationsRole(env, signedIn)).includes('audit')) return privateRedirect('/dashboard');
-      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff' : '/dashboard');
-      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage || dashboard ? url.pathname + '.html' : url.pathname;
+      if (url.pathname === '/login' && signedIn) return privateRedirect(ACCOUNT_DESTINATIONS[accountTeamArea(url) || 'customer']);
+      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : url.pathname === '/staff/app' ? '/staff-app.html' : publicPage || dashboard ? url.pathname + '.html' : url.pathname;
       const enquiryPage = path === '/contact.html' || path === '/book.html';
       const headers = {
         'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',

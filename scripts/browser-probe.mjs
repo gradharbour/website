@@ -161,7 +161,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
       let last;
       for (let looks = 1, end = performance.now() + most; ; looks += 1, await sleep(30)) {
         try { last = await run(expression); if (last) return last; } catch (error) { last = error.message; } // a page that is loading has nothing to ask yet
-        if (performance.now() > end && looks >= LOOKS) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
+        if (performance.now() > end && looks >= LOOKS) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 3000));
       }
     }
     // Where to press: the middle of the element, once it is in sight, stands still and nothing covers it.

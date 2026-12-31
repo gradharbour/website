@@ -13,6 +13,7 @@
 //   GET  /api/agent/window/roles/:matchId/cv|letter the file
 //   GET  /api/agent/window/writing[?person=id]      { template: { name, mine, style }, prompts: [{ id, label, text, number }] }: what the AI writes by for this
 //                                                   customer, or for everybody. The window shows it. It is changed in Operations, never with a computer's key
+//   GET  /api/agent/window/day                      { day, customers: [{ id, judged, written, good, approved, declined, sent, goal, cap, running, facts }] }: today for everybody on the roster (windowDay)
 //   POST /api/agent/window/forms                    { forms: [what changed], looks: [{ id, answer or no }] } -> { answers, looks, refused }. A form of a real role may bring said:
 //                                                   what its person answered there, [{ key, question, kind, options, keep, answer }], kept as if they had said it in Operations
 // The team (owners and admins):
@@ -157,7 +158,7 @@ async function windowTold(request, env, agent) {
 // Fixed words: Telegram and WhatsApp can read what is sent there, and a note may hold something from the form. The email has the note as well.
 const WINDOW_SAYS = { ask: 'the form has a question', ready: 'the form is ready to submit', captcha: 'the page asks whether you are human', 'sign-in': 'the page asks for a log-in', account: 'the page asks for an account', code: 'the page asks for a code' };
 const windowSays = (one) => (one.state === 'ready' && one.reason === 'captcha' ? CHECK_LEFT : WINDOW_SAYS[one.state] || WINDOW_SAYS[one.reason] || 'the form needs a person');
-const windowLiveLink = (env, one) => automationOrigin(env) + '/staff#apply-queue?live=' + one.id;
+const windowLiveLink = (env, one) => automationOrigin(env) + '/staff/app#form/' + one.id; // the ApplyJet app; the link of before, /staff#apply-queue?live=<id>, still opens it in Operations
 async function windowAlert(env, agent, at) {
   const db = env.DB, waits = `state IN ${WINDOW_WAITS} AND state_at <= ?3`, back = 'RETURNING id, match_id AS matchId, company, role, state, reason, note, state_at AS since';
   const [told, mail] = (await batch(db, [
@@ -208,6 +209,45 @@ const windowNext = async (db, chosen) => (await all(stmt(db, `SELECT p.candidate
   LEFT JOIN (applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.closed_at IS NULL AND m.withdrawn_at IS NULL LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id) ON q.candidate_id = p.candidate_id
   WHERE p.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id) GROUP BY p.candidate_id ORDER BY p.candidate_id`)))
   .map(({ id, links, ...row }) => ({ id, on: chosen.includes(id), ...row, board: JSON.parse(links).filter((link) => link && applydeskIsBoard(link)).length }));
+
+// ---------- The numbers of one day ----------
+// What was done on one Irish day for every customer on the roster, in its order (agentRoster): numbers, never a role. Each is counted where it is written down, and from the
+// midnight of that day on through an index (the + keeps the runs on theirs), because the app asks all day long.
+//   judged    adverts the tool weighed: the steps "evaluate" of its runs. A run keeps its last 40 steps, so a very long one says a little less
+//   written   roles that got their CV that day, good: those of them with 85 or more on ATS Hound. A role with three versions counts once, with the CV it has now
+//   approved, declined   what a person of the team decided that day and nobody took back
+//   sent      applications that went out that day, as the dashboard of a customer counts them (boardSent)
+//   goal      how many should go out in a day (boardDayGoal), cap: the most CVs in a day, running: is applying on, facts: confirmed, check (a draft waits for a person) or none
+const WINDOW_RUN_HOURS = 12; // a run that began before midnight still counts with what it did after it
+async function windowDay(db, day) {
+  const reads = gatherReads(db), from = dublinMidnight(day), to = dublinMidnight(accessAddDays(day, 1)), count = (sql, ...values) => all(stmt(reads, sql, ...values)).then((rows) => new Map(rows.map((row) => [row.id, row])));
+  const [people, shared, judged, written, approved, declined, sent] = await Promise.all([
+    all(stmt(reads, `SELECT c.id, COALESCE(a.running, 0) AS running, COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS cap, w.weekly_goal AS week, e.settings_json ->> '$."gh.day_goal"' AS own,
+        CASE WHEN f.confirmed_text IS NOT NULL THEN 'confirmed' WHEN f.draft_text IS NOT NULL THEN 'check' ELSE 'none' END AS facts
+      FROM application_permissions p JOIN candidates c ON c.id = p.candidate_id LEFT JOIN applydesk_autopilot a ON a.candidate_id = c.id LEFT JOIN candidate_search_preferences w ON w.candidate_id = c.id
+      LEFT JOIN engine_settings e ON e.candidate_id = c.id LEFT JOIN customer_facts f ON f.candidate_id = c.id
+      WHERE p.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
+        AND EXISTS (SELECT 1 FROM customer_services y WHERE y.candidate_id = c.id AND y.removed_at IS NULL AND y.expires_on >= ?1 AND y.service IN (SELECT value FROM json_each(?2))) ORDER BY c.email`, day, JSON.stringify(AGENT_ANY_SERVICE))),
+    engineSharedRow(reads),
+    count(`SELECT r.candidate_id AS id, SUM(s.value ->> 'count') AS n FROM engine_runs r, json_each(r.steps_json) s WHERE r.started_at >= ?1 AND r.started_at < ?3 AND s.value ->> 'step' = 'evaluate'
+      AND COALESCE(s.value ->> 'at', r.started_at) >= ?2 AND COALESCE(s.value ->> 'at', r.started_at) < ?3 GROUP BY +r.candidate_id`, engineLater(from, -WINDOW_RUN_HOURS * 60), from, to),
+    count(`SELECT m.candidate_id AS id, COUNT(*) AS n, COUNT(CASE WHEN ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR} THEN 1 END) AS good
+      FROM application_cv_versions v JOIN matches m ON m.id = v.match_id AND m.review_cv_id = v.id WHERE v.created_at >= ?1 AND v.created_at < ?2 GROUP BY m.candidate_id`, from, to),
+    // The team decided when the queue and the role have the same moment: a role that came in approved, or that was closed by itself, has none in the queue.
+    count(`SELECT m.candidate_id AS id, COUNT(*) AS n FROM matches m JOIN applydesk_queue q ON q.match_id = m.id AND q.decided_at = m.decided_at
+      WHERE m.decision = 'approved' AND m.decided_at >= ?1 AND m.decided_at < ?2 GROUP BY m.candidate_id`, from, to),
+    count(`SELECT q.candidate_id AS id, COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.decided_at = q.decided_at
+      WHERE q.state = 'closed' AND q.state_at >= ?1 AND q.state_at < ?2 AND m.decision = 'declined' GROUP BY q.candidate_id`, from, to),
+    count(`SELECT id, COUNT(*) AS n FROM (SELECT m.candidate_id AS id FROM applications a JOIN matches m ON m.id = a.match_id WHERE a.created_at >= ?1 AND ${SENT_DAY} = ?2
+      UNION ALL SELECT d.candidate_id FROM delegated_work d WHERE d.state = 'emailed' AND d.delivery_day = ?2 AND NOT EXISTS (SELECT 1 FROM applications b WHERE b.match_id = d.id)) GROUP BY id`, from, day),
+  ]);
+  const forAll = engineShared(shared?.value), n = (rows, id) => rows.get(id)?.n || 0;
+  return { day, customers: people.map(({ id, cap, week, own, facts, ...row }) => {
+    const running = row.running === 1;
+    return { id, judged: n(judged, id), written: n(written, id), good: written.get(id)?.good || 0, approved: n(approved, id), declined: n(declined, id), sent: n(sent, id),
+      goal: boardDayGoal({ live: true, running, cap }, week || 0, forAll, { 'gh.day_goal': own }).goalDay, cap, running, facts };
+  }) };
+}
 
 // ---------- After Approve a form begins by itself ----------
 // No form begins with a CV under 85 (cvTooLow), and none that stands open on another computer, though its take is over or that computer belongs to the same person. One that
@@ -266,7 +306,8 @@ async function windowOpen(env, agent, matchId) {
   // What the AI may answer from: the same page that the computers read for the cloud browser (form-ai.mjs).
   const { questions, ...facts } = await formAiPage(db, { matchId, candidateId: found.candidate_id }, []);
   const file = (one) => one && { name: one.filename, type: one.contentType || 'application/pdf' };
-  return json({ fields: input.fields, bank: input.bank, letter: input.coverLetter, files: { cv: file(input.cv), letter: file(input.letter) }, facts,
+  // whose: the program on the computer holds it against the form that it has open (desk.py), so that nothing of one customer ever goes into the form of another.
+  return json({ whose: { customer: found.candidate_id, role: matchId }, fields: input.fields, bank: input.bank, letter: input.coverLetter, files: { cv: file(input.cv), letter: file(input.letter) }, facts,
     given: { own: [...input.given.own], kept: [...input.given.kept] } });
 }
 async function windowFile(env, agent, matchId, kind) {
@@ -293,6 +334,7 @@ async function windowAgentRoute(request, env, url, agent) {
   if (pathname !== '/api/agent/window' && !pathname.startsWith('/api/agent/window/')) return null;
   if (!agent.holder) fail(403, 'Only the key of a teammate’s computer does this.');
   if (pathname === '/api/agent/window' && method === 'GET') return windowWork(env, agent);
+  if (pathname === '/api/agent/window/day' && method === 'GET') return json(await windowDay(env.DB, todayInDublin()));
   if (pathname === '/api/agent/window/writing' && method === 'GET') return windowWriting(env.DB, url.searchParams.get('person'));
   if (pathname === '/api/agent/window/forms' && method === 'POST') return windowTold(request, env, agent);
   const role = pathname.match(/^\/api\/agent\/window\/roles\/([^/]+)\/(open|cv|letter)$/);

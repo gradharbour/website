@@ -64,10 +64,10 @@ const reach = (pages) => {
   pages.forEach(visit);
   return seen;
 };
-const pages = files.filter((name) => name.endsWith('.html'));
-const open = reach(pages.filter((name) => name !== 'staff.html'));
-const team = new Set([...reach(['staff.html'])].filter((name) => name !== 'staff.html' && !open.has(name)));
-for (const name of files) if (/^staff[-.]/.test(name) && name !== 'staff.html') team.add(name);
+const pages = files.filter((name) => name.endsWith('.html')), TEAM = ['staff.html', 'staff-app.html']; // the two pages of the team: Operations and the ApplyJet app
+const open = reach(pages.filter((name) => !TEAM.includes(name)));
+const team = new Set([...reach(TEAM)].filter((name) => !TEAM.includes(name) && !open.has(name)));
+for (const name of files) if (/^staff[-.]/.test(name) && !TEAM.includes(name)) team.add(name);
 assert.ok(team.size > 25 && team.has('staff.js') && team.has('staff-premium.css') && team.has('application-operations.js'), 'the files of the team page were found');
 for (const name of team) assert.ok(!open.has(name), name + ' is a file of the team, so no public page may use it');
 const outsiders = [['a visitor', {}], ['a customer', person('cara')], ['somebody who left the team', person('gone')]];
@@ -102,7 +102,7 @@ console.log(`Passed the files: ${team.size} of the team are locked, ${open.size}
 // ---------- 2. Nobody outside the team reads the name of a tool ----------
 const TOOLS = /apply[\s_-]?desk|apply[\s_-]?jet|auto-?pilot/i;
 for (const [name, content] of text) {
-  if (team.has(name) || name === 'staff.html') continue;
+  if (team.has(name) || TEAM.includes(name)) continue;
   const found = content.split('\n').findIndex((line) => TOOLS.test(line));
   assert.equal(found, -1, `${name}:${found + 1} names a tool of the team: ${content.split('\n')[found]?.trim().slice(0, 160)}`);
 }
@@ -194,7 +194,7 @@ const FINE = [/Our automatic assistant answers only from our published answers/,
   /Anthropic \(AI reply suggestions\)/, /an automatic reply/, /removes old records automatically/];
 const NONE_USED = /\b(?:no|without|never (?:use|uses)|zero) (?:AI|bots?|robots?|automation|software)\b|\b(?:100%|fully|entirely|only) (?:human|manual|by hand)\b/i;
 for (const name of pages) {
-  if (name === 'staff.html') continue;
+  if (TEAM.includes(name)) continue;
   const words = text.get(name).replace(/<(script|style)\b[\s\S]*?<\/\1>/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/\s(?:content|alt|title|aria-label|placeholder)="([^"]*)"[^>]*>/g, (all, said) => (/name="robots"/.test(all) || /^noindex/.test(said) ? '>' : '> ' + said + '. '))
     .replace(/<\/?(?:strong|em|a|b|i|span)\b[^>]*>/g, '').replace(/<[^>]+>/g, '\n').replaceAll('&amp;', '&').replaceAll('&rsquo;', "'").replaceAll('’', "'");

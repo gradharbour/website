@@ -202,9 +202,11 @@ async function engineBeat(request, env, agent) {
   if (!Number.isInteger(take) || take < 0 || take > ENGINE_TAKE) fail(422, 'Send take as a whole number from 0 to ' + ENGINE_TAKE + '.');
 
   const problem = computerProblem(data.problem, at), news = engineBeatNews(data.settings);
+  // First the door from the CV to the form (app-rooms.mjs): what goes on by itself is there when this computer hears of forms below. It never costs the sign of life.
+  if (agent.works !== 'paused') await roomsPass(env, at).catch((error) => console.error('CVs did not go on by themselves:', error?.name || 'Error'));
 
   const { one, list } = readTogether(db);
-  const [newest, lines, people, waiting, working, spend, usage, fill] = await Promise.all([
+  const [newest, lines, people, waiting, working, spend, usage, fill, linkedin] = await Promise.all([
     one(LIVE_LAST),
     // One more than the most, so that "too many" can be told from "just enough". The lines this key wrote are no news to it. In the order of
     // the table's own id: a plain "id" would be the customer here, and the whole log would be read for it on every beat. Who of the team does
@@ -217,6 +219,8 @@ async function engineBeat(request, env, agent) {
     one("SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)),
     // Forms that begin by themselves need no Claude, so only a computer that somebody paused hears of none (window-link.mjs).
     forms === 'only' || agent.works === 'paused' || data.problem?.code === 'other' ? null : one(...windowFill(agent, at)),
+    // Texts for a LinkedIn profile or notes for people there (linkedin.mjs): only for a computer that can work now.
+    forms === 'only' || agent.works === 'paused' || computerStopped(problem, at) ? null : one(...linkedinWaiting(agent, at)),
   ]);
   const byId = new Map(people.map((row) => [row.candidateId, enginePersonOf(row)]));
   const silent = engineLater(at, -ENGINE_SILENT_MINUTES);
@@ -285,7 +289,7 @@ async function engineBeat(request, env, agent) {
   return json({ at, everySeconds: held.length || known.some((run) => mine.has(run.candidateId + ' ' + run.id)) ? 60 : 120, since: last,
     changed: all ? null : [...new Set(lines.filter((line) => line.id && line.who !== agent.email).map((line) => line.id))],
     stop, orders: held.map((order) => ({ ...order, note: order.note || '', ...(order.kind === 'answers' ? { email: byId.get(order.candidateId)?.email } : {}) })), runsLeftToday: Math.max(0, cap - (usage?.used || 0)),
-    works: agent.works, app: computerApp(), ...(fill?.since ? { fill: fill.since } : {}) });
+    works: agent.works, app: computerApp(), ...(fill?.since ? { fill: fill.since } : {}), ...(linkedin ? { linkedin: true } : {}) });
 }
 
 // ---------- The end of a run (POST /api/agent/runs, agentRun in agents.mjs) ----------

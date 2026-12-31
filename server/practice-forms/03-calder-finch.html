@@ -13,7 +13,16 @@
   <div class="field"><label class="name">Have you used Python at work? *</label><gh-yesno name="python" needed></gh-yesno></div>
   <div class="field"><label class="name">Are you at least 18 years of age? *</label><gh-yesno name="adult" needed></gh-yesno></div>
   <div class="field"><label class="name">Would you relocate to Cork? *</label><gh-yesno name="move" needed></gh-yesno></div>
-  <button type="button" class="go" onclick="fetch('/submitted', { method: 'POST' })">Submit Application</button>
+  <button type="button" class="go">Submit Application</button>
 </div>
+<script>
+// Like many new job sites: the page sends the form itself, stays where it is, and says thank you in the place of the form.
+document.querySelector('.go').addEventListener('click', async () => {
+  if (!(await fetch('/submitted', { method: 'POST' })).ok) return;
+  const thanks = document.createElement('h1');
+  thanks.textContent = 'Thank you for applying';
+  document.querySelector('main').replaceChildren(thanks);
+});
+</script>
 </main></body>
 </html>

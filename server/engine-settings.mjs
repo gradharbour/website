@@ -58,6 +58,9 @@ const ENGINE_CATALOGUE = [
   engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal', by: 'server' }),
   engineOwn('rhythm', 'gh.day_goal', 'Goal a day', 'choice', 'week', { choices: [{ value: 'week', label: 'A fifth of the weekly goal' }, ...engineChoices(ENGINE_DAY_GOALS)], by: 'server',
     hint: 'How many applications go out in a day. "CVs a day" is the most the tool makes, so it has to be as high.' }),
+  // "moved to next room to apply jobs" (Deepak, 31 December 2026): the door from the CV to the form (roomsPass, app-rooms.mjs). Submit stays a person's.
+  engineOwn('rhythm', 'gh.pass', 'CV to form', 'choice', 'person', { choices: [{ value: 'person', label: 'A person approves' }, { value: 'auto', label: 'By itself from 85' }], by: 'server',
+    hint: 'By itself: a CV of 85 or more goes on to its form, up to the goal of the day. A person still reads it there and presses Submit.' }),
   engineOwn('rhythm', 'schedule.days', 'Days', 'list', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { choices: [{ value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' },
     { value: 'wed', label: 'Wednesday' }, { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' }, { value: 'sat', label: 'Saturday' }, { value: 'sun', label: 'Sunday' }] }),
   engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),

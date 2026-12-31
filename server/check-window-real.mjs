@@ -12,10 +12,11 @@ import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
 import { packComputers } from './pack-computers.mjs';
 
-// The ApplyJet window with real customers, not with practice: the packed program as a computer has it, linked to the website, a Chrome for each customer, and employers that
+// The ApplyJet app on a computer with real customers, not with practice: the packed program as a computer has it, linked to the website, a Chrome for each customer, and employers that
 // write down everything they get. The customers are made up, their details are as people type them: accents, one name or four, a phone number with and without the country, an
 // address for applications, a Word CV. They come into the database the way they do in use, through Details, the team's page for the facts and the switch of an owner. Looked at:
-// only who is switched on, every box and every file of every form, nothing of anybody else, questions to Operations and back, Submit by a person, and what is stored then.
+// only who is switched on, every box and every file of every form, nothing of anybody else, questions to Operations and back, Submit by a person, and what is stored then. Everything goes
+// through the rooms of the app. There is room for four open forms: each customer has a turn, trouble in one form stops that one alone, and what is pressed on another device counts here too.
 // Nothing leaves the computer. PICTURES=<folder> keeps pictures, SAY=1 prints what stands in each form.
 const python = [process.env.PYTHON, ...(process.platform === 'win32' ? [join(process.env.USERPROFILE || '', '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'), 'python'] : ['python3', 'python'])].find((path) => {
   try { return path && execFileSync(path, ['-c', 'import sys; print(sys.version_info >= (3, 9))'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'True'; } catch { return false; }
@@ -79,8 +80,8 @@ const CUSTOMERS = {
   conor: { email: 'conor@example.com', first: 'Conor', last: "O'Brien", cv: 'Conor-CV.docx', details: { ...same, name: "Conor O'Brien", phone: '+353 85 000 0004', city: 'Dublin', visaType: 'citizen', sponsorship: 'no', expectedPay: 40000, noticePeriod: '1-month', experience: 'x',
     educationLevel: 'bachelor', educationSubject: 'Arts', educationSchool: 'Fictional University', educationYear: 2020, facts: 'x', skills: 'x' }, facts: '# Conor\n\n- Works at Example\n' },
 };
-const ROLES = { sean: ['aldermoor', 'brindlewick', 'dunmarrow', 'glenhaven', 'isleworth'], maria: ['aldermoor', 'glenhaven', 'juniper-lane', 'fennimore', 'dunmarrow'], sunita: ['dunmarrow', 'calder-finch', 'brindlewick', 'harrowgate'], conor: ['aldermoor'] };
-const ON = ['sean', 'maria', 'sunita'], LOST = 'maria-dunmarrow'; // whose CV is not there when its form begins
+const ROLES = { sean: ['kestrel-bay', 'aldermoor', 'brindlewick', 'dunmarrow', 'glenhaven', 'isleworth'], maria: ['aldermoor', 'glenhaven', 'juniper-lane', 'fennimore', 'dunmarrow'], sunita: ['brindlewick', 'oakhollow', 'calder-finch', 'dunmarrow', 'harrowgate'], conor: ['aldermoor'] };
+const ON = ['sean', 'maria', 'sunita'], LOST = 'maria-dunmarrow', MIXED = 'sunita-oakhollow'; // LOST: its CV is not there when its form begins. MIXED: somebody else is signed in at this employer
 // What stands in each form when it is done: what the customer gave, and what somebody of the team said where nobody can know it.
 const NAME = (id) => ({ first: CUSTOMERS[id].first, last: CUSTOMERS[id].last || 'Devi' }), WHY = 'Your team builds things that I use.';
 const FORM = {
@@ -88,6 +89,7 @@ const FORM = {
   'sean-brindlewick': { full: 'Seán Ó Súilleabháin', email: 'sean.jobs@example.com', phone: '085 000 0001', company: 'Quillstone & Sons Ltd.', linkedin: 'https://www.linkedin.com/in/sean-o-suilleabhain-demo', notice: 'month', why: WHY, consent: true },
   'sean-dunmarrow': { ...NAME('sean'), email: 'sean.jobs@example.com', phone: '085 000 0001', title: 'Data Assistant', years: '0', education: 'Bachelor degree', start: soon, pay: '42000', licence: 'y' },
   'sean-glenhaven': { ...NAME('sean'), email: 'sean.jobs@example.com', phone: '085 000 0001', country: 'Ireland', post: 'D02 X285', school: "St. Fictional's College, Dublin", degree: "Bachelor's", subject: 'Business & Law', year: '2021', pay: '€40,000 - €50,000' },
+  'sean-kestrel-bay': { full: 'Seán Ó Súilleabháin', email: 'sean.jobs@example.com' },
   'sean-isleworth': { ...NAME('sean'), email: 'sean.jobs@example.com', phone: '085 000 0001', right: 'Yes', sponsor: 'No, I do not', pay: '36000', notice: '1 month' },
   'maria-aldermoor': { ...NAME('maria'), email: 'maria@example.com', dial: 'Ireland +353', phone: '+353 85 000 0002', town: 'Cork, Ireland', right: 'Yes', sponsor: 'Yes', python: 'No', heard: 'Company website', gender: 'Decline To Self Identify', letter: 'Letter María.pdf' },
   'maria-dunmarrow': { ...NAME('maria'), email: 'maria@example.com', phone: '+353 85 000 0002', title: '', years: '0', education: 'Master degree', start: soon, pay: '38500', licence: 'n' },
@@ -97,6 +99,7 @@ const FORM = {
   'sunita-brindlewick': { full: 'Sunita', email: 'sunita@example.com', phone: '+353 85 000 0003', company: '', linkedin: '', notice: 'none', why: WHY, consent: true },
   'sunita-calder-finch': { right: 'Yes', without: 'Yes', python: 'No', adult: 'Yes', move: 'Yes' },
   'sunita-dunmarrow': { ...NAME('sunita'), email: 'sunita@example.com', phone: '+353 85 000 0003', title: '', years: '6', education: 'Doctorate', start: soon, pay: '61000', licence: 'n' },
+  'sunita-oakhollow': { full: 'Sunita', email: 'sunita@example.com' },
   'sunita-harrowgate': { full: 'Sunita', email: 'sunita@example.com', start: year(soon), adult: 'yes', days: ['week'], gender: 'Prefer not to say', disability: 'quiet', consent: true },
 };
 // Everything that a person is asked, once for each customer. Whatever else is asked is a question too many.
@@ -134,6 +137,12 @@ const employer = createServer(async (ask, answer) => {
   if (path === '/controls.js' || path === '/look.css') return answer.writeHead(200, { 'content-type': path.endsWith('css') ? 'text/css' : 'text/javascript' }).end(await readFile(new URL('.' + path, FORMS)));
   const file = (path === '/job' && pages.find((one) => one.slice(3) === name + '-advert.html')) || pages.find((one) => one.slice(3) === name + '.html');
   if (name === 'gone') return answer.writeHead(200, html).end('<!doctype html><title>Careers</title><h1>This position has been filled</h1><p>Have a look at our other jobs.</p>');
+  // An employer with accounts, where somebody else is signed in: their address stands in the form and can not be changed there.
+  if (name === 'oakhollow') return answer.writeHead(200, html).end(`<!doctype html><title>Oakhollow</title><h1>Analyst at Oakhollow</h1><p id="who">Signed in as somebody@example.net <button type="button" id="out">Sign out</button></p>
+    <form method="post" action="/submitted" enctype="multipart/form-data"><p><label>Full name * <input name="full" required></label></p><p><label>Email * <input name="email" type="email" required readonly value="somebody@example.net"></label></p><p><label>CV * <input name="cv" type="file" required></label></p>
+    <button type="submit">Submit application</button></form><script>window.filled = () => Object.fromEntries([...document.querySelectorAll('input')].map((one) => [one.name, one.type === 'file' ? one.files[0]?.name || '' : one.value]));
+    document.getElementById('out').onclick = () => { document.getElementById('who').remove(); const box = document.querySelector('[name=email]'); box.readOnly = false; box.value = ''; };
+    addEventListener('formdata', (event) => event.formData.append('all-of-it', JSON.stringify(filled())));</script>`);
   if (!file) return answer.writeHead(404).end();
   // The files come too, and with them what the lists and buttons of the page hold.
   return answer.writeHead(200, html).end((await readFile(new URL(file, FORMS), 'utf8')).replace('method="post"', 'method="post" enctype="multipart/form-data"').replace("fetch('/submitted', { method: 'POST' })", 'sendAll()')
@@ -149,6 +158,7 @@ const pageOf = (name) => `http://${name}.localhost:${employer.address().port}/jo
 await call('olga', '/api/account', {});
 put('booking_access', { email: 'anna@example.com', enabled: 1, role: 'admin', access: '', updated_at: new Date().toISOString() });
 const papers = {}, at = new Date(Date.now() - 60000).toISOString(), today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
+let turn = 0; // whose role was ready first comes first
 for (const [id, person] of Object.entries(CUSTOMERS)) {
   await call(id, '/api/account', {});
   await call(id, '/api/me/details', { values: person.details }, 'PUT');
@@ -161,7 +171,7 @@ for (const [id, person] of Object.entries(CUSTOMERS)) {
   for (const name of ROLES[id]) addRole(id, name);
 }
 // What the computers hand in for a role: the CV and the letter, each with its own bytes.
-function addRole(id, name, { score = null, state = 'ready-to-apply' } = {}) {
+function addRole(id, name, { score = 90, state = 'ready-to-apply' } = {}) {
     const person = CUSTOMERS[id], match = id + '-' + name, version = 'v-' + match, bytes = (kind) => Buffer.from(kind + ' of ' + match + ', ' + person.details.name + '\u0000\u00ff'.repeat(50));
     put('matches', { id: match, candidate_id: id, company: name[0].toUpperCase() + name.slice(1).replace('-', ' '), role: 'Analyst', location: 'Dublin', url: pageOf(name), notes: '', created_at: at });
     const word = person.only !== 'pdf', pdf = Buffer.concat([bytes('PDF CV'), Buffer.alloc(match === 'sunita-dunmarrow' ? 1.5e6 : 0, 7)]), docx = bytes('Word CV'), letter = bytes('letter');
@@ -173,30 +183,37 @@ function addRole(id, name, { score = null, state = 'ready-to-apply' } = {}) {
     put('cv_papers', { version_id: version, candidate_id: id, [`letter_${kind}_name`]: 'Letter ' + person.first + '.' + kind, [`letter_${kind}_bytes`]: letter.length, [`letter_${kind}_sha256`]: sha(letter), updated_at: at });
     store.set('candidate-letters/' + version + '.' + kind, letter);
     sql.prepare('UPDATE matches SET review_cv_id = ?, decision = ? WHERE id = ?').run(version, state === 'ready-to-decide' ? 'pending' : 'approved', match);
-    put('applydesk_queue', { match_id: match, candidate_id: id, state, route: 'company-portal', assignee_email: 'olga@example.com', state_at: at, updated_at: at });
+    put('applydesk_queue', { match_id: match, candidate_id: id, state, route: 'company-portal', assignee_email: 'olga@example.com', state_at: new Date(Date.parse(at) + 1000 * ++turn).toISOString(), updated_at: at });
     put('automation_state', { key: 'applydesk-open:' + match, value: 'olga@example.com', updated_at: at });
 }
 const hidden = store.get('candidate-cv-docx/v-' + LOST); store.delete('candidate-cv-docx/v-' + LOST);
-const view = await openBrowser('real customers in the window', { worker, env, people });
+// Once GradHarbour hands out the papers of somebody else, to see that the program takes none of them.
+let swapped = null;
+const site = { ...worker, async fetch(ask, ...more) {
+  const answer = await worker.fetch(ask, ...more);
+  return swapped && new URL(ask.url).pathname === `/api/agent/window/roles/${swapped.role}/open` ? Response.json({ ...(await answer.json()), whose: swapped.whose }) : answer;
+} };
+const view = await openBrowser('real customers in the window', { worker: site, env, people });
 if (!view) { console.log('Real customers in the window: skipped, there is no Chrome on this computer.'); employer.close(); process.exit(0); }
 
 // ---------- The program, as a computer has it ----------
-const folder = await mkdtemp(join(tmpdir(), 'gh-real-')), home = join(folder, 'home'), code = join(folder, 'code'), url = view.base('computer'), key = 'gha_' + 'k'.repeat(43), told = join(folder, 'told.txt'), went = join(folder, 'went.txt');
+const folder = await mkdtemp(join(tmpdir(), 'gh-real-')), home = join(folder, 'home'), code = join(folder, 'code'), url = view.base('computer'), key = 'gha_' + 'k'.repeat(43), told = join(folder, 'told.txt'), went = join(folder, 'went.txt'), began = join(home, 'began.txt');
 await writeFile(join(folder, 'app.zip'), packComputers().zip);
 execFileSync(python, ['-m', 'zipfile', '-e', join(folder, 'app.zip'), code]);
 const { line } = await call('olga', '/api/staff/computers/invites', { system: 'windows' }, 'POST', 201);
 const joined = await call('computer', '/api/agent/join/' + line.match(/join\/([A-Za-z0-9_-]{43})\//)[1], { code: sha(key), label: 'Desk', app: 'v1' }, 'POST', 201);
 await mkdir(home); await mkdir(join(folder, 'keys'));
+// What the program would start on this computer, as start.pyw does: it is written down, and nothing starts.
+await writeFile(join(home, 'start.pyw'), 'import pathlib, sys\nwith open(pathlib.Path(__file__).with_name("began.txt"), "a", encoding="utf-8") as f:\n    f.write(" ".join(sys.argv[1:]) + "\\n")\n');
 await writeFile(join(home, 'state.json'), JSON.stringify({ url, name: joined.name }));
 await writeFile(join(folder, 'keys', joined.name + '.env'), `GRADHARBOUR_URL=${url}\nGRADHARBOUR_AGENT_KEY=${key}\n`);
 // The AI is played: it says what it is told to say here, and the program's own check decides whether a confirmed fact proves it. What it was given to read is written down.
-await writeFile(join(folder, 'start.py'), `import json, os, pathlib, sys
+await writeFile(join(folder, 'start.py'), `import json, pathlib, sys
 sys.path[:0] = [sys.argv[1]]
 import desk
 SAYS = {"Have you used Python at work?": ("Yes", "Python"), "Which email marketing tools have you used?": ("Mailchimp", "Mailchimp"), "How many years have you worked in finance?": ("6", "Six years")}
 desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
 desk.pc.python = lambda where=None, window=True: pathlib.Path(sys.executable)
-desk.SOON = float(os.environ.get("SOON", desk.SOON))
 def proven(self, d):
     with open(sys.argv[3], "a", encoding="utf-8") as f:
         f.write(json.dumps(d) + "\\n")
@@ -210,140 +227,176 @@ desk.Here.proven = proven
 desk.webbrowser.open = lambda url: bool(pathlib.Path(sys.argv[4]).write_text(url, encoding="utf-8"))
 sys.exit(desk.main(False, False))
 `);
-const open = (more = {}) => spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys'), told, went], { stdio: ['pipe', 'pipe', 'inherit'],
-  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', ...more } });
-let child = open(), over = new Promise((resolve) => { child.on('exit', resolve); });
+const open = () => spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys'), told, went], { stdio: ['pipe', 'pipe', 'inherit'],
+  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', GRADHARBOUR_MOST: '4', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' } });
+let child = open(), over = new Promise((resolve) => { child.on('exit', resolve); }), shown = null;
 
 try {
   const address = JSON.parse((await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()).value).url;
-  const there = await view.open('computer', '/robots.txt', { width: 460, height: 900 });
+  const there = await view.open('computer', '/robots.txt', { width: 1536, height: 780, phone: false });
   await there.ask('Page.navigate', { url: address });
-  await there.sees('.person', 'Conor');
-  const jobs = () => there.run(`applyjet.jobs().map((j) => ({ id: j.id, person: j.person, role: j.role, name: j.role.slice(j.person.length + 1), tab: j.tab, state: j.state, note: j.note, reason: j.reason, asks: j.asks, typed: [...j.typed.values()], steps: j.steps.map((s) => s.text) }))`);
-  const job = async (id) => (await jobs()).find((item) => item.role === id);
-  const inForm = (item, expression) => there.run(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
-    const cdp = cdpClient(line(${JSON.stringify(item.person)})); try { return await browserEval(cdp, (await browserPage(cdp, ${JSON.stringify(item.tab)})).sessionId, ${JSON.stringify(expression)}); } finally { await cdp.close(); } })()`);
-  // What the page complains about, without the two refusals that belong here: the CV that is missing, and the form of somebody who was switched off.
+  const named = (label) => `[aria-label="${label}"]`, tile = (id) => `.strip [data-customer="${id}"]`, card = (room, role) => `[data-room="${room}"] [data-job="${role}"]`;
+  await there.sees(tile('conor'), 'Conor');
+  // A hand moves between two presses, and the rooms count on it: when another job came under a pointer at rest, a press in the same half second does not count. Nor does one in the first half second of the page.
+  shown = there;
+  const press_ = there.click; there.click = async (css, text) => { await there.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await press_(css, text); if (/strip|goal/.test(css)) await wait(120); }; // the row of customers is drawn anew a moment after a press in it, and its buttons move: a hand is slower than that
+  await there.until('performance.now() > 600');
+  const jobs = () => there.run(`applyjet.jobs().map((j) => ({ id: j.id, person: j.person, role: j.role, name: j.role.slice(j.person.length + 1), tab: j.tab, state: j.state, held: Boolean(j.held), note: j.note, help: j.help, reason: j.reason, asks: j.asks, typed: [...j.typed.values()], steps: j.steps.map((s) => s.text), at: j.steps.map((s) => s.at.getTime()) }))`);
+  const job = async (id) => (await jobs()).find((item) => item.role === id), story = (item) => (item ? [item.role, item.state, item.note, ...item.steps.slice(-3)].join(' | ') : 'not there');
+  const becomes = (role, state) => until(async () => role + ': ' + state + '. ' + story(await job(role)), async () => { const now = await job(role); return now?.state === state && now; });
+  const inTab = (item, work) => there.run(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
+    const cdp = cdpClient(line(${JSON.stringify(item.person)})); try { const { sessionId } = await browserPage(cdp, ${JSON.stringify(item.tab)}); ${work} } finally { await cdp.close(); } })()`);
+  const inForm = (item, expression) => inTab(item, `return await browserEval(cdp, sessionId, ${JSON.stringify(expression)});`);
+  // A real press in the page of a form, as a person's: the box that asks whether somebody is human counts no other.
+  const pressIn = (item, css) => inTab(item, `const spot = await browserEval(cdp, sessionId, ${JSON.stringify(`(() => { const one = document.querySelector(${JSON.stringify(css)}); one.scrollIntoView({ block: 'center' }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`)});
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 }, sessionId);`);
+  // What the page complains about, without the refusals that belong here: the CV that is missing, somebody who was switched off, papers of somebody else, and an advert that nobody has read.
   const REFUSED = ['role=' + LOST + '&kind=cv', '/role?person=sunita&role=sunita-harrowgate'];
-  const quiet = () => { assert.deepEqual(there.problems.filter((text) => !/robots/.test(text) && !(text.includes('409 (Conflict)') && REFUSED.some((one) => text.endsWith(one)))), []); return there.problems; };
-  const refresh = async () => { await there.click('#refresh'); await wait(400); };
+  const quiet = () => { assert.deepEqual(there.problems.filter((text) => !/robots/.test(text) && !(/ 40[49] \(/.test(text) && REFUSED.some((one) => text.endsWith(one))) && !/404 .*advert$/.test(text) && !/424 .*role=maria-everleigh$/.test(text)), []); return there.problems; };
   const picture = async (page, name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
+  const toasted = (words) => there.sees('#app-toast', words), rooms = () => there.click('.views button', 'Rooms'), look = () => there.run("window.dispatchEvent(new Event('focus'))"), launched = async () => (existsSync(began) ? (await readFile(began, 'utf8')).split(/\r?\n/).filter(Boolean) : []);
   step('open');
 
   // ---------- Only who is switched on ----------
-  assert.deepEqual([await jobs(), await there.run(`document.getElementById('mode').hidden`)], [[], true], 'real customers, and no role while nobody is switched on');
-  // Whoever wants to try it first has practice beside the customers: the same window with made-up ones, in a window of its own.
-  await writeFile(join(home, 'start.pyw'), 'import pathlib, sys\npathlib.Path(__file__).with_name("began.txt").write_text(" ".join(sys.argv[1:]))\n');
-  await picture(there, 'customers');
-  await there.click('.people .row button', 'Open');
-  await there.sees('#toast', 'Practice opens in a window of its own.');
-  assert.equal(await until('the practice window', () => readFile(join(home, 'began.txt'), 'utf8')), 'window --practice');
-  // No form yet: the window says what comes first, with a button to the place in Operations.
-  const steps = () => there.run("[...document.querySelectorAll('.steps .row')].map((row) => [row.querySelector('b').innerText, row.dataset.done, row.querySelector('button')?.getAttribute('aria-label') || ''])");
-  await there.click('.person', 'Conor'); await there.sees('.steps', 'What comes first');
-  assert.deepEqual(await steps(), [['Facts for the CV', 'yes', ''], ['CVs', 'yes', ''], ['Approve the roles', 'yes', ''], ['Real forms', 'no', 'Real forms: open it in Operations']], 'in the order in which it happens');
+  assert.deepEqual([await jobs(), await there.run(`/Practice/.test(document.querySelector('header.top').innerText)`)], [[], false], 'real customers, and no form while nobody is switched on');
+  assert.deepEqual(await launched(), [], 'opening the app starts nothing');
+  await picture(there, 'real-rooms');
+  // Whoever wants to try it first has practice beside the customers: the same app with made-up ones, in a window of its own.
+  await there.click('header.top ' + named('More')); await there.click('dialog[open] ' + named('Open Practice')); await toasted('Practice opens in a window of its own.');
+  assert.deepEqual(await until('the practice window', async () => { const words = await launched(); return words.length && words; }), ['window --practice']);
+  // What comes first for a customer stands in the rooms, in the order in which it happens, and the press for it is right there: the facts, the CV, Approve, the real forms.
   put('matches', { id: 'conor-x', candidate_id: 'conor', company: 'X', role: 'Analyst', location: 'Dublin', url: pageOf('x'), notes: '', created_at: at });
   put('applydesk_queue', { match_id: 'conor-x', candidate_id: 'conor', state: 'ready-to-decide', route: 'company-portal', assignee_email: 'olga@example.com', state_at: at, updated_at: at });
-  sql.exec("UPDATE applydesk_queue SET state = 'ready-to-decide' WHERE match_id = 'conor-aldermoor'; UPDATE customer_facts SET draft_text = confirmed_text, draft_at = confirmed_at, confirmed_text = NULL, confirmed_at = NULL WHERE candidate_id = 'conor'");
-  await there.run("window.dispatchEvent(new Event('focus'))"); // back from Operations: it looks again by itself
-  await until('the steps that are left', async () => (await steps()).map(([, done]) => done).join() === 'no,yes,no,no');
-  sql.prepare("UPDATE customer_facts SET draft_text = draft_text || ? WHERE candidate_id = 'conor'").run('- One more fact about the work at Example\n'.repeat(60));
-  const card = await there.run("document.querySelector('.steps').innerText");
-  assert.match(card, /1 CV written, 1 to come when the facts are confirmed/); assert.match(card, /1 role waits for Approve or Decline/);
-  assert.deepEqual(await there.run("[...document.querySelectorAll('.steps button')].map((one) => one.classList.contains('main'))"), [true, false, false], 'one of them is next');
-  await picture(there, 'first-steps');
-  // Each button leads to the place in Operations where the next press is, and that press is on the screen. An admin decides; the switch is an owner's.
-  const follow = async (who, step, where, press, name) => {
-    await rm(went, { force: true });
-    await there.click(`.steps button[aria-label="${step}: open it in Operations"]`);
-    const address = new URL(await until('the address of ' + step, () => readFile(went, 'utf8')));
-    const page = await view.open(who, address.pathname + address.hash, { width: 1536, height: 674 });
-    const seen = () => page.run(`(() => { const one = [...document.querySelectorAll(${JSON.stringify(where)})].find((node) => node.innerText.trim() === ${JSON.stringify(press)} && node.checkVisibility()); if (!one || one.disabled) return false;
-      const { left, top, width, height } = one.getBoundingClientRect(), over = document.elementFromPoint(left + width / 2, top + height / 2); return Boolean(over && one.contains(over)); })()`);
-    await until(async () => press + ' at ' + address.hash + ': ' + (await page.run("(document.querySelector('dialog[open]') || document.querySelector('.s-view.is-active') || document.body).innerText")).slice(0, 700), seen, 15000);
-    await picture(page, name);
-    await page.sideways(async (size) => { await page.goto('/robots.txt'); await page.goto(address.pathname + address.hash); await until(press + ' on a ' + size, seen, 8000); await picture(page, name + '-' + size); });
-    return page;
-  };
-  await (await follow('anna', 'Facts for the CV', '.cd-ws button', 'Confirm', 'open-facts')).close();
-  const queue = await follow('anna', 'Approve the roles', '#apply-queue .aq-row button', 'Approve', 'open-roles');
-  assert.deepEqual(await queue.run("[...document.querySelectorAll('.aq-row')].map((row) => [row.dataset.match, [...row.querySelectorAll('button')].some((one) => one.innerText === 'Confirm the facts')])"), [['conor-aldermoor', false], ['conor-x', true]], 'only this customer, first what can be decided');
-  await queue.close();
-  await (await follow('olga', 'Real forms', '.d-sheet button', 'Switch on', 'open-switch')).close();
+  sql.exec("UPDATE applydesk_queue SET state = 'ready-to-decide' WHERE match_id = 'conor-aldermoor'; UPDATE matches SET decision = 'pending' WHERE id = 'conor-aldermoor'; UPDATE customer_facts SET draft_text = confirmed_text, draft_at = confirmed_at, confirmed_text = NULL, confirmed_at = NULL WHERE candidate_id = 'conor'");
+  await look(); // back from Operations: it looks again by itself
+  await there.click(tile('conor') + ' button.open');
+  await there.sees(tile('conor') + ' .btn.main', 'Confirm the facts'); await there.sees(card('found', 'conor-x'), 'Waits for confirmed facts'); await there.sees(card('cv', 'conor-aldermoor') + ' button', 'Approve');
+  assert.equal(await there.run(`document.querySelectorAll('${tile('conor')} .btn.main').length`), 1, 'one of them is next');
+  await picture(there, 'real-first');
+  await there.click(tile('conor') + ' .btn.main'); await there.click('#facts button', 'Confirm'); await toasted('Confirmed.');
+  assert.match(one("SELECT confirmed_text AS text FROM customer_facts WHERE candidate_id = 'conor'").text, /Works at Example/);
+  await rooms(); await there.gone(tile('conor') + ' .btn.main'); await there.sees(card('found', 'conor-x'), 'Its CV comes next');
+  await there.click(card('cv', 'conor-aldermoor') + ' button', 'Approve'); await there.sees(card('apply', 'conor-aldermoor'), 'Real forms are off'); await there.sees(card('apply', 'conor-aldermoor') + ' button', 'Switch on');
+  assert.deepEqual([one("SELECT state FROM applydesk_queue WHERE match_id = 'conor-aldermoor'").state, await jobs()], ['ready-to-apply', []], 'approved, and still nothing opens');
+  // An admin decides; the switch is an owner's.
   const admin = await view.open('anna', '/staff#control?settings=conor');
-  await admin.sees('.d-sheet .es-head', 'Real forms in the ApplyJet window: off. Only an owner can switch them on.');
-  await admin.close();
-  sql.exec("DELETE FROM applydesk_queue WHERE match_id = 'conor-x'; DELETE FROM matches WHERE id = 'conor-x'; UPDATE applydesk_queue SET state = 'ready-to-apply' WHERE match_id = 'conor-aldermoor'; UPDATE customer_facts SET confirmed_text = draft_text, confirmed_at = draft_at, draft_text = NULL, draft_at = NULL WHERE candidate_id = 'conor'");
-  await there.run("document.getElementById('back').click()");
-  for (const id of ON) await call('olga', '/api/staff/applydesk/window', { customer: id, on: true }, 'PUT');
-  await refresh();
-  await until('the roles', async () => (await jobs()).length);
-  assert.deepEqual((await jobs()).map((item) => item.role).toSorted(), ON.flatMap((id) => ROLES[id].map((name) => id + '-' + name)).toSorted(), 'the roles of these three and of nobody else');
+  await admin.sees('.d-sheet .es-head', 'Real forms in the ApplyJet window: off. Only an owner can switch them on.'); await admin.close();
+  // What stays in Operations is one press away, at the right place.
+  const follow = async (press, hash, words) => {
+    await rm(went, { force: true }); await press();
+    const place = new URL(await until('the address of ' + hash, () => readFile(went, 'utf8')));
+    assert.equal(place.pathname + place.hash, '/staff#' + hash);
+    const page = await view.open('olga', place.pathname + place.hash, { width: 1536, height: 780 }); await page.sees('.s-view.is-active, dialog[open]', words); await page.close();
+  };
+  await follow(async () => { await there.click('header.top ' + named('More')); await there.click('dialog[open] ' + named('Open Computers')); }, 'computers', 'Desk');
+  await there.click('.views button', 'Customers'); await there.click('.who button.open[aria-label^="Open Conor"]'); await there.click('#person [role=tab]', 'CV');
+  await follow(() => there.click('#cvs ' + named('Change the CV template')), 'customers?customer=conor&tab=resume', 'Conor');
+  sql.exec("DELETE FROM applydesk_queue WHERE match_id = 'conor-x'; DELETE FROM matches WHERE id = 'conor-x'");
+  step('what comes first');
+
+  // The computer is paused in Operations, or on a phone: the app says so by itself. So the three below are switched on first, and then begin together.
+  const works = (how) => call('olga', '/api/staff/computers/' + joined.name, { works: how }, 'PATCH');
+  let since = Date.now();
+  await works('paused'); await there.sees('header.top .doing', 'Paused in Operations'); step('a pause from elsewhere is here after ' + ((Date.now() - since) / 1000).toFixed(1) + ' s'); assert.ok(Date.now() - since < 12000);
+  // An owner switches three of them on, at each of the three places where that can be done.
+  await rooms(); await there.click(tile('sean') + ' button.open'); await there.click(tile('sean') + ' .switch[aria-label^="Real forms for"]'); await toasted('Real forms are on for Seán. You press Submit.');
+  await there.click('.strip .all button.open'); await there.click('.strip ' + named('Goals and rules')); await there.click('dialog[open] [data-customer="maria"] .switch[aria-label^="Real forms for"]'); await toasted('Real forms are on for María. You press Submit.'); await there.click('dialog[open] header ' + named('Close'));
+  await there.click('.views button', 'Customers'); await there.click('.who button.open[aria-label^="Open Sunita"]'); await there.click('#person [role=tab]', 'Jobs'); await there.click('.switch[aria-label^="Fill in real forms for Sunita"]'); await there.click('dialog[open] button', 'Switch it on'); await there.gone('dialog[open]');
+  await rooms();
+  const wanted = ON.flatMap((id) => ROLES[id].map((name) => id + '-' + name)).toSorted();
+  await until(async () => 'the forms of these three and of nobody else: ' + (await jobs()).map((item) => item.role), async () => (await jobs()).map((item) => item.role).toSorted().join() === wanted.join());
+  await wait(1500); assert.deepEqual((await jobs()).filter((item) => item.tab || !['new', 'queue'].includes(item.state)).map(story), [], 'nothing begins while the computer is paused');
   step('switched on');
 
-  // News of the program draws the window again. A press that is going on right then still counts, however long somebody holds the button.
-  // With a mouse, whose press and release are two things: a finger's tap comes all at once.
-  const spot = await there.run(`(() => { const one = [...document.querySelectorAll('.person')].find((node) => node.innerText.includes(${JSON.stringify(CUSTOMERS[ON[0]].first)})); one.scrollIntoView({ block: 'center' });
-    const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2, button: 'left', clickCount: 1 }; })()`);
-  await there.ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot });
-  await there.run("document.querySelectorAll('.person').forEach((one) => { one.dataset.before = 'yes'; }); window.dispatchEvent(new Event('focus'))");
-  await wait(500);
-  await there.ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...spot });
-  await until('the customer whose button was held while news came in', () => there.run("document.body.classList.contains('in')"), 3000);
-  await until('the news that came in meanwhile', () => there.run("!document.querySelector('.person[data-before]')"), 3000);
-  await there.run("document.getElementById('back').click()");
-
   // ---------- All forms, three customers side by side ----------
-  const press = async (id, button) => { await there.click('.person', CUSTOMERS[id].first); await there.click('#one button', button); await there.run(`document.getElementById('back').click()`); };
-  for (const id of ON) await press(id, 'Start all');
-  // Somebody of the team, in Operations and at the window: answers what is asked and types the code. Nothing else.
-  const asked = { sean: [], maria: [], sunita: [] };
+  // Looked at all the time: how many forms stand open, and in which order their pages opened.
+  await there.run(`globalThis.seen = { most: 0, order: [], shut: [] }; setInterval(() => { const all = applyjet.jobs(), open = all.filter((j) => j.running || (j.tab && ['queue', 'ask', 'you', 'ready'].includes(j.state)));
+    seen.most = Math.max(seen.most, open.length); for (const j of all) { if (j.tab && !seen.order.includes(j.role)) seen.order.push(j.role); if (j.state === 'ask' && !j.tab && !seen.shut.includes(j.role)) seen.shut.push(j.role); } }, 40); 0`);
+  since = Date.now(); await works('auto');
+  await until('the first form', async () => (await there.run('seen.order')).length); step('and it goes on after ' + ((Date.now() - since) / 1000).toFixed(1) + ' s');
+  // News draws the page again. A press that is going on right then still counts, however long somebody holds the button.
+  const spot = await there.run(`(() => { const { left, top, width, height } = document.querySelector('${tile('sean')} button.open').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2, button: 'left', clickCount: 1 }; })()`);
+  await there.ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot });
+  sql.exec("UPDATE applydesk_autopilot SET running = 0, version = version + 1 WHERE candidate_id = 'conor'"); await look(); await wait(700);
+  await there.ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...spot });
+  await until('the customer whose button was held while news came in', () => there.run(`document.querySelector('${tile('sean')}').classList.contains('here')`), 3000);
+  await there.sees(tile('conor'), 'Switched off'); // the news that came in meanwhile
+  sql.exec("UPDATE applydesk_autopilot SET running = 1, version = version + 1 WHERE candidate_id = 'conor'");
+  await there.click('.strip .all button.open');
+
+  // Somebody of the team, in Operations and at the computer: answers what is asked, types the code, says that they are human, reads each form and presses Submit. Nothing else.
+  const LEFT = ['sean-isleworth', 'sunita-harrowgate'], WAITS = 'sunita-brindlewick', HUMAN = 'sean-kestrel-bay';
+  const asked = { sean: [], maria: [], sunita: [] }, typed = new Set(), filled = {}, sent = [];
+  let quietSoFar = false;
   const answers = async () => {
     for (const { id: customer, questions } of (await call('olga', '/api/staff/apply-queue/questions')).customers) {
-      const list = questions.map((ask) => {
+      // The two questions of one form are left alone until its page has gone.
+      const list = questions.filter((ask) => quietSoFar || customer !== 'sunita' || ![PRIVACY, LOVE].includes(ask.question)).map((ask) => {
         const question = SAME[ask.question] ?? ask.question, said = ASKED[customer][question];
         asked[customer].push(question);
         assert.ok(said, customer + ' is asked what the saved details say: ' + JSON.stringify(ask));
         return { id: ask.id, answer: said, ...(ask.keep ? { keep: true } : {}) };
       });
-      if (process.env.SAY) console.log(customer, JSON.stringify(questions.map(({ question, kind, options }, n) => [question, kind, options, list[n].answer])));
-      await call('olga', '/api/staff/apply-queue/questions', { answers: list });
+      if (process.env.SAY) console.log(customer, JSON.stringify(list));
+      if (list.length) await call('olga', '/api/staff/apply-queue/questions', { answers: list });
     }
   };
-  const typed = new Set();
-  await until(async () => 'all the forms. ' + (await jobs()).filter((item) => item.state !== 'ready').map((item) => [item.id, item.state, item.note, ...item.steps.slice(-3)].join(' | ')).join('\n'), async () => {
+  const send = (item) => inForm(item, "[...document.querySelectorAll('[type=submit], button.go')].filter((one) => one.checkVisibility()).at(-1).click()");
+  // Every box and every file of a form, before it is sent.
+  const compare = async (item) => {
+    const all = filled[item.role] = await inForm(item, 'window.filled()');
+    if (process.env.SAY) console.log(item.role, JSON.stringify(all));
+    assert.deepEqual(all, { ...FORM[item.role], ...('cv' in all ? { cv: papers[item.role].cv.name } : {}) }, 'the form ' + item.role);
+  };
+  await until(async () => 'all the forms. ' + (await jobs()).filter((item) => !sent.includes(item)).map(story).join('\n'), async () => {
     const all = await jobs();
+    // Until the page of the question that waits has closed by itself nobody presses Submit, so nothing may have left.
+    if (!quietSoFar && (await there.run('seen.shut')).includes(WAITS)) { assert.deepEqual([got, rows('SELECT id FROM applications')], [[], []], 'nobody pressed Submit'); quietSoFar = true; step('a question waits without its page'); }
     for (const item of all) {
-      if (item.role !== LOST) assert.notEqual(item.state, 'stop', item.id + ': ' + item.note);
+      if (![LOST, MIXED].includes(item.role)) assert.notEqual(item.state, 'stop', story(item));
       if (item.state === 'you' && item.reason === 'code') {
         if (typed.has(item.id)) continue;
         typed.add(item.id);
         await inForm(item, `(() => { const boxes = [...document.querySelectorAll('input')].filter((x) => x.offsetParent); boxes.forEach((x, n) => { x.value = '730164'[n]; x.dispatchEvent(new Event('input', { bubbles: true })); }); })()`);
-      } else assert.notEqual(item.state, 'you', item.id + ': ' + item.note);
+      } else if (item.state === 'you' && item.reason === 'captcha' && item.role === HUMAN) {
+        // It waits for a person, and the next form of the same customer has begun meanwhile.
+        if (typed.has(item.id) || !all.some((other) => other.person === item.person && other.role !== HUMAN && other.tab)) continue;
+        typed.add(item.id); await pressIn(item, '#human');
+      } else assert.notEqual(item.state, 'you', story(item));
+      if (item.state === 'ready' && !(item.role in filled)) await compare(item);
+      if (item.state === 'ready' && quietSoFar && !LEFT.includes(item.role) && !typed.has('sent ' + item.role)) { typed.add('sent ' + item.role); sent.push(item); await send(item); }
     }
     if (all.some((item) => item.state === 'ask')) await answers();
-    return all.every((item) => item.state === (item.role === LOST ? 'stop' : 'ready'));
-  });
-  step('filled in');
+    return all.every((item) => (LEFT.includes(item.role) ? item.state === 'ready' : [LOST, MIXED].includes(item.role) ? item.state === 'stop' : item.state === 'sent'));
+  }, 240000);
+  const seen = await there.run('seen');
+  assert.ok(seen.most <= 4, 'never more forms open than this computer has room for: ' + seen.most);
+  assert.equal(new Set(seen.order.slice(0, 3).map((role) => role.split('-')[0])).size, 3, 'each customer has a turn first: ' + seen.order.slice(0, 5));
+  assert.ok((await job(WAITS)).typed.length > 3, 'opened again and filled in again after the answer');
+  step('filled in and sent');
 
-  // ---------- A CV that is not there: the form stops and says so ----------
-  const lost = await job(LOST), lostKey = 'candidate-cv-docx/v-' + LOST;
+  // ---------- What went wrong in one form stopped that one alone, and a person puts it right ----------
+  const openForm = async (role) => { await rooms(); await there.sees(card('you', role), (await job(role)).note); /* the card stands where it stays: a press while it moves does not count */ await there.click(card('you', role) + ' button', 'Open the form'); await there.sees('.form-card', (await job(role)).name.split('-')[0].replace(/^./, (x) => x.toUpperCase())); };
+  const lost = await job(LOST);
   assert.match(lost.note, /^The CV did not arrive/, lost.note);
   assert.equal((await inForm(lost, 'window.filled()')).cv, '', 'and nothing else is handed to the employer as the CV');
-  await there.click('.person', 'María'); await picture(there, 'no-cv'); await there.run(`document.getElementById('back').click()`);
-  store.set(lostKey, hidden);
-  await press('maria', 'Go on with 1');
+  await openForm(LOST); await there.sees('.form-who', 'María'); await picture(there, 'real-no-cv');
+  store.set('candidate-cv-docx/v-' + LOST, hidden);
+  await there.click('.form-card button', 'Go on');
   // Answered at the computer this time, not in Operations.
-  await until('the question at the computer', async () => (await job(LOST)).state === 'ask');
-  await there.run(`applyjet.answer(applyjet.jobs().find((one) => one.id === ${JSON.stringify(lost.id)}), { 'How many years have you worked in finance?': '0' })`);
-  await until('the last form', async () => (await job(LOST)).state === 'ready');
+  await becomes(LOST, 'ask'); await there.sees('.form-asks', 'How many years have you worked in finance?'); await there.type('.form-asks input', '0'); await there.click('.form-asks button', 'Fill it in');
+  await compare(await becomes(LOST, 'ready'));
   await until('the answer in Operations', () => one("SELECT answer FROM form_questions WHERE match_id = ? AND question LIKE 'How many years%'", LOST)?.answer === '0');
-  assert.equal(one("SELECT keep, answered_by AS by FROM form_questions WHERE match_id = ? AND question LIKE 'How many years%'", LOST).by, 'olga@example.com');
-  step('the CV that was missing');
-  const filled = Object.fromEntries(await Promise.all((await jobs()).map(async (item) => [item.role, await inForm(item, 'window.filled()')])));
-  if (process.env.SAY) for (const [id, all] of Object.entries(filled)) console.log(id, JSON.stringify(all));
-  // ---------- Every box, every question ----------
-  for (const [id, all] of Object.entries(filled)) assert.deepEqual(all, { ...FORM[id], ...('cv' in all ? { cv: papers[id].cv.name } : {}) }, 'the form ' + id);
+  assert.equal(one("SELECT answered_by AS by FROM form_questions WHERE match_id = ? AND question LIKE 'How many years%'", LOST).by, 'olga@example.com');
+  // Somebody else is signed in at this employer: their address stands in the form, so it is never sent as it is.
+  const mixed = await job(MIXED);
+  assert.deepEqual([mixed.reason, mixed.note], ['mixed', 'Another email address stands in this form: somebody@example.net']);
+  await openForm(MIXED); await there.sees('.form-say', 'It has to be sunita@example.com.'); await picture(there, 'real-mixed');
+  await pressIn(mixed, '#out'); await there.click('.form-card button', 'Go on'); await compare(await becomes(MIXED, 'ready'));
+  for (const role of [LOST, MIXED]) { sent.push(await job(role)); await send(await job(role)); await becomes(role, 'sent'); }
+  step('put right');
+
+  // ---------- Every question, and what the AI read ----------
   assert.deepEqual(Object.keys(filled).toSorted(), Object.keys(FORM).toSorted());
   for (const id of ON) assert.deepEqual(asked[id].toSorted(), Object.keys(ASKED[id]).toSorted(), id + ': everything once, and nothing that is known');
   // The AI read the confirmed facts of the customer whose form it was, and not one word about anybody else, nor how to reach them.
@@ -354,19 +407,11 @@ try {
     assert.ok(ON.includes(id), 'whose facts: ' + text.slice(0, 200));
     for (const [other, person] of Object.entries(CUSTOMERS)) { if (other !== id) for (const word of [person.first, person.email]) assert.ok(!text.includes(word), id + ': the AI read ' + word); assert.ok(!/example\.com|000 000\d/.test(text), 'an address or a number: ' + text.slice(0, 300)); }
   }
-  // Nothing has left yet, and Operations knows how it stands.
-  assert.deepEqual([got, rows('SELECT id FROM applications')], [[], []], 'nobody pressed Submit');
-  assert.deepEqual(rows("SELECT DISTINCT state, taken_by AS by FROM applydesk_queue WHERE candidate_id <> 'conor'"), [{ state: 'ready-to-apply', by: 'olga@example.com' }]);
   assert.deepEqual((await call('olga', '/api/staff/apply-queue/questions')).customers, []);
 
-  // ---------- A person presses Submit, in the customer's own Chrome ----------
-  const LEFT = ['sean-isleworth', 'sunita-harrowgate'], send = (item) => inForm(item, "[...document.querySelectorAll('[type=submit], button.go')].filter((one) => one.checkVisibility()).at(-1).click()");
-  const sent = (await jobs()).filter((item) => !LEFT.includes(item.role));
-  for (const item of sent) await send(item);
-  await until(async () => 'everything sent. ' + (await jobs()).filter((item) => item.state !== 'sent').map((item) => [item.role, item.state, item.note].join(' | ')).join('\n'), async () => { const now = await jobs(); return sent.every(({ role }) => now.find((item) => item.role === role).state === 'sent'); });
-  step('sent');
+  // ---------- What a person sent, in the customer's own Chrome ----------
   // Each employer got one application, with the right values and with the very bytes of this customer's CV and letter for this role.
-  assert.equal(got.length, sent.length);
+  assert.equal(got.length, sent.length); assert.equal(sent.length, wanted.length - LEFT.length);
   for (const { role, person, name } of sent) {
     const mine = got.filter((one) => one.name === name && one.fields.email === (CUSTOMERS[person].jobs || CUSTOMERS[person].email));
     assert.equal(mine.length, 1, role + ' came once');
@@ -379,20 +424,24 @@ try {
   assert.deepEqual(rows("SELECT match_id AS role, state FROM applydesk_queue WHERE state <> 'applied' ORDER BY match_id"), [{ role: 'conor-aldermoor', state: 'ready-to-apply' }, ...LEFT.map((role) => ({ role, state: 'ready-to-apply' }))]);
   assert.deepEqual(rows("SELECT DISTINCT note FROM applydesk_queue WHERE state = 'applied'"), [{ note: 'The employer’s page confirmed it' }], 'the customer reads this: nobody of the team in it');
   assert.deepEqual(rows("SELECT id FROM staff_tasks WHERE status <> 'done' AND id IN (SELECT task_id FROM applydesk_queue WHERE state = 'applied')"), []);
+  // The rooms count the same: each customer their own.
+  await rooms();
+  for (const id of ON) await there.sees(tile(id), sent.filter((item) => item.person === id).length + ' of ');
+  await there.sees('[data-room="sent"] .count', String(sent.length)); await picture(there, 'real-sent');
   if (process.env.SAY) console.log('mails', mails.map((mail) => JSON.stringify([mail.to, mail.subject])).join('\n'));
 
   // ---------- Switched off while a form stands there ----------
   await call('olga', '/api/staff/applydesk/window', { customer: 'sunita', on: false }, 'PUT');
   await until('the window says so', async () => { const off = await job('sunita-harrowgate'); return off.state === 'stop' && off.note === 'Real forms are not switched on for this customer.'; });
-  await there.click('.person', 'Sunita');
-  assert.ok(!(await there.run("document.getElementById('one').innerText")).includes('I press Submit'), 'nobody is told to send it');
-  await picture(there, 'switched-off'); await there.run(`document.getElementById('back').click()`);
+  await openForm('sunita-harrowgate'); await there.sees('.form-say', 'Close its page and do not send it.');
+  assert.ok(!/Submit is yours|press Submit/.test(await there.text('.form-card')), 'nobody is told to send it'); await picture(there, 'real-switched-off');
   await wait(2500);
   assert.equal((await job('sunita-harrowgate')).steps.filter((text) => /^Operations:/.test(text)).length, 1, 'said once');
   assert.equal(one("SELECT state FROM window_forms WHERE match_id = 'sunita-harrowgate'").state, 'stop');
   assert.equal((await job('sean-isleworth')).state, 'ready', 'the forms of the others go on');
-  await press('sunita', 'Go on with 1');
-  await until('it is refused', async () => { const off = await job('sunita-harrowgate'); return off.state === 'stop' && off.steps.length > 1 && off; });
+  const before = (await job('sunita-harrowgate')).steps.length;
+  await there.click('.form-card button', 'Go on');
+  await until('it is refused', async () => { const off = await job('sunita-harrowgate'); return off.state === 'stop' && off.steps.length > before && off; });
   // Somebody sends it all the same, in the page that still stands there: it is written down, or it would be sent a second time.
   await send(await job('sunita-harrowgate'));
   await until('that it was sent', () => one("SELECT state FROM applydesk_queue WHERE match_id = 'sunita-harrowgate'").state === 'applied');
@@ -402,41 +451,64 @@ try {
   for (const one of REFUSED) assert.ok(quiet().some((text) => text.endsWith(one)), 'refused by GradHarbour: ' + one);
   child.stdin.end(); await Promise.race([over, wait(30000)]);
   addRole('maria', 'calder-finch');
-  child = open({ SOON: '1' }); over = new Promise((resolve) => { child.on('exit', resolve); });
+  child = open(); over = new Promise((resolve) => { child.on('exit', resolve); });
   await there.ask('Page.navigate', { url: JSON.parse((await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()).value).url });
-  await there.sees('.person', 'Seán');
+  await there.sees(tile('sean'), 'Seán');
   there.problems.length = 0; // the old page lost its program: that is no fault
-  await until('the roles that are left', async () => (await jobs()).length);
-  assert.deepEqual((await jobs()).map((item) => item.role).toSorted(), ['maria-calder-finch', 'sean-isleworth'], 'nothing that was sent, nobody who was switched off');
-  await press('maria', 'Go on with 1'); await press('sean', 'Go on with 1');
-  await until(async () => 'both forms ' + JSON.stringify(await jobs()), async () => (await jobs()).every((item) => { assert.ok(!['ask', 'you', 'stop'].includes(item.state), item.role + ' asks again: ' + JSON.stringify([item.note, item.asks])); return item.state === 'ready'; }));
+  // Both begin by themselves: what stood ready yesterday, and what was approved in the night. Nothing that was sent, nobody who was switched off.
+  await until(async () => 'both forms ' + (await jobs()).map(story).join('\n'), async () => { const now = await jobs(); for (const item of now) assert.ok(!['ask', 'you', 'stop'].includes(item.state), item.role + ' asks again: ' + JSON.stringify([item.note, item.asks])); return now.length === 2 && now.every((item) => item.state === 'ready'); });
+  assert.deepEqual((await jobs()).map((item) => item.role).toSorted(), ['maria-calder-finch', 'sean-isleworth']);
   assert.deepEqual(await inForm(await job('maria-calder-finch'), 'window.filled()'), { right: 'Yes', without: 'No', python: 'No', adult: 'Yes', move: 'No' }, 'what was answered yesterday is known');
   assert.deepEqual(await inForm(await job('sean-isleworth'), 'window.filled()'), filled['sean-isleworth']);
   step('opened again');
 
-  // ---------- Somebody approves a role in Operations: its form begins by itself, and nobody touches this computer ----------
+  // ---------- Somebody approves a role elsewhere: its form begins by itself, and nobody touches this computer ----------
   addRole('sean', 'calder-finch', { score: 92, state: 'ready-to-decide' }); addRole('sean', 'harrowgate', { score: 84, state: 'ready-to-decide' });
   const decide = (role, status) => call('anna', `/api/staff/apply-queue/${role}/decide`, { decision: 'approve' }, 'POST', status);
   assert.equal((await decide('sean-harrowgate', 409)).error, 'This CV scores 84 on ATS Hound. Nothing goes to an employer under 85. Ask for a better CV first.');
-  await wait(2500);
-  assert.equal(await job('sean-calder-finch'), undefined, 'not before it is approved');
-  assert.equal((await decide('sean-calder-finch', 200)).item.fills, 'on');
-  await until(async () => 'the form that begins by itself ' + JSON.stringify(await job('sean-calder-finch')), async () => (await job('sean-calder-finch'))?.state === 'ready');
-  assert.equal((await job('sean-calder-finch')).steps[0], 'Begins by itself, because the role was approved');
+  await there.click(tile('sean') + ' button.open'); // a press, as somebody has who sits here: the app looks often again
+  await there.sees(card('cv', 'sean-harrowgate'), 'Under 85: it does not go out'); await there.sees(card('cv', 'sean-calder-finch') + ' button', 'Approve');
+  assert.equal(await there.run(`[...document.querySelectorAll('${card('cv', 'sean-harrowgate')} button')].some((one) => /^Approve/.test(one.innerText))`), false, 'nobody can approve it here either');
+  await wait(2500); assert.equal(await job('sean-calder-finch'), undefined, 'not before it is approved');
+  since = Date.now(); assert.equal((await decide('sean-calder-finch', 200)).item.fills, 'on');
+  await until(async () => 'the form that begins by itself. ' + story(await job('sean-calder-finch')), async () => (await job('sean-calder-finch'))?.tab, 20000);
+  step('approved on another device, and its page is open here after ' + ((Date.now() - since) / 1000).toFixed(1) + ' s');
+  assert.equal((await becomes('sean-calder-finch', 'ready')).steps[0], 'Begins by itself, because the role was approved');
+  await there.sees(card('you', 'sean-calder-finch'), 'Read it, press Submit'); await picture(there, 'real-by-itself');
   assert.deepEqual(await inForm(await job('sean-calder-finch'), 'window.filled()'), { right: 'Yes', without: 'Yes', python: 'Yes', adult: 'Yes', move: 'Yes' });
   assert.equal(await job('sean-harrowgate'), undefined);
   await until('Operations sees it', () => one("SELECT state FROM window_forms WHERE match_id = 'sean-calder-finch'")?.state === 'ready');
-  await there.click('.person', 'Seán'); await picture(there, 'by-itself'); await there.run(`document.getElementById('back').click()`);
-  // The employer took the job away meanwhile: the person reads that, and nothing is typed.
+  await there.click('.strip .all button.open');
+  // Approved here: it begins at once.
+  addRole('maria', 'isleworth', { score: 88, state: 'ready-to-decide' }); await look();
+  await there.click(card('cv', 'maria-isleworth') + ' button', 'Approve'); since = Date.now();
+  await until(async () => 'the form that was approved here. ' + story(await job('maria-isleworth')), async () => (await job('maria-isleworth'))?.tab, 15000);
+  step('approved here, and its page is open after ' + ((Date.now() - since) / 1000).toFixed(1) + ' s');
+  await until(async () => 'a question or a form. ' + story(await job('maria-isleworth')), async () => ['ask', 'ready'].includes((await job('maria-isleworth')).state));
+  // The employer took the job away meanwhile: the person reads that, and nothing is typed. "Job is closed" ends it.
   addRole('sean', 'gone', { score: 91, state: 'ready-to-decide' });
   await decide('sean-gone', 200);
-  await until(async () => 'the job that is gone ' + JSON.stringify(await job('sean-gone')), async () => (await job('sean-gone'))?.state === 'you');
-  assert.equal((await job('sean-gone')).note, "The employer's page says that this job is gone");
+  assert.equal((await becomes('sean-gone', 'you')).note, "The employer's page says that this job is gone");
   assert.deepEqual((await job('sean-gone')).typed, []);
+  await openForm('sean-gone'); await there.click('.form-card button', 'Job is closed'); await toasted('Closed: this job is over.');
+  assert.equal(one("SELECT state FROM applydesk_queue WHERE match_id = 'sean-gone'").state, 'closed');
+  // This computer has room for four forms, and four are open. A person sends one of them, and there is room for the next.
+  sent.push(await becomes('maria-calder-finch', 'ready')); await send(sent.at(-1)); await becomes('maria-calder-finch', 'sent');
+  // Papers of somebody else, whatever went wrong at GradHarbour: nothing is filled in, and it says so although the form began by itself.
+  swapped = { role: 'maria-everleigh', whose: { customer: 'sean', role: 'sean-everleigh' } };
+  addRole('maria', 'everleigh', { score: 93 }); await look();
+  assert.equal((await becomes('maria-everleigh', 'stop')).note, 'GradHarbour sent the papers of somebody else. Nothing was filled in.');
+  assert.deepEqual([(await job('maria-everleigh')).tab, (await job('maria-everleigh')).typed], [null, []], 'its page was never opened');
+  swapped = null;
   step('by itself');
   assert.equal(got.length, sent.length + 1, 'and nothing went out by itself');
+  // Start is for the program that writes the CVs too: it begins to work through the day.
+  await rooms(); await there.click('header.top button', 'Start'); await until('the program of the day', async () => (await launched()).includes('run'));
   assert.deepEqual(strangers, [], 'nothing went to anybody else');
   quiet();
+} catch (error) {
+  if (shown) console.log('The window says: ' + (await shown.run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 2500));
+  throw error;
 } finally {
   child.stdin.end();
   await Promise.race([over, wait(30000)]);

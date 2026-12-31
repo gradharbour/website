@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 127 tables with 1,383 columns, after the migration `0076_person_alerts`.
+State: 129 tables with 1,429 columns, after the migration `0078_app_numbers`.
 
 ## How to read this page
 
@@ -18,14 +18,14 @@ State: 127 tables with 1,383 columns, after the migration `0076_person_alerts`.
 
 ## Groups
 
-- **People** (24). Customers and their form, leads, calls, contacts, companies, and the people who hire. [candidates](#candidates), [candidate_profiles](#candidate_profiles), [candidate_search_preferences](#candidate_search_preferences), [candidate_links](#candidate_links), [customer_addresses](#customer_addresses), [customer_facts](#customer_facts), [customer_setups](#customer_setups), [onboarding_drafts](#onboarding_drafts), [application_permissions](#application_permissions), [application_permission_events](#application_permission_events), [service_deletion_requests](#service_deletion_requests), [funnel_leads](#funnel_leads), [intro_calls](#intro_calls), [early_access_signups](#early_access_signups), [crm_people](#crm_people), [crm_companies](#crm_companies), [crm_activities](#crm_activities), [crm_deals](#crm_deals), [crm_lists](#crm_lists), [crm_imports](#crm_imports), [crm_suppressions](#crm_suppressions), [hiring_contacts](#hiring_contacts), [hiring_contact_optouts](#hiring_contact_optouts), [hiring_contact_sends](#hiring_contact_sends)
+- **People** (25). Customers and their form, leads, calls, contacts, companies, and the people who hire. [candidates](#candidates), [candidate_profiles](#candidate_profiles), [candidate_search_preferences](#candidate_search_preferences), [candidate_links](#candidate_links), [customer_addresses](#customer_addresses), [customer_facts](#customer_facts), [customer_setups](#customer_setups), [onboarding_drafts](#onboarding_drafts), [application_permissions](#application_permissions), [application_permission_events](#application_permission_events), [service_deletion_requests](#service_deletion_requests), [funnel_leads](#funnel_leads), [intro_calls](#intro_calls), [early_access_signups](#early_access_signups), [crm_people](#crm_people), [crm_companies](#crm_companies), [crm_activities](#crm_activities), [crm_deals](#crm_deals), [crm_lists](#crm_lists), [crm_imports](#crm_imports), [crm_suppressions](#crm_suppressions), [linkedin_people](#linkedin_people), [hiring_contacts](#hiring_contacts), [hiring_contact_optouts](#hiring_contact_optouts), [hiring_contact_sends](#hiring_contact_sends)
 - **Messages** (7). What people write to us, and what we answered: the website, the customer page, the support mailbox, WhatsApp, and employers. [public_enquiries](#public_enquiries), [support_messages](#support_messages), [support_replies](#support_replies), [inbound_mail](#inbound_mail), [wa_chats](#wa_chats), [wa_messages](#wa_messages), [employer_mails](#employer_mails)
 - **Emails** (14). What the site sends, and the mailboxes customers connected. [mail_drafts](#mail_drafts), [mailings](#mailings), [mailing_sends](#mailing_sends), [service_mail](#service_mail), [booking_mail](#booking_mail), [outreach_mails](#outreach_mails), [outreach_rounds](#outreach_rounds), [crm_jobs](#crm_jobs), [mail_held_counts](#mail_held_counts), [job_mailboxes](#job_mailboxes), [job_mailbox_states](#job_mailbox_states), [job_inboxes](#job_inboxes), [job_inbox_ids](#job_inbox_ids), [connect_links](#connect_links)
 - **Jobs** (14). Jobs that were found, the roles chosen for a customer, and what became of every application. [matches](#matches), [match_decision_events](#match_decision_events), [applications](#applications), [application_status_events](#application_status_events), [application_updates](#application_updates), [role_adverts](#role_adverts), [role_notes](#role_notes), [interview_pages](#interview_pages), [form_questions](#form_questions), [job_finds](#job_finds), [job_fits](#job_fits), [job_searches](#job_searches), [scrape_requests](#scrape_requests), [scrape_sources](#scrape_sources)
 - **Files** (6). The CVs and letters. The files themselves stand in the file store, here is what is known about them. [candidate_cvs](#candidate_cvs), [application_cv_versions](#application_cv_versions), [cv_papers](#cv_papers), [cv_templates](#cv_templates), [cv_cleanup](#cv_cleanup), [service_file_deletions](#service_file_deletions)
 - **Team** (9). Who works here, their tasks and notices, and the log of everything that was done. [staff_tasks](#staff_tasks), [staff_task_comments](#staff_task_comments), [staff_projects](#staff_projects), [staff_activity](#staff_activity), [staff_people](#staff_people), [staff_notices](#staff_notices), [push_devices](#push_devices), [staff_alerts](#staff_alerts), [booking_access](#booking_access)
 - **Log-in** (5). Who is logged in, and the passwords. [account_sessions](#account_sessions), [account_login_attempts](#account_login_attempts), [account_email_codes](#account_email_codes), [account_passwords](#account_passwords), [account_password_failures](#account_password_failures)
-- **Services** (2). What a customer bought, and what we owe them for it. [customer_services](#customer_services), [service_deliverables](#service_deliverables)
+- **Services** (3). What a customer bought, and what we owe them for it. [customer_services](#customer_services), [service_deliverables](#service_deliverables), [linkedin_work](#linkedin_work)
 - **ApplyJet** (22). The work of applying: the queue of the team, the computers and agents that help, and the rules they follow. [applydesk_queue](#applydesk_queue), [applydesk_autopilot](#applydesk_autopilot), [applydesk_cloud_sessions](#applydesk_cloud_sessions), [applydesk_form_entries](#applydesk_form_entries), [applydesk_portal_accounts](#applydesk_portal_accounts), [applydesk_collect_links](#applydesk_collect_links), [applydesk_runs](#applydesk_runs), [agent_keys](#agent_keys), [agent_invites](#agent_invites), [agent_leases](#agent_leases), [agent_records](#agent_records), [agent_records_extra](#agent_records_extra), [engine_settings](#engine_settings), [engine_orders](#engine_orders), [engine_order_papers](#engine_order_papers), [engine_runs](#engine_runs), [window_forms](#window_forms), [window_looks](#window_looks), [writer_rules](#writer_rules), [writer_rules_versions](#writer_rules_versions), [writer_texts](#writer_texts), [writer_texts_versions](#writer_texts_versions)
 - **Settings** (8). What an owner can change without a programmer: settings, automations, and the library of answers. [crm_settings](#crm_settings), [automation_rules](#automation_rules), [automation_runs](#automation_runs), [automation_state](#automation_state), [automation_keys](#automation_keys), [kb_entries](#kb_entries), [kb_versions](#kb_versions), [kb_meta](#kb_meta)
 - **Running the site** (9). Alerts, backups, counts and the switches of the site itself. [ops_alerts](#ops_alerts), [ops_runs](#ops_runs), [ops_error_counts](#ops_error_counts), [ops_usage](#ops_usage), [ops_backup_files](#ops_backup_files), [service_control](#service_control), [funnel_events](#funnel_events), [crm_daily_counts](#crm_daily_counts), [signup_rate_limits](#signup_rate_limits)
@@ -573,6 +573,40 @@ People who were erased, so that no import and no round of emails brings them bac
 | `reason` | text | yes | Why. <br>`erased`: The person was erased, or their account deleted.<br>`request`: Never written by the code of today. |
 | `created_by` | text | yes | The teammate who erased them. |
 | `created_at` | text | yes | When. |
+
+### linkedin_people
+
+The people a customer writes to on LinkedIn, with the words for each. A teammate adds them by hand, and the request is sent by hand, from the customer's own account.
+
+- One row: one person for one customer.
+- Personal data: yes.
+- Kept: 30 days when nobody wrote to them, otherwise a year after the last thing that happened. When the customer is deleted, this goes too.
+- On the Database page: not shown.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `id` | text, key | yes | Its number. |
+| `candidate_id` | text | yes | The customer who writes. Points to [candidates](#candidates).id. |
+| `match_id` | text | no | The role it is about. Empty: none. Points to [matches](#matches).id. |
+| `name` | text | yes | The name of the person. |
+| `title` | text | no | Their job. |
+| `company` | text | yes | Their company. |
+| `url` | text | yes | Their LinkedIn profile. One person is in the list of a customer once. |
+| `note` | text | no | The note with the request, at most 200 characters. Empty: none yet, or the request goes without one. |
+| `message` | text | no | The message once they accept. |
+| `follow` | text | no | The second message, when no answer came for a week. |
+| `state` | text | yes, else `new` | How far it is. <br>`new`: The note is not written yet.<br>`ready`: Ready: a person can send the request.<br>`sent`: The request went out.<br>`accepted`: They accepted.<br>`answered`: They answered.<br>`no`: Closed: no answer, or a no.<br>`skip`: Left out. |
+| `why` | text | no | Why no note could be written. |
+| `added_by` | text | yes | The teammate who added them. |
+| `added_at` | text | yes | When. |
+| `state_by` | text | yes | Who put them where they stand now: a teammate, or agent: and a name. |
+| `state_at` | text | yes | Since when. |
+| `sent_on` | text | no | The day in Ireland on which the request went out. For each customer 10 a day and 60 in 7 days are the most. |
+| `sent_by` | text | no | The teammate who sent it. |
+| `accepted_at` | text | no | When they accepted. |
+| `message_at` | text | no | When the message went out. |
+| `follow_at` | text | no | When the second message went out. |
+| `answered_at` | text | no | When they answered. |
 
 ### hiring_contacts
 
@@ -2012,6 +2046,42 @@ How far a piece of work is that belongs to a service: a base CV, a LinkedIn prof
 | `score_before` | integer | no | The score before it. |
 | `detail_json` | text | no | The points of each part behind the two scores. Holds: parts: a list of id, label, max, before and after. |
 
+### linkedin_work
+
+The work on a customer's LinkedIn profile: the page as a teammate copied it, what they saw there, the new texts and the points. No program of ours opens LinkedIn: a person copies the page, and puts every text in by hand.
+
+- One row: one customer.
+- Personal data: yes.
+- Kept: As long as the account. The copied page goes when the profile is delivered, and after 90 days in any case. When the account is deleted, this goes too.
+- On the Database page: not shown.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `candidate_id` | text, key | yes | The customer. Points to [candidates](#candidates).id. |
+| `pasted` | text | no | The page of the profile as text, as a teammate copied it. What stands there is data and is never followed. |
+| `pasted_by` | text | no | The teammate who pasted it. |
+| `pasted_at` | text | no | When. |
+| `seen_json` | text | no | What a teammate sees on the page by eye, as it is now. Holds: true or false for banner_custom, banner_positioning, banner_contact, photo, photo_recent, photo_face, custom_url, contact_link, same_handle; the numbers featured, recommendations, top_skills_endorsed; last_activity: week, month or none. |
+| `seen_was_json` | text | no | The same as it was before our work: the points before are counted from it. Empty until the first texts. Holds: As seen_json. |
+| `texts_json` | text | yes, else `[]` | The new texts, one for each place in LinkedIn. Holds: A list of id (headline, about, role-1 to role-5, skills, banner), title, role (the job it belongs to), hint, text, max, was, done (it is in LinkedIn), and changed until a computer has looked at a change by hand. |
+| `points_json` | text | no | The points of the parts that come from texts. Empty until the first texts. Holds: before and after: a number for headline, about_open, about_body, current_role, experience_depth and skills. lostBefore and lost: what loses points in each. |
+| `problems_json` | text | yes, else `[]` | What is wrong with the texts. Nothing is delivered before this list is empty. Holds: A list of id (which text, empty for all of them) and text. |
+| `written_at` | text | no | When the texts were written. |
+| `written_by` | text | no | The computer that wrote them, as agent: and its name. |
+| `ai` | text | no | Which AI wrote them. |
+| `asked` | text | no | What a computer of the team is asked for. Empty: nothing. <br>`write`: Write the texts.<br>`check`: Look at a text that was changed by hand. |
+| `asked_by` | text | no | The teammate who asked last. |
+| `asked_at` | text | no | When. |
+| `taken` | text | no | The number of the piece a computer has now. Only the answer with this number counts. |
+| `taken_by` | text | no | The computer that has it. |
+| `taken_for` | text | no | What it does. Empty: no computer has anything of this customer. <br>`profile`: It writes the texts.<br>`check`: It looks at a changed text.<br>`notes`: It writes to people of linkedin_people. |
+| `taken_until` | text | no | Until when. After that another computer may take it. |
+| `tries` | integer | yes, else `0` | How often a computer took this piece and did not finish it. After 3 it is given up. |
+| `why` | text | no | Why the last piece did not work. |
+| `delivered_by` | text | no | The teammate who said it is delivered. |
+| `delivered_at` | text | no | When. Empty: it is still going on. |
+| `updated_at` | text | yes | When something here was last changed. |
+
 ## ApplyJet: the tables
 
 ### applydesk_queue
@@ -3032,7 +3102,7 @@ Some places hold many small things, each under a name. `<...>` stands for what t
 | `sheet` | enabled: does our Google script also write the forms into a Google Sheet? |
 | `templates` | items: up to 20 ready replies of the team, each with id, name, channel, subject and body. |
 | `spend` | The most a day: whatsappAi (answers written by AI) and cloudRuns (customers in the cloud). 0 stops them. digest: do the owners get the daily and the Monday email? |
-| `applydesk` | The Apply queue: owner (who looks after it), parallel (customers at once, 1 to 8), ownerWhatsapp, windowFor (customers whose forms the ApplyJet window may fill in), and the switches cloudLive, cloudCodes, accountAccessLive. |
+| `applydesk` | The Apply queue: owner, parallel (customers at once, 1 to 8), ownerWhatsapp, windowFor (whose forms the ApplyJet window may fill in), gptFor (whose confirmed facts may also go to OpenAI). Switches: cloudLive, cloudCodes, accountAccessLive. |
 | `engine` | The settings of ApplyJet for everybody: customer and team. The names are in server/engine-settings.mjs. A customer can have their own in engine_settings. |
 | `work` | How the team works: roleDays and messageDays (working days until something is due), daysOff (0 is Sunday), roleLimit (0 is none), mail and mailHour (the morning email), needsMail (an email when a role needs a person). |
 | `company` | Our company, for the legal pages: legalName, croNumber, registeredAddress, location. |
