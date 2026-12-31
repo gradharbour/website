@@ -5,7 +5,7 @@ are filled in while you watch. The work asked for by Akshay on 28 December 2026:
 
 **Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and eleven made-up employers
 (`--practice`). For real customers it was tried on 31 December 2026 with two open forms of real employers (Teamtailor and Workable), up to Submit and never over it: 2 to 30 seconds each,
-and at most two questions for a person. It is off until an owner switches one customer on, with a founder's written OK
+and at most two questions for a person. The forms of eight more job sites were read the same day without typing anything ([what it can read](APPLYDESK-CLOUD.md)). It is off until an owner switches one customer on, with a founder's written OK
 ([the link to Operations](#the-link-to-operations)). The first OK: Akshay, 29 December 2026, for their own profile only. Nothing here sends anything by itself.
 
 ## Open it

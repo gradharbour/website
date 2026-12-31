@@ -220,7 +220,8 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
     } else if (byHand) {
       [reason, words] = ['unreadable', 'the form insists on something only a person can fill'];
       note = ('The form insists on this, and only a person can fill it, in the live view. It is not kept here: ' + byHand).slice(0, 500);
-    } else if (page?.atReview !== true) reason = 'unreadable';
+    } else if (page?.gone) [reason, words] = ['unreadable', "the employer's page says that the job is gone"];
+    else if (page?.atReview !== true) reason = 'unreadable';
     break;
   }
   if (reason) return applydeskCloudPause(env, db, row, from, reason, now(), note, words);

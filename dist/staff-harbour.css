@@ -210,7 +210,7 @@ body.staff-page .portal-panel > .gh-more { justify-self: start; }
   body.staff-page .wf-tools:has(#wf-save-layout:not([hidden])) .wf-test-badge { display: none; }
 }
 @media (max-width: 699px) {
-  body.staff-page .wf-head > .wf-customer { flex: 1 0 100%; }
+  body.staff-page .wf-head > .wf-customer { flex: 1 0 100%; min-width: 0; } /* a long name in the list never makes the row wider than the phone */
   body.staff-page .wf-customer select { flex: 1; min-width: 0; min-height: 44px; max-width: none; }
   /* A step or an entry: its name and state, then the rest in one line with short names. The whole row opens it. */
   body.staff-page :is(.wf-steps, .kb-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

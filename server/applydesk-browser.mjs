@@ -107,7 +107,7 @@ async function browserPage(cdp, targetId = null) {
 // What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
 // a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
 const BROWSER_CHECKS = [
-  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check/i],
+  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check|performing security verification|verif(?:y|ies|ying) (?:that )?you are not a (?:ro)?bot/i],
   ['code', 'code-field', /verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent/i],
   ['account', null, /create (?:an |your )?account|register (?:an account )?to apply|sign up to apply/i],
   // A sign-in wall, not a "Log in" link in the page header (audit item 50): a password box, or words that ask for a sign-in first.
@@ -129,12 +129,74 @@ const BROWSER_ORDINARY = /post(?:al)?[ _-]?code|zip[ _-]?code|country[ _-]?(?:ca
 const BROWSER_SECRET = /password|passcode|one.?time|\botp\b|verification|\bcode\b|\bpin\b|2fa|mfa|token|security|confirmation (?:code|number)|captcha/i;
 const BROWSER_HELPERS = `
   const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  // The words of a part of the page as a person sees them: nothing that is hidden, and not the words of the boxes, lists and buttons in it.
+  // before: only what stands in front of that box.
+  const wordsIn = (part, before = null) => {
+    const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT), range = document.createRange();
+    let said = '', last = null;
+    for (let text; (text = walk.nextNode());) {
+      if (before && !(text.compareDocumentPosition(before) & 4)) break;
+      const host = text.parentElement, inside = host.closest('select, textarea, button, svg, style, script');
+      if (inside && inside !== part && part.contains(inside)) continue;
+      range.selectNodeContents(text);
+      if (!range.getClientRects().length || getComputedStyle(host).visibility === 'hidden') continue;
+      const block = blockOf(host);
+      said += (last && last !== block ? ' ' : '') + text.data;
+      last = block;
+    }
+    return said.replace(/\\s+/g, ' ').trim();
+  };
+  const blockOf = (el) => { while (el.parentElement && /^(inline|contents)$/.test(getComputedStyle(el).display)) el = el.parentElement; return el; };
+  // Whether an answer is needed, by the words, by a class that says so, or by a star that the style sheet draws.
+  const starred = (words, parts) => /\\*|✱|\\(required\\)/i.test(words) || parts.some((one) => {
+    const name = String(one.getAttribute('class') || '');
+    return (/(^|[\\s_-])(is)?required([\\s_-]|$)/i.test(name) && !/optional|(not|non)[\\s_-]?required/i.test(name)) || ['::before', '::after'].some((side) => /[*✱]/.test(getComputedStyle(one, side).content));
+  });
+  // The question that stands beside its boxes and not in a label of theirs. Looked for in the largest part of the page that holds these boxes
+  // and no others: the words in front of them that are drawn as a label or a title, that ask, or that are the only ones. { words, needed } or null.
+  const CONTROLS = 'input:not([type=hidden]), select, textarea, button[aria-haspopup=listbox], [role=combobox], [role=radio], [role=checkbox]';
+  const beheaded = new Map();
+  const headOf = (own) => {
+    const known = (beheaded.get(own[0]) || []).find((one) => one.many === own.length);
+    if (known) return known.head;
+    const mine = (one) => own.includes(one), names = new Set(own.map((one) => one.id).filter(Boolean));
+    let head = null;
+    for (let box = own[0].parentElement, i = 0; !head && box && i < 8 && !box.matches('form, body, main'); box = box.parentElement, i++) {
+      if (!own.every((one) => box.contains(one))) continue;
+      if ([...box.querySelectorAll(CONTROLS)].some((one) => !mine(one) && one.getAttribute('aria-hidden') !== 'true' && (one.type === 'file' || shown(one)) && !(one.type === 'checkbox' && own[0].matches('button')))
+        || [...box.querySelectorAll('button')].some((one) => !mine(one) && /^(yes|no)$/i.test((one.innerText || '').trim()))) break;
+      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), found = new Map();
+      for (let text; (text = walk.nextNode()) && text.compareDocumentPosition(own[0]) & 4;) {
+        const host = text.parentElement, label = host.closest('label');
+        if (!text.data.trim() || host.closest('button, option, svg, style, script') || (label && (names.has(label.htmlFor) || own.some((one) => label.contains(one))))) continue;
+        const block = label && box.contains(label) ? label : box.contains(blockOf(host)) ? blockOf(host) : box; // a label is a part of its own, also where it stands in a line with other words
+        if (!found.has(block)) found.set(block, []);
+        for (let one = host; one && box.contains(one); one = one.parentElement) { found.get(block).push(one); if (one === block) break; }
+      }
+      const parts = [...found].map(([block, hosts]) => ({ words: wordsIn(block, own[0]).slice(0, 300), hosts })).filter(({ words }) => /[a-z]{2}/i.test(words) && !vague(words));
+      const drawn = parts.find(({ hosts }) => hosts.some((one) => one.matches('label, legend') || /label|question|title|legend/i.test(String(one.getAttribute('class') || '') + ' ' + one.id)))
+        || parts.find(({ words }) => /[?*✱]\\s*$/.test(words)) || (parts.length === 1 ? parts[0] : null);
+      if (drawn) head = { words: drawn.words, needed: starred(drawn.words, drawn.hosts) };
+    }
+    beheaded.set(own[0], [...(beheaded.get(own[0]) || []), { many: own.length, head }]);
+    return head;
+  };
+  // A file box is often called "file-input" or "Attach", with "No file selected" beside it: what it is for stands further out.
+  const vague = (words) => !words.toLowerCase().replace(/attach(ed)?|upload|chosen?|choose|browse|select(ed)?|add|files?|input|drag|drop|here|and|or|your|\\b(no|a)\\b|[^a-z]/g, '');
   const describe = (el) => {
     const parts = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')];
-    if (el.id) for (const l of document.querySelectorAll('label[for="' + CSS.escape(el.id) + '"]')) parts.push(l.innerText);
-    const wrap = el.closest('label'); if (wrap) parts.push(wrap.innerText);
-    const by = el.getAttribute('aria-labelledby'); if (by) for (const id of by.split(/\\s+/)) parts.push(document.getElementById(id)?.innerText);
-    return parts.filter(Boolean).join(' ').toLowerCase();
+    let named = false;
+    if (el.id) for (const l of document.querySelectorAll('label[for="' + CSS.escape(el.id) + '"]')) { parts.push(l.innerText); named = true; }
+    const wrap = el.closest('label'); if (wrap) { parts.push(wordsIn(wrap) || wrap.innerText); named = true; }
+    const by = el.getAttribute('aria-labelledby'); if (by) for (const id of by.split(/\\s+/)) { parts.push(document.getElementById(id)?.innerText); named = true; }
+    const said = parts.filter(Boolean).join(' ');
+    return (said + ((named || el.getAttribute('aria-label')) && !(el.type === 'file' && vague(said)) ? '' : ' ' + (headOf([el])?.words || ''))).trim().toLowerCase();
+  };
+  // A box that no person sees is there to catch programs: whoever fills it in is thrown out.
+  const trap = (el) => {
+    if (el.type === 'file') return false;
+    const at = el.getBoundingClientRect();
+    return at.right + scrollX < 0 || at.bottom + scrollY < 0 || /leave (this|the) (field|box|input) (blank|empty)(?! if)|honey.?pot/.test(describe(el));
   };
   const secret = (el) => {
     if (el.type === 'password' || el.getAttribute('autocomplete') === 'one-time-code') return true;
@@ -158,7 +220,15 @@ const BROWSER_HELPERS = `
     }
     return '';
   };
-  const fillable = (el) => el.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]), select, textarea') && el.getAttribute('aria-hidden') !== 'true' && (el.type === 'file' || shown(el));
+  const fillable = (el) => el.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]), select, textarea') && el.getAttribute('aria-hidden') !== 'true' && (el.type === 'file' || shown(el)) && !trap(el);
+  // A box that waits for something of ours. A box to copy from ("Link to this job") stands on an advert that has no form yet.
+  // A file box is hidden on most pages: what holds it is not, once the form is there.
+  const open = (el) => fillable(el) && !el.readOnly && (el.type !== 'file' || [el, el.parentElement, el.parentElement?.parentElement].some((one) => one && shown(one))) && !/^https?:\\/\\/\\S+$/.test(String(el.type === 'file' ? '' : el.value || '').trim());
+  // Whether the form is here: a file box, a list, two boxes, or one that shares its form with a button. One box alone is often a log-in for the staff.
+  // A list to press alone is one of the site itself, for its languages or countries: while a page is loading it counts, beside an "Apply" it does not.
+  const openBoxes = () => [...document.querySelectorAll('input, select, textarea')].filter((el) => open(el) && !/search|newsletter|subscribe|alert|without domain/.test(describe(el)));
+  const formHere = (boxes = openBoxes()) => boxes.length > 1 || boxes.some((el) => el.type === 'file' || el.form);
+  const formFrame = () => [...document.querySelectorAll('iframe')].map((f) => f.src).find((src) => { try { return ${BROWSER_FORM_FRAMES}.test(new URL(src).hostname); } catch { return false; } }) || null;
   // The boxes of an emailed code: one box that asks for it, or four to eight boxes of one character each.
   const codeBoxes = () => {
     const open = [...document.querySelectorAll('input')].filter((el) => shown(el) && !el.disabled && !el.readOnly && !['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'button', 'email', 'search'].includes(el.type));
@@ -169,9 +239,11 @@ const BROWSER_HELPERS = `
   };
   const buttonText = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
   const FINAL = /^(submit|submit (my |your |this )?application|send (my )?application|complete (my )?application)$/i;
+  // Short words that are the last button only of a form that takes a file (Recruitee: "Send").
+  const LAST = /^(send|apply|apply now|finish)$/i;
   const finalButton = () => {
     for (const b of document.querySelectorAll('button, input[type=submit], [role=button]')) {
-      if (!shown(b) || !FINAL.test(buttonText(b))) continue;
+      if (!shown(b) || !(FINAL.test(buttonText(b)) || (LAST.test(buttonText(b)) && b.closest('form')?.querySelector('input[type=file]')))) continue;
       const scope = b.closest('form') || document;
       if ([...scope.querySelectorAll('input, select, textarea, [role=combobox], button[aria-haspopup=listbox]')].filter((el) => fillable(el) || (combo(el) && shown(el))).length >= 2) return { button: b, scope };
     }
@@ -193,8 +265,12 @@ const BROWSER_HELPERS = `
   const required = (el) => el.required || el.getAttribute('aria-required') === 'true' || (combo(el) && beside(el)) || /\\*|\\(required\\)/.test(describe(el));
   // Many pages take a file the moment it is chosen, show its name and empty the box again: with the name on the page the file is there.
   const onPage = (name) => Boolean(name) && (document.body.innerText || '').includes(name);
-  const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) && !onPage(el.dataset.ghPut) : combo(el) ? !picked(el) : !String(el.value || '').trim();
+  // What a box holds. A phone box often starts with the code of the country: that alone is no number.
+  const held = (el) => { const value = String(el.value || '').trim(); return /^\\(?(\\+|00)\\d{0,3}\\)?$/.test(value) && (el.type === 'tel' || /phone|mobile/.test(describe(el))) ? '' : value; };
+  const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) && !onPage(el.dataset.ghPut) : combo(el) ? !picked(el) : !held(el);
 `;
+
+const GONE_WORDS = /(?:could ?n[o'’]t|can ?no?['’]?t) find (?:this|that|the) (?:job|page|position|role|vacancy|posting|opening)|(?:job|position|role|vacancy|posting|opening|page)\b[^.!?\n]{0,40} (?:no longer (?:available|open|active|exists?|accepting)|(?:has been|is|was) (?:now )?(?:closed|filled|removed)|not found|does ?n[o'’]t exist)|no longer accepting applications|applications? (?:are|have|is|has)(?: now)? closed/i;
 
 // What a person must do on this page and whether the form is filled and on its last step. Runs inside the page.
 // flags: captcha (a CAPTCHA widget or frame), password-field, code-field. atReview: a final submit button (above) shows and
@@ -233,7 +309,9 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   const unchecked = final ? [...final.scope.querySelectorAll('input[type=checkbox][required], input[type=radio][required]')]
     .filter((el) => !final.scope.querySelector('input[name="' + CSS.escape(el.name) + '"]:checked') && !saidNo(el)) : [];
   const text = (document.body ? document.body.innerText : '').replace(/\\s+\\n/g, '\\n').slice(0, ${BROWSER_TEXT_MAX});
-  return { text, flags, atReview: Boolean(final) && fields.length > 0 && !fields.some(empty) && unchecked.length === 0, url: location.href };
+  // The employer's page says that the advert is over. Only where no form is: an advert may say such words of something else.
+  const over = ${GONE_WORDS}.test(text.slice(0, 3000));
+  return { text, flags, gone: over && !formHere(), atReview: Boolean(final) && fields.length > 0 && !fields.some(empty) && unchecked.length === 0, url: location.href };
 })()`;
 
 // Fills ordinary empty fields and attaches the CV. Never touches password, code or hidden fields, never ticks a box and
@@ -241,8 +319,10 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
 const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
   const input = ${JSON.stringify(input)};
   const NOT_THE_PERSON = /first|last|given|family|surname|user|company|employer|school|universit|referr|reference|manager|contact|emergency|preferred|nick/;
+  // One box for the whole name: "First and last name", "Name and surname".
+  const WHOLE_NAME = /first ?(name)? ?(and|&|\\+|\\/) ?(last|family|sur) ?name|\\bname ?(and|&|\\+|\\/) ?(surname|last name|family name)/;
   const rules = [
-    ['first-name', /first.?name|given.?name|forename/], ['last-name', /last.?name|surname|family.?name/],
+    ['full-name', WHOLE_NAME], ['first-name', /first.?name|given.?name|forename/], ['last-name', /last.?name|surname|family.?name/],
     ['email', /e-?mail/], ['phone', /phone|mobile|telephone|\\btel\\b/], ['linkedin', /linkedin/],
     ['portfolio', /portfolio|website|personal site|github/], ['city', /\\bcity\\b|location|town|where do you live/],
     ['current-employer', /current (company|employer)|present employer/], ['current-title', /current (job )?title|current (role|position)/],
@@ -262,12 +342,12 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
   const typed = []; // what was put in each field, for the audit trail (applydesk_form_entries); never a secret field
   for (const el of scope.querySelectorAll('input, textarea')) {
     const type = (el.type || 'text').toLowerCase();
-    if (!['text', 'email', 'tel', 'url', 'textarea'].includes(type) || el.readOnly || el.disabled || !shown(el) || String(el.value || '').trim() || combo(el) || el.getAttribute('aria-hidden') === 'true' || secret(el)) continue;
+    if (!['text', 'email', 'tel', 'url', 'textarea'].includes(type) || el.readOnly || el.disabled || !shown(el) || held(el) || combo(el) || el.getAttribute('aria-hidden') === 'true' || secret(el) || trap(el)) continue;
     const words = describe(el);
     if (!words || /search|newsletter|subscribe|coupon|promo/.test(words)) continue;
     // A question that only has one of these words in it ("Which email tools have you used?") is no contact box: it is answered below or asked.
     if (words.includes('?') && !/\\b(what|which)( is| are|'s|’s) your\\b|where (do|are) you\\b|\\byour (full name|name|e-?mail|phone|mobile)\\b/.test(words)) continue;
-    const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words)) && !(key === 'expected-pay' && OTHER_PAY.test(words)) && !(key === 'portfolio' && /github/.test(words) && !/github/i.test(values[key])));
+    const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words.replace(WHOLE_NAME, ''))) && !(key === 'expected-pay' && OTHER_PAY.test(words)) && !(key === 'portfolio' && /github/.test(words) && !/github/i.test(values[key])));
     if (el.tagName === 'TEXTAREA' && /cover.?letter|covering letter|motivation/.test(words)) continue; // the cover letter has its own step below
     if (rule) {
       setValue(el, values[rule[0]]); filled++;
@@ -314,21 +394,24 @@ const BROWSER_LETTER = (letter) => `(() => {${BROWSER_HELPERS}
   return { field: describe(target).slice(0, 200), kind: 'file', key: 'cover-letter', value: letter.filename };
 })()`;
 
-// An advert with no form on it: the address its "Apply" link leads to, or the button pressed. Only on a page without a single box to fill,
-// so nothing can be sent by it, and only a button with one of these exact labels.
+// An advert with no form on it: the address its "Apply" link leads to, or the button to press. Only on a page without a form, never a
+// button that belongs to a box, so nothing can be sent by it, and only a button with one of these exact labels.
 const BROWSER_APPLY = `(() => {${BROWSER_HELPERS}
-  if ([...document.querySelectorAll('input, select, textarea')].some((el) => fillable(el) && !/search|newsletter|subscribe|alert/.test(describe(el)))) return null;
+  const boxes = openBoxes();
+  if (formHere(boxes)) return null;
   const WORDS = /^(apply|apply now|apply here|apply online|apply today|start (your )?application|i'?m interested|apply (for|to) this (job|role|position|vacancy|opening))$/i;
   const found = [...document.querySelectorAll('a[href], button, [role=button]')].filter((b) => shown(b) && !b.disabled && WORDS.test(buttonText(b).replace(/[→›»>]+$/, '').trim())
-    && !(b.matches('a') && !/^(https?|javascript):/.test(b.href)));
+    && !(b.matches('a') && !/^(https?|javascript):/.test(b.href)) && !boxes.some((box) => box.form && box.form.contains(b))); // a button in the form of a box would send it
   const link = found.find((b) => /^https?:/.test(b.href || '') && b.href.split('#')[0] !== location.href.split('#')[0]);
   if (link) return { href: link.href };
   if (!found.length) return null;
-  found[0].click();
-  return { pressed: true };
+  for (const old of document.querySelectorAll('[data-gh-apply]')) old.removeAttribute('data-gh-apply');
+  found[0].setAttribute('data-gh-apply', '');
+  return { press: true };
 })()`;
 // Whether there is a box to fill or anything to choose yet: some pages build their form after they have loaded.
-const BROWSER_HAS_FORM = `(() => {${BROWSER_HELPERS} return [...document.querySelectorAll('input, select, textarea')].some(fillable) || Boolean(document.querySelector('button[aria-haspopup=listbox], [role=radio]')); })()`;
+const BROWSER_HAS_FORM = `(() => {${BROWSER_HELPERS} return formHere() || formFrame() !== null || Boolean(document.querySelector('button[aria-haspopup=listbox], [role=radio]')); })()`;
+const BROWSER_FRAME = `(() => {${BROWSER_HELPERS} return formFrame(); })()`;
 
 // ---------- Lists that open on a click ----------
 // Real mouse clicks and typed letters, as a person does it: these lists do not hear a value that a script puts into them.
@@ -463,7 +546,7 @@ function applydeskSubmitConfirmed(before, after, form = {}) {
 // any other button. Same-origin iframes are searched too. Returns 'reject', 'accept' or null.
 const BROWSER_DISMISS = `(() => {
   const REJECT_IDS = ['#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline', '#CybotCookiebotDialogBodyLevelButtonDecline', '#didomi-notice-disagree-button'];
-  const REJECT = /^(?:(?:reject|decline|refuse|deny)(?: all)?(?: (?:non[- ]?(?:necessary|essential)|unnecessary|optional|additional))?(?: cookies)?|(?:(?:use|accept|allow) )?(?:only )?(?:strictly )?(?:necessary|essential)(?: cookies)? only|(?:(?:use|accept|allow) )?only (?:strictly )?(?:necessary|essential)(?: cookies)?|continue without accepting)$/i;
+  const REJECT = /^(?:(?:reject|decline|refuse|deny)(?: all)?(?: (?:non[- ]?(?:necessary|essential)|unnecessary|optional|additional))?(?: cookies)?|(?:(?:use|accept|allow) )?(?:only )?(?:strictly )?(?:necessary|essential)(?: cookies)? only|(?:(?:use|accept|allow) )?only (?:strictly )?(?:necessary|essential)(?: cookies)?|(?:agree to|accept|allow|use) (?:the )?(?:strictly )?(?:necessary|essential)(?: cookies)?|continue without accepting)$/i;
   const ACCEPT = /^(accept all|accept|allow all|agree|ok|got it|i agree|close)$/i;
   const CONTEXT = /cookie|consent|gdpr|cmp|onetrust|cookiebot|didomi|usercentrics|truste/i;
   const docs = [document];
@@ -537,6 +620,13 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
   const dismiss = async (cdp, page) => {
     try { if (await browserEval(cdp, page.sessionId, BROWSER_DISMISS, 5000)) await browserWait(600); } catch { /* looked at as it is */ }
   };
+  // Many pages draw their form a moment after they have loaded (Ashby, BambooHR): goes on as soon as there is a box to fill.
+  const formThere = async (cdp, page, most = 8000) => {
+    for (const until = Date.now() + most; Date.now() < until; await browserWait(250)) {
+      try { if (await browserEval(cdp, page.sessionId, BROWSER_HAS_FORM)) return true; } catch { /* the page goes on to the next one */ }
+    }
+    return false;
+  };
   const print = (cdp, page) => browserEval(cdp, page.sessionId, BROWSER_PRINT, 5000);
   const provider = {
     async open({ url }) {
@@ -550,22 +640,33 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           targetId = page.targetId;
           await cdp.send('Page.enable', {}, page.sessionId);
           await navigate(cdp, page, address.href);
-          for (const until = Date.now() + 1500; Date.now() < until && !await browserEval(cdp, page.sessionId, BROWSER_HAS_FORM);) await browserWait(250);
-          // An employer page that embeds the form from an applicant-tracking host: open the form itself.
-          const frame = await browserEval(cdp, page.sessionId, `([...document.querySelectorAll('iframe')].map((f) => f.src).find((src) => {
-            try { return ${BROWSER_FORM_FRAMES}.test(new URL(src).hostname); } catch { return false; } }) || null)`);
-          if (frame) { await navigate(cdp, page, frame); return; }
-          // Greenhouse ?gh_jid= with no form on the employer page: open the board's job page from the embedded board token.
-          const board = await browserEval(cdp, page.sessionId, BROWSER_GREENHOUSE(address.href));
-          if (board) {
-            const job = 'https://job-boards' + (board.eu ? '.eu' : '') + '.greenhouse.io/' + board.token + '/jobs/' + board.jid;
-            await navigate(cdp, page, transport.mapUrl ? transport.mapUrl(job) : job);
-            return;
+          await formThere(cdp, page, 1500);
+          // From the advert to its form, at most three steps: a page behind "Apply" can hold the form in a frame (Stripe).
+          for (let step = 0; step < 3; step++) {
+            // An employer page that embeds the form from an applicant-tracking host: open the form itself.
+            const frame = await browserEval(cdp, page.sessionId, BROWSER_FRAME);
+            if (frame) { await navigate(cdp, page, transport.mapUrl ? transport.mapUrl(frame) : frame); await formThere(cdp, page); return; }
+            // Greenhouse ?gh_jid= with no form on the employer page: open the board's job page from the embedded board token.
+            const board = step ? null : await browserEval(cdp, page.sessionId, BROWSER_GREENHOUSE(address.href));
+            if (board) {
+              const job = 'https://job-boards' + (board.eu ? '.eu' : '') + '.greenhouse.io/' + board.token + '/jobs/' + board.jid;
+              await navigate(cdp, page, transport.mapUrl ? transport.mapUrl(job) : job);
+              await formThere(cdp, page);
+              return;
+            }
+            // Only the advert: go on to its form. Never to a job board, where a person signs in and applies.
+            const apply = step < 2 ? await browserEval(cdp, page.sessionId, BROWSER_APPLY) : null;
+            if (apply?.href && !applydeskIsBoard(null, apply.href)) await navigate(cdp, page, apply.href);
+            // With the mouse, as a person does it: a tab "Apply" often hears nothing else (Recruitee).
+            else if (apply?.press) {
+              await browserClick(cdp, page.sessionId, '[data-gh-apply]');
+              await browserSettle(cdp, page.sessionId, 10000);
+              await dismiss(cdp, page);
+              // Something lay on it: pressed once more by the page itself.
+              if (!await formThere(cdp, page, 3000)) await browserEval(cdp, page.sessionId, "document.querySelector('[data-gh-apply]')?.click()");
+            } else return;
+            await formThere(cdp, page);
           }
-          // Only the advert: go on to its form. Never to a job board, where a person signs in and applies.
-          const apply = await browserEval(cdp, page.sessionId, BROWSER_APPLY);
-          if (apply?.href && !applydeskIsBoard(null, apply.href)) await navigate(cdp, page, apply.href);
-          else if (apply?.pressed) { await browserSettle(cdp, page.sessionId, 10000); await dismiss(cdp, page); }
         });
       } catch (error) {
         try { await provider.close(browser); } catch { /* the keep-alive timeout ends it */ }

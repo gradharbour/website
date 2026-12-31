@@ -156,7 +156,7 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-table td:is(.ctl-cap, .ctl-fit, .ctl-jobs) { display: none; }
   body.staff-page .ctl-table td.ctl-tick { grid-area: 1 / 1; width: auto; }
   body.staff-page .ctl-table td.ctl-tick .ctl-box { width: 44px; min-height: 44px; }
-  body.staff-page .ctl-table td.ctl-who { grid-area: 1 / 2 / auto / span 2; align-self: center; min-width: 0; max-width: none; }
+  body.staff-page .ctl-table td.ctl-who { grid-area: 1 / 2 / auto / span 2; align-self: center; min-width: 0; max-width: none; margin-right: 30px; }
   body.staff-page .ctl-table td.ctl-state { grid-area: 1 / 4; justify-self: end; align-self: start; }
   /* "Paused until 6 January" takes two lines, and the name leaves it the room. */
   body.staff-page .ctl-table td.is-until .d-chip { white-space: normal; text-align: left; text-wrap: balance; }

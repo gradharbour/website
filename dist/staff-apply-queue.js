@@ -585,6 +585,7 @@ function rowFor(item) {
     item.takenBy ? (item.takenBy === me.email ? 'Taken by you' : 'Taken by ' + item.takenBy) : null, item.person && !DONE.includes(item.state) ? whoseName(item) : null,
     item.dueOn && !DONE.includes(item.state) ? 'Due ' + (dateLabel(item.dueOn) || item.dueOn) : null].filter(Boolean);
   const about = item.role + ' at ' + item.company + ' for ' + item.customer;
+  const lacks = cvMissing(item), told = lacks?.step === 'paste' && item.reason === 'unreadable'; // the line beside the buttons says it already
   row.append(el('div', { class: 'aq-who' },
     el('div', { class: 'aq-head' },
       !boardMode && canChoose(item) ? el('label', { class: 'aq-tick' }, el('input', { type: 'checkbox', class: 'aq-box', checked: ticked.has(item.matchId), 'aria-label': 'Choose ' + about, onchange: (event) => {
@@ -593,7 +594,7 @@ function rowFor(item) {
       } })) : null,
       me.decides ? el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }) : el('span', { class: 'aq-name', tabindex: '-1', text: item.customer }),
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
-      item.questions ? chip(plural(item.questions, 'question') + ' to answer', 'warn') : item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
+      item.questions ? chip(plural(item.questions, 'question') + ' to answer', 'warn') : item.reason && !told && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.answering ? chip('The AI answers its form') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
       daysAhead(item).map((mark) => chip(...mark)),
@@ -608,12 +609,11 @@ function rowFor(item) {
     !item.blocked && ['ready-to-decide', 'ready-to-apply'].includes(item.state) && tooLow(item.atsScore, item.atsKind) ? el('p', { class: 'aq-note', text: 'Nothing goes to an employer under ' + SCORERS['ats-hound'].lowest + '. Ask for a better CV first.' }) : null,
     !item.blocked && item.state === 'ready-to-apply' && FILLS[item.fills] ? el('p', { class: 'aq-note', text: FILLS[item.fills][1] }) : null,
     item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
-    item.note && !(item.questions && forms?.asks(item.matchId)) ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
+    item.note && !(told && /^A program can.t read/.test(item.note)) && !(item.questions && forms?.asks(item.matchId)) ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
   const kept = leftOn(item);
   const [bar, more] = actionParts(item);
   const open = opened === item.matchId;
   const details = el('button', { type: 'button', class: 'button secondary compact aq-details', 'aria-expanded': String(open), 'aria-label': 'Details of ' + about, text: 'Details', onclick: () => toggleRole(item) });
-  const lacks = cvMissing(item);
   const side = el('div', { class: 'aq-side' }, lacks ? el('span', { class: 'cd-ws-sub', title: lacks.said || null, text: 'No tailored CV yet' + (lacks.why ? ': ' + lacks.why : '') }) : null, details, bar);
   for (const part of [side, more, kept.forms.get(kept.form), newsLine(item.matchId), codeLine(item), cloudPanel(item), open ? insideOf(item) : null]) if (part) row.append(part);
   if (busy.has(item.matchId)) row.setAttribute('aria-busy', 'true');

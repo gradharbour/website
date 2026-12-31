@@ -141,7 +141,7 @@ const FORM_RULES = [
   }],
   ['work-mode', /(?:preferred|desired) (?:work|working) (?:arrangement|pattern|model|style|setup)|(?:remote|hybrid).{0,30}(?:on.?site|office).{0,20}prefer|prefer.{0,40}(?:remote|hybrid|on.?site)/i,
     (b) => { const modes = String(b.modes || '').split(',').map((mode) => mode.trim()).filter(Boolean); return { text: modes.length === 1 ? modes[0] : null }; }],
-  ['heard', /how did you (?:hear|find|learn|come across)|where did you (?:hear|see|find)|referral source|application source|source of (?:your|this) application/i, () => ({ heard: true })],
+  ['heard', /how did you (?:first )?(?:hear|find|learn|come across)|where did you (?:first )?(?:hear|see|find)|referral source|application source|source of (?:your|this) application/i, () => ({ heard: true })],
   ['diversity', FORM_DIVERSITY, (b) => (b.diversity === 'answer-own' ? { key: null, own: true } : { decline: true })],
   ['country', /^(?:your )?(?:current )?country(?: of residence| you live in| ?(?:\/|or) ?region)?$|(?:which|what) country (?:do|are) you\b.{0,20}\b(?:live|reside|based|located|living)|country (?:where|in which) you (?:live|reside)/i, (b) => ({ country: formLives(b) })],
   ['city', /^(?:your )?(?:current )?(?:city|town|location)(?: ?\(city\)| of residence| or county)?$|where (?:are|do) you (?:currently )?(?:live|based|located|living)/i, (b) => ({ place: b.city })],
@@ -375,13 +375,15 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     if (el.id) for (const l of document.querySelectorAll('label[for="' + CSS.escape(el.id) + '"]')) parts.push(l.innerText);
     // A label that wraps the control: its own words only, not a dropdown's option texts.
     const wrap = el.closest('label');
-    if (wrap) { const copy = wrap.cloneNode(true); for (const c of copy.querySelectorAll('select, input, textarea, option, button, svg, style, script')) c.remove(); parts.push(copy.textContent); }
+    if (wrap) { const copy = wrap.cloneNode(true); for (const c of copy.querySelectorAll('select, input, textarea, option, button, svg, style, script')) c.remove(); parts.push(wordsIn(wrap) || copy.textContent); }
     // A choice is often named by its question and by itself: the words of the question are left out.
     const group = el.matches('[role=radio], [role=checkbox], input[type=radio], input[type=checkbox]') && el.closest('[role=radiogroup], [role=group]')?.getAttribute('aria-labelledby')?.split(/\\s+/) || [];
     const by = el.getAttribute('aria-labelledby'); if (by) for (const id of by.split(/\\s+/)) if (id !== el.id && !group.includes(id)) parts.push(document.getElementById(id)?.innerText);
     parts.push(el.getAttribute('aria-label'));
-    if (!parts.filter(Boolean).length && el.type !== 'radio' && el.type !== 'checkbox') parts.push(el.placeholder, el.name);
-    return parts.map(tidy).filter(Boolean);
+    const said = parts.map(tidy).filter(Boolean);
+    if (['radio', 'checkbox'].includes(el.type) || el.matches('[role=radio], [role=checkbox]') || (said.length && !(el.type === 'file' && vague(said.join(' '))))) return said;
+    const head = el.matches('button, [role=button]') ? null : headOf([el]);
+    return head ? [head.words] : said.length ? said : [el.placeholder, el.name].map(tidy).filter(Boolean);
   };
   // The same words are often there twice (a label, and again for a screen reader): once is enough.
   const labelOf = (el) => {
@@ -395,6 +397,8 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     if (legend && legend.innerText.trim()) return tidy(legend.innerText);
     const rg = inputs[0].closest('[role=radiogroup], [role=group]');
     if (rg) { const by = rg.getAttribute('aria-labelledby'); const t = (by && document.getElementById(by)?.innerText) || rg.getAttribute('aria-label'); if (t) return tidy(t); }
+    const head = headOf(inputs);
+    if (head) return head.words;
     let box = inputs[0].parentElement;
     while (box && !inputs.every((i) => box.contains(i))) box = box.parentElement;
     for (let i = 0; box && i < 4; i++, box = box.parentElement) {
@@ -405,7 +409,7 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     }
     return '';
   };
-  const needed = (el, label) => el.required || el.getAttribute('aria-required') === 'true' || (combo(el) && beside(el)) || /\\*|✱|\\(required\\)/i.test(label + ' ' + wordsOf(el).join(' '));
+  const needed = (el, label, own = [el]) => el.required || (el.type !== 'radio' && el.type !== 'checkbox' || own.length > 1) && Boolean(headOf(own)?.needed) || el.getAttribute('aria-required') === 'true' || (combo(el) && beside(el)) || /\\*|✱|\\(required\\)/i.test(label + ' ' + wordsOf(el).join(' '));
   // The marks of the last look go first: the boxes of an earlier step may still be on the page, out of sight.
   for (const old of document.querySelectorAll('[data-gh-q]')) { old.removeAttribute('data-gh-q'); old.removeAttribute('data-gh-o'); }
   const out = [];
@@ -436,7 +440,7 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     items.forEach((b, i) => { b.setAttribute('data-gh-q', id); b.setAttribute('data-gh-o', texts[i]); });
     for (const hidden of box.querySelectorAll('input')) taken.add(hidden);
     const on = (b) => ['aria-checked', 'aria-pressed', 'data-gh-picked'].some((name) => b.getAttribute(name) === 'true') || /(^|[\\s_-])(active|selected|checked)([\\s_-]|$)/i.test(b.getAttribute('class') || '');
-    out.push({ id, kind: 'buttons', label, required: needed(box, label) || items.some((b) => b.getAttribute('aria-required') === 'true') || [...box.querySelectorAll('input')].some((el) => el.required), options: texts, answered: items.some(on) });
+    out.push({ id, kind: 'buttons', label, required: needed(box, label, items) || items.some((b) => b.getAttribute('aria-required') === 'true') || [...box.querySelectorAll('input')].some((el) => el.required), options: texts, answered: items.some(on) });
   }
   for (const el of scope.querySelectorAll('[role=checkbox]:not(input)')) {
     if (!shown(el) || el.getAttribute('aria-disabled') === 'true') continue;
@@ -444,12 +448,19 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     for (const hidden of el.parentElement.querySelectorAll('input')) taken.add(hidden);
     out.push({ id: mark(el), kind: 'checkbox', label, required: needed(el, label), options: [], answered: el.getAttribute('aria-checked') === 'true' });
   }
+  // Several boxes to tick under one question, each with a name of its own. What somebody agrees to stays a box of its own.
+  const together = new Map();
+  for (const set of scope.querySelectorAll('fieldset, [role=group]')) {
+    const inside = [...set.querySelectorAll(CONTROLS)], label = inside.length > 1 && headOf(inside)?.words;
+    if (label && !/agree|consent|accept|privacy|terms/i.test(label + ' ' + inside.map(labelOf).join(' ')) && inside.every((el) => el.matches('input[type=checkbox]') && !el.required) && new Set(inside.map((el) => el.name)).size === inside.length)
+      for (const el of inside) together.set(el, 'checkbox:set ' + label);
+  }
   const groups = new Map();
   for (const el of scope.querySelectorAll('input[type=radio], input[type=checkbox]')) {
     if (el.disabled || taken.has(el) || el.getAttribute('aria-hidden') === 'true') continue; // a choice box never holds a password or a code
     const box = el.closest('label') || el.parentElement;
     if (!shown(el) && !(box && shown(box))) continue;
-    const key = el.type + ':' + (el.name || ('#' + (el.id || Math.random())));
+    const key = together.get(el) || el.type + ':' + (el.name || ('#' + (el.id || Math.random())));
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(el);
   }
@@ -464,7 +475,7 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     const label = groupLabel(inputs, optionText);
     const id = 'q' + (n++);
     inputs.forEach((el, i) => { el.setAttribute('data-gh-q', id); el.setAttribute('data-gh-o', optionText[i]); });
-    out.push({ id, kind: radio ? 'radio' : 'checkboxes', label, required: inputs.some((el) => needed(el, label)), options: optionText, answered: inputs.some((el) => el.checked) });
+    out.push({ id, kind: radio ? 'radio' : 'checkboxes', label, required: inputs.some((el) => needed(el, label, inputs)), options: optionText, answered: inputs.some((el) => el.checked) });
   }
   // Lists that open on a click, drawn as a button. Their own words ("Select one") are no part of the question.
   for (const el of scope.querySelectorAll('button[aria-haspopup=listbox], [role=combobox]:not(input):not(select)')) {
@@ -474,13 +485,13 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
   }
   for (const el of scope.querySelectorAll('input, textarea')) {
     const type = (el.type || 'text').toLowerCase();
-    if (['hidden', 'submit', 'button', 'radio', 'checkbox', 'password', 'image', 'reset'].includes(type) || el.disabled || (el.readOnly && !combo(el)) || taken.has(el) || el.getAttribute('aria-hidden') === 'true' || secret(el)) continue;
+    if (['hidden', 'submit', 'button', 'radio', 'checkbox', 'password', 'image', 'reset'].includes(type) || el.disabled || (el.readOnly && !combo(el)) || taken.has(el) || el.getAttribute('aria-hidden') === 'true' || secret(el) || trap(el)) continue;
     if (type === 'file') { const label = labelOf(el); out.push({ id: mark(el), kind: 'file', label, required: needed(el, label), options: [], answered: Boolean(el.files && el.files.length) }); continue; }
     if (!shown(el) || /search|newsletter|subscribe|coupon|promo/.test(combo(el) ? labelOf(el).toLowerCase() : describe(el))) continue;
     const label = labelOf(el);
     if (combo(el)) { out.push({ id: mark(el), kind: 'combobox', typing: !el.readOnly, label, required: needed(el, label), options: [], answered: picked(el) !== '' }); continue; }
     out.push({ id: mark(el), kind: ['date', 'number'].includes(type) ? type : ['month', 'week', 'time', 'datetime-local', 'range', 'color'].includes(type) ? 'odd' : 'text', label, required: needed(el, label), options: [],
-      answered: String(el.value || '').trim() !== '', long: el.tagName === 'TEXTAREA', hint: el.placeholder || '' });
+      answered: held(el) !== '', long: el.tagName === 'TEXTAREA', hint: el.placeholder || '' });
   }
   return { questions: out.slice(0, 150) };
 })()`;
@@ -520,7 +531,7 @@ const BROWSER_ANSWER = (answers) => `(() => {
       set++;
     } else if (['text', 'number', 'date'].includes(a.kind) && typeof a.value === 'string') {
       const el = els[0];
-      if (String(el.value || '').trim()) continue;
+      if (String(el.value || '').trim() && !/^\\(?(\\+|00)\\d{0,3}\\)?$/.test(el.value.trim())) continue; // the code of a country alone is no answer
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, a.value);
       fire(el, ['input', 'change', 'focusout']);

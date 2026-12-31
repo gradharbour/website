@@ -133,6 +133,7 @@ const employer = createServer(async (ask, answer) => {
   }
   if (path === '/controls.js' || path === '/look.css') return answer.writeHead(200, { 'content-type': path.endsWith('css') ? 'text/css' : 'text/javascript' }).end(await readFile(new URL('.' + path, FORMS)));
   const file = (path === '/job' && pages.find((one) => one.slice(3) === name + '-advert.html')) || pages.find((one) => one.slice(3) === name + '.html');
+  if (name === 'gone') return answer.writeHead(200, html).end('<!doctype html><title>Careers</title><h1>This position has been filled</h1><p>Have a look at our other jobs.</p>');
   if (!file) return answer.writeHead(404).end();
   // The files come too, and with them what the lists and buttons of the page hold.
   return answer.writeHead(200, html).end((await readFile(new URL(file, FORMS), 'utf8')).replace('method="post"', 'method="post" enctype="multipart/form-data"').replace("fetch('/submitted', { method: 'POST' })", 'sendAll()')
@@ -419,6 +420,12 @@ try {
   assert.equal(await job('sean-harrowgate'), undefined);
   await until('Operations sees it', () => one("SELECT state FROM window_forms WHERE match_id = 'sean-calder-finch'")?.state === 'ready');
   await there.click('.person', 'Seán'); await picture(there, 'by-itself'); await there.run(`document.getElementById('back').click()`);
+  // The employer took the job away meanwhile: the person reads that, and nothing is typed.
+  addRole('sean', 'gone', { score: 91, state: 'ready-to-decide' });
+  await decide('sean-gone', 200);
+  await until(async () => 'the job that is gone ' + JSON.stringify(await job('sean-gone')), async () => (await job('sean-gone'))?.state === 'you');
+  assert.equal((await job('sean-gone')).note, "The employer's page says that this job is gone");
+  assert.deepEqual((await job('sean-gone')).typed, []);
   step('by itself');
   assert.equal(got.length, sent.length + 1, 'and nothing went out by itself');
   assert.deepEqual(strangers, [], 'nothing went to anybody else');
