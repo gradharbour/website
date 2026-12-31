@@ -8,6 +8,7 @@
 //   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
 //   GET|PUT /api/staff/applydesk/settings      owner, parallel (owners change them; 'ops' reads) -> { settings, version }
 //   PUT     /api/staff/applydesk/window        { customer, on }, owners only: may the ApplyJet window fill in the real forms of this customer?
+//   PUT     /api/staff/applydesk/gpt           { customer, on }, owners only: may the confirmed facts of this customer also go to OpenAI?
 //   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason?, take? } -> { match, item, already? }; a decline needs a reason
 //        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56).
 //        take: true with an approve also takes the role, when its posting was seen open in the last 24 hours
@@ -114,8 +115,9 @@ async function applydeskRequireEligible(db, user, candidateId, options) {
 async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
+  const people = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === 'string') : []); // nobody, until an owner puts one on it (applydeskPutOn)
   return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null,
-    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowFor: Array.isArray(saved.windowFor) ? saved.windowFor.filter((id) => typeof id === 'string') : [], ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
+    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowFor: people(saved.windowFor), gptFor: people(saved.gptFor), ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
 // What stops a customer starting, in plain words, and the state name. Shared by the one-customer view and the Customers list.
@@ -343,7 +345,7 @@ async function applydeskSettingsSave(request, env, user) {
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
-      ON CONFLICT(key) DO UPDATE SET value = json_set(excluded.value, '$.windowFor', json(COALESCE(crm_settings.value -> '$.windowFor', '[]'))), updated_by = excluded.updated_by, updated_at = excluded.updated_at
+      ON CONFLICT(key) DO UPDATE SET value = json_set(excluded.value, '$.windowFor', json(COALESCE(crm_settings.value -> '$.windowFor', '[]')), '$.gptFor', json(COALESCE(crm_settings.value -> '$.gptFor', '[]'))), updated_by = excluded.updated_by, updated_at = excluded.updated_at
       WHERE ?4 IS NULL OR crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(value), user.email, at, data.version ?? null),
     trackActivity(env.DB, 'staff', user, 'Changed ApplyJet settings', 'applydesk', at, { afterWrite: true, details: { before: applydeskSettingsLog(before), after: applydeskSettingsLog(value) } }),
   ]);
@@ -351,20 +353,22 @@ async function applydeskSettingsSave(request, env, user) {
   return applydeskSettingsView(env);
 }
 
-// The customers whose real forms the ApplyJet window on the team's computers may fill in (window-link.mjs): nobody, until an owner puts one on the list. Only this
-// changes the list, in the database itself, so that no other save brings back a customer who was just taken off.
-async function applydeskWindowFor(request, env, user) {
+// Two lists of customers, with nobody on them until an owner puts one there. windowFor: whose real forms the ApplyJet window on the team's computers may fill in
+// (window-link.mjs). gptFor: whose confirmed facts may also go to OpenAI (agentRoster tells the computers). Only this changes a list, in the database itself, so that
+// no other save brings back a customer who was just taken off.
+const APPLYDESK_LISTS = { window: { list: '$.windowFor', log: 'ApplyJet window: switched real forms ' }, gpt: { list: '$.gptFor', log: 'Changed the engine settings: GPT (OpenAI) ' } };
+async function applydeskPutOn(request, env, user, { list, log }) {
   const db = env.DB, { customer, on } = await readJson(request, 2000), at = now();
   if (typeof customer !== 'string' || !customer || typeof on !== 'boolean') fail(422, 'Send customer, and on as true or false.');
   const found = await stmt(db, 'SELECT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting FROM candidates c WHERE c.id = ?', customer).first();
   if (!found) fail(404, 'No customer has this ID.');
   if (on && found.deleting) fail(409, BLOCK_DELETING);
   await batch(db, [
-    stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) SELECT 'applydesk', json_object('windowFor', json_array(?1)), ?2, ?3 WHERE ?4 OR EXISTS (SELECT 1 FROM crm_settings WHERE key = 'applydesk')
-      ON CONFLICT(key) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at, value = json_set(crm_settings.value, '$.windowFor',
-        json((SELECT json_group_array(value) FROM (SELECT value FROM json_each(crm_settings.value, '$.windowFor') WHERE value <> ?1 UNION ALL SELECT ?1 WHERE ?4))))
-      WHERE ?4 <> EXISTS (SELECT 1 FROM json_each(crm_settings.value, '$.windowFor') WHERE value = ?1)`, customer, user.email, at, Number(on)),
-    trackActivity(db, 'staff', user, 'ApplyJet window: switched real forms ' + (on ? 'on' : 'off'), customer, at, { afterWrite: true, candidateId: customer })]);
+    stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) SELECT 'applydesk', json_set('{}', '${list}', json_array(?1)), ?2, ?3 WHERE ?4 OR EXISTS (SELECT 1 FROM crm_settings WHERE key = 'applydesk')
+      ON CONFLICT(key) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at, value = json_set(crm_settings.value, '${list}',
+        json((SELECT json_group_array(value) FROM (SELECT value FROM json_each(crm_settings.value, '${list}') WHERE value <> ?1 UNION ALL SELECT ?1 WHERE ?4))))
+      WHERE ?4 <> EXISTS (SELECT 1 FROM json_each(crm_settings.value, '${list}') WHERE value = ?1)`, customer, user.email, at, Number(on)),
+    trackActivity(db, 'staff', user, log + (on ? 'on' : 'off'), customer, at, { afterWrite: true, candidateId: customer })]);
   return json({ customer, on });
 }
 
@@ -454,9 +458,9 @@ async function applydeskDeclineMany(request, db, user) {
       stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?2, decline_reason = COALESCE(decline_reason, ?3) WHERE id IN (SELECT value FROM json_each(?1)) AND decision = 'pending' AND closed_at IS NULL
         AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'ready-to-decide' AND (q.taken_by IS NULL OR q.taken_by = ?4 OR q.taken_at <= ?5) AND ${QUEUE_SHOWN})
         RETURNING id`, JSON.stringify(good), at, reason, user.email, takeCutoff()),
-      stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id)
-        SELECT l.value ->> 'track', ?3, ?4, ?5, l.value ->> 'action', l.value ->> 'role', ?2, l.value ->> 'customer' FROM json_each(?1) l JOIN matches m ON m.id = l.value ->> 'role' WHERE ${mine}`,
-      JSON.stringify(lines), at, user.isAgent ? 'agent' : 'staff', user.id, user.email),
+      stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
+        SELECT l.value ->> 'track', ?3, ?4, ?5, l.value ->> 'action', l.value ->> 'role', ?2, l.value ->> 'customer', ?6 FROM json_each(?1) l JOIN matches m ON m.id = l.value ->> 'role' WHERE ${mine}`,
+      JSON.stringify(lines), at, user.isAgent ? 'agent' : 'staff', user.id, user.email, user.computer ? JSON.stringify({ computer: user.computer }) : null),
       stmt(db, `UPDATE applydesk_queue SET state = 'closed', decided_by = ?3, decided_at = ?2, state_at = ?2, updated_at = ?2 WHERE match_id IN (SELECT value FROM json_each(?1)) AND state = 'ready-to-decide'
         AND EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND ${mine})`, JSON.stringify(good), at, user.email),
     ]);
@@ -1449,9 +1453,9 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     if (request.method === 'PUT') return applydeskSettingsSave(request, env, user);
     fail(405, 'Use GET or PUT for the ApplyJet settings.');
   }
-  if (url.pathname === '/api/staff/applydesk/window') {
-    if (request.method !== 'PUT') fail(405, 'Use PUT to switch the real forms of a customer.');
-    return applydeskWindowFor(request, env, user);
+  if (url.pathname === '/api/staff/applydesk/window' || url.pathname === '/api/staff/applydesk/gpt') {
+    if (request.method !== 'PUT') fail(405, 'Use PUT to switch this for a customer.');
+    return applydeskPutOn(request, env, user, APPLYDESK_LISTS[url.pathname.slice('/api/staff/applydesk/'.length)]);
   }
   const decide = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/decide$/);
   if (decide) {

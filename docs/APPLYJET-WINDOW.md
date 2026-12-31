@@ -1,7 +1,7 @@
 # The ApplyJet window
 
-One window on a computer of the team for all customers. Every customer has a browser of their own that stays signed in, and the forms of employers
-are filled in while you watch. The work asked for by Akshay on 28 December 2026: "logins can be saved for multiple people, even multiple LinkedIn accounts".
+The ApplyJet app in a window of its own on a computer of the team. It is the same app as on a phone, with the same rooms ([APPLYJET-APP.md](APPLYJET-APP.md)). Here stands what only a computer has:
+a browser of their own for each customer that stays signed in, the forms that fill themselves in while you watch, and Pause for this computer.
 
 **Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and twelve made-up employers
 (`--practice`). For real customers it was tried on 31 December 2026 with two open forms of real employers (Teamtailor and Workable), up to Submit and never over it: 2 to 30 seconds each,
@@ -10,15 +10,21 @@ and at most two questions for a person. The forms of eight more job sites were r
 
 ## Open it
 
-`gradharbour open`, or **ApplyJet** in the Start menu of Windows. **Practice**, under the customers, opens a second window with made-up customers and employers: nothing is sent to anybody
-(`gradharbour open --practice` does the same). [Try the whole way](#try-the-whole-way) there first.
-It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install.
+`gradharbour open`, or **ApplyJet** in the Start menu of Windows. It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install. It also opens by itself, once, when a
+role is approved whose form begins here (`fill` in `pc.py`). Whoever closes it is left alone until the next role is approved.
 
-**No form yet?** The window says what comes first for this customer, in the order in which it happens: 1. the facts for the CV confirmed, 2. the CVs written (by themselves), 3. the roles approved, which needs their CV,
-4. real forms switched on (an owner). Each button opens Operations where the next press is: **Confirm** under the facts, **Approve** in the Apply queue of this customer, **Switch on** in their settings. The blue one is next.
-It also says how many roles are on a job site such as LinkedIn: those never come into the window. After that the form of each role is filled in by itself (below). Whoever comes back to the window from Operations sees it at once; the arrow at the top right looks again too.
+| At the top | What it is |
+| --- | --- |
+| The words beside the dot | What this computer does just now: fills in a form, writes a CV, waits, or is paused |
+| **Pause**, **Start** | For both halves: the program that writes the CVs, and the forms. After Pause no form begins and the ones at work stop; what stands in them stays, and Start goes on with them. A pause that was pressed in Operations or on a phone is seen here within seconds, and only lifted there |
+| The phone | A picture for the camera of your phone: the same app there, after your log-in |
+| The three dots | Operations, your alerts, the computers, the AI for the forms, and **Practice**: a second window with made-up customers and employers, where nothing is sent to anybody (`gradharbour open --practice`). [Try the whole way](#try-the-whole-way) there first |
+
+**No form yet?** The card of the job says what comes first, and has the button for it: the facts confirmed, the CV written, **Approve**, and real forms switched on by an owner.
 
 ## Many accounts, side by side
+
+**Customers** > the customer > the round button **The browser of …** at the top.
 
 | What | How |
 | --- | --- |
@@ -33,35 +39,35 @@ come from. So: one customer always on the same computer where possible, and the 
 
 ## By hand, or at work
 
-One Chrome is opened in one of two ways, never both at once.
+Every customer has two browsers, each with a folder of its own. Both can stand open at the same time, and those of other customers beside them.
 
 | | By hand | At work |
 | --- | --- | --- |
-| For | Signing in; LinkedIn, Indeed, Glassdoor always; anything else | The form of an employer |
+| For | Signing in; LinkedIn, Indeed, Glassdoor always; a job page, Gmail, anything else | The forms of employers |
 | Who moves the mouse | A person | The program fills in, a person can take over at any moment |
 | Connected program | None | Ours alone, through a pipe. No open port |
+| Where it stands (Windows) | Beside the app | Out of sight, where it never takes the keyboard. **Open the form** brings the page beside the app: the app on the left, the form on the right (`screen.py`). On a Mac or Linux it opens in sight |
 
-When a form begins, a browser that is open by hand is closed first, politely. When something in it asks a question it stays, and the window says so.
+A browser at work closes a minute after its last form. When something in it asks a question it stays, and the window says so.
 
 ## Filling in forms
 
-**By itself, after Approve.** When somebody approves a role in Operations, its form begins on a computer of the team within about two minutes, and stops at Submit:
+**By itself, after Approve.** Somebody approves a CV, at this computer, on a phone or in Operations, or the door "85+ goes to the form" does it. A few seconds later its form begins on a computer of the team, and stops at Submit:
 
 | | |
 | --- | --- |
-| For whom | Customers whose real forms are switched on, while their service runs. Never a job site, never a CV under 85 on ATS Hound (nobody can start that one either). A CV without this score begins only when a person presses Start |
+| For whom | Customers whose real forms are switched on, while their service runs. Never a job site, and never a CV under 85 on ATS Hound: nobody can start that one either |
 | Which computer | Any computer of the team that is on and not paused, whoever approved. The first one has it; a form that stands open on one computer begins on no other. Its AI does not have to be logged in: then a person gets the questions |
-| The window is closed | It opens by itself when a role is approved (`fill` in `pc.py`), once. Whoever closes it is left alone until the next role is approved |
-| How many | One form for each customer at a time, and up to five of one customer that wait for Submit or an answer (`MOST_OPEN` in `work.js`). The next one begins when one of them is sent |
-| Not by itself | A form that a person stopped, one where something went wrong, one whose question waits for its answer, and while somebody has the customer's browser open by hand |
+| How many at once | One form for each customer at a time, up to three customers side by side. How many stand open goes by the memory that is free: two on a small computer, eight on a large one (`most` in `desk.py`). Each customer has a turn before anybody has a second one |
+| When there is no room | The page of a question closes after 15 seconds while others wait. Its answers are kept, and after the answer it opens again and is filled in again in seconds. A page that waits for Submit or a human check never closes by itself |
+| How many wait | Up to five forms of one customer (`MOST_OPEN` in `work.js`). The next one begins when one of them is sent. A human check of one form does not hold up the customer's others, and trouble of one customer nobody else's |
+| Not by itself | A form that a person stopped, and one where something went wrong. Everything else goes on after a restart of the window |
 
-The Apply queue says it at the role: "A computer of the team fills in this form by itself", or that no computer is on.
-
-**Start all** does the same by hand. One form for each customer at a time, three customers side by side (`SLOTS` in `desk.py`). What each card says:
+**Open the form** in the rooms shows one form: who it is for, what it needs from you, **Go on**, **Stop**, **Next**, what it filled in, and every step. After you pressed Submit it says **Sent**, and the next form that waits for you is there. The words:
 
 | Word | What it means |
 | --- | --- |
-| Working | It fills in. **Stop** stops at once, what stands there stays |
+| Filling in | **Stop** stops at once, what stands there stays |
 | Question | Nobody knows the answer: not the saved details, not an earlier answer, and the AI found no proof in the facts. Asked once for all forms of the customer, today and later |
 | Your turn | A code from an email, a human check (CAPTCHA) in front of the form, an account or a sign-in. Do it in the browser of the customer, and the form goes on by itself |
 | Submit it | Everything is filled in. Read it and press Submit yourself. The window sees the thank-you page and says **Sent**. When the form has a human check of its own, that is left for you too: read first, then do the check and press Submit, one right after the other. The tick is good for about two minutes |
@@ -74,11 +80,14 @@ The Apply queue says it at the role: "A computer of the team fills in this form 
 asked once, and a name of one word asks for the last name. `00353 85 …` and `+353 (0)85 …` go into a form as `+353 85 …`. A mobile number as people in Ireland write it (`085 …`) counts as Irish when the
 customer lives in a town in Ireland (`server/applydesk-forms.mjs`).
 
+**Another person's address.** When the page is signed in as somebody else, and their email address stands in the form, it stops: "Another email address stands in this form". Sign out there, then **Go on**. Papers that GradHarbour sends
+carry the customer and the role they are for; with any other name nothing is filled in.
+
 **What it filled in** shows every answer and where it comes from: the saved details, you, or the AI with the line of the facts that proves it.
 
 ## Any AI
 
-**AI** at the top of the window chooses who answers what the saved details do not say. The choice and the keys belong to this computer.
+**AI for the forms**, under the three dots, chooses who answers what the saved details do not say. The choice and the keys belong to this computer.
 
 | AI | How it is connected | Real customers |
 | --- | --- | --- |
@@ -94,16 +103,8 @@ customer lives in a town in Ireland (`server/applydesk-forms.mjs`).
 
 ## CV and prompts
 
-The card **CV and prompts** at each customer shows what the next CV and the answers follow:
-
-| Row | What it shows | Its button |
-| --- | --- | --- |
-| CV template | The template of this customer, and how the CV is written when it comes from an inspiration CV | **Change** opens this customer's CVs in Operations |
-| Inspiration CV | | **Add** opens the templates in Operations, where a Word file or a PDF of a CV that you like is read |
-| Prompts | The five texts, ours or those of the team | **Change** opens them in Operations |
-
-Everything is changed in one place, in Operations, so it is the same on every computer and can be done from a phone or an iPad too. The buttons open the browser of the person at the
-computer, never a customer's. The card looks again when you come back to the window. More: [OPERATIONS.md](OPERATIONS.md).
+The template of a customer, the CV that inspires it and the five prompts are changed in one place, in Operations, so they are the same on every computer and can be changed from a phone too. From the app: **Customers** > the
+customer > **CVs** > **Template**. It opens in the browser of the person at the computer, never in a customer's. More: [OPERATIONS.md](OPERATIONS.md).
 
 ## The link to Operations
 
@@ -115,8 +116,10 @@ While the window is open, Operations shows its forms at the top of the **Apply q
 | A question | Answered in Operations or in the window, whichever is first. The form goes on by itself, and the window says who answered. An answer from the window is saved in Operations too, and one from another form is used at once |
 | A practice form | Says **Practice**. It is gone after a day |
 | No connection | The window goes on working, says so, and tells Operations later |
+| The numbers of today | For every customer: adverts judged, CVs written, how many of them are good enough, approved, declined and sent (`GET /api/agent/window/day`) |
+| Deciding, facts, questions | The same as in Operations, in the name of the person of this computer ([COMPUTERS.md](COMPUTERS.md#what-the-app-may-do-for-its-person)) |
 
-**Real roles.** Only of the customers whom an owner switched on, one by one: Control > the customer > Settings > **Real forms in the ApplyJet window** (`PUT /api/staff/applydesk/window`; the list is `windowFor`,
+**Real roles.** Only of the customers whom an owner switched on, one by one: in the app at the tile of the customer, under **Goals and rules** or **Jobs**, or in Control > the customer > Settings (`PUT /api/staff/applydesk/window`; the list is `windowFor`,
 empty by itself). Nobody can switch everybody on at once. Control > Defaults says for how many customers it is on. For them the window lists the roles that are ready to
 apply, have a CV and go through the employer's own form. A role of anybody else is refused, whatever a computer asks for: its list, its details, its CV and letter, its answers and a live view.
 Opening one takes it for the person of that computer, as **Take** does. Its questions go to "Forms ask for an answer", its state to the Apply queue, and **Applied** is written when the
@@ -169,7 +172,7 @@ that is made from the token and our own key. Who is no owner or admin any more h
 
 With a made-up employer, in about three minutes. It needs a computer of the team that is on.
 
-1. On that computer: **ApplyJet**, then **Practice**. Choose **Eva Example**, then **Larkspur Mills**, and press **Start**. The form fills itself in and waits, because its human check and Submit are a person's.
+1. On that computer: **ApplyJet**, the three dots, then **Practice**. Find **Eva Example**, **Larkspur Mills** in room 1 and press **Write a CV**, then **Approve** in room 2. The form fills itself in and waits, because its human check and Submit are a person's.
 2. After about half a minute the alert is there: an email, and one on your phone or on Telegram when you set that up. Press its button and log in.
 3. The form stands on your phone, live. Read it, tap the box **I am a person**, then **Submit application**. The window says **Sent**. Nothing went to anybody.
 
@@ -209,6 +212,7 @@ where the ApplyJet window is closed. We build nothing for it.
 
 - The window answers this computer only (`127.0.0.1`), under one exact address. The address that opens it works once and gives a key that no other page can read. Orders from another page are refused.
 - Only a short list of orders goes to a browser at work (`ORDERS` in `desk.py`). The store of cookies and passwords is not among them. LinkedIn, Indeed and Glassdoor are refused there too.
+- What the app asks of GradHarbour goes through the program with the key of this computer, in the name of its person, and only to the places that the app needs ([COMPUTERS.md](COMPUTERS.md#what-the-app-may-do-for-its-person)).
 - The names of the folders and `desk.json` say nothing about who a customer is. Nothing is written into a log.
 - A customer who is off GradHarbour's list for 14 days: their browser is deleted, also when nobody opens the window. `gradharbour remove`, or a key that is gone, deletes all of them.
 - Saved passwords are Chrome's own, locked with the account of the person at this computer. So that computer needs a password of its own and its disk encrypted.
@@ -223,13 +227,16 @@ where the ApplyJet window is closed. We build nothing for it.
 | `applyjet/gradharbour/window/work.js` | One form from the first page to the last |
 | `applyjet/gradharbour/window/link.js` | Tells Operations how far each form is, and brings the answers |
 | `applyjet/gradharbour/window/look.js` | The live view, the computer's half. The phone's half: `dist/staff-live-look.js` |
+| `applyjet/gradharbour/window/form.js` | One form in the app: what it needs, what was filled in, its page beside the app or as a picture |
+| `applyjet/gradharbour/window/practice.js` | What GradHarbour would answer, for the made-up customers of Practice |
+| `applyjet/gradharbour/screen.py` | Where the windows stand, and how much memory is free |
 | `applyjet/gradharbour/minds.py`, `window/mind.js` | The AIs, their test, the keys, the choice |
 | `server/window-link.mjs` | The server's half of the link. Tables `window_forms`, `window_looks`. `GET /api/agent/window/writing?person=` gives the card CV and prompts, read only and without drafts |
 | `server/push.mjs`, `dist/staff-worker.js` | Alerts on phones, tablets and computers. Table `push_devices` |
 | `server/telegram.mjs` | Alerts on Telegram and by email, and what each person hears of. Table `staff_alerts` |
 | `dist/staff-phone.js` | The window **Your alerts** |
 | `dist/staff-window.js` | "On the computers" in the Apply queue |
-| `applyjet/gradharbour/window/window.js`, `.css`, `index.html` | What you see. The look is that of Operations ([LOOK.md](LOOK.md)) |
+| `applyjet/gradharbour/window/window.js`, `.css`, `index.html` | The app itself is the website's (`dist/staff-app*.js`, packed along). These add what only a computer has |
 | `applyjet/gradharbour/window/people.json` | The three made-up customers |
 | `window/engine.js`, `logo.png`, `practice/` | Not in the repository: `server/pack-computers.mjs` puts them into the program from the website's own files |
 
@@ -240,7 +247,7 @@ Checks, each of them with made-up people and without the internet:
 | `node server/check-apply-window.mjs` | The packed program with real browsers: 36 forms for three customers, accounts that stay, another AI, every size upright and sideways |
 | `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, the whole way from the email to Submit, an alert that opens its form after a log-in, a computer that is off |
 | `node server/check-your-alerts.mjs` | The window **Your alerts**: every button pressed, on a laptop and a phone, for an owner and an admin, and the words it says |
-| `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 15 forms, every box and file compared, Submit by a person, what is stored, a missing CV, one switched off, the program opened again |
+| `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 16 forms, every box and file compared, Submit by a person, what is stored, a missing CV, somebody else's address, papers of somebody else, one switched off, a pause and an approval from elsewhere, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
 | `python applyjet/tests/test_gradharbour_desk.py` and `test_gradharbour_minds.py` | The program behind the window, and the AIs |
 

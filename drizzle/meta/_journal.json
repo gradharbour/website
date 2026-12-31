@@ -519,6 +519,20 @@
       "when": 1802534400000,
       "tag": "0076_person_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1802620800000,
+      "tag": "0077_linkedin",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1802707200000,
+      "tag": "0078_app_numbers",
+      "breakpoints": true
     }
   ]
 }

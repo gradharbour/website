@@ -151,6 +151,8 @@ const OPS = {
     const [{ order }] = rows("INSERT INTO engine_orders (candidate_id, kind, match_id, asked_by, asked_at, expires_at) VALUES (?, 'answers', ?, 'owner@example.com', ?, ?) RETURNING id AS 'order'", id, match, now(), new Date(Date.now() + 360000).toISOString());
     sql.prepare('INSERT INTO engine_order_papers (order_id, candidate_id, ask_json) VALUES (?, ?, ?)').run(order, id, JSON.stringify({ ids: questions.map((_, n) => match + '-q' + (n + 1)) }));
   },
+  // LinkedIn for a customer (server/linkedin.mjs), as a person of the team uses it: the path behind /api/staff/linkedin/.
+  async linkedin({ method, path, data }) { return site(method, '/api/staff/linkedin/' + path, owner, data); },
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
   // Operations > Control > CV and prompts: a draft, and the owner publishes it (number: an earlier version again, 0 is the standard).
   async rules({ kind, text, number }) {

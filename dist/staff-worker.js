@@ -16,15 +16,16 @@ async function tell() {
     : !now.count ? ['Alerts work on this device', 'No form waits just now.']
       : now.count > 1 ? [now.count + ' forms wait for a person', 'The first one: ' + now.company]
         : [now.company + ' ' + WORDS[kind][0], WORDS[kind][1]];
-  await self.registration.showNotification(title, { body, tag: 'forms', renotify: true, icon: '/favicon-192.png', data: { url: '/staff#apply-queue' + (now?.id ? '?live=' + now.id : '') } });
+  await self.registration.showNotification(title, { body, tag: 'forms', renotify: true, icon: '/favicon-192.png', data: { url: '/staff/app#' + (now?.id ? 'form/' + now.id : 'turn') } });
 }
 self.addEventListener('push', (event) => event.waitUntil(tell()));
 
+// The ApplyJet app opens the form (staff-app.js). Where it is open already it comes to the front; a page of Operations stays as it is, somebody may be writing there.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil((async () => {
     const url = new URL(event.notification.data.url, self.location.origin).href;
-    const open = (await self.clients.matchAll({ type: 'window' })).find((page) => new URL(page.url).pathname === '/staff');
+    const open = (await self.clients.matchAll({ type: 'window' })).find((page) => new URL(page.url).pathname === '/staff/app');
     if (!open) return self.clients.openWindow(url);
     await open.focus();
     return open.navigate(url);

@@ -1,9 +1,10 @@
-"""The ApplyJet window (gradharbour/desk.py) without a browser: whose browser stays, what the window may ask, and what is deleted. With real browsers and
-the made-up employers: node server/check-apply-window.mjs of the website.
+"""The ApplyJet app on a computer (gradharbour/desk.py, screen.py) without a browser: whose browser stays, what the window may ask, where windows stand, and what is
+deleted. With real browsers and the made-up employers: node server/check-apply-window.mjs of the website.
 
   python tests/test_gradharbour_desk.py [name of a test ...]
 """
 import contextlib
+import http.client
 import http.server
 import json
 import os
@@ -22,7 +23,9 @@ from test_gradharbour_run import base  # noqa: E402
 
 import desk  # noqa: E402
 import pc  # noqa: E402
+import screen  # noqa: E402
 
+CLOSED = {"hand": False, "work": False}
 PEOPLE = [{"candidateId": "c-nora", "name": "Nora Byrne", "email": "nora@example.com", "applicationEmail": "nora.jobs@example.com"}, {"candidateId": "c-omar", "name": "", "email": "omar@example.com"}]
 
 
@@ -33,22 +36,28 @@ class Window(unittest.TestCase):
         env = unittest.mock.patch.dict(os.environ, {"GRADHARBOUR_HOME": folder.name, "USERPROFILE": folder.name, "HOME": folder.name})
         env.start()
         self.addCleanup(env.stop)
+        for what, name in ((desk.webbrowser, "open"), (pc, "launch")):          # no test opens the browser of whoever sits here, or starts a program that stays
+            real = unittest.mock.patch.object(what, name, side_effect=AssertionError(f"{name} in a test"))
+            real.start()
+            self.addCleanup(real.stop)
         self.home, self.people, self.told, self.site = pathlib.Path(folder.name), list(PEOPLE), [], {}
         test = self
 
         class Site(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path.startswith("/api/agent/window"):
+                if self.path.startswith(("/api/agent/window", "/api/agent/as/")):
                     return self.window()
                 self.send_response(200 if self.path == "/api/agent/roster" and test.people is not None else 401)
                 self.end_headers()
                 self.wfile.write(json.dumps({"people": test.people}).encode())
 
             def do_POST(self):
-                self.window(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.window(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "null"))
+            do_PUT = do_PATCH = do_DELETE = do_POST
 
             def window(self, body=None):
-                test.told.append((self.path.removeprefix("/api/agent/window"), body))
+                as_person = self.path.startswith("/api/agent/as/")          # told with its method: a person changes things there
+                test.told.append((f"{self.command} {self.path.removeprefix('/api/agent/as/')}" if as_person else self.path.removeprefix("/api/agent/window"), body))
                 status, said = test.site.get(test.told[-1][0], (404, {"error": "Not found."}))
                 self.send_response(status)
                 self.end_headers()
@@ -68,9 +77,17 @@ class Window(unittest.TestCase):
             self.addCleanup(key.stop)
 
     def fill(self, *people):
-        """A browser that somebody signed in."""
+        """Both browsers of a customer, signed in."""
         for one in people:
-            pc.write(self.home / "people" / desk.short(one) / "Default" / "Cookies", "made up")
+            for use in desk.USES:
+                pc.write(desk.Shelf(self.home).where(desk.short(one), use) / "Default" / "Cookies", "made up")
+
+    def folders(self):
+        return {x.name for x in (self.home / "people").iterdir()}
+
+    @staticmethod
+    def both(*people):
+        return {desk.short(one) + end for one in people for end in ("", "-work")}
 
     def test_real_customers(self):
         """the customers of the list, with the address they apply with. No form of theirs can be filled in here yet"""
@@ -78,11 +95,12 @@ class Window(unittest.TestCase):
         self.addCleanup(window.server.server_close)
         self.addCleanup(window.server.shutdown)
         said = window.state()
-        self.assertEqual([(p["name"], p["email"], p["roles"], p["open"]) for p in said["people"]], [("Nora Byrne", "nora.jobs@example.com", [], None), ("omar@example.com", "omar@example.com", [], None)])
-        self.assertFalse(said["practice"])
+        self.assertEqual([(p["name"], p["email"], p["roles"], p["open"], p["kept"]) for p in said["people"]], [("Nora Byrne", "nora.jobs@example.com", [], CLOSED, False), ("omar@example.com", "omar@example.com", [], CLOSED, False)])
+        self.assertEqual((said["practice"], said["name"], said["url"]), (False, "desk", self.box.state["url"]))
         self.assertEqual([s["key"] for s in said["sites"]][:3], ["linkedin", "indeed", "job-email"])
         for what, data in (("role", None), ("answers", {"person": "c-nora", "role": "x"}), ("hand", {"person": "c-nora", "site": "https://evil.example"}), ("hand", {"person": "somebody", "site": "linkedin"}),
-                           ("signed", {"person": "c-nora", "site": "evil", "yes": True}), ("cdp", {"person": "c-nora", "messages": [{"id": 1, "method": "Target.getTargets"}]}), ("rm", {})):
+                           ("signed", {"person": "c-nora", "site": "evil", "yes": True}), ("cdp", {"person": "c-nora", "messages": [{"id": 1, "method": "Target.getTargets"}]}), ("shut", {"person": "c-nora"}),
+                           ("shut", {"person": "c-nora", "use": "both"}), ("place", {"person": "somebody", "how": "front"}), ("day", {"what": "sleep"}), ("rm", {})):
             with self.assertRaises(desk.Busy, msg=what):
                 window.role("c-nora", "x") if what == "role" else window.do(what, data)
         window.do("signed", {"person": "c-nora", "site": "linkedin", "yes": True})
@@ -92,6 +110,8 @@ class Window(unittest.TestCase):
             self.assertNotIn(word, text)
         window.do("signed", {"person": "c-nora", "site": "linkedin", "yes": False})
         self.assertEqual(json.loads((self.home / "desk.json").read_text()), {})
+        self.fill("c-nora")
+        self.assertEqual([p["kept"] for p in window.state()["people"]], [True, False])             # there is something to delete
 
     def desk(self, practice=False):
         window = desk.Desk(self.box)
@@ -121,6 +141,54 @@ class Window(unittest.TestCase):
             window.role("c-nora", "m-1")
         with self.assertRaisesRegex(desk.Busy, "not on the list"):
             window.role("c-omar", "m-1")                         # the role of another customer
+
+    def test_whose_papers(self):
+        """what goes into a form says whose it is. The papers of another customer, or of another role, are never used"""
+        role, answer = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}, {"fields": [], "facts": {"facts": "- Python"}}
+        self.site[""] = (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}, {"id": "c-omar", "roles": [{**role, "id": "m-2"}]}]})
+        window = self.desk()
+        for whose in ({"customer": "c-omar", "role": "m-1"}, {"customer": "c-nora", "role": "m-2"}, {}, "c-nora"):
+            self.site["/roles/m-1/open"] = (200, {**answer, "whose": whose})
+            with self.assertRaisesRegex(desk.Busy, "papers of somebody else") as said:
+                window.role("c-nora", "m-1")
+            self.assertEqual(said.exception.status, 424)         # the page says it also of a form that began by itself
+        self.assertEqual(window.papers, {})                      # and no question is answered from them
+        self.site["/roles/m-1/open"] = (200, {**answer, "whose": {"customer": "c-nora", "role": "m-1"}})
+        self.assertEqual(window.role("c-nora", "m-1")["fields"], [])
+        self.assertEqual(window.papers, {("c-nora", "m-1"): {"facts": "- Python"}})
+        self.assertEqual(window.answers("c-omar", {"role": "m-2"}), {"answers": [], "why": "The facts of this customer are not confirmed yet."})
+
+    def test_as_the_person(self):
+        """what the app asks of GradHarbour goes there with its method, its body and the computer's key, and the answer comes back, a refusal with its own words and number"""
+        window = self.desk()
+        self.site.update({"GET app": (200, {"customers": []}), "GET apply-queue?customer=c-nora": (200, {"items": []}), "PUT app/rooms": (200, {"changed": 1}), "DELETE engine/orders/o-1": (200, {}),
+                          "POST apply-queue/m-1/decide": (409, {"error": "Somebody decided it already."}), "GET cvs/v-1/word": (200, b"PK made up")})
+        self.assertEqual(window.do("as", {"method": "GET", "path": "app"}), {"customers": []})
+        self.assertEqual(window.do("as", {"method": "GET", "path": "apply-queue?customer=c-nora"}), {"items": []})
+        self.assertEqual(window.do("as", {"method": "PUT", "path": "app/rooms", "body": {"goal": 5}}), {"changed": 1})
+        self.assertEqual(self.told[-1], ("PUT app/rooms", {"goal": 5}))
+        window.do("as", {"method": "DELETE", "path": "engine/orders/o-1"})
+        with self.assertRaisesRegex(desk.Busy, "Somebody decided it already") as said:
+            window.do("as", {"method": "POST", "path": "apply-queue/m-1/decide", "body": {"decision": "approve"}})
+        self.assertEqual(said.exception.status, 409)
+        many = len(self.told)
+        for path in ("../window", "app/../../window", "app/%2e%2e/%2E%2e/window", "app/.%2e/x", "/app", "//evil.example/app", "https://evil.example/app", "app#x", "app?a=<b>", "app\nx", "", None, 7):
+            with self.assertRaisesRegex(desk.Busy, "not on the list", msg=str(path)):
+                window.do("as", {"method": "GET", "path": path})
+        for method in ("HEAD", "get", "TRACE", None):
+            with self.assertRaises(desk.Busy, msg=str(method)):
+                window.do("as", {"method": method, "path": "app"})
+        self.assertEqual(len(self.told), many)                   # nothing of that left this computer
+        # A file goes to the page as it is. Only our own page gets it: the right name of this computer, and the key it was given.
+        def got(path, **head):
+            line = http.client.HTTPConnection(window.host, timeout=20)
+            self.addCleanup(line.close)
+            line.request("GET", path, headers={"Cookie": "desk=" + window.key, **head})
+            answer = line.getresponse()
+            return answer.status, answer.read()
+        self.assertEqual(got("/as?path=cvs%2Fv-1%2Fword"), (200, b"PK made up"))
+        self.assertEqual([got("/as?path=" + path)[0] for path in ("cvs%2Fv-2%2Fword", "..%2Fwindow", "%252e%252e%2Fwindow")], [404, 409, 409])
+        self.assertEqual([got("/as?path=cvs%2Fv-1%2Fword", **head)[0] for head in ({"Cookie": "desk=x"}, {"Host": "evil.example"})], [403, 403])
 
     def test_link(self):
         """what the window tells Operations: practice always says that it is practice, and a computer without a connection goes on working"""
@@ -152,18 +220,156 @@ class Window(unittest.TestCase):
         own = practice.do("writing", {"person": "practice-eva"})
         self.assertEqual((own["template"]["name"], [(p["label"], p["number"]) for p in own["prompts"]]), ("GradHarbour", [(x, 0) for x in desk.PROMPTS.values()]))
         self.assertTrue(all(len(p["text"]) > 200 for p in own["prompts"]))
-        base, went = self.box.state["url"] + "/staff#", []
+        base, went = self.box.state["url"] + "/staff", []
+        places = ("control?view=rules", "control?view=rules&page=templates", "customers?customer=c-nora&tab=resume&job=m-1", "customers", "your-alerts", "apply-queue?live=0a-1")
         with unittest.mock.patch.object(desk.webbrowser, "open", lambda url: went.append(url) or True):
-            for page in ("prompts", "templates", "customer", "switch", "facts", "roles"):
-                window.do("operations", {"person": "c-nora", "page": page})
-            for bad in ({"person": "c-nora", "page": "https://evil.example"}, {"person": "c-nora"}, {"person": "x&y", "page": "customer"}):
-                with self.assertRaises(desk.Busy):
-                    window.do("operations", bad)
+            for place in ("", *places):
+                window.do("operations", {"place": place})
+            for bad in ("https://evil.example", "//evil.example", "control?view=<b>", "Control", "control/../x", "javascript:x", None, 1):
+                with self.assertRaisesRegex(desk.Busy, "not on the list", msg=str(bad)):
+                    window.do("operations", {"place": bad})
             self.box.note(url=None)
             with self.assertRaisesRegex(desk.Busy, "not connected"):
-                window.do("operations", {"person": "c-nora", "page": "prompts"})
-        self.assertEqual(went, [base + "control?view=rules", base + "control?view=rules&page=templates", base + "customers?customer=c-nora&tab=resume",
-                                base + "control?settings=c-nora", base + "customers?customer=c-nora&tab=details&part=facts", base + "apply-queue?customer=c-nora"])
+                window.do("operations", {"place": "customers"})
+        self.assertEqual(went, [base, *(base + "#" + place for place in places)])
+
+    def test_addresses(self):
+        """a page that a person opens is on the web, over https, and carries no name and no password. Practice has its own made-up sites on this computer beside that"""
+        window, practice, went = self.desk(), self.desk(True), []
+        with unittest.mock.patch.object(desk.webbrowser, "open", lambda url: went.append(url) or True):
+            for url in ("https://jobs.example.com/1?a=b#c", "https://www.linkedin.com/in/nora"):
+                self.assertEqual(window.do("open", {"url": url}), {"ok": True})
+            practice.do("open", {"url": "http://aldermoor.localhost:8123/job"})
+            for bad in ("http://jobs.example.com/", "http://aldermoor.localhost:8123/job", "https://nora:secret@jobs.example.com/", "https://jobs.example.com@evil.example/", "file:///C:/x", "javascript:alert(1)", "chrome://settings", "https://", "https:///x", "jobs.example.com",
+                        "https://jobs.example.com/" + "x" * 3000, "", None, 5):
+                for what in ("open", "hand"):
+                    with self.assertRaisesRegex(desk.Busy, "can not be opened", msg=f"{what} {bad}"):
+                        window.do(what, {"person": "c-nora", "url": bad})
+            for bad in ("http://localhost.evil.example/", "http://jobs.example.com/", "http://127.0.0.1:8123/"):
+                with self.assertRaisesRegex(desk.Busy, "can not be opened", msg=bad):
+                    practice.do("open", {"url": bad})
+        self.assertEqual(went, ["https://jobs.example.com/1?a=b#c", "https://www.linkedin.com/in/nora", "http://aldermoor.localhost:8123/job"])
+
+    def test_day(self):
+        """what the program that runs all day does, from what it writes down itself, and the buttons Start and Pause: a file each, that it looks for"""
+        window, there = self.desk(), lambda: {x for x in ("paused", "wake", "stopped") if (self.home / x).exists()}
+        write = lambda ago, **what: pc.write(self.home / "now.json", json.dumps({"at": (pc.dt.datetime.now(pc.dt.timezone.utc) - pc.dt.timedelta(seconds=ago)).strftime("%Y-%m-%dT%H:%M:%SZ"), **what}))  # noqa: E731
+        self.assertEqual(window.day(), {"state": "off"})         # it never ran here
+        write(5, state="works", step="write", customer="c-nora")
+        self.assertEqual(window.state()["day"], {"state": "works", "step": "write", "customer": "c-nora"})
+        write(400, state="works", step="write")
+        self.assertEqual(window.day(), {"state": "off"})         # it ended without a word
+        pc.write(self.home / "now.json", "{")
+        self.assertEqual(window.day(), {"state": "off"})
+        write(5, state="waits")
+        self.assertEqual((window.do("day", {"what": "pause"}), there()), ({"day": {"state": "paused"}}, {"paused"}))
+        with unittest.mock.patch.object(pc, "launch") as began:
+            self.assertEqual((window.do("day", {"what": "start"}), there()), ({"day": {"state": "waits"}}, {"wake"}))
+            began.assert_not_called()                            # it runs already
+            (self.home / "wake").unlink()
+            window.do("day", {"what": "wake"})
+            self.assertEqual(there(), {"wake"})
+            (self.home / "now.json").unlink()
+            (self.home / "stopped").touch()
+            window.do("day", {"what": "start"})
+        began.assert_called_once_with("run")
+        self.assertNotIn("stopped", there())
+        practice, before = self.desk(True), there()
+        self.assertIsNone(practice.day())                        # nobody works all day for made-up customers
+        for what in ("pause", "start", "wake"):                  # and from there nobody pauses the work for the real ones
+            self.assertRaisesRegex(desk.Busy, "for real customers", practice.do, "day", {"what": what})
+        self.assertEqual(there(), before)
+
+    def test_how_many(self):
+        """as many forms open at once as this computer has memory for, and never more customers side by side than forms"""
+        window = self.desk()
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("GRADHARBOUR_MOST", None)
+            for free, most in ((None, 4), (500, 2), (899, 2), (900, 3), (1999, 3), (2000, 5), (3999, 5), (4000, 8), (30000, 8)):
+                with unittest.mock.patch.object(screen, "free", lambda free=free: free):
+                    self.assertEqual((window.most(), window.state()["slots"]), (most, min(3, most)), free)
+            os.environ["GRADHARBOUR_MOST"] = "6"
+            self.assertEqual(window.most(), 6)
+
+    def test_two_browsers(self):
+        """by hand a customer's Chrome is one as anybody starts it. At work it is another one, in another folder, that takes orders from this program alone and offers to keep no password"""
+        window, started, over = self.desk(), [], threading.Event()
+        self.addCleanup(over.set)
+
+        class Started:
+            pid = 1
+
+            def __init__(self, words, **_):
+                started.append(words)
+
+            def poll(self):
+                return None
+
+            def wait(self, *_):
+                over.wait(60)
+        with unittest.mock.patch.object(desk.subprocess, "Popen", Started), unittest.mock.patch.object(desk, "find_chrome", lambda: "chrome"), unittest.mock.patch.dict(os.environ):
+            os.environ.pop("GRADHARBOUR_HEADLESS", None)
+            window.do("hand", {"person": "c-nora", "site": "linkedin", "box": [413, 0, 1100, 860]})
+            window.do("hand", {"person": "c-nora", "url": "https://jobs.example.com/1"})
+            window.do("work", {"person": "c-nora"})
+            window.do("work", {"person": "c-nora"})              # it is open: nothing starts twice
+            self.assertEqual(window.state()["people"][0]["open"], {"hand": True, "work": True})
+            self.assertEqual(window.state()["people"][1]["open"], CLOSED)
+        self.assertEqual(len(started), 3)
+        site, page, work = started
+        self.assertEqual((site[0], site[-1], page[-1]), ("chrome", "https://www.linkedin.com/jobs/", "https://jobs.example.com/1"))
+        self.assertTrue({"--window-position=413,0", "--window-size=1100,860"} <= set(site))
+        for words in (site, page):
+            self.assertFalse([x for x in words if x.startswith(("--remote-debugging", "--headless", "--enable-automation", "--load-extension", *desk.LIGHT))])
+        self.assertTrue({"--remote-debugging-pipe", *desk.LIGHT} <= set(work))
+        self.assertFalse([x for x in work if x.startswith("--remote-debugging-port")])                 # no open port
+        folder = [next(x for x in words if x.startswith("--user-data-dir=")).partition("=")[2] for words in started]
+        self.assertEqual([pathlib.Path(x) for x in folder], [self.home / "people" / x for x in (desk.short("c-nora"), desk.short("c-nora"), desk.short("c-nora") + "-work")])
+        hand, at_work = (json.loads((pathlib.Path(x) / "Default" / "Preferences").read_text(encoding="utf-8")) for x in folder[1:])
+        self.assertEqual((hand.get("credentials_enable_service"), at_work["credentials_enable_service"]), (None, False))
+        self.assertIs(hand["signin"]["allowed"], False)
+        with self.assertRaises(desk.Busy):                       # nothing reaches the browser by hand
+            window.browser("c-nora", "hand").tell({"id": 1, "method": "Target.getTargets"})
+
+    def test_shut(self):
+        """closing says which of the two browsers. By hand it asks as a person does, and stays when something in it asks a question"""
+        window, asked = self.desk(), []
+        with unittest.mock.patch.object(desk.Chrome, "shut", lambda chrome, hard=False: asked.append((chrome.folder.name, hard)) or hard):
+            with self.assertRaisesRegex(desk.Busy, "asks a question"):
+                window.do("shut", {"person": "c-nora", "use": "hand"})
+            self.assertEqual(window.do("shut", {"person": "c-nora", "use": "work"}), {"ok": True})
+        self.assertEqual(asked, [(desk.short("c-nora"), False), (desk.short("c-nora") + "-work", True)])
+
+    def test_places(self):
+        """the window of a form comes beside the app, and goes out of sight again: always that of the right browser. Where this system can not do it, the app is told so and shows a picture"""
+        window, moved = self.desk(), []
+        self.assertEqual(window.do("place", {"how": "beside"}), {"box": None})                       # a test has no window of its own
+        self.assertEqual(window.do("place", {"how": "whole"}), {"ok": True})
+        window.shown, window.browser("c-nora", "work").child = unittest.mock.Mock(pid=11), unittest.mock.Mock(pid=22)
+        with unittest.mock.patch.multiple(screen, beside=lambda pid: moved.append(("beside", pid)) or [413, 0, 1100, 860], **{x: lambda pid, x=x: moved.append((x, pid)) for x in ("front", "quiet", "whole")}):
+            self.assertEqual(window.do("place", {"how": "beside"}), {"box": [413, 0, 1100, 860]})
+            for how in ("front", "quiet"):
+                window.do("place", {"person": "c-nora", "how": how})
+                window.do("place", {"person": "c-omar", "how": how})                                 # has no browser open: nothing moves
+            window.do("place", {"how": "whole"})
+        self.assertEqual(moved, [("beside", 11), ("front", 22), ("quiet", 22), ("whole", 11)])
+
+    def test_screen(self):
+        """without a screen, or on another system, no window is moved or hidden, and nothing goes wrong. Out of sight is far to the left of every screen"""
+        with unittest.mock.patch.object(screen, "HIDDEN", False), unittest.mock.patch.object(screen, "user32", side_effect=AssertionError("asked for a window")):
+            self.assertEqual((screen.aside(), screen.beside(1), screen.front(1), screen.quiet(1), screen.whole(1)), (None, None, False, None, None))
+            self.assertIsNone(self.desk().state()["aside"])
+        with unittest.mock.patch.object(screen, "HIDDEN", True), unittest.mock.patch.object(screen, "edge", lambda: -1920):
+            x, _, width, _ = screen.aside()
+            self.assertLess(x + width, -1920 - 1000)
+        self.assertGreater(screen.free() or 1, 0)
+        with unittest.mock.patch.object(pc, "WINDOWS", False):
+            with unittest.mock.patch("builtins.open", unittest.mock.mock_open(read_data="MemTotal:  8000000 kB\nMemAvailable:  2048000 kB\n")):
+                self.assertEqual(screen.free(), 2000)
+            with unittest.mock.patch("builtins.open", side_effect=OSError):
+                self.assertIsNone(screen.free())                 # a Mac: nobody knows
+        asked = subprocess.run([sys.executable, "-X", "utf8", "-c", "import screen; print(screen.HIDDEN)"], cwd=pathlib.Path(desk.__file__).parent, env={**os.environ, "GRADHARBOUR_HEADLESS": "1"}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(asked.stdout.strip(), "False", asked.stderr)
 
     def test_awake(self):
         """the computer stays awake while the window says that a form is under way, and no longer than that"""
@@ -191,16 +397,16 @@ class Window(unittest.TestCase):
         self.assertEqual(seen[7:], ["alone"])
 
     def test_forget(self):
-        """a customer's browser is deleted whole, also when a helper of Chrome holds a file of it for some seconds more"""
+        """both browsers of a customer are deleted whole, also when a helper of Chrome holds a file of one for some seconds more"""
         self.fill("c-nora", "c-omar")
         here = self.desk()
-        held = open(self.home / "people" / desk.short("c-nora") / "held", "w")
+        held = open(self.home / "people" / (desk.short("c-nora") + "-work") / "held", "w")
         threading.Timer(2.5, held.close).start()
         self.assertEqual(here.do("forget", {"person": "c-nora"}), {"ok": True})
-        self.assertEqual({x.name for x in (self.home / "people").iterdir()}, {desk.short("c-omar")})
+        self.assertEqual(self.folders(), self.both("c-omar"))
 
     def test_who_leaves(self):
-        """off the list for 14 days: the browser goes. Back on it before that: it stays. A website that is away deletes nobody"""
+        """off the list for 14 days: both browsers go. Back on it before that: they stay. A website that is away deletes nobody"""
         self.fill("c-nora", "c-omar", "c-gone")
         shelf, day_ = desk.Shelf(self.home), pc.DAY
         here = {desk.short("c-nora"), desk.short("c-omar")}
@@ -209,13 +415,13 @@ class Window(unittest.TestCase):
         self.assertEqual(shelf.sweep(here | {desk.short("c-gone")}, 1000 + 13.5 * day_), 0)      # back again: it counts anew
         self.assertEqual(shelf.sweep(here, 1000 + 15 * day_), 0)
         self.assertEqual(shelf.sweep(here, 1000 + 29 * day_), 1)
-        self.assertEqual({x.name for x in (self.home / "people").iterdir()}, here)
+        self.assertEqual(self.folders(), self.both("c-nora", "c-omar"))
         self.assertEqual(shelf.read(), {})
         with unittest.mock.patch.object(desk, "KEEP", 0):
             self.box.state["url"] = "http://127.0.0.1:9"
             desk.sweep(self.box)
             desk.sweep(self.box)
-        self.assertEqual({x.name for x in (self.home / "people").iterdir()}, here)
+        self.assertEqual(self.folders(), self.both("c-nora", "c-omar"))
 
     def test_key_is_gone(self):
         """a computer that is taken away deletes every browser with who is signed in"""
@@ -235,6 +441,9 @@ class Window(unittest.TestCase):
         for bad in ({}, [], "Browser.close", {"method": "Browser.close"}, {"method": "Storage.getCookies"}, {"method": "Network.enable"}, {"method": "Page.navigate", "params": {"url": "https://www.linkedin.com/jobs"}},
                     {"method": "Target.createTarget", "params": {"url": "https://uk.indeed.com/viewjob"}}):
             self.assertRaises(desk.Busy, chrome.tell, bad)
+        # Whoever adds an order thinks of this list: none of them reads cookies, passwords or files, and none reaches outside of the pages.
+        self.assertEqual(sorted(desk.ORDERS), ["Browser.getWindowForTarget", "Browser.setWindowBounds", "Emulation.setFocusEmulationEnabled", "Input.dispatchKeyEvent", "Input.dispatchMouseEvent", "Input.insertText", "Page.captureScreenshot", "Page.enable",
+                                               "Page.navigate", "Runtime.evaluate", "Target.attachToTarget", "Target.closeTarget", "Target.createTarget", "Target.detachFromTarget", "Target.getTargets"])
         chrome.tell({"id": 7, "method": "Page.navigate", "params": {"url": "https://jobs.example.com/linkedin.com"}})
         self.assertEqual(json.loads(os.read(into, 9999)[:-1])["id"], 7)
         chrome.mode = "hand"

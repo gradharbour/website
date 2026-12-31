@@ -112,7 +112,7 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // ApplyJet settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
-  if (pathname === '/api/staff/applydesk/window') return 'settings';
+  if (pathname === '/api/staff/applydesk/window' || pathname === '/api/staff/applydesk/gpt') return 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
   // The dashboard of one customer and of all of them (customer-board.mjs).
@@ -123,6 +123,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
   if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
   if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
+  // LinkedIn: the profile of a customer, and the people they write to there (linkedin.mjs): owners and admins.
+  if (pathname.startsWith('/api/staff/linkedin/')) return 'ops';
   // The writer's rules (writer-rules.mjs): 'ops' reads them and saves a draft, only owners publish or take an earlier version again.
   if (/^\/api\/staff\/writer-rules\/[^/]+\/(publish|again)$/.test(pathname)) return 'settings';
   // The templates of a CV (cv-templates.mjs): owners and admins make, change and choose them.
@@ -727,6 +729,8 @@ async function staffRoute(request, env, url, user) {
   if (servicesResponse) return servicesResponse;
   const boardResponse = await customerBoardRoute(request, env, url);
   if (boardResponse) return boardResponse;
+  const appResponse = await appBoardRoute(request, env, url, user) || await appRoomsRoute(request, env, url, user);
+  if (appResponse) return appResponse;
   const listsResponse = await roleListsRoute(request, env, url, user);
   if (listsResponse) return listsResponse;
   const reportsResponse = await staffReportsRoute(request, env, url, user);
@@ -751,7 +755,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await outreachStaffRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await teamMailRoute(request, env, url, user) || await mailingsRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await outreachStaffRoute(request, env, url, user) || await linkedinStaffRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await teamMailRoute(request, env, url, user) || await mailingsRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;

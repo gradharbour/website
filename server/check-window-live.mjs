@@ -84,21 +84,30 @@ await writeFile(join(folder, 'start.py'), `import json, pathlib, sys
 sys.path[:0] = [sys.argv[1]]
 import desk
 desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
+desk.webbrowser.open = desk.pc.launch = lambda *words: True      # nothing opens on this computer
 desk.Here.proven = lambda self, d: self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": "".join(f"[{n}]\\nAnswer: Unknown\\nProof: \\n" for n in range(1, len(d["questions"]) + 1))}), timeout=120)[1]
 sys.exit(desk.main(True, False))
 `);
 const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys')], { stdio: ['pipe', 'pipe', 'inherit'],
-  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' } });
+  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', GRADHARBOUR_MOST: '6', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' } });
 const over = new Promise((resolve) => { child.on('exit', resolve); });
 
 try {
   const address = JSON.parse((await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()).value).url;
-  const there = await desk.open('computer', '/robots.txt', { width: 460, height: 900 });
+  const there = await desk.open('computer', '/robots.txt', { width: 1536, height: 780, phone: false });
   await there.ask('Page.navigate', { url: address });
-  await there.sees('.person', 'Eva Example'); await there.click('.person', 'Eva Example');
+  await there.sees('[data-room="cv"] .slot', 'Eva Example');
+  // A hand moves between two presses, and the rooms count on it: when another job came under a pointer at rest, a press in the same half second does not count. Nor does one in the first half second of the page.
+  const press_ = there.click; there.click = async (css, text) => { await there.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await press_(css, text); };
+  await there.until('performance.now() > 600');
   const job = (role) => there.run(`(({ state, note, tab, typed, watch, steps }) => ({ state, note, tab, watch: [...watch.keys()], typed: [...typed.values()].map((t) => [t.label, t.value, t.by]), steps: steps.map((s) => s.text) }))(applyjet.jobs().find((j) => j.id === 'practice-eva/${role}'))`);
-  const began = (role) => there.run(`(() => { const one = document.querySelector('[data-job="practice-eva/${role}"]'); if (one.querySelector('.inner')) return true; one.querySelector('.top').click(); return false; })()`);
-  const start = async (role) => { await until('the form ' + role, () => began(role)); await there.click('[data-job="practice-eva/' + role + '"] button', 'Start'); };
+  // Through the rooms, as a person does: a job that was only found gets its CV first, and after Approve its form begins by itself.
+  const card = (room, role) => `[data-room="${room}"] [data-job="practice-eva/${role}"]`;
+  const start = async (role) => {
+    if (await there.run(`Boolean(document.querySelector('.form-view')?.checkVisibility())`)) await there.click('.form-head [aria-label="Back to all customers"]');
+    if (await there.run(`Boolean(document.querySelector(${JSON.stringify(card('found', role))}))`)) await there.click(card('found', role) + ' button', 'Write a CV');
+    await there.click(card('cv', role) + ' button', 'Approve');
+  };
   const inForm = (tab, expression) => there.run(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
     const cdp = cdpClient(line('practice-eva')); try { return await browserEval(cdp, (await browserPage(cdp, ${JSON.stringify(tab)})).sessionId, ${JSON.stringify(expression)}); } finally { await cdp.close(); } })()`);
   const shown = async (role, state) => until(async () => role + ' ' + state + ': ' + JSON.stringify(await job(role)), async () => { const one = await job(role); return one.state === state && one; });
@@ -216,10 +225,10 @@ try {
     UPDATE window_forms SET state_at = ${LONG}, mailed_at = NULL WHERE company = 'Larkspur Mills'; UPDATE staff_alerts SET mails = 0`);
   const mail = await until('the email', () => mails.find(({ subject }) => /Larkspur/.test(subject)));
   assert.deepEqual([mail.to, mail.subject], [['olga@example.com'], 'Practice, Larkspur Mills: the form is filled in, its human check is left']);
-  const button = new URL(mail.html.match(/href="([^"]+\?live=[^"]+)"/)[1]);
-  assert.deepEqual([button.pathname, button.hash.split('=')[0]], ['/staff', '#apply-queue?live']);
-  await page.run(`sessionStorage.setItem('gh-place-staff', ${JSON.stringify(button.hash)})`); // as login.js keeps it during the log-in
-  await page.goto('/staff');
+  const button = new URL(mail.html.match(/href="([^"]+#form\/[^"]+)"/)[1]);
+  assert.equal(button.pathname, '/staff/app', 'it opens in the ApplyJet app');
+  await page.run(`sessionStorage.setItem('gh-place-app', ${JSON.stringify(button.hash)})`); // as login.js keeps it during the log-in
+  await page.goto('/staff/app');
   await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the form of the email, live', LINE);
   assert.equal(await page.text('.ll-help'), 'Filled in. Read it, do the human check, then press Submit yourself. Both here in the picture. A tick is good for about two minutes.');
   assert.deepEqual([await inForm(tab, 'window.filled().full'), await inForm(tab, answer)], ['Eva Example', ''], 'filled in, and the check is left to a person');
@@ -234,6 +243,7 @@ try {
   await page.until("/Sent/.test(document.querySelector('.ll-help').textContent)", 'Sent, on the phone');
   await page.click('.ll-top button', 'Close');
   step('from the email to Submit');
+  await page.goto('/staff#apply-queue'); await page.until(`document.querySelector('${juniper} summary')?.checkVisibility()`, 'Operations again');
 
   // ---------- The person at the computer ends a look. A job site is never shown. ----------
   await page.click(juniper + ' summary').catch(() => {});
@@ -332,10 +342,14 @@ try {
   assert.match(alert.title, /^(\d forms wait for a person|Brindlewick asks something)$/);
   assert.match(alert.body, /Brindlewick|Open it and answer/);
   assert.doesNotMatch(JSON.stringify(alert), /Eva/);
-  assert.equal(alert.url, '/staff#apply-queue?live=' + brindle);
+  assert.equal(alert.url, '/staff/app#form/' + brindle);
   const message = await until('the message on Telegram', () => telegram.find(([method]) => method === 'sendMessage')?.[1]);
-  assert.deepEqual([message.chat_id, message.text, message.reply_markup.inline_keyboard[0][0].url.split('/staff')[1]], ['5', 'Brindlewick: the form has a question.', '#apply-queue?live=' + brindle]);
-  await page.goto('/staff'); await page.goto(alert.url);
+  assert.deepEqual([message.chat_id, message.text, message.reply_markup.inline_keyboard[0][0].url.split('/staff')[1]], ['5', 'Brindlewick: the form has a question.', '/app#form/' + brindle]);
+  // It opens in the ApplyJet app, and a question is answered there. The link of before leads to the same form in Operations.
+  await page.goto('/staff/app?from=alert' + alert.url.slice(alert.url.indexOf('#'))); await page.sees('dialog[open]', 'Brindlewick asks'); await page.quiet();
+  assert.equal(await page.run("document.querySelector('.ll') === null"), true, 'a question needs no live view');
+  await picture(page, 'from-the-alert-app');
+  await page.goto('/staff'); await page.goto('/staff#apply-queue?live=' + brindle);
   await page.until(`document.querySelector('${CARD}[data-form="${brindle}"]')?.open && [...document.querySelectorAll('${CARD}')].filter((one) => one.open).length === 1`, 'the form of the alert, open');
   await page.until(`!document.querySelector('.is-coming') && (({ top }) => top >= 0 && top < innerHeight / 2)(document.querySelector('${CARD}[data-form="${brindle}"]').getBoundingClientRect())`, 'and in sight');
   assert.equal(await page.run("document.querySelector('.ll') === null"), true, 'a question is answered here, without the live view');

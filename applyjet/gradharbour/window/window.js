@@ -1,245 +1,148 @@
-// What the ApplyJet window shows, and its buttons. The work itself stands in work.js, the program behind it is desk.py.
-import { ask, heard, office } from '/work.js';
+// The ApplyJet app in its own window on a computer of the team (../docs/APPLYJET-APP.md of the website). The app is the website's own (staff-app.js, packed by server/pack-computers.mjs). Here stands what
+// only a computer has: the program behind the window (desk.py), which asks GradHarbour with this computer's key and in the name of its person, the forms that are filled in here
+// (work.js, form.js), and the customers' own browsers.
+import { button, chip, el, firstName, line, note, round, sheet, sure, timeWords, toast } from '/staff-app-kit.js';
+import { startApp } from '/staff-app.js';
+import { doing } from '/staff-app-board.js';
+import { formView } from '/form.js';
 import { link } from '/link.js';
-import { mindDialog } from '/mind.js';
+import { mindSheet } from '/mind.js';
+import { qr } from '/qr.js';
+import { rehearsal } from '/practice.js';
+import { ask, heard, office } from '/work.js';
 
-const $ = (id) => document.getElementById(id);
-export const make = (tag, more = {}, ...inside) => {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(more)) {
-    if (value === undefined || value === null || value === false && !name.startsWith('aria-')) continue;
-    if (name === 'on') node.addEventListener(tag === 'form' ? 'submit' : 'click', value); else if (name === 'text') node.textContent = value; else node.setAttribute(name, value === true && !name.startsWith('aria-') ? '' : String(value));
-  }
-  node.append(...inside.flat().filter((one) => one !== null && one !== undefined && one !== false));
-  return node;
-};
-export const button = (text, look, on, more = {}) => make('button', { type: 'button', class: look, on, text, ...more });
-const many = (count, one, several = one + 's') => count + ' ' + (count === 1 ? one : several);
-const day = (text) => new Date(text + 'T12:00').toLocaleDateString('en-IE', { day: 'numeric', month: 'short' });
-
-let now = { people: [], sites: [], slots: 3 }, chosen = null, opened = null, asking = null, mails = [], over = '', told;
-const NAMES = { new: ['Not started', ''], queue: ['Waits', ''], work: ['Working', 'work'], ask: ['Question', 'warn'], you: ['Your turn', 'warn'], ready: ['Submit it', 'warn'], paused: ['Stopped', ''], stop: ['Look here', 'stop'], sent: ['Sent', 'good'] };
-const NEEDS = ['ask', 'you', 'ready', 'stop'];
-
-function toast(text) {
-  clearTimeout(told);
-  $('toast').textContent = text; $('toast').hidden = !text;
-  told = setTimeout(() => { $('toast').hidden = true; }, 7000);
-}
-const press = (work) => async (event) => {
-  const it = event?.currentTarget;
-  if (it) it.disabled = true;
-  try { await work(event); } catch (error) { toast(error.message); } finally { if (it) it.disabled = false; draw(); }
-};
-
-// Where a customer's Chrome opens: beside this window, each customer a little further down.
-function box(person) {
-  const n = Math.max(0, now.people.findIndex((one) => one.id === person)) % 6, left = Math.min(screenX + outerWidth, Math.max(0, (screen.availWidth || 1400) - 700));
-  return [Math.round(left + n * 28), Math.round((screen.availTop || 0) + n * 28), Math.round(Math.max(680, (screen.availWidth || 1400) - left - 170)), Math.round(Math.max(520, (screen.availHeight || 900) - 170))];
-}
-const desk = office({ changed: () => draw(), box, slots: () => now.slots });
-const operations = link(desk, { names: (id) => now.people.find((one) => one.id === id)?.name || '', practice: () => Boolean(now.practice), changed: () => draw() });
-// For the tests: the forms as they stand, and somebody who answers.
-window.applyjet = { jobs: () => desk.all(), answer: (job, said) => desk.answer(job, job.asks.map((one) => ({ ask: one, answer: said[one.question] ?? 'Yes' }))) };
+let now = { people: [], sites: [], slots: 3, most: 4, day: null }, app = null, over = '', mails = [], side = '', planned = false, hear = () => {}, hearDay = () => {};
+let rests = false, far = false; // Pause: pressed in practice, and pressed for this computer in Operations or on a phone. Pressed here, this computer's day says it
+// side: what stands beside the app, which is narrow then: '', 'form', or the customer whose browser was opened by hand.
+const nameOf = (id) => now.people.find((one) => one.id === id)?.name || app?.customer(id)?.name || '';
+const changed = () => { if (planned) return; planned = true; setTimeout(() => { planned = false; hear(); view.draw(); }, 80); };
+const desk = office({ changed, slots: () => now.slots, most: () => now.most, aside: () => now.aside, sent: (job) => view.sent(job) });
+const operations = link(desk, { names: nameOf, practice: () => Boolean(now.practice), changed });
+const made = rehearsal(desk, () => now.people, changed, () => rests);
+const paused = () => rests || far || now.day?.state === 'paused';
+const matchOf = (job) => (now.practice ? job.id : job.role);
 
 async function load(path = 'state', data) {
   now = await ask(path, data);
-  desk.roles(now.people);
-  if (!now.newer) desk.itself(now.people); // the new version begins it
-  if (chosen && !now.people.some((one) => one.id === chosen)) chosen = null;
+  desk.roles(now.people); desk.hold(paused());
+  if (now.practice) made.flow(); else if (!now.newer && !paused()) desk.itself(now.people); // the new version begins it, and after Pause it begins with Start
+  // The browser that somebody opened by hand is closed again: the app has the whole screen.
+  if (side && side !== 'form' && !now.people.some((one) => one.id === side && one.open.hand)) await whole();
   // A new version came in: with no form under way the window starts again by itself.
   if (now.newer && desk.all().every((job) => ['new', 'sent'].includes(job.state))) await ask('renew', {});
-  draw();
+  changed();
 }
 
-// ---------- The customers ----------
-function peopleList() {
-  const list = now.people.map((person) => {
-    const jobs = desk.jobs(person.id), sent = jobs.filter((job) => job.state === 'sent').length, needs = jobs.filter((job) => NEEDS.includes(job.state)).length, works = jobs.some((job) => ['work', 'queue'].includes(job.state));
-    const signed = Object.keys(person.sites).length;
-    const words = [jobs.length ? sent + ' of ' + jobs.length + ' sent' : null, signed ? 'signed in to ' + many(signed, 'site') : 'not signed in anywhere yet'].filter(Boolean).join(' · ');
-    return make('button', { type: 'button', class: 'person', 'aria-current': person.id === chosen, on: () => { chosen = person.id; opened = null; $('one').scrollTop = 0; draw(); } },
-      make('span', { class: 'face', text: person.name.split(/\s+/).map((word) => word[0]).slice(0, 2).join('').toUpperCase(), 'aria-hidden': 'true' }), make('b', { text: person.name }),
-      needs ? make('span', { class: 'chip warn', text: many(needs, 'for you', 'for you') }) : works ? make('span', { class: 'chip work', text: 'Working' }) : person.open ? make('span', { class: 'chip', text: 'Open' }) : null,
-      make('span', { class: 'small', text: words[0].toUpperCase() + words.slice(1) }));
-  });
-  $('people').replaceChildren(make('h1', { text: 'Customers' }), ...list, ...(list.length ? [] : [make('div', { class: 'card empty' }, make('h2', { text: 'Nobody here yet' }), make('p', { text: 'Customers with a running service appear here by themselves.' }))]),
-    ...(now.practice ? [] : [make('div', { class: 'card' }, make('div', { class: 'row' }, make('div', {}, make('b', { text: 'Practice' }), make('div', { class: 'small', text: 'Made-up customers and employers. Try everything: nothing is sent to anybody.' })),
-      button('Open', 'soft', press(async () => { await ask('practice', {}); toast('Practice opens in a window of its own.'); }), { 'aria-label': 'Open practice' })))]));
+// ---------- GradHarbour ----------
+const BEGINS = /^(?:apply-queue\/[^/]+\/(?:decide|gone)|applydesk\/window|app\/rooms)$/; // after these a form may begin, or is not wanted any more: at once, not at the next look
+async function api(method, path, body) {
+  if (now.practice) return made.answer(method, path, body);
+  const said = await ask('as', { method, path, body }), here = method === 'GET' && said.computers?.find((one) => one.name === now.name);
+  // Somebody paused this computer from another place, or let it work again. The program that writes the CVs hears it at once as well.
+  if (here && far !== (here.works === 'paused')) { far = !far; engine.wake(); load().catch(() => {}); }
+  // The same when GradHarbour says that something moved: somebody approved a role on a phone, or in Operations.
+  if (method === 'GET' ? path.startsWith('app/pulse') && said.moved : BEGINS.test(path)) load('refresh', {}).catch(() => {});
+  return said;
 }
 
-// ---------- One customer ----------
-function accounts(person) {
-  const rows = now.sites.map((site) => {
-    const since = person.sites[site.key];
-    return make('div', { class: 'row' }, make('div', {}, make('b', { text: site.label }), make('div', { class: 'small', text: since ? 'Signed in since ' + day(since) : 'Not signed in yet' })),
-      button(since ? 'Not any more' : 'I am signed in', 'link', press(() => ask('signed', { person: person.id, site: site.key, yes: !since })), { 'aria-label': (since ? 'Not signed in any more: ' : 'I am signed in: ') + site.label }),
-      button('Open', 'soft', press(() => byHand(person, { site: site.key })), { 'aria-label': 'Open ' + site.label }));
-  });
-  return make('div', { class: 'card' }, make('h2', { text: 'Accounts' }), make('p', { class: 'small', text: 'Open a site, sign in once, and say yes when Chrome offers to save the password. ' + person.name.split(' ')[0] + ' has a browser of their own, so the next time you are still signed in.' }), rows);
-}
+// ---------- The screen ----------
+async function whole() { side = ''; await ask('place', { how: 'whole' }).catch(() => {}); changed(); }
+// A page in the customer's own browser, beside the app: a job page, a LinkedIn profile, their Gmail. Every customer has their own, so no account is ever mixed up with another.
 async function byHand(person, what) {
-  if (desk.busy(person.id) && person.open === 'work') throw new Error('A form of ' + person.name + ' is under way in this browser. Finish or stop it first.');
-  await ask('hand', { person: person.id, box: box(person.id), ...what });
+  if (!now.people.some((one) => one.id === person)) throw new Error('No service runs for ' + (nameOf(person) || 'this customer') + ', so there is no browser for them here.');
+  await view.close(false);
+  const { box } = await ask('place', { how: 'beside' });
+  await ask('hand', { person, ...(box ? { box } : {}), ...what });
+  if (box) { side = person; changed(); }
 }
 
-// ---------- CV and prompts ----------
-// What the AI writes by for this customer. It is changed in Operations, by a person who is logged in there. Who comes back from it sees what counts now.
-const written = new Map();
-function writes(person) {
-  const kept = written.get(person.id) || { at: 0 };
-  written.set(person.id, kept);
-  if (!kept.going && Date.now() - kept.at > 300000) {
-    kept.going = true;
-    ask('writing', { person: person.id }).then((said) => { kept.said = said; kept.error = ''; }, (error) => { kept.error = error.message; }).finally(() => { kept.going = false; kept.at = Date.now(); draw(); });
-  }
-  return kept;
-}
-const again = () => { for (const one of written.values()) one.at = 0; draw(); };
-const plain = (text) => text.replace(/\{(\w+)\}/g, (all, word) => '[' + word.replaceAll('_', ' ') + ']');
-const linesOf = (text) => plain(text).split('\n').map((line) => (line.startsWith('- ') ? make('li', { text: line.slice(2) }) : make('li', { class: 'part' }, make('b', { text: line }))));
-function writing(person) {
-  const { said, error } = writes(person), first = person.name.split(' ')[0];
-  const go = (text, page, name) => button(text, 'soft', press(async () => { await ask('operations', { person: person.id, page }); toast('It is open in your browser.'); }), { 'aria-label': name });
-  const row = (name, text, act) => make('div', { class: 'row' }, make('div', {}, make('b', { text: name }), make('div', { class: 'small', text })), act);
-  const fold = (part, title, lines) => make('details', { 'data-part': part }, make('summary', { text: title }), make('ul', { class: 'list' }, lines));
-  const card = (...inside) => make('div', { class: 'card writing' }, make('h2', { text: 'CV and prompts' }), make('p', { class: 'small', text: 'What the AI writes by. You change it in Operations.' }), inside);
-  if (!said) return card(make('div', { class: 'row small', text: error || 'Loading…' }));
-  const { template, prompts } = said, own = prompts.filter((one) => one.number), page = now.practice ? 'templates' : 'customer';
-  return card(row('CV template: ' + template.name, template.mine ? 'Chosen for ' + first : 'The one for everybody', go('Change', page, 'Change the CV template')),
-    row('Inspiration CV', 'The look of a CV you like, and how it is written, as a template.', go('Add', page, 'Add an inspiration CV')),
-    row('Prompts', own.length ? 'Changed by the team: ' + own.map((one) => one.label).join(', ') : 'The standard ones', go('Change', 'prompts', 'Change the prompts')),
-    template.style ? fold('style', 'How the CV is written', linesOf(template.style.replace(/^(?!- )/gm, '- '))) : null,
-    fold('prompts', 'Read the prompts (' + prompts.length + ')', prompts.flatMap((one) => [make('li', { class: 'title' }, make('b', { text: one.label }), make('span', { class: 'chip', text: one.number ? 'Version ' + one.number : 'Standard' })), ...linesOf(one.text)])));
-}
+// ---------- The forms ----------
+const forms = {
+  list: () => desk.all().filter((job) => job.state !== 'new').map((job) => ({ id: job.id, state: job.state, customer: job.person, match: matchOf(job), person: nameOf(job.person), company: job.company, role: job.title, note: job.note, reason: job.reason, practice: false })),
+  async show(form, item) {
+    const match = form?.form || form?.match || item?.id, job = desk.all().find((one) => one.id === form?.id) || desk.all().find((one) => matchOf(one) === match);
+    if (job) return view.open(job, item);
+    // It stands on another computer of the team: a person sees it live from Operations, as from a phone.
+    if (form?.id && form.agent && form.agent !== now.name) return app.operations('live', form.id);
+    throw new Error('This form is not open any more. It opens again by itself when it is still wanted.');
+  },
+  picture: (form) => { const job = desk.all().find((one) => one.id === form.id); return job ? desk.picture(job) : null; },
+  changed: (told) => { hear = told; },
+};
+const view = formView({ desk, person: (id) => ({ name: nameOf(id), email: now.people.find((one) => one.id === id)?.email || '' }), practice: () => now.practice, turn: () => app?.turn, byHand,
+  beside: (on) => { side = on ? 'form' : ''; changed(); }, whole });
 
-function question(job, one, n) {
-  const id = 'q' + n, field = (node) => make('label', { class: 'ask' }, make('span', { text: one.question }), node), last = asking?.[one.key];
-  const keep = (value) => { asking = { ...asking, [one.key]: value }; };
-  const picks = (words, type) => {
-    const node = make('fieldset', { class: 'ask' }, make('legend', { text: one.question }), words.map((word) => {
-      const tick = make('input', { type, name: id, value: word, checked: (last || '').split('\n').includes(word) });
-      tick.addEventListener('change', () => keep([...node.querySelectorAll('input:checked')].map((x) => x.value).join('\n')));
-      return make('label', { class: 'pick' }, tick, make('span', { text: word }));
-    }));
-    return node;
-  };
-  if (one.kind === 'tick') return picks(['Yes', 'No'], 'radio');
-  if (one.kind === 'consent') return picks(['Yes'], 'checkbox');
-  if (one.kind === 'choices') return picks(one.options, 'checkbox');
-  if (one.kind === 'choice' && one.options.length <= 6) return picks(one.options, 'radio');
-  const node = one.kind === 'choice' ? make('select', {}, make('option', { value: '', text: 'Choose' }), one.options.map((word) => make('option', { value: word, text: word, selected: word === last })))
-    : one.kind === 'long' ? make('textarea', { rows: 4, maxlength: 4000 }) : make('input', { type: one.kind === 'date' ? 'date' : 'text', inputmode: one.kind === 'number' ? 'decimal' : null, maxlength: 400 });
-  if (one.kind !== 'choice') node.value = last || '';
-  node.addEventListener('input', () => keep(node.value));
-  return make('div', { class: 'ask' }, make('fieldset', {}, field(node)));
-}
-function inside(job, person) {
-  const again = (text = 'Go on') => button(text, 'main', () => desk.start([job])), show = button('Show it', 'soft', press(() => desk.show(job))), halt = button('Stop', 'soft', () => desk.pause([job]));
-  const acts = { new: [again('Start')], queue: [halt], work: [show, halt], you: job.reason === 'board' ? [button('Open it by hand', 'main', press(() => byHand(person, { role: job.role })))] : ['by-hand', 'look'].includes(job.reason) ? [again(), show] : [show, halt],
-    ready: [button('Show it, I press Submit', 'main', press(() => desk.show(job)))], paused: [again()], stop: [again()], sent: [], ask: [] }[job.state];
-  const typed = [...job.typed.values()], who = { AI: 'the AI, from the facts', you: 'you', Operations: 'somebody in Operations', details: 'the saved details' };
-  return make('div', { class: 'inner' }, make('p', { class: 'say', text: job.note || 'The form is filled in while you watch. You press Submit.' }), job.help ? make('p', { class: 'small', text: job.help }) : null,
-    job.state === 'ask' ? make('form', { on: (event) => {
-      event.preventDefault();
-      const answers = job.asks.map((one) => ({ ask: one, answer: String(asking?.[one.key] || '').trim() }));
-      if (answers.some((one) => !one.answer)) return toast('Every question needs an answer.');
-      asking = null; desk.answer(job, answers);
-    } }, job.asks.map((one, n) => question(job, one, n)), make('div', { class: 'acts' }, make('button', { class: 'main', text: 'Fill it in' }), show)) : make('div', { class: 'acts' }, acts),
-    typed.length ? make('details', { 'data-part': 'typed' }, make('summary', { text: 'What it filled in (' + typed.length + ')' }), make('ul', { class: 'list' }, typed.map((one) => make('li', {}, make('b', { text: one.value.length > 240 ? one.value.slice(0, 240) + '…' : one.value }), make('div', { class: 'small', text: one.label + ' · from ' + who[one.by] + (one.proof ? ': “' + one.proof + '”' : '') }))))) : null,
-    job.steps.length ? make('details', { 'data-part': 'steps' }, make('summary', { text: 'Step by step (' + job.steps.length + ')' }), make('ul', { class: 'list' }, job.steps.map((one) => make('li', {}, make('span', { class: 'small', text: one.at.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '  ' }), one.text)))) : null);
-}
-// No form yet: what comes first, with a button to its place in Operations (windowNext in server/window-link.mjs).
-function firstSteps(person) {
-  const { next } = person, name = person.name.split(' ')[0];
-  if (!next) return make('div', { class: 'card empty' }, make('h2', { text: 'No form is ready yet' }), make('p', { text: 'When the CV of a role is written and you approve it in Operations, it stands here with a button to start.' }));
-  let first = true;
-  const step = (title, done, text, page) => {
-    const open = page && button('Open', first ? 'main' : 'soft', press(async () => { await ask('operations', { person: person.id, page }); toast('It is open in your browser.'); }), { 'aria-label': title + ': open it in Operations' });
-    if (open) first = false;
-    return make('div', { class: 'row', 'data-done': done ? 'yes' : 'no' }, make('span', { class: 'tick', 'aria-hidden': 'true', text: done ? '✓' : '' }), make('div', {}, make('b', { text: title }), make('div', { class: 'small', text })), open || null);
-  };
-  // Nothing is approved without its CV, and no CV is written before the facts are confirmed.
-  const facts = next.facts === 'confirmed', none = next.write ?? 0, waiting = next.decide - none, coming = none + next.cv, written = waiting + next.ready;
-  return make('div', { class: 'card steps' }, make('h2', { text: 'What comes first' }), make('p', { class: 'small', text: 'When all four are done, the form of each role is filled in by itself. You read it and press Submit.' }),
-    step('Facts for the CV', facts, facts ? 'Confirmed' : next.facts === 'check' ? 'Read them once and press Confirm. The CVs are written after that.' : 'Not there yet. They are made from the customer’s own CV and details.', !facts && 'facts'),
-    step('CVs', written && !next.low, next.low ? many(next.low, 'approved CV scores', 'approved CVs score') + ' under 85 on ATS Hound. Nothing is sent with it: ask for a better one.' : !written && !coming ? 'No role is waiting. New ones are found by themselves.' : (written ? many(written, 'CV') + ' written' + (coming ? ', ' + coming + ' to come' : '') : many(coming, 'CV') + ' to come') + (!coming ? '' : facts ? '. They are written by themselves.' : ' when the facts are confirmed'), next.low && 'roles'),
-    step('Approve the roles', next.ready, [waiting && many(waiting, 'role waits', 'roles wait') + ' for Approve or Decline', next.ready && many(next.ready, 'role') + ' approved'].filter(Boolean).join('. ') || 'You approve each role when its CV is there.', waiting && 'roles'),
-    step('Real forms', next.on, next.on ? 'Switched on for ' + name : 'Switched off. An owner of GradHarbour switches them on for ' + name + '.', !next.on && 'switch'),
-    next.board ? make('p', { class: 'small', text: many(next.board, 'role is', 'roles are') + ' on a job site such as LinkedIn. A person applies there by hand, from the Apply queue.' }) : null);
-}
-function applications(person) {
-  const jobs = desk.jobs(person.id);
-  if (!jobs.length) return [firstSteps(person)];
-  const sent = jobs.filter((job) => job.state === 'sent').length, meter = make('div', { class: 'meter', role: 'img', 'aria-label': sent + ' of ' + jobs.length + ' sent' }, make('i'));
-  meter.firstChild.style.setProperty('--done', sent / jobs.length);
-  const order = ['ask', 'you', 'ready', 'stop', 'work', 'paused', 'queue', 'new', 'sent'];
-  return [make('div', { class: 'card' }, make('h2', { text: 'Applications' }), meter, make('p', { class: 'small', text: sent + ' of ' + jobs.length + ' sent' })),
-    ...[...jobs].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)).map((job) => {
-      const open = opened === job.id;
-      return make('article', { class: 'job', 'data-job': job.id }, make('button', { type: 'button', class: 'top', 'aria-expanded': open, on: () => { opened = open ? '' : job.id; draw(); } },
-        make('b', { text: job.title }), make('span', { class: 'small', text: job.company + (job.note && !open ? ' · ' + job.note : '') }), make('span', { class: 'chip ' + NAMES[job.state][1], text: NAMES[job.state][0] })), open ? inside(job, person) : null);
-    })];
-}
-let sure = null;
-function onePerson() {
-  const person = now.people.find((one) => one.id === chosen);
-  if (!person) return [make('div', { class: 'card empty' }, make('h2', { text: 'Choose a customer' }), make('p', { text: 'Each one has a browser of their own that stays signed in.' }))];
-  const jobs = desk.jobs(person.id), going = jobs.filter((job) => ['work', 'queue'].includes(job.state)), can = jobs.filter((job) => ['new', 'paused', 'stop'].includes(job.state) && !job.board);
-  // What waits for a person opens by itself, until somebody closes it.
-  if (opened === null || !jobs.some((job) => job.id === opened) && opened !== '') opened = (jobs.find((job) => NEEDS.includes(job.state)) || jobs.find((job) => job.state === 'work'))?.id ?? null;
-  const main = going.length ? button('Stop', 'soft', () => desk.pause(jobs)) : can.length ? button(can.length > 1 && can.every((job) => job.state === 'new') ? 'Start all' : 'Go on with ' + can.length, 'main', () => desk.start(can)) : null;
-  return [make('div', { class: 'head' }, make('div', {}, make('h1', { text: person.name }), make('p', { class: 'small', text: person.email })), main), ...applications(person), writing(person), accounts(person),
-    make('div', { class: 'card' }, make('h2', { text: 'Browser' }), make('div', { class: 'row' }, make('div', {}, make('b', { text: person.open === 'work' ? 'Open, at work' : person.open ? 'Open, by hand' : 'Closed' }), make('div', { class: 'small', text: 'Closing keeps every account signed in.' })),
-      button('Close it', 'soft', press(() => { desk.pause(jobs); return ask('shut', { person: person.id }); }), { disabled: !person.open })),
-    make('div', { class: 'row' }, make('div', {}, make('b', { text: 'Sign out everywhere here' }), make('div', { class: 'small', text: 'Deletes this browser from this computer: accounts, saved passwords and all.' })),
-      sure === person.id ? [button('Keep it', 'soft', () => { sure = null; draw(); }), button('Yes, delete', 'link bad', press(async () => { desk.pause(jobs); await ask('forget', { person: person.id }); sure = null; toast('Deleted.'); }))]
-        : button('Delete', 'link bad', () => { sure = person.id; draw(); }, { disabled: !person.kept })))];
-}
+// ---------- What this computer does ----------
+// The program that runs all day writes the CVs, this window fills in the forms. One line says what goes on, and Pause and Start are for both.
+const engine = {
+  now(data) {
+    // After Pause it says so at once: what was filled in just then stops, and a form that somebody starts by hand has a Stop of its own.
+    if (paused()) return { state: 'paused', text: far ? 'Paused in Operations' : 'Paused' };
+    const { day } = now, fills = desk.all().filter((job) => job.state === 'work').length;
+    if (day?.state === 'works') {
+      const lines = day.lines?.length ? day.lines : [day], first = lines.find((one) => one.customer) || lines[0], name = first.customer && nameOf(first.customer);
+      return { state: 'works', text: (name ? firstName(name) + ': ' : '') + doing(first) + (lines.length > 1 ? ', and ' + (lines.length - 1) + ' more' : '') };
+    }
+    if (fills) return { state: 'works', text: 'Fills in ' + (fills === 1 ? 'a form' : fills + ' forms') };
+    if (now.practice) return { state: 'waits', text: 'Ready' };
+    if (!day || day.state === 'off') return data.computers.some((one) => one.on && one.name !== now.name) ? null : { state: 'off', text: 'Stands still' };
+    const next = data.computers.find((one) => one.name === now.name)?.next;
+    return { state: 'waits', text: day.text || 'Ready' + (next ? ', next look ' + timeWords(next) : '') };
+  },
+  async pause() { if (now.practice) rests = true; else await ask('day', { what: 'pause' }); await load(); },
+  async start() {
+    // This computer's key may not change who works (server/app-person.mjs).
+    if (far) { await ask('operations', { place: 'computers' }); throw new Error('This computer was paused in Operations or on a phone. Let it work again there: the page is open in your browser.'); }
+    if (now.practice) rests = false; else await ask('day', { what: 'start' });
+    await load();
+  },
+  wake: () => { if (!now.practice) ask('day', { what: 'wake' }).catch(() => {}); },
+  changed: (told) => { hearDay = told; },
+};
 
-// ---------- The whole window ----------
-function bars() {
-  const note = (text, look, ...acts) => make('div', { class: 'note ' + look }, make('p', { text }), acts);
-  $('notes').replaceChildren(...[
-    over && note(over, ''),
-    !now.chrome && now.chrome !== undefined && note('Chrome is not installed on this computer. Install it from google.com/chrome.', ''),
-    now.trouble && note(now.trouble, ''),
-    operations.state().on === false && note('Operations does not see these forms just now: ' + operations.state().why, ''),
+// ---------- What is said under the bar ----------
+function notes() {
+  return [
+    over && [over, 'stop'],
+    now.chrome === false && ['Chrome is not installed on this computer. Install it from google.com/chrome.', 'stop'],
+    now.trouble && [now.trouble, 'warn'],
+    operations.state().on === false && ['Operations does not see these forms just now: ' + operations.state().why, 'warn'],
     // Whoever sits here always sees that somebody looks, whichever customer is open.
-    ...desk.all().flatMap((job) => [...job.watch].map(([by, end]) => note(by + ' looks at the form of ' + job.company + ' live', 'mail seen', button('End it', 'soft', () => end(), { 'aria-label': 'End the live look of ' + by })))),
-    now.newer && note('A new version of ApplyJet is here. It starts by itself when no form is under way.', 'mail', button('Start it now', 'main', press(() => ask('renew', {})))),
-    ...mails.map((mail) => note('Practice email from ' + mail.company + ': your code is ' + mail.code, 'mail', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); draw(); }))),
-  ].filter(Boolean));
+    ...desk.all().flatMap((job) => [...job.watch].map(([by, end]) => [by + ' looks at the form of ' + job.company + ' live', 'seen', button('End it', 'soft', () => end(), { 'aria-label': 'End the live look of ' + by })])),
+    now.newer && ['A new version is here. It starts by itself when no form is under way.', 'news', button('Start it now', 'main', () => ask('renew', {}))],
+    ...mails.map((mail) => ['Practice email from ' + mail.company + ': your code is ' + mail.code, 'news', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); changed(); })]),
+  ].filter(Boolean);
 }
-// While a button is held down nothing is drawn: the button would be replaced by a new one between press and release, and the press would be lost.
-let planned = false, held = false, missed = false;
-addEventListener('pointerdown', () => { held = true; }, true);
-for (const end of ['pointerup', 'pointercancel', 'blur']) addEventListener(end, () => setTimeout(() => { held = false; if (missed) draw(); }, 60), true); // the click comes right after
-function draw() {
-  if (planned) return;
-  planned = true;
-  requestAnimationFrame(() => {
-    planned = false;
-    missed = held;
-    if (held) return;
-    document.body.classList.toggle('in', Boolean(chosen));
-    $('mode').hidden = !now.practice;
-    $('mind-name').textContent = now.mind ? ': ' + now.mind.label : '';
-    $('stop-all').hidden = !desk.all().some((job) => ['work', 'queue'].includes(job.state));
-    bars();
-    // Somebody is writing an answer or has a list open: what is on the screen stays as it is around them.
-    const at = document.activeElement, typing = at && $('one').contains(at) && at.matches('input, textarea, select'), kept = [...$('one').querySelectorAll('details[open]')].map((one) => one.dataset.part), high = $('one').scrollTop;
-    const places = [...document.querySelectorAll('.list')].map((one) => one.scrollTop);
-    peopleList();
-    if (typing && desk.all().some((job) => job.id === opened && job.state === 'ask')) return;
-    const mark = at && $('one').contains(at) ? at.getAttribute('aria-label') || at.textContent : null;
-    $('one').replaceChildren(...onePerson());
-    kept.forEach((part) => { const one = $('one').querySelector('details[data-part="' + part + '"]'); if (one) one.open = true; });
-    [...document.querySelectorAll('.list')].forEach((one, n) => { one.scrollTop = places[n] || 0; });
-    $('one').scrollTop = high;
-    if (mark) [...$('one').querySelectorAll('button, summary')].find((one) => (one.getAttribute('aria-label') || one.textContent) === mark)?.focus({ preventScroll: true });
-  });
+
+// ---------- The browser of a customer ----------
+function browser(one) {
+  const mine = () => now.people.find((person) => person.id === one.id), first = firstName(one.name), box = el('div'), window_ = sheet('The browser of ' + first, el('p', { class: 'small', text: first + ' has a browser of their own on this computer. Sign in once: it stays signed in, and no other customer’s accounts are in it.' }), box);
+  const paint = () => {
+    const person = mine();
+    if (!person) return void box.replaceChildren(note('No service runs for this customer any more.'));
+    box.replaceChildren(...now.sites.map((site) => { const since = person.sites[site.key]; return line(site.label, since ? 'Signed in since ' + new Date(since + 'T12:00').toLocaleDateString('en-IE', { day: 'numeric', month: 'short' }) : 'Not signed in yet',
+      button(since ? 'Not any more' : 'I am signed in', 'link', async () => { await ask('signed', { person: one.id, site: site.key, yes: !since }); await load(); paint(); }, { 'aria-label': (since ? 'Not signed in any more: ' : 'I am signed in: ') + site.label }),
+      button('Open', 'soft', async () => { await byHand(one.id, { site: site.key }); window_.close(); }, { 'aria-label': 'Open ' + site.label })); }),
+    line('Close it', person.open.hand ? 'It is open now. Closing keeps every account signed in.' : 'It is closed.', button('Close', 'soft', async () => { await ask('shut', { person: one.id, use: 'hand' }); await load(); paint(); }, { disabled: !person.open.hand, 'aria-label': 'Close the browser' })),
+    line('Sign out everywhere here', 'Deletes this browser from this computer: accounts, saved passwords and all.', button('Delete', 'bad', async () => {
+      if (!await sure('Delete the browser of ' + first + '?', 'Every account in it is signed out on this computer, and its forms close. Nothing changes at the sites themselves.', 'Delete', 'bad')) return;
+      desk.pause(desk.jobs(one.id)); await ask('forget', { person: one.id }); await load(); paint(); toast('Deleted.');
+    }, { disabled: !person.kept, 'aria-label': 'Delete the browser' })));
+  };
+  paint();
 }
+
+// ---------- More ----------
+const address = () => (now.url || 'https://gradharbour.com') + '/staff/app';
+const phone = () => sheet('On your phone', el('div', { class: 'on-phone' }, qr(address()), el('div', {}, el('p', { text: 'Point the camera of your phone at this picture and log in as you do in Operations. You see the same app: every customer, the rooms, and each form live. You can tap and type in it.' }),
+  el('p', { class: 'small', text: address().replace(/^https?:\/\//, '') }), el('p', { class: 'small', text: 'Tip: put it on the home screen, and switch on "Your alerts" there.' })))).classList.add('small-sheet');
+function more() {
+  const go = (work) => async () => { box.close(); await work(); };
+  const rows = [['Operations', 'Everything else: services, access, settings', () => app.operations('home')], ['Your alerts', 'Email, phone, Telegram: how you hear that a form waits', () => app.operations('alerts')], ['Computers', 'Add a computer of the team', () => app.operations('computers')],
+    ['AI for the forms', 'Answers what a form asks. In use: ' + (now.mind?.label || 'Claude'), () => mindSheet(now.mind, now.practice, changed)], !now.practice && ['Practice', 'Made-up customers and employers. Nothing is sent to anybody.', async () => { await ask('practice', {}); toast('Practice opens in a window of its own.'); }]].filter(Boolean);
+  const box = sheet('More', rows.map(([title, text, work]) => line(title, text, button('Open', 'soft', go(work), { 'aria-label': 'Open ' + title }))));
+}
+const tools = { key: () => [Boolean(side), now.practice], list: () => [side ? round('wide', 'Give the app the whole screen', async () => { await view.close(false); await whole(); }) : null, round('phone', 'On your phone', phone), round('more', 'More', more)] };
 
 // ---------- What the program says ----------
 async function listen() {
@@ -256,21 +159,28 @@ async function listen() {
         for (const one of lines) {
           const said = JSON.parse(one);
           if (said.t === 'cdp') heard(said.m);
-          else if (said.t === 'mail') { mails = [said, ...mails.filter((mail) => mail.company !== said.company)]; draw(); }
-          else if (said.t === 'moved') { over = 'ApplyJet is open in another window. Close this one.'; draw(); return; }
-          else load().catch((error) => toast(error.message));
+          else if (said.t === 'mail') { mails = [said, ...mails.filter((mail) => mail.company !== said.company)]; changed(); }
+          else if (said.t === 'day') {
+            const step = (day) => [day?.state, day?.step, day?.customer, day?.lines?.length].join(), other = step(now.day) !== step(said.day), rested = paused();
+            now.day = said.day; hearDay();
+            if (rested !== paused()) load().catch(() => {});
+            if (other) app?.look();
+          }
+          else if (said.t === 'moved') { over = 'ApplyJet is open in another window. Close this one.'; changed(); return; }
+          else if (said.t === 'state') load().catch((error) => toast(error.message, 'stop'));
         }
       }
     } catch { /* the program has ended, or starts again */ }
-    over = 'The program behind this window has ended. Close it and open ApplyJet again.'; draw();
+    over = 'The program behind this window has ended. Close it and open ApplyJet again.'; changed();
     await new Promise((resolve) => { setTimeout(resolve, 2000); });
   }
 }
-$('back').addEventListener('click', () => { chosen = null; draw(); });
-$('stop-all').addEventListener('click', () => desk.pause(desk.all()));
-$('mind-open').addEventListener('click', () => mindDialog($('mind'), now.mind, now.practice));
-// Back from Operations, where somebody did one of the first steps: what is left now?
-addEventListener('focus', () => { if (document.querySelector('.steps')) load('refresh', {}).catch(() => {}); });
-$('refresh').addEventListener('click', press(() => { again(); return load('refresh', {}); }));
-window.addEventListener('focus', again);
+await load();
+app = await startApp({ here: 'computer', logo: '/logo.png', mark: now.practice ? chip('Practice', 'work') : null, api, file: (path) => (now.practice ? made.file(path) : '/as?path=' + encodeURIComponent(path)), open: (url, customer) => (customer ? byHand(customer, { url }) : ask('open', { url })),
+  operations: async (place) => { await ask('operations', { place }); toast('It is open in your browser.'); }, engine, forms, tools, notes, person: (_, one) => (now.people.some((person) => person.id === one.id) ? [button('Browser', 'soft', () => browser(one), { sign: 'browser', 'aria-label': 'The browser of ' + one.name })] : []) }, (it) => { app = it; });
+document.querySelector('.halls').before(view.node);
+// The names of the pages in the bar lead away from a form, also to the page that stands behind it: then the address stays the same, and nothing else would tell the form.
+document.querySelector('.views').addEventListener('click', (event) => { if (event.target.closest('button')) view.close(); });
+// For the tests: the forms as they stand, and somebody who answers.
+window.applyjet = { app, desk, jobs: () => desk.all(), open: (job) => view.open(job), answer: (job, said) => desk.answer(job, job.asks.map((one) => ({ ask: one, answer: said[one.question] ?? 'Yes' }))) };
 listen();

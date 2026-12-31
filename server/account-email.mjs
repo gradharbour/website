@@ -61,9 +61,9 @@ function accountEmailSettings(env,url) {
 // The log-in page. With email accounts set up, customers get the Log in / Create account switch, the email forms and the
 // code step, the page opens on "Welcome back", and under the Google button "New here? Google creates your account".
 // Until then they get "Log in" and Google with "Your first log-in creates your account". The team log-in
-// (?area=staff) offers Google only.
+// (?area=staff, or ?area=app for the ApplyJet app) offers Google only.
 function accountLoginPage(html,env,url) {
-  const staff=url.searchParams.get('area')==='staff';
+  const staff=accountTeamArea(url);
   const email=!staff && Boolean(accountEmailSettings(env,url));
   let page=email ? html.replace(/<!-- google-only -->[\s\S]*?<!-- \/google-only -->/g,'')
       .replace('data-login-title>Log in<','data-login-title>Welcome back<')
@@ -71,7 +71,7 @@ function accountLoginPage(html,env,url) {
   if (staff) {
     page=page.replace(/<!-- customer-only -->[\s\S]*?<!-- \/customer-only -->/g,'')
       .replace('data-login-title>Log in<','data-login-title>Team log-in<')
-      .replace('href="'+ACCOUNT_SIGN_IN+'"','href="'+ACCOUNT_SIGN_IN+'?area=staff"');
+      .replace('href="'+ACCOUNT_SIGN_IN+'"','href="'+ACCOUNT_SIGN_IN+'?area='+staff+'"');
   }
   return page;
 }

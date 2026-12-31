@@ -16,6 +16,8 @@ import { answered, askEarly, listen } from '/portal-shared.js';
 const tabs = document.getElementById('staff-tabs');
 // Addresses from before a tab got its name, in emails and bookmarks.
 const MOVED = { engine: 'control' };
+// Windows with an address of their own: they open over the page that is there (staff-bell.js).
+const WINDOWS = ['your-alerts'];
 const views = () => [...document.querySelectorAll('.s-view')];
 const usable = (view) => !view.hidden;
 let ready = false;
@@ -110,6 +112,7 @@ function route() {
   if (!ready) return;
   let id = '';
   try { id = decodeURIComponent(location.hash.slice(1).split('?')[0]); } catch { /* not a place on this page: the first tab opens (A10) */ }
+  if (WINDOWS.includes(id) && views().some((view) => view.classList.contains('is-active'))) return;
   const target = id ? document.getElementById(MOVED[id] || id) : null;
   const view = target?.classList.contains('s-view') ? target : target?.closest('.s-view');
   if (view && showView(view)) {

@@ -394,7 +394,7 @@ async function engineCustomer(env, user, id) {
     state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, started: Boolean(row.startedAt), pausedUntil: row.pausedUntil, dailyCap: row.dailyCap, goal: row.goal ?? null,
     template: chosen.template ? { id: chosen.id, name: chosen.template.name, values: chosen.template.values } : null, // one of ours: what it says counts before the values for everybody
     own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), 'resume.template': chosen.id }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row),
-    realForms: { on: desk.windowFor.includes(id), mayChange: Boolean(user.isOwner) } }; // may the ApplyJet window fill in the real forms of this customer (applydeskWindowFor)?
+    realForms: { on: desk.windowFor.includes(id), mayChange: Boolean(user.isOwner) } }; // may the ApplyJet window fill in the real forms of this customer (applydeskPutOn)?
 }
 // The own values that still fit the list, as the merge sees them.
 const engineChangeless = (saved) => Object.fromEntries(engineCustomerKeys.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key]) !== undefined).map((entry) => [entry.key, saved[entry.key]]));
@@ -560,7 +560,7 @@ async function engineOrder(request, env, user, given = null, paper = null) {
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
       SELECT j.value ->> 'tracking', 'staff', ?2, ?3, ?4, CASE ?8 WHEN '' THEN o.candidate_id ELSE ?8 END, ?5, o.candidate_id, ?6 FROM json_each(?1) j
         JOIN engine_orders o INDEXED BY engine_orders_open ON o.candidate_id = j.value ->> 'id' AND o.kind = ?7 AND o.match_id = ?8 AND o.state IN ('waiting', 'taken') AND o.asked_at = ?5 AND o.asked_by = ?3`,
-    JSON.stringify(good.map((id) => ({ id, tracking: trackingId(at) }))), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), at, JSON.stringify({ kind: data.kind, note: Boolean(note) }), data.kind, matchId),
+    JSON.stringify(good.map((id) => ({ id, tracking: trackingId(at) }))), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), at, JSON.stringify({ kind: data.kind, note: Boolean(note), computer: user.computer }), data.kind, matchId),
   ]) : [{ results: [] }];
   const made = new Set(saved.results.map((row) => row.customer));
   // Pressed twice in the same moment, or "Edit" and "Improve CV": one was let through, and the other hears about it.

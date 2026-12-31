@@ -21,7 +21,7 @@ async function servicePrivateRoute(request, env, url, user) {
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
       enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, applicationSupport, applicationSessions, workRuns, setups, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails, formEntries, formAnswers, applicationNotes, facts, employerEmails, addresses, interviewPages, emailsToEmployers, employerWords, connectEmail, marketingEmails, tipsAndOffers] = await Promise.all([
+      contactRecord, activity, checklist, statusEvents, emails, formEntries, formAnswers, applicationNotes, facts, employerEmails, addresses, interviewPages, emailsToEmployers, employerWords, connectEmail, marketingEmails, tipsAndOffers, linkedinWork, linkedinRequests] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
@@ -67,7 +67,7 @@ async function servicePrivateRoute(request, env, url, user) {
       // What the team did on the account (the log names no team member here).
       // Not what the team asked the tool for, that it weighed roles or drafted facts, what it did with a job that was only suggested, who read which employer's email, and no change of its settings: how we work with it is ours.
       mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
-        AND action NOT LIKE 'Changed the engine settings%' AND action NOT LIKE 'CV template%' AND action NOT LIKE 'Employer email%' AND action NOT LIKE 'Job mailbox: %' AND ${OUTREACH_LOG_OURS} AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted','Jobs found skipped','Jobs found suggested again','Link scored for a customer','Link could not be scored','Changed CV checked','Changed CV not kept','Interview page written','Interview page not written','Interview page saved','ApplyJet: the questions of a form were looked at','ApplyJet: the questions of a form were not answered')
+        AND action NOT LIKE 'Changed the engine settings%' AND action NOT LIKE 'CV template%' AND action NOT LIKE 'Employer email%' AND action NOT LIKE 'Job mailbox: %' AND ${OUTREACH_LOG_OURS} AND ${LINKEDIN_LOG_OURS} AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted','Jobs found skipped','Jobs found suggested again','Link scored for a customer','Link could not be scored','Changed CV checked','Changed CV not kept','Interview page written','Interview page not written','Interview page saved','ApplyJet: the questions of a form were looked at','ApplyJet: the questions of a form were not answered')
         ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),
@@ -93,6 +93,8 @@ async function servicePrivateRoute(request, env, url, user) {
       // Emails with tips and offers that went to them, and what they answered when we asked whether we may send them.
       byEmail('SELECT g.subject,g.body,s.sent_at AS sentAt,s.left_at AS unsubscribedAt FROM mailing_sends s JOIN mailings g ON g.id=s.mailing_id WHERE s.email=? AND s.sent_at IS NOT NULL ORDER BY s.sent_at'),
       stmt(reads,'SELECT tips AS answer,tips_at AS answeredAt FROM candidates WHERE id=? AND tips IS NOT NULL',user.id).first(),
+      // LinkedIn: the page of theirs that we worked with, the new texts, and whom a request went to in their name (linkedin.mjs).
+      ...linkedinDownload(reads,user.id).map(all),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},addresses,profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs:cvs.map(row=>({...row,atsKind:row.atsKind==='ats-hound' ? 'cv-check' : row.atsKind})),matches,decisionEvents,work,
@@ -100,7 +102,7 @@ async function servicePrivateRoute(request, env, url, user) {
       applications:applications.map(({recorded_by,followed_up_by,offer_terms,offer_until,...row})=>row),statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,added_by,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,formAnswers,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),marketingEmails,tipsAndOffers,
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,formAnswers,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),marketingEmails,tipsAndOffers,linkedin:linkedinOwnCopy(linkedinWork,linkedinRequests),
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
@@ -251,8 +253,8 @@ async function serviceDeleteAccount(env,user,id) {
   const queries = [
     ...elsewhere,
     ...outreachForgetCustomer(db,id,now()),
-    // The list of customers whose real forms the ApplyJet window fills in (applydeskWindowFor).
-    stmt(db,`UPDATE crm_settings SET value=json_set(value,'$.windowFor',json((SELECT json_group_array(j.value) FROM json_each(crm_settings.value,'$.windowFor') j WHERE j.value<>?1))) WHERE key='applydesk' AND instr(value,?1)>0`,id),
+    // The lists of customers whose real forms the ApplyJet window fills in, and whose facts may also go to OpenAI (applydeskPutOn).
+    stmt(db,`UPDATE crm_settings SET value=json_replace(value,${['$.windowFor','$.gptFor'].map(list=>`'${list}',json((SELECT json_group_array(j.value) FROM json_each(crm_settings.value,'${list}') j WHERE j.value<>?1))`).join()}) WHERE key='applydesk' AND instr(value,?1)>0`,id),
     ...forgetChatRows(db,chats.ids),
     ...texts.queries,
     ...contacts.apart.map(row=>stmt(db,'UPDATE crm_people SET merged_into=NULL,candidate_id=? WHERE id=?',row.account,row.id)),
@@ -291,7 +293,7 @@ async function serviceDeleteAccount(env,user,id) {
     stmt(db,'DELETE FROM application_cv_versions WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
   ];
-  for (const table of ['staff_notices','role_notes','employer_mails','connect_links','job_inbox_ids','job_inboxes','customer_addresses','job_fits','interview_pages','cv_papers','cv_templates','engine_order_papers','engine_orders','engine_runs','engine_settings','customer_facts','mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','window_forms','form_questions','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
+  for (const table of ['staff_notices','linkedin_people','linkedin_work','role_notes','employer_mails','connect_links','job_inbox_ids','job_inboxes','customer_addresses','job_fits','interview_pages','cv_papers','cv_templates','engine_order_papers','engine_orders','engine_runs','engine_settings','customer_facts','mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','window_forms','form_questions','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

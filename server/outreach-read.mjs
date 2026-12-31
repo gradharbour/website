@@ -157,9 +157,9 @@ const outreachTaskDone = (db, id, at) => stmt(db, "UPDATE staff_tasks SET status
 
 // ---------- The team ----------
 async function outreachAnswers(env, url) {
-  const db = env.DB, ask = url.searchParams, page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0)), { list, one } = readTogether(db), where = `m.answer IS NOT NULL AND (m.shelf IS NULL OR m.id = ?1) AND (?1 IS NULL OR m.id = ?1) AND (?2 IS NULL OR m.answer = ?2)`;
-  const values = [ask.get('answer') || null, OUTREACH_ANSWERS[ask.get('show')] ? ask.get('show') : null];
-  const [rows, count, waiting] = await Promise.all([list(`SELECT ${OUTREACH_MAIL_VIEW} WHERE ${where} ORDER BY (${OUTREACH_WAITS}) DESC, m.answer_at DESC, m.id LIMIT 50 OFFSET ${page * 50}`, ...values), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${where}`, ...values), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${OUTREACH_WAITS}`)]);
+  const db = env.DB, ask = url.searchParams, page = Math.max(0, Math.min(400, Number(ask.get('page')) || 0)), { list, one } = readTogether(db), where = `m.answer IS NOT NULL AND (m.shelf IS NULL OR m.id = ?1) AND (?1 IS NULL OR m.id = ?1) AND (?2 IS NULL OR m.answer = ?2) AND (?3 IS NULL OR m.candidate_id = ?3)`;
+  const values = [ask.get('answer') || null, OUTREACH_ANSWERS[ask.get('show')] ? ask.get('show') : null, ask.get('customer') || null];
+  const [rows, count, waiting] = await Promise.all([list(`SELECT ${OUTREACH_MAIL_VIEW} WHERE ${where} ORDER BY (${OUTREACH_WAITS}) DESC, m.answer_at DESC, m.id LIMIT 50 OFFSET ${page * 50}`, ...values), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${where}`, ...values), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${OUTREACH_WAITS} AND (?1 IS NULL OR m.candidate_id = ?1)`, values[2])]);
   return json({ answers: rows.map((row) => ({ ...row, waits: ['somebody', 'interested', 'unclear'].includes(row.answer) && !row.answeredBy })), count: count.n, waiting: waiting.n, words: OUTREACH_ANSWERS });
 }
 async function outreachDecide(request, env, user, id) {

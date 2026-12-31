@@ -91,6 +91,28 @@ one by itself 30 days before. A computer that was off for longer than that is ad
 A computer whose key is gone deletes what it has of customers at once, and everything else ten minutes later when the answer is still no.
 Keys without a person (a routine) stay in **Keys for ApplyJet** ([AGENT-LINK.md](AGENT-LINK.md)).
 
+## What the app may do for its person
+
+The app on the computer does a short list of what its person does in Operations, so that one screen is enough. `/api/agent/as/<address>` is `/api/staff/<address>`, asked by the person to
+whom the key of the computer belongs. There is no log-in and no cookie. The person's access is read again with every request, each address needs the same right as in Operations, and the
+activity log has the person's name, with the computer in the details.
+
+| What | Addresses |
+| --- | --- |
+| Everything on one board | `GET app`, `GET app/list` for the roles behind one of its numbers, and `GET` and `PUT app/rooms` for the way of every job from found to sent |
+| Applying | `GET engine`, `POST engine/orders`, `DELETE engine/orders/:id`, `GET` and `PUT candidates/:id/autopilot`, `GET` and `PUT candidates/:id/facts` |
+| Jobs found | `GET` and `POST job-fits`: put a suggested job on the list of a customer, or skip it |
+| Roles | `GET apply-queue`, `apply-queue/count` and `apply-queue/:id`, `GET` and `POST apply-queue/questions`, `POST apply-queue/decline`, `POST apply-queue/:id/decide`, `/open` and `/gone`, `GET roles/:id` (what happened so far), `GET` and `PUT roles/:id/advert` |
+| CVs | `GET cvs/:id`, with `/words`, `/layout`, `/word`, `/letter.docx` and `/letter.pdf`, `POST cvs/:id/files/html`, `/pdf` and `/word` (a file in the layout that is sent), `GET candidates/:id/cv/:id` (the PDF) |
+| LinkedIn | `GET` and `PUT candidates/:id/linkedin`, and all below `linkedin/` |
+| Emails to HR | `GET outreach`, with `/numbers`, `/people`, `/mails` and `/answers`, `GET` and `DELETE outreach/rounds/:id`, `POST outreach/rounds`, `POST outreach/rounds/:id/plan`, `/start`, `/stop` and `/go`, `POST outreach/mails`, `PATCH outreach/mails/:id`, `POST outreach/answers/:id`, `GET` and `PUT outreach/customers/:id`, `POST outreach/customers/:id/go-on`, `POST outreach/stop-all` |
+| Two switches of an owner | `GET applydesk/settings`, `PUT applydesk/window` (real forms), `PUT applydesk/gpt` (confirmed facts may also go to OpenAI), one customer at a time |
+
+Everything else is a 404 and stays in Operations with the person's own log-in: who is on the team and what they may do, computers and keys, what a customer has bought, deleting, the list of people
+we never write to, whether HR emails may go out at all, and every other setting. The key of a tool has no person, so it opens none of this.
+
+The list is `APP_PERSON_MAY` in `server/app-person.mjs`. `server/check-app-person.mjs` asks for every line of it once through the app and once in Operations, and compares the answers and the log.
+
 ## When something is wrong
 
 | The panel or the window says | Do this |

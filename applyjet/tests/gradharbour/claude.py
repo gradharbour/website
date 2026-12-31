@@ -75,5 +75,7 @@ for line in sys.stdin:
         time.sleep(600)
     elif how == "off":
         sys.exit(1)
+    elif how.startswith("==="):                                  # the whole answer, word for word (tests/test_gradharbour_linkedin.py)
+        result(how)
     else:
         result(answer)

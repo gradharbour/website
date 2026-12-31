@@ -197,5 +197,12 @@ async function openNews() {
   show();
 }
 
-whenStaffReady((session) => { me = session; button.hidden = false; setFresh(fresh); });
-window.addEventListener('hashchange', close);
+// "Your alerts" has an address, /staff#your-alerts: the ApplyJet app leads there. It opens over the page that is there, and the address is that page's again.
+function alerts() {
+  if (location.hash !== '#your-alerts' || !me.can.has('ops')) return;
+  const page = document.querySelector('.s-view.is-active:not(.is-coming)') || document.querySelector('.s-view.is-active');
+  history.replaceState(null, '', location.pathname + location.search + (page ? '#' + page.id : ''));
+  openAlerts();
+}
+whenStaffReady((session) => { me = session; button.hidden = false; setFresh(fresh); alerts(); });
+window.addEventListener('hashchange', () => { close(); alerts(); });

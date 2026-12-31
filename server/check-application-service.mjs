@@ -841,6 +841,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('support_replies',{message_id:'question-'+tag});
     put('hiring_contact_sends',{id:'sent-'+tag,email:'hr@employer.example',match_id:m,candidate_id:c});
     put('outreach_mails',{id:team+'-mail',email:'hr@employer.example',company:'Employer',candidate_id:c,match_id:m,step:1,state:'sent',subject:'About the role',body:'Hello, this is '+name,taken_at:at,sent_at:at,answer:'interested',answer_text:'Dear '+name,answer_from:email});
+    put('linkedin_work',{candidate_id:c,pasted:name+'\nAbout\nSupport at Employer',pasted_at:at,texts_json:JSON.stringify([{id:'about',title:'About',text:'I am '+name}]),problems_json:JSON.stringify([{id:'about',text:'Not proven: '+name}]),asked:'write',asked_at:at});
+    put('linkedin_people',{id:team+'-linkedin',candidate_id:c,match_id:m,name:'Hiring Person',company:'Employer',url:'https://www.linkedin.com/in/hiring-'+tag,note:'Hello, this is '+name,state:'sent',sent_on:at.slice(0,10)});
     put('automation_runs',{id:'auto-'+tag,event_id:'support:question-'+tag,candidate_id:c,event_json:JSON.stringify({candidateId:c,name})});
     put('mail_drafts',{id:'draft-'+tag,source_key:'draft:'+c,kind:'reply',candidate_id:c,to_email:email});
     // What they sent without an account, and what the team wrote about them.
@@ -883,7 +885,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   put('staff_notices',{email:'',kind:'news',ref_kind:'',title:'Call Zenobia Quillfeather',body:'person.91c7e2@example.com waits'});
   sql.prepare("UPDATE engine_settings SET settings_json=json_set(settings_json,'$.\"gh.note\"','Not like Zenobia Quillfeather: \"short\"') WHERE candidate_id=?").run(kept.id);
   // Both have their real forms filled in in the ApplyJet window: the list keeps the other one.
-  sql.prepare("INSERT OR REPLACE INTO crm_settings (key,value,updated_by,updated_at) VALUES ('applydesk',?,'owner@example.com',?)").run(JSON.stringify({parallel:4,windowFor:[gone.id,kept.id]}),at);
+  sql.prepare("INSERT OR REPLACE INTO crm_settings (key,value,updated_by,updated_at) VALUES ('applydesk',?,'owner@example.com',?)").run(JSON.stringify({parallel:4,windowFor:[gone.id,kept.id],gptFor:[gone.id]}),at);
   // Where a value of theirs stands: table.column of each hit.
   const traces=({tag,name,phone,digits})=>tables.flatMap(table=>{
     const words=[tag,name,phone,digits].map(word=>word.toLowerCase());
@@ -930,7 +932,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.deepEqual(answer,{removed:true,pendingFiles:0,stays:[],textsLeft:0});
   assert.deepEqual(traces(gone),[],'nothing of the deleted customer stays in any table');
   assert.deepEqual(traces(kept),keptBefore,'the other customer keeps everything');
-  assert.deepEqual(JSON.parse(sql.prepare("SELECT value FROM crm_settings WHERE key='applydesk'").get().value),{parallel:4,windowFor:[kept.id]});
+  assert.deepEqual(JSON.parse(sql.prepare("SELECT value FROM crm_settings WHERE key='applydesk'").get().value),{parallel:4,windowFor:[kept.id],gptFor:[]});
   assert.deepEqual({...sql.prepare("SELECT note,message FROM engine_orders WHERE candidate_id=? AND kind='letter'").get(kept.id)},{note:'As for a deleted customer, a deleted customer',message:'Like a deleted customer'});
   const settings=sql.prepare('SELECT settings_json,version FROM engine_settings WHERE candidate_id=?').get(kept.id);
   assert.deepEqual([JSON.parse(settings.settings_json),settings.version],[{'schedule.min_fit':80,'gh.follow_days':'never','gh.note':'Not like a deleted customer: "short"'},2],'the tool sees a new version');

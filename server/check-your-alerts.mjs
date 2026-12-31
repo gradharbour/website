@@ -141,7 +141,7 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
 }
 await browser.close();
 
-// A press on the alert itself (dist/staff-worker.js): Operations that is open comes to the front and goes to the form, else it opens there.
+// A press on the alert itself (dist/staff-worker.js): the app that is open comes to the front and goes to the form, else it opens there. Operations stays as it is.
 const helper = await readFile(new URL('../dist/staff-worker.js', import.meta.url), 'utf8');
 const pressed = async (...windows) => {
   const heard = {}, did = [];
@@ -149,13 +149,13 @@ const pressed = async (...windows) => {
     matchAll: async () => windows.map((url) => ({ url, async focus() { did.push('to the front'); }, async navigate(to) { did.push('goes to ' + to); } })) } };
   runInNewContext(helper, { self, URL });
   let done;
-  heard.notificationclick({ notification: { data: { url: '/staff#apply-queue?live=1' }, close() { did.push('closed'); } }, waitUntil(work) { done = work; } });
+  heard.notificationclick({ notification: { data: { url: '/staff/app#form/1' }, close() { did.push('closed'); } }, waitUntil(work) { done = work; } });
   await done;
   return did;
 };
-const FORM = 'https://gradharbour.example/staff#apply-queue?live=1';
-assert.deepEqual(await pressed('https://gradharbour.example/', 'https://gradharbour.example/staff#today'), ['closed', 'to the front', 'goes to ' + FORM]);
-assert.deepEqual(await pressed('https://gradharbour.example/services'), ['closed', 'opens ' + FORM]);
+const FORM = 'https://gradharbour.example/staff/app#form/1';
+assert.deepEqual(await pressed('https://gradharbour.example/staff#today', 'https://gradharbour.example/staff/app#rooms'), ['closed', 'to the front', 'goes to ' + FORM]);
+assert.deepEqual(await pressed('https://gradharbour.example/services', 'https://gradharbour.example/staff#today'), ['closed', 'opens ' + FORM]);
 // What the alert says, by what waits (GET /api/staff/window/next). A form with its own human check left names both things that a person does.
 const says = async (next) => {
   const heard = {}, shown = [];
@@ -166,11 +166,11 @@ const says = async (next) => {
   await done;
   return shown;
 };
-const LIVE = '/staff#apply-queue?live=1', waits = { count: 1, id: '1', company: 'Company A' };
+const LIVE = '/staff/app#form/1', waits = { count: 1, id: '1', company: 'Company A' };
 assert.deepEqual(await says({ ...waits, state: 'ready', reason: null }), ['Company A is filled in', 'Read it, then press Submit.', LIVE]);
 assert.deepEqual(await says({ ...waits, state: 'ready', reason: 'captcha' }), ['Company A is filled in', 'Read it, do the human check, then press Submit.', LIVE]);
 assert.deepEqual(await says({ ...waits, state: 'you', reason: 'captcha' }), ['Company A needs a person', 'Open it and see the form live.', LIVE]);
 assert.deepEqual(await says({ ...waits, state: 'ask', reason: null }), ['Company A asks something', 'Open it and answer.', LIVE]);
 assert.deepEqual(await says({ ...waits, count: 2, state: 'ask' }), ['2 forms wait for a person', 'The first one: Company A', LIVE]);
-assert.deepEqual(await says({ count: 0, id: null }), ['Alerts work on this device', 'No form waits just now.', '/staff#apply-queue']);
+assert.deepEqual(await says({ count: 0, id: null }), ['Alerts work on this device', 'No form waits just now.', '/staff/app#turn']);
 console.log('PASS every button of the window Your alerts does its work and says so, on a laptop and a phone, for an owner and an admin.');

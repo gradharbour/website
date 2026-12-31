@@ -15,7 +15,7 @@ export function link(desk, { names, practice, changed }) {
   const awake = () => {
     const now = live().map((job) => job.id + job.state + job.steps?.length + [...job.watch.keys()]).join();
     if (now !== before) { before = now; moved = Date.now(); }
-    return live().some((job) => job.state === 'queue' || UNDER_WAY.includes(job.state)) && Date.now() - moved < STILL;
+    return live().some((job) => (job.state === 'queue' && !job.held) || UNDER_WAY.includes(job.state)) && Date.now() - moved < STILL;
   };
   const live = () => desk.all().filter((job) => job.state !== 'new');
   // Operations does not want this form filled in here any more: it stops, and nobody looks at it from another device.

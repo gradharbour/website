@@ -227,6 +227,8 @@ for (const [, target] of html.matchAll(/\s(?:for|aria-describedby)="([^"]+)"/g))
   assert.match(staffPage, /data-login-title>Team log-in</);
   assert.match(staffPage, /<a class="gh-google" href="\/auth\/sign-in\?area=staff">/);
   assert.doesNotMatch(staffPage, /data-login-views|data-login-switch|id="code"|dashboard-tour|customer-only|Your first log-in/);
+  // The team's second page, /staff/app, has the same log-in, and it leads back there.
+  assert.equal(await page('/login?area=app'), staffPage.replace('/auth/sign-in?area=staff', '/auth/sign-in?area=app'));
 }
 const script = await page('/login.js');
 assert.match(script, /requestSubmit/);
@@ -242,6 +244,8 @@ console.log('Passed the log-in page parts for customers and the team log-in.');
   const visit = (search, hash) => { tab.clear(); new Function('document', 'location', 'sessionStorage', script)({ querySelector: () => null }, { search, hash }, sessionStorage); return Object.fromEntries(tab); };
   assert.deepEqual(visit('?area=staff', '#apply-queue?match=role-1'), { 'gh-place-staff': '#apply-queue?match=role-1' });
   assert.deepEqual(visit('?area=staff', '#apply-queue?live=0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f'), { 'gh-place-staff': '#apply-queue?live=0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f' }, 'an alert opens its form after the log-in');
+  assert.deepEqual(visit('?area=app', '#form/0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f'), { 'gh-place-app': '#form/0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f' }, 'and the same in the app');
+  assert.deepEqual([visit('?area=app', '#c/a%20b/jobs'), visit('?area=app', '#<b>'), visit('?area=app', '')], [{ 'gh-place-app': '#c/a%20b/jobs' }, {}, {}]);
   assert.deepEqual(visit('', '#services'), { 'gh-place': '#services' });
   assert.deepEqual(visit('', '#applications?company=Synthetic+Co&status=interview'), { 'gh-place': '#applications?company=Synthetic+Co&status=interview' });
   // The steps of the log-in page itself, and anything that is no place, are not kept.

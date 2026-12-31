@@ -41,6 +41,18 @@ export function formEngine() {
 // The twelve made-up employers, so that anybody can try the window without a customer and without a real employer.
 const PRACTICE = join(ROOT, 'server', 'practice-forms');
 
+// The app itself is the website's (dist/staff-app.js): that file, and everything it names, file by file. What belongs to the website alone (staff-app-web.js) is not among them.
+export function appFiles() {
+  const found = new Map(), next = ['staff-app.js', 'staff-app.css'];
+  for (const name of next) {
+    if (found.has(name) || !existsSync(join(ROOT, 'dist', name))) continue;
+    const text = readFileSync(join(ROOT, 'dist', name), 'utf8').replaceAll('\r\n', '\n');
+    found.set(name, Buffer.from(text));
+    if (!/-worker-|-reader-/.test(name)) next.push(...[...text.matchAll(/['"]\/([\w.-]+\.(?:m?js|css))['"]/g)].map(([, one]) => one));
+  }
+  return [...found].sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
 // { version, sha256, bytes } and the zip. null where git is not there: such a site gives out no program.
 export function packComputers() {
   let names;
@@ -55,7 +67,7 @@ export function packComputers() {
     const bytes = readFileSync(join(ROOT, 'applyjet', name));
     return [name, TEXT.test(name) ? Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n')) : bytes];
   });
-  files.push(['gradharbour/window/engine.js', Buffer.from(formEngine())], ['gradharbour/window/logo.png', readFileSync(join(ROOT, 'dist', 'favicon-192.png'))], ...readdirSync(PRACTICE).filter((name) => /\.(?:html|js|css)$/.test(name)).sort()
+  files.push(...appFiles().map(([name, bytes]) => ['gradharbour/window/' + name, bytes]), ['gradharbour/window/engine.js', Buffer.from(formEngine())], ['gradharbour/window/logo.png', readFileSync(join(ROOT, 'dist', 'favicon-192.png'))], ...readdirSync(PRACTICE).filter((name) => /\.(?:html|js|css)$/.test(name)).sort()
     .map((name) => ['gradharbour/window/practice/' + name, Buffer.from(readFileSync(join(PRACTICE, name), 'utf8').replaceAll('\r\n', '\n'))]));
   const hash = createHash('sha256');
   for (const [name, bytes] of files) hash.update(name + '\0' + bytes.length + '\0').update(bytes);

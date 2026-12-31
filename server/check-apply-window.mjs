@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { openBrowser } from '../scripts/browser-probe.mjs';
 import { packComputers } from './pack-computers.mjs';
 
-// The ApplyJet window (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, a real Chrome for each of three made-up customers, and
-// the twelve made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
-// out before a person presses Submit. Fictional people only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
+// The ApplyJet app on a computer (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, real browsers for each of three made-up customers, and the twelve made-up
+// employers. Everything a person does is a real press. PART=forms: the way of every job through the rooms, each form with the details of its own customer, nothing goes out before a
+// person presses Submit. PART=rooms: every button of the rooms and of a form, and how it looks on every screen. PART=accounts: sign-ins stay apart and stay, nobody else can give an order,
+// a small computer, another AI, a new version. Fictional people only, nothing leaves the computer and no window opens on it.
+//   TIMES=1            says what happens when, and what it needs             PICTURES=<folder>   keeps pictures of every size
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => path && existsSync(path));
 const python = [process.env.PYTHON, ...(process.platform === 'win32' ? [join(process.env.USERPROFILE || '', '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'), 'python'] : ['python3', 'python'])].find((path) => {
@@ -21,13 +25,14 @@ if (!chromePath || !python) {
   console.log('ApplyJet window: skipped, there is no ' + (chromePath ? 'Python' : 'Chrome') + ' on this computer.');
   process.exit(0);
 }
-// Two halves at the same time: the forms, and the accounts that stay signed in.
+// The three parts at the same time, or one after the other where there is little memory.
 if (!process.env.PART) {
-  const codes = await Promise.all(['forms', 'accounts'].map((PART) => new Promise((resolve) => { spawn(process.execPath, [process.argv[1]], { env: { ...process.env, PART }, stdio: 'inherit' }).on('exit', resolve); })));
+  const part = (PART) => new Promise((resolve) => { spawn(process.execPath, [...process.execArgv, process.argv[1]], { env: { ...process.env, PART }, stdio: 'inherit' }).on('exit', resolve); }), PARTS = ['forms', 'rooms', 'accounts'], codes = [];
+  if (freemem() > 4e9) codes.push(...await Promise.all(PARTS.map(part))); else for (const one of PARTS) codes.push(await part(one));
   process.exit(codes.some((one) => one !== 0) ? 1 : 0);
 }
-const PART = process.env.PART, born = Date.now(), step = (what) => { if (process.env.TIMES) console.log(PART + ' ' + ((Date.now() - born) / 1000).toFixed(1) + ' s: ' + what); };
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const PART = process.env.PART, born = Date.now(), seconds = (since = born) => ((Date.now() - since) / 1000).toFixed(1), step = (what) => { if (process.env.TIMES) console.log(PART + ' ' + seconds() + ' s: ' + what); };
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), q = JSON.stringify;
 // The times are those of a quick computer that does nothing else. Beside other checks, or on GitHub, it may take four times as long.
 let last = ''; // why something did not work that is tried again
 const no = (error) => { last = error.message; return null; };
@@ -38,9 +43,9 @@ const until = async (what, look, ms = 25000) => {
 };
 
 // ---------- The program, as a computer has it ----------
-const folder = await mkdtemp(join(tmpdir(), 'gh-window-')), home = join(folder, 'home'), code = join(folder, 'code');
-await writeFile(join(folder, 'app.zip'), packComputers().zip);
-execFileSync(python, ['-m', 'zipfile', '-e', join(folder, 'app.zip'), code]);
+const folder = await mkdtemp(join(tmpdir(), 'gh-window-')), home = join(folder, 'home'), code = join(folder, 'code'), file = (name) => join(folder, name);
+await writeFile(file('app.zip'), packComputers().zip);
+execFileSync(python, ['-m', 'zipfile', '-e', file('app.zip'), code]);
 // A model on this computer, as Ollama or LM Studio offers it: it knows the exam, and one of the two says yes to everything.
 const model = createServer(async (request, response) => {
   let body = ''; for await (const part of request) body += part;
@@ -56,309 +61,568 @@ const model = createServer(async (request, response) => {
   give({ choices: [{ message: { role: 'assistant', content: '=== ANSWERS ===\n' + answers.join('\n\n') + '\n=== END ===' } }] });
 });
 await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
-// Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py.
-await writeFile(join(folder, 'start.py'), `import json, sys
+// Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py. What the program would open on this computer is written down and
+// not opened. A file with one of these names changes what it finds: "hold", the AI thinks and thinks; "beside", a screen where a form can stand beside the app; "newer", a new version.
+await writeFile(file('start.py'), `import json, pathlib, sys, time
 sys.path[:0] = [sys.argv[1]]
 import desk
+here = pathlib.Path(sys.argv[2])
+wants = lambda name: (here / name).exists()
+def told(name, what):
+    with open(here / (name + ".txt"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(what) + "\\n")
+    return True
 SAYS = {"Have you used Python at work?": ("Yes", "Python"), "Which email marketing tools have you used?": ("Mailchimp", "Mailchimp"), "How many years have you worked in finance?": ("9", "Excel")}
 def proven(self, d):
+    while wants("hold"):
+        time.sleep(0.05)
     text = ""
     for n, q in enumerate(d["questions"], 1):
         answer, word = SAYS.get(q["question"], ("Unknown", ""))
         proof = next((x for x in d["facts"].splitlines() if word and word in x), "")
         text += f"[{n}]\\nAnswer: {answer if proof else 'Unknown'}\\nProof: {proof}\\n"
     return self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
-real = desk.Here.proven
+real, flags, place, start = desk.Here.proven, desk.Chrome.flags, desk.Desk.place, desk.Practice.__init__
 desk.Here.proven = lambda self, d: proven(self, d) if (self.trying or self.choice.now())["kind"] == "claude" else real(self, d)
 desk.minds.MINDS["local"]["ports"] = (int(sys.argv[3]),)
+desk.webbrowser.open = lambda url: told("opened", url)
+desk.pc.launch = lambda *words: told("launched", words)
+desk.Chrome.flags = lambda self, box=None: [*flags(self, box), *(["--remote-debugging-port=0"] if box else [])]     # by hand: this check signs in there as a person does
+desk.screen.aside = lambda: [-3200, 40, 1180, 860] if wants("beside") else None
+desk.Desk.place = lambda self, who, how: told("placed", [who, how]) and ({"box": [413, 0, 1100, 860] if wants("beside") else None} if how == "beside" else place(self, who, how))
+desk.Desk.newer = lambda self: wants("newer")
+do = desk.Desk.do
+desk.Desk.do = lambda self, what, d: (what == "renew" and told("renewed", what), do(self, what, d))[1]
 class Told(list):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
     def append(self, x):
         super().append(x)
-        with open(sys.argv[2], "a", encoding="utf-8") as f:
-            f.write(json.dumps(x) + "\\n")
-start = desk.Practice.__init__
+        told(self.name, x)
 def begin(self, tell):
     start(self, tell)
-    self.sent, self.seen = Told(), Told()
+    self.sent, self.seen = Told("sent"), Told("seen")
 desk.Practice.__init__ = begin
 sys.exit(desk.main(True, False))
 `);
-const env = { ...process.env, GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', CHROME_PATH: chromePath, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
+const told = async (name) => (existsSync(file(name + '.txt')) ? (await readFile(file(name + '.txt'), 'utf8')).split('\n').filter(Boolean).map((one) => JSON.parse(one)) : []);
+const put = (name) => writeFile(file(name), ''), drop = (name) => rm(file(name), { force: true });
+const env = { ...process.env, GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', GRADHARBOUR_MOST: PART === 'accounts' ? '2' : '6', CHROME_PATH: chromePath, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
 delete env.NODE_OPTIONS;
 async function startDesk() {
-  const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'told.txt'), String(model.address().port)], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const child = spawn(python, ['-X', 'utf8', file('start.py'), join(code, 'gradharbour'), folder, String(model.address().port)], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value).url;
-  return { child, first: await next(), more: () => { child.stdin.write('more\n'); return next(); }, end: () => new Promise((resolve) => { const late = setTimeout(() => child.kill(), 40000); child.on('exit', () => { clearTimeout(late); resolve(); }); child.stdin.end(); }) };
+  return { child, first: await next(), more: () => { child.stdin.write('more\n'); return next(); }, end: () => new Promise((resolve) => { if (child.exitCode !== null || child.signalCode) return void resolve(); const late = setTimeout(() => child.kill(), 40000); child.on('exit', () => { clearTimeout(late); resolve(); }); child.stdin.end(); }) };
 }
 
-// ---------- A Chrome that shows the window ----------
-const viewer = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + join(folder, 'viewer'), '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--window-size=460,900',
-  ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
-const [port, path] = await until('Chrome starts', async () => { try { return (await readFile(join(folder, 'viewer', 'DevToolsActivePort'), 'utf8')).trim().split('\n'); } catch { return null; } });
-const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`), answers = new Map(), problems = [];
-await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-socket.onmessage = (event) => {
-  const said = JSON.parse(event.data);
-  if (said.id) { answers.get(said.id)(said); answers.delete(said.id); }
-  if (said.method === 'Runtime.exceptionThrown') problems.push(said.params.exceptionDetails.exception?.description || said.params.exceptionDetails.text);
-  if (said.method === 'Log.entryAdded' && said.params.entry.level === 'error' && !/\b409\b|ERR_CONNECTION|ERR_INCOMPLETE|ERR_EMPTY_RESPONSE|ERR_CONTENT_LENGTH/.test(said.params.entry.text)) problems.push(said.params.entry.text); // what a page says of a program that has ended
-};
-let number = 0, page;
-const send = (method, params = {}, sessionId = page) => new Promise((resolve, reject) => {
-  const id = ++number, late = setTimeout(() => reject(new Error('No answer to ' + method + ' ' + JSON.stringify(params).slice(0, 300))), 60000);
-  answers.set(id, (said) => { clearTimeout(late); if (said.error) reject(new Error(method + ': ' + said.error.message)); else resolve(said.result); });
-  socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-const { targetInfos } = await send('Target.getTargets', {}, null);
-page = (await send('Target.attachToTarget', { targetId: targetInfos.find((one) => one.type === 'page').targetId, flatten: true }, null)).sessionId;
-await Promise.all(['Page.enable', 'Runtime.enable', 'Log.enable'].map((one) => send(one)));
-const look = async (expression) => {
-  const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
-  return result.value;
-};
-// A click as a person makes it: on what can be seen.
-const click = (words, inside = 'body') => look(`(() => { const one = [...document.querySelector(${JSON.stringify(inside)}).querySelectorAll('button, summary')].find((x) => (x.getAttribute('aria-label') || x.textContent).trim().startsWith(${JSON.stringify(words)}) && x.offsetParent && !x.disabled);
-  if (!one) return false; one.click(); return true; })()`);
-const mustClick = async (words, inside) => { assert.ok(await until('the button ' + words, () => click(words, inside), 8000)); await wait(120); };
-const jobs = () => look(`applyjet.jobs().map((j) => ({ id: j.id, person: j.person, role: j.role, tab: j.tab, state: j.state, note: j.note, reason: j.reason, asks: j.asks, typed: [...j.typed.values()].map((t) => ({ label: t.label, value: t.value, by: t.by, proof: t.proof })), steps: j.steps.map((s) => s.text) }))`);
-// What stands in the Chrome of a customer, and what a person does there. It goes the way of the window's own orders.
-const inChrome = (person, tab, expression) => look(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
-  const cdp = cdpClient(line(${JSON.stringify(person)})); try { return await browserEval(cdp, (await browserPage(cdp, ${JSON.stringify(tab)})).sessionId, ${JSON.stringify(expression)}); } finally { await cdp.close(); } })()`);
-const press = (person, tab, css) => look(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
-  const cdp = cdpClient(line(${JSON.stringify(person)})); try { const { sessionId } = await browserPage(cdp, ${JSON.stringify(tab)}), box = await browserEval(cdp, sessionId, ${JSON.stringify("(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('" + css + "').getBoundingClientRect())")});
-    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 }, sessionId); } finally { await cdp.close(); } })()`);
-const post = (what, data) => look(`fetch('/${what}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(data))} }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }))`);
-const picture = async (name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
+// ---------- The app in a Chrome that nobody sees ----------
+const view = await openBrowser('ApplyJet window', { worker: { fetch: async () => new Response('') }, env: {}, people: { here: {} } }), page = await view.open('here', '/', { width: 1536, height: 780, phone: false });
+// A hand moves between two presses, and the rooms count on it: when another job came under a pointer at rest, a press in the same half second does not count.
+const press_ = page.click; page.click = async (css, text) => { await page.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await press_(css, text); if (/strip|goal/.test(css)) await wait(120); }; // the row of customers is drawn anew a moment after a press in it, and its buttons move: a hand is slower than that
+const PEOPLE = { 'practice-eva': 'Eva Example', 'practice-liam': 'Liam Sample', 'practice-priya': 'Priya Muster' }, everybody = Object.keys(PEOPLE);
+const show = async (url) => { await page.ask('Page.navigate', { url }); await until('the rooms of three customers', () => page.run(`Boolean(globalThis.applyjet) && document.querySelectorAll('.strip .goal').length === 4 && document.querySelectorAll('.room .slot').length > 0 && performance.now() > 600`).catch(no)); }; // nobody presses in the first half second, and the rooms do not count it
+const jobs = () => page.run(`applyjet.jobs().map((j) => ({ id: j.id, person: j.person, role: j.role, company: j.company, tab: j.tab, state: j.state, note: j.note, reason: j.reason, asks: j.asks, open: j.running || Boolean(j.tab && ['queue', 'ask', 'you', 'ready'].includes(j.state)),
+  typed: [...j.typed.values()].map((t) => ({ label: t.label, value: t.value, by: t.by, proof: t.proof })), steps: j.steps.map((s) => s.text) }))`);
+const job = async (id) => (await jobs()).find((one) => one.id === id), becomes = (id, state, ms) => until(async () => { const one = await job(id); return `${id}: ${state}. It is ${one.state}, ${one.note}. ${one.steps.slice(-4).join(' | ')}`; }, async () => { const one = await job(id); return one.state === state && one; }, ms);
+const forms = (script) => page.run(`(async () => { const job = (id) => applyjet.jobs().find((one) => one.id === id); ${script} })()`);
+// The rooms: how many stand in each, and a card in one of them.
+const rooms = () => page.run(`Object.fromEntries([...document.querySelectorAll('.room')].map((one) => [one.dataset.room, Number(one.querySelector('.count').textContent)]))`), stands = (room, id) => `[data-room="${room}"] [data-job="${id}"]`;
+const counted = async (wanted) => { let now; await until(() => 'the rooms: ' + q(wanted) + ', they say ' + q(now), async () => { now = await rooms(); return Object.entries(wanted).every(([room, count]) => now[room] === count); }, 5000); };
+const named = (label) => `[aria-label="${label}"]`, says = (words) => page.sees('.form-say b', words), press = (words, inside = '.form-card') => page.click(inside + ' :is(button, summary)', words), toasted = (words) => page.sees('#app-toast', words), shutSheet = () => page.click('dialog[open] header ' + named('Close'));
+const state = () => page.run(`fetch('/state').then((r) => r.json())`), post = (what, data) => page.run(`fetch('/${what}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${q(q(data))} }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }))`);
+const refused = async (what, data, words) => { const said = await post(what, data); assert.equal(said.status, 409, what + ' ' + q(data)); if (words) assert.match(said.error, words, what + ' ' + q(data)); };
+// What stands in the page of a form, and what a person does there. It goes the way of the app's own orders.
+const inLine = (person, work) => page.run(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js'), cdp = cdpClient(line(${q(person)})); try { ${work} } finally { await cdp.close(); } })()`);
+const inChrome = (person, tab, script) => inLine(person, `return await browserEval(cdp, (await browserPage(cdp, ${q(tab)})).sessionId, ${q(script)});`);
+const mouse = (person, tab, one) => inLine(person, `const { sessionId } = await browserPage(cdp, ${q(tab)}), box = await browserEval(cdp, sessionId, ${q(`(() => { const one = ${one}; one.scrollIntoView({ block: 'center', behavior: 'instant' }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`)});
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 }, sessionId);`);
+const windowOf = (person, tab) => inLine(person, `const { left, top, width, height } = (await cdp.send('Browser.getWindowForTarget', { targetId: ${q(tab)} })).bounds; return [left, top, width, height];`);
+// A person reads the form and presses Submit, in the page itself.
+async function submit({ person, tab, role }) {
+  if (role === 'larkspur-mills') { await mouse(person, tab, `document.querySelector('gh-human iframe')`); await until('the human check', () => inChrome(person, tab, `Boolean(document.querySelector('[name=g-recaptcha-response]')?.value)`)); }
+  await mouse(person, tab, `[...document.querySelectorAll('button')].find((one) => one.offsetParent && /^(Submit|Send) application$/i.test(one.textContent.trim()))`);
+}
+const typeCode = (person, tab, digits) => inChrome(person, tab, `(() => { const code = ${q(digits)}, boxes = [...document.querySelectorAll('input')].filter((x) => x.offsetParent);
+  if (boxes.length > 1) boxes.forEach((x, n) => { x.value = code[n]; x.dispatchEvent(new Event('input', { bubbles: true })); }); else { boxes[0].value = code; boxes[0].dispatchEvent(new Event('input', { bubbles: true })); }
+  [...document.querySelectorAll('button')].find((x) => x.offsetParent && /verify|continue|confirm|check/i.test(x.textContent))?.click(); })()`);
+const SAID = { 'Why would you like to work at Brindlewick?': 'I like how you treat your customers.', 'How many years have you worked in finance?': '2', 'Postal code': 'D02 X285', 'Which days can you work?': 'Weekdays\nSaturdays',
+  'Do you have the right to work in the UK?': 'No', 'Do you need sponsorship to work in the United Kingdom?': 'Yes, I do', 'Expected salary (GBP)': '36000', 'Which email marketing tools have you used?': 'Dotdigital', 'Do you have your own car?': 'No', 'Have you used Python at work?': 'No', 'What is your notice period?': 'Less than 1 month',
+  'What is your level of English?': 'Advanced' }, CODES = { everleigh: '482913', fennimore: '730164' };
+// Somebody answers in the app: a press on a choice, words in a box.
+async function answer({ id, company, asks }) {
+  await forms(`applyjet.open(job(${q(id)}));`); await page.sees('.form-card h1', company);
+  for (const [n, { question }] of asks.entries()) {
+    const at = `.form-asks > :nth-child(${n + 1})`, words = (SAID[question] ?? 'Yes').split('\n'), kind = await page.run(`(() => { const one = document.querySelector(${q(at)}); return ['label.pick', 'select', 'input, textarea'].find((css) => one.querySelector(css)); })()`);
+    if (kind === 'label.pick') for (const word of words) {
+      const index = await page.run(`[...document.querySelectorAll(${q(at + ' label.pick')})].findIndex((x) => x.textContent.trim() === ${q(word)})`);
+      assert.notEqual(index, -1, question + ' offers ' + word); await page.click(`${at} label.pick:nth-of-type(${index + 1})`);
+    } else if (kind === 'select') await page.pick(at + ' select', words[0]); else await page.type(`${at} :is(input, textarea)`, words.join(' '));
+  }
+  await press('Fill it in');
+}
+// Every form holds the details of its own customer, and no word of another.
+const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town: 'Dublin, County Dublin, Ireland', python: 'Yes', notice: ['month', '1 month'], pay: '42000', move: 'Yes', visa: 'Stamp 1G', school: 'Fictional University', year: '2022', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', title: 'Data Assistant' },
+  'practice-liam': { first: 'Liam', last: 'Sample', phone: '2', town: 'Cork, Ireland', python: 'No', notice: ['short', '2 weeks'], pay: '47000', move: 'Yes', visa: 'EU/EEA/UK citizen', school: 'Made-up College', year: '2019', tools: 'Dotdigital', english: 'Native', licence: 'Yes', title: 'Accounts Assistant' },
+  'practice-priya': { first: 'Priya', last: 'Muster', phone: '3', town: 'Galway, Ireland', python: 'Yes', notice: ['long', '3 months'], pay: '55000', move: 'No', visa: 'Stamp 4', school: 'Example Institute', year: '2020', tools: 'Dotdigital', english: 'Advanced', licence: 'No', title: 'Support Engineer' } };
+async function compare(one) {
+  const has = await inChrome(one.person, one.tab, 'window.filled()'), me = WHO[one.person], full = me.first + ' ' + me.last, mail = me.first.toLowerCase() + '@example.com', phone = '+353 85 000 000' + me.phone, cv = me.first + '-' + me.last + '-CV.pdf';
+  const want = { aldermoor: { first: me.first === 'Liam' ? 'Liam J.' : me.first, last: me.last, email: mail, phone, cv, dial: 'Ireland +353', town: me.town, letter: me.first + '-' + me.last + '-Letter.pdf', right: 'Yes', sponsor: 'No', python: me.python },
+    brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
+    'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
+    fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa, adult: 'Yes', heard: 'Job posting' }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
+    'larkspur-mills': { full, email: mail, phone, cv }, isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv } }[one.role];
+  for (const [field, value] of Object.entries(want)) assert.deepEqual(has[field], value, one.id + ', ' + field);
+  for (const other of Object.values(WHO)) if (other !== me) assert.doesNotMatch(JSON.stringify(has), new RegExp(other.first + '|' + other.last + '\\b(?! *Institute)|000000' + other.phone), one.id + ' has nothing of ' + other.first);
+}
 
-let desk = await startDesk();
+// ---------- How it looks ----------
+const SIZES = { laptop: [1536, 780], computer: [1366, 768], 'ipad-sideways': [1180, 820], tablet: [1024, 768], 'phone-sideways': [844, 390], ipad: [820, 1180], beside: [420, 780], window: [460, 900], phone: [390, 844], small: [320, 640] }, faults = [];
+const shape = ([width, height], theme = 'light') => Promise.all([page.ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }),
+  page.ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] })]);
+// Nothing stands out at the side, nothing is cut off or lies under something else, everything can be read and pressed, and no word is one of the program's own.
+const MEASURE = `(() => {
+  const wide = innerWidth, high = innerHeight, root = document.querySelector('dialog[open]') ?? document.body, out = [], add = (one, what) => out.push(one.tagName.toLowerCase() + '.' + String(one.className.baseVal ?? one.className).trim().replace(/\\s+/g, '.') + ' "' + (one.getAttribute('aria-label') || one.textContent).trim().replace(/\\s+/g, ' ').slice(0, 40) + '" ' + what);
+  const parts = (text) => { const all = (text.match(/[\\d.]+/g) || []).map(Number), many = /^color/.test(text) ? 255 : 1; return [all[0] * many, all[1] * many, all[2] * many, all[3] ?? 1]; }, over = ([r, g, b, a], under) => [r, g, b].map((one, n) => one * a + under[n] * (1 - a));
+  const ground = (one) => { const all = []; for (let at = one; at; at = at.parentElement) all.unshift(parts(getComputedStyle(at).backgroundColor)); return all.reduce((under, color) => over(color, under), [255, 255, 255]); };
+  const light = (color) => { const [r, g, b] = color.map((one) => one / 255).map((one) => (one <= 0.04045 ? one / 12.92 : ((one + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const slides = (one) => { for (let at = one.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowX) && at.scrollWidth > at.clientWidth + 1) return true; return false; }; // a row that a finger moves sideways
+  // A button is looked at where it stands when somebody has scrolled to it: what stays in its place, like the bar of a phone, covers only what has not come up yet.
+  const covers = (one) => { const { left, top, width, height } = one.getBoundingClientRect(), over = document.elementFromPoint(left + width / 2, top + height / 2); return over && !one.contains(over) && !over.contains(one) ? over : null; };
+  const lies = (one) => {
+    if (!covers(one)) return null;
+    const rolled = []; for (let at = one.parentElement; at; at = at.parentElement) rolled.push([at, at.scrollLeft, at.scrollTop]);
+    one.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); const over = covers(one);
+    for (const [at, left, top] of rolled) at.scrollTo({ left, top, behavior: 'instant' });
+    return over;
+  };
+  if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways: ' + document.documentElement.scrollWidth + ' by ' + [...document.body.querySelectorAll('*')].filter((one) => one.checkVisibility() && one.getBoundingClientRect().right > wide + 1 && !slides(one)).slice(0, 4).map((one) => one.tagName + '.' + (one.className.baseVal ?? one.className)).join(', '));
+  for (const one of root.querySelectorAll('*')) {
+    if (!one.checkVisibility({ visibilityProperty: true }) || !one.getClientRects().length || one.closest('svg, .paper, .screen, .toast')) continue;
+    const box = one.getBoundingClientRect(), look = getComputedStyle(one), words = [...one.childNodes].some((kid) => kid.nodeType === 3 && kid.data.trim());
+    if (box.width && (box.right > wide + 1 || box.left < -1) && !slides(one)) add(one, 'stands out: ' + Math.round(box.left) + ' to ' + Math.round(box.right));
+    if (one.matches('button, select, input:not([type=checkbox], [type=radio]), textarea, summary') && box.height < 24 && !one.closest('.stepper, .switch')) add(one, 'is ' + Math.round(box.height) + ' high'); // a switch can be pressed around it as well
+    if (one.matches('.btn') && (box.height > 64 || box.width > 460)) add(one, 'is stretched: ' + Math.round(box.width) + ' x ' + Math.round(box.height));
+    if ((words ? look.textOverflow !== 'ellipsis' && !one.querySelector('.switch') && !one.closest('.bars') : one.matches('.btn')) && one.scrollWidth > one.clientWidth + 1 && look.display !== 'inline') add(one, 'is cut off'); // three dots say that there is more
+    if (one.matches('button') && box.top >= 0 && box.bottom <= high && box.left >= 0 && box.right <= wide) { const over = lies(one); if (over) add(one, 'lies under ' + over.tagName + '.' + (over.className.baseVal ?? over.className)); }
+    if (words && !one.closest(':disabled, [aria-disabled=true], .face')) { const under = ground(one), [x, y] = [light(over(parts(look.color), under)), light(under)].sort((a, b) => b - a), much = (x + 0.05) / (y + 0.05); if (much < 4.4) add(one, 'is hard to read: ' + much.toFixed(2)); }
+  }
+  if (/\\b(?:undefined|null|NaN)\\b|\\[object/.test(root.innerText)) out.push('a word that no person writes');
+  if (root.querySelector('[placeholder]')) out.push('a box with an example in it');
+  if (root.querySelector('.strip')?.checkVisibility() && root.querySelectorAll('.strip [aria-pressed=true]').length !== 1) out.push('who is chosen can not be seen');
+  for (const one of root.querySelectorAll('.room ul, .form-body')) if (one.checkVisibility() && one.clientHeight < 200 && one.scrollHeight > one.clientHeight + 1) add(one, 'has only ' + one.clientHeight + ' px');
+  return [...new Set(out)].slice(0, 12);
+})()`;
+const picture = async (name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
+// Every size, light and dark, and with wider letters than those of this computer: other systems have them.
+async function looks(name, sizes = Object.keys(SIZES)) {
+  for (const size of sizes) for (const theme of ['light', 'dark']) {
+    await shape(SIZES[size], theme); await page.run(`new Promise((done) => { requestAnimationFrame(() => setTimeout(done, 40)); })`);
+    faults.push(...(await page.run(MEASURE)).map((one) => `${name}, ${size}, ${theme}: ${one}`));
+    await picture(name + '-' + size + (theme === 'dark' ? '-dark' : ''));
+    if (theme === 'light') faults.push(...(await page.run(`(() => { const wide = new CSSStyleSheet(); wide.replaceSync('* { font-family: Verdana, DejaVu Sans, sans-serif !important; letter-spacing: .45px !important; }'); document.adoptedStyleSheets = [wide]; const said = ${MEASURE}; document.adoptedStyleSheets = []; return said; })()`)).map((one) => `${name}, ${size}, wide letters: ${one}`));
+  }
+  await shape(SIZES.laptop);
+}
+
+if (PART !== 'forms') await put('beside');
+let desk = await startDesk(), passed = '';
 try {
-  await send('Page.navigate', { url: desk.first });
-  await until('the customers', () => look(`document.querySelectorAll('.person').length === 3`));
-  assert.equal(await look(`document.getElementById('mode').hidden`), false, 'it says that this is practice');
-  const PEOPLE = { 'practice-eva': 'Eva Example', 'practice-liam': 'Liam Sample', 'practice-priya': 'Priya Muster' };
-  const choose = async (name) => { await until(name, () => look(`(() => { const one = [...document.querySelectorAll('.person')].find((x) => x.textContent.includes(${JSON.stringify(name)})); one?.click(); return Boolean(one); })()`)); await wait(150); };
-  const told = async () => (existsSync(join(folder, 'told.txt')) ? (await readFile(join(folder, 'told.txt'), 'utf8')).trim().split('\n').filter(Boolean).map((one) => JSON.parse(one)) : []);
-  const job = async (person, role) => (await jobs()).find((one) => one.id === person + '/' + role);
+  await show(desk.first);
   step('open');
   if (PART === 'forms') {
-  // ---------- Three customers, twelve forms each ----------
-  for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('Start all', '#one'); }
+  // ---------- From found to sent, one job ----------
+  await page.sees('header.top .chip', 'Practice');
+  assert.deepEqual(await rooms(), { found: 24, cv: 12, apply: 0, you: 0, sent: 0 }, 'twelve jobs of each customer: four have their CV');
+  const start = await jobs();
+  for (const person of everybody) assert.equal(start.filter((one) => one.person === person).length, 12);
   // Stop works in the middle of a form. What a person writes meanwhile stays when it goes on.
-  await choose('Liam Sample');
-  const first = await until('the first form of Liam', async () => { const one = (await jobs()).find((x) => x.person === 'practice-liam' && x.state === 'work' && x.steps.length); return one?.role === 'aldermoor' && one; });
-  await mustClick('Stop', '#one .head');
-  await until('Liam stops', async () => (await jobs()).filter((one) => one.person === 'practice-liam').every((one) => ['paused', 'ask'].includes(one.state)), 8000);
-  await inChrome('practice-liam', first.tab, `(() => { const box = document.querySelector('[name=first]'); box.value = 'Liam J.'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-  await mustClick('Go on with', '#one .head');
-  const SAID = { 'Why would you like to work at Brindlewick?': 'I like how you treat your customers.', 'How many years have you worked in finance?': '2', 'Postal code': 'D02 X285', 'Which days can you work?': 'Weekdays\nSaturdays',
-    'Do you have the right to work in the UK?': 'No', 'Do you need sponsorship to work in the United Kingdom?': 'Yes, I do', 'Expected salary (GBP)': '36000', 'Which email marketing tools have you used?': 'Dotdigital', 'Do you have your own car?': 'No', 'Have you used Python at work?': 'No', 'What is your notice period?': 'Less than 1 month',
-    'What is your level of English?': 'Advanced' };
-  const CODES = { everleigh: '482913', fennimore: '730164' }, asked = {}, most = { work: 0 }, typedCode = new Set(), ticked = new Set();
-  const began = Date.now();
-  // Somebody of the team: answers what is asked, types the codes, and nothing else.
-  await until(async () => 'all the forms. ' + (await jobs()).filter((job) => job.state !== 'ready').map((job) => [job.id, job.state, job.note, ...job.steps.slice(-3)].join(' | ')).join('\n'), async () => {
+  const liam = 'practice-liam/aldermoor', pressed = Date.now();
+  await put('hold');
+  await page.click(stands('cv', liam) + ' button', 'Approve');
+  await page.click(stands('apply', liam) + ' button', 'Open the form');
+  await page.sees('.form-card h1', 'Aldermoor'); await page.sees('.form-who', 'Liam Sample'); await page.sees('.form-who', 'liam@example.com');
+  await until('the AI is asked', async () => /^Looks in the facts/.test((await job(liam)).note));
+  await press('Stop'); await says('Stops'); await drop('hold');
+  const stopped = await becomes(liam, 'paused', 8000);
+  await says('Stopped. What is filled in stays');
+  await inChrome('practice-liam', stopped.tab, `(() => { const box = document.querySelector('[name=first]'); box.value = 'Liam J.'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await press('Go on');
+  // What no fact proves is asked here, and only a whole answer goes into the form.
+  assert.deepEqual((await becomes(liam, 'ask')).asks.map((one) => one.question), ['Have you used Python at work?']);
+  await press('Fill it in'); await toasted('Every question needs an answer.');
+  await answer(await job(liam));
+  const ready = await becomes(liam, 'ready');
+  await says('Filled in. Read it, then press Submit yourself');
+  step('one form is filled in, ' + seconds(pressed) + ' s after Approve');
+  // Nothing can stand beside the app here: the page shows as a picture. What was filled in is open to read, and stays open.
+  await page.until(`document.querySelector('.form-shot img')?.naturalWidth > 200`, 'the picture of the page');
+  await press('What it filled in', '.form-view'); await page.sees('.form-list li', 'liam@example.com'); await page.sees('.form-list li', 'Liam-Sample-CV.pdf');
+  await compare(ready);
+  assert.deepEqual(await told('sent'), [], 'nothing went out: only a person presses Submit');
+  // A person presses Submit in the browser of the customer, and the app sees it.
+  await submit(ready);
+  await becomes(liam, 'sent', 15000); await says('Sent');
+  assert.equal(await page.run(`document.querySelector('.form-view details').open`), true, 'the list that somebody reads stays open');
+  assert.deepEqual(await told('sent'), ['aldermoor']);
+  await toasted('Sent. No other form waits for you.'); await page.gone('.form-view');
+  await counted({ apply: 0, you: 0, sent: 1 }); await page.sees(stands('sent', liam));
+  step('and sent, ' + seconds(pressed) + ' s after Approve');
+
+  // ---------- A code from an email ----------
+  const code = 'practice-eva/everleigh';
+  await page.click(stands('found', code) + ' button', 'Write a CV'); await toasted('On the list. Its CV comes next.');
+  await page.click(stands('cv', code) + ' button', 'Approve');
+  await until('its code is asked for', async () => (await job(code)).reason === 'code');
+  await page.sees('.notes .said.news', 'Practice email from Everleigh: your code is ' + CODES.everleigh);
+  await page.sees(stands('you', code), 'Code from an email'); await page.click(stands('you', code) + ' button', 'Open the form'); await says('The page asks for a code from an email');
+  await typeCode('practice-eva', (await job(code)).tab, CODES.everleigh);
+  await becomes(code, 'ready'); await page.click('.notes button', 'Done'); await page.gone('.notes .said');
+  await page.click('.form-head ' + named('Back to all customers')); await page.gone('.form-view');
+  step('a code');
+
+  // ---------- The two doors and the goal of the day ----------
+  const rule = (name) => page.click('dialog[open] .switch' + named(name)), rules = () => page.click('.strip ' + named('Goals and rules'));
+  await rules(); await rule('Best jobs get a CV for Eva Example'); await toasted('The best jobs get a CV by themselves.'); await shutSheet();
+  await counted({ found: 16, cv: 18 });
+  await page.click('header.top button', 'Run now'); await toasted('It starts now.'); await counted({ found: 0, cv: 34 });
+  await page.sees('[data-room="found"] .none', 'No job waits here'); await page.sees('[data-room="cv"] .room-end', '10 more. Choose a customer to see all.');
+  // One customer: from 85 on a CV goes to its form by itself, up to the goal. The others wait for Approve.
+  const own = async (person) => (await jobs()).filter((one) => one.person === person && one.state !== 'new').length;
+  await rules(); await rule('85+ goes to the form for Eva Example'); await toasted('From 85 on a CV goes to its form by itself'); await shutSheet();
+  await until('five forms of Eva', async () => await own('practice-eva') === 5);
+  assert.deepEqual(await Promise.all(everybody.map(own)), [5, 1, 0], 'only hers begin, and five are the goal of her day');
+  // Everybody, at the door itself.
+  await page.until(`document.querySelector('[data-room="cv"] .switch').getAttribute('aria-checked') === 'mixed'`, 'the door is open for one of three');
+  await page.click('[data-room="cv"] .switch'); await page.click('dialog[open] button', 'Switch on for all');
+  await until('five forms of each', async () => (await Promise.all(everybody.map(own))).every((count) => count === 5));
+  await page.click('.strip button.open', 'Priya Muster'); await page.until(`[...document.querySelectorAll('.room .slot')].every((one) => one.dataset.customer === 'practice-priya')`, 'only the jobs of the customer that is chosen');
+  await page.sees('[data-room="cv"] .slot', 'The goal is covered');
+  await page.click('.strip button.open', 'All customers');
+  step('the doors');
+
+  // Somebody of the team: answers what is asked, types the codes, does the human checks, reads each form and presses Submit.
+  const asked = {}, most = { work: 0, open: 0 }, typed = new Set([code]), ticked = new Set(), sent = new Map(), kinds = new Set(), began = Date.now();
+  async function serve() {
     const all = await jobs();
-    most.work = Math.max(most.work, new Set(all.filter((job) => job.state === 'work').map((job) => job.person)).size);
-    for (const job of all) {
-      assert.notEqual(job.state, 'stop', job.id + ': ' + job.note);
-      if (job.state === 'you' && job.reason === 'code' && !typedCode.has(job.id)) {
-        typedCode.add(job.id);
-        assert.match(await until('the code in the window', () => look(`document.getElementById('notes').textContent`)), new RegExp(CODES[job.role]));
-        await inChrome(job.person, job.tab, `(() => { const code = ${JSON.stringify(CODES[job.role])}, boxes = [...document.querySelectorAll('input')].filter((x) => x.offsetParent);
-          if (boxes.length > 1) boxes.forEach((x, n) => { x.value = code[n]; x.dispatchEvent(new Event('input', { bubbles: true })); }); else { boxes[0].value = code; boxes[0].dispatchEvent(new Event('input', { bubbles: true })); }
-          [...document.querySelectorAll('button')].find((x) => x.offsetParent && /verify|continue|confirm|check/i.test(x.textContent))?.click(); })()`);
-      } else if (job.state === 'you' && job.reason === 'captcha' && job.role === 'kestrel-bay') {
-        if (!ticked.has(job.id)) { ticked.add(job.id); await press(job.person, job.tab, '#human'); } // the human check: a real press, as a person makes it
-      } else if (job.state === 'you' && job.reason !== 'code') throw new Error(job.id + ' waits for ' + job.reason + ': ' + job.note);
-      if (job.state === 'ask') {
-        for (const one of job.asks) {
-          (asked[job.person] ||= []).push(one.question);
-          assert.ok(one.kind === 'consent' || SAID[one.question] && (one.kind !== 'choice' || one.options.includes(SAID[one.question])), job.id + ' asks what nobody expected: ' + JSON.stringify(one));
+    most.work = Math.max(most.work, new Set(all.filter((one) => one.state === 'work').map((one) => one.person)).size); most.open = Math.max(most.open, all.filter((one) => one.open).length);
+    for (const one of all) {
+      assert.notEqual(one.state, 'stop', one.id + ': ' + one.note);
+      if (one.state === 'you' && one.reason === 'code' && !typed.has(one.id)) {
+        typed.add(one.id);
+        await page.sees('.notes .said', 'your code is ' + CODES[one.role]);
+        await typeCode(one.person, one.tab, CODES[one.role]);
+      } else if (one.state === 'you' && one.reason === 'captcha' && one.role === 'kestrel-bay') {
+        if (!ticked.has(one.id)) { ticked.add(one.id); await mouse(one.person, one.tab, `document.querySelector('#human')`); } // the human check: a real press, as a person makes it
+      } else if (one.state === 'you' && one.reason !== 'code') throw new Error(one.id + ' waits for ' + one.reason + ': ' + one.note);
+      if (one.state === 'ask') {
+        for (const each of one.asks) {
+          (asked[one.person] ||= []).push(each.question);
+          assert.ok(each.kind === 'consent' || SAID[each.question] && (each.kind !== 'choice' || each.options.includes(SAID[each.question])), one.id + ' asks what nobody expected: ' + q(each));
         }
-        await look(`(async () => { const j = applyjet.jobs().find((x) => x.id === ${JSON.stringify(job.id)}); applyjet.answer(j, ${JSON.stringify(SAID)}); })()`);
+        // Each kind of question once by hand in the app, the others quickly.
+        if (one.asks.some((each) => !kinds.has(each.kind))) { one.asks.forEach((each) => kinds.add(each.kind)); await answer(one); } else await forms(`applyjet.answer(job(${q(one.id)}), ${q(SAID)});`);
       }
     }
-    return all.every((job) => job.state === 'ready');
-  }, 60000);
-  assert.equal(ticked.size, 3, 'a human check waits for a person, each time');
-  const took = ((Date.now() - began) / 1000).toFixed(0);
-  assert.equal(most.work, 3, 'three customers at the same time');
-  assert.ok(!asked['practice-eva'].some((one) => /Python|email marketing/.test(one)), 'what the facts prove is answered without a person');
-  assert.ok((await job('practice-eva', 'aldermoor')).typed.some((one) => one.by === 'AI' && /Python/.test(one.proof)), 'and the window shows the proof');
-  assert.ok(asked['practice-liam'].includes('Have you used Python at work?') && asked['practice-liam'].includes('How many years have you worked in finance?'), 'what they do not prove is asked, also when the AI says 9 years');
-  for (const [person, list] of Object.entries(asked)) assert.equal(list.filter((one) => one === 'Postal code').length, 1, person + ' is asked the same thing once for all forms');
-
-  step('filled');
-  // A human check at the end of a form is a person's, like Submit: the form is filled in and waits for both. Every other form waits for Submit alone.
-  for (const one of await jobs()) assert.deepEqual([one.role, one.reason || null, one.note], one.role === 'larkspur-mills' ? [one.role, 'captcha', 'Filled in. Read it, do the human check, then press Submit yourself'] : [one.role, null, 'Filled in. Read it, then press Submit yourself']);
-  // Every form holds the details of its own customer, and no word of another.
-  const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town: 'Dublin, County Dublin, Ireland', python: 'Yes', notice: ['month', '1 month'], pay: '42000', move: 'Yes', visa: 'Stamp 1G', school: 'Fictional University', year: '2022', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', title: 'Data Assistant' },
-    'practice-liam': { first: 'Liam', last: 'Sample', phone: '2', town: 'Cork, Ireland', python: 'No', notice: ['short', '2 weeks'], pay: '47000', move: 'Yes', visa: 'EU/EEA/UK citizen', school: 'Made-up College', year: '2019', tools: 'Dotdigital', english: 'Native', licence: 'Yes', title: 'Accounts Assistant' },
-    'practice-priya': { first: 'Priya', last: 'Muster', phone: '3', town: 'Galway, Ireland', python: 'Yes', notice: ['long', '3 months'], pay: '55000', move: 'No', visa: 'Stamp 4', school: 'Example Institute', year: '2020', tools: 'Dotdigital', english: 'Advanced', licence: 'No', title: 'Support Engineer' } };
-  await Promise.all((await jobs()).map(async (one) => {
-    const has = await inChrome(one.person, one.tab, 'window.filled()'), me = WHO[one.person], full = me.first + ' ' + me.last, mail = me.first.toLowerCase() + '@example.com', phone = '+353 85 000 000' + me.phone, cv = me.first + '-' + me.last + '-CV.pdf';
-    const want = { aldermoor: { first: me.first === 'Liam' ? 'Liam J.' : me.first, last: me.last, email: mail, phone, cv, dial: 'Ireland +353', town: me.town, letter: me.first + '-' + me.last + '-Letter.pdf', right: 'Yes', sponsor: 'No', python: me.python },
-      brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
-      'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
-      fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa, adult: 'Yes', heard: 'Job posting' }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
-      'larkspur-mills': { full, email: mail, phone, cv }, isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv } }[one.role];
-    for (const [field, value] of Object.entries(want)) assert.deepEqual(has[field], value, one.id + ', ' + field);
-    for (const other of Object.values(WHO)) if (other !== me) assert.doesNotMatch(JSON.stringify(has), new RegExp(other.first + '|' + other.last + '\\b(?! *Institute)|000000' + other.phone), one.id + ' has nothing of ' + other.first);
-  }));
-  const eva = (await job('practice-eva', 'aldermoor')).typed.map((one) => one.label + ' = ' + one.value);
-  for (const line of ['First name = Eva', 'Email = eva@example.com', 'CV = Eva-Example-CV.pdf']) assert.ok(eva.includes(line), 'the window shows what it filled in: ' + line + ' in ' + eva.join('; '));
-  assert.deepEqual(await told(), [], 'nothing went out: only a person presses Submit');
-
-  step('compared');
-  // A person presses Submit in the browser of the customer, and the window sees it.
-  const aldermoor = await job('practice-eva', 'aldermoor');
-  await inChrome('practice-eva', aldermoor.tab, `document.querySelector('button[type=submit]').click()`);
-  await until('Sent', async () => (await job('practice-eva', 'aldermoor')).state === 'sent', 15000);
-  assert.deepEqual(await told(), ['aldermoor']);
-
-  step('sent');
-  // ---------- What the window may not do ----------
-  for (const method of ['Network.getAllCookies', 'Storage.getCookies', 'Browser.close', 'Browser.setDownloadBehavior', 'Target.exposeDevToolsProtocol', 'Page.addScriptToEvaluateOnNewDocument', undefined])
-    assert.equal((await post('cdp', { person: 'practice-eva', messages: [{ id: 1, method }] })).status, 409, String(method));
-  for (const url of ['https://www.linkedin.com/jobs/view/1', 'https://ie.indeed.com/', 'https://glassdoor.co.uk/x']) for (const method of ['Page.navigate', 'Target.createTarget']) assert.equal((await post('cdp', { person: 'practice-eva', messages: [{ id: 1, method, params: { url } }] })).status, 409, url);
-  assert.equal((await post('cdp', { person: 'somebody', messages: [{ id: 1, method: 'Target.getTargets' }] })).status, 409);
-  for (const data of [{ person: 'practice-eva', site: 'https://evil.example' }, { person: 'practice-eva', role: '../x' }, { person: 'somebody', site: 'network' }]) assert.equal((await post('hand', data)).status, 409);
-
-  // ---------- Every size, upright and sideways, light and dark ----------
-  const fits = `(() => { const wide = innerWidth, out = [], seen = (x) => x.offsetParent && getComputedStyle(x).visibility !== 'hidden';
-    if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
-    for (const x of document.querySelectorAll('body *')) if (seen(x) && !x.closest('svg')) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.right)); }
-    for (const x of document.querySelectorAll('button')) if (seen(x) && (x.getBoundingClientRect().height < 34 || x.scrollWidth > x.clientWidth + 1)) out.push('button ' + x.textContent);
-    for (const x of document.querySelectorAll('.person b, h1, .job .top b')) if (seen(x) && x.scrollWidth > x.clientWidth + 1) out.push('cut off: ' + x.textContent);
-    if (/undefined|null|NaN|object Object/.test(document.body.innerText)) out.push('a word that no person writes');
-    if (document.querySelectorAll('.person[aria-current=true]').length !== 1 && document.body.classList.contains('in')) out.push('who is chosen can not be seen');
-    for (const x of document.querySelectorAll('.people, .one')) if (seen(x) && x.clientHeight < 250) out.push(x.className + ' has ' + x.clientHeight + ' px');
-    return { out: out.slice(0, 5), people: Boolean(document.querySelector('.people').offsetParent), one: Boolean(document.querySelector('.one').offsetParent) }; })()`;
-  await choose('Eva Example'); await mustClick('What it filled in', '#one'); await look(`document.querySelectorAll('.note button').forEach((x) => x.click())`);
-  const SIZES = { window: [460, 900], phone: [390, 844], 'phone-sideways': [844, 390], ipad: [820, 1180], 'ipad-sideways': [1180, 820], tablet: [1024, 768], computer: [1366, 768], small: [320, 640] };
-  for (const [name, [width, height]] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) {
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
-    await wait(260);
-    const said = await look(fits);
-    assert.deepEqual(said, { out: [], people: width >= 740, one: true }, name + ', ' + scheme);
-    await picture(name + '-' + scheme);
+    await Promise.all(all.filter((one) => one.state === 'ready' && !sent.has(one.id)).map(async (one) => {
+      sent.set(one.id, one);
+      // A human check at the end of a form is a person's, like Submit: the form is filled in and waits for both. Every other form waits for Submit alone.
+      assert.deepEqual([one.role, one.reason || null, one.note], one.role === 'larkspur-mills' ? [one.role, 'captcha', 'Filled in. Read it, do the human check, then press Submit yourself'] : [one.role, null, 'Filled in. Read it, then press Submit yourself']);
+      await compare(one); await submit(one);
+    }));
+    return all;
   }
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-  await mustClick('All customers', '.bar');
-  assert.deepEqual(await look(fits), { out: [], people: true, one: false }, 'back to the customers on a phone');
-  await picture('phone-customers');
-  await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: false });
+  const trouble = async () => 'all the forms. ' + (await jobs()).filter((one) => !['new', 'sent'].includes(one.state)).map((one) => [one.id, one.state, one.note, ...one.steps.slice(-3)].join(' | ')).join('\n');
+  await until(trouble, async () => (await serve()).filter((one) => one.state === 'sent').length === 15, 60000);
+  await page.sees('.strip .all', '15 of 15 sent today'); await page.sees('.strip button.open', '5 of 5 sent');
+  await page.sees('[data-room="cv"] .slot', 'The goal is covered');
+  assert.deepEqual(await Promise.all(everybody.map(own)), [5, 5, 5], 'not one form more than the goal');
+  step('five of each');
+  // A higher goal, pressed here for one customer and set for the others: the next ones begin.
+  for (let n = 0; n < 7; n++) await page.click('.strip ' + named('One more a day for Eva Example'));
+  await toasted('Saved: 12 applications a day for Eva.');
+  await page.run(`applyjet.app.api('PUT', 'app/rooms', { customers: ['practice-liam', 'practice-priya'], goal: 12 })`);
+  await until(trouble, async () => (await serve()).every((one) => one.state === 'sent'), 60000);
+  const took = seconds(began);
+  step('all of them');
+  await counted({ found: 0, cv: 0, apply: 0, you: 0, sent: 36 }); await page.sees('.strip .all', '36 of 36 sent today');
+  assert.equal(ticked.size, 3, 'a human check waits for a person, each time');
+  assert.equal(most.work, 3, 'three customers at the same time');
+  assert.ok(most.open <= 6, 'never more forms open than this computer has room for: ' + most.open);
+  assert.ok(!asked['practice-eva'].some((one) => /Python|email marketing/.test(one)), 'what the facts prove is answered without a person');
+  const eva = sent.get('practice-eva/aldermoor').typed;
+  assert.ok(eva.some((one) => one.by === 'AI' && /Python/.test(one.proof)), 'and the app shows the proof');
+  for (const line of ['First name = Eva', 'Email = eva@example.com', 'CV = Eva-Example-CV.pdf']) assert.ok(eva.some((one) => one.label + ' = ' + one.value === line), 'the app shows what it filled in: ' + line);
+  assert.ok(asked['practice-liam'].includes('How many years have you worked in finance?'), 'what they do not prove is asked, also when the AI says 9 years');
+  for (const [person, list] of Object.entries(asked)) assert.equal(list.filter((one) => one === 'Postal code').length, 1, person + ' is asked the same thing once for all forms');
+  const went = await told('sent');
+  assert.deepEqual(Object.entries(Object.groupBy(went, (one) => one)).map(([name, all]) => [name, all.length]).sort(), [...new Set(start.map((one) => one.role))].sort().map((name) => [name, 3]), 'each employer has one application of each customer');
 
-  step('sizes');
-  console.log('ApplyJet window, forms passed: 36 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+  // ---------- What the app may not do ----------
+  await post('work', { person: 'practice-eva' });
+  for (const method of ['Network.getAllCookies', 'Storage.getCookies', 'Browser.close', 'Browser.getVersion', 'Browser.setDownloadBehavior', 'Emulation.setUserAgentOverride', 'Target.exposeDevToolsProtocol', 'Page.addScriptToEvaluateOnNewDocument', 'DOM.setFileInputFiles', undefined])
+    await refused('cdp', { person: 'practice-eva', messages: [{ id: 1, method }] }, /not allowed/);
+  for (const url of ['https://www.linkedin.com/jobs/view/1', 'https://ie.indeed.com/', 'https://glassdoor.co.uk/x']) for (const method of ['Page.navigate', 'Target.createTarget']) await refused('cdp', { person: 'practice-eva', messages: [{ id: 1, method, params: { url } }] }, /a person applies/);
+  await refused('cdp', { person: 'somebody', messages: [{ id: 1, method: 'Target.getTargets' }] }, /customer is not on the list/);
+  // Only the web, and never an address that carries a name and a password.
+  const shop = (await state()).people[0].roles[0].url;
+  assert.match(shop, /^http:\/\/aldermoor\.localhost:\d+\/job$/);
+  for (const url of ['http://jobs.example.com/1', 'https://eva:secret@jobs.example.com/', 'javascript:alert(1)', 'file:///c:/windows/win.ini', 'https:///x', shop.replace('.localhost', '.example'), 7]) for (const what of ['open', 'hand']) await refused(what, { person: 'practice-eva', url }, /can not be opened/);
+  for (const data of [{ person: 'practice-eva', site: 'https://evil.example' }, { person: 'practice-eva', role: '../x' }]) await refused('hand', data, /can not be opened/);
+  await refused('hand', { person: 'somebody', site: 'network' }, /customer is not on the list/);
+  for (const url of ['https://jobs.example.com/1?a=b', shop]) assert.equal((await post('open', { url })).status, 200);
+  assert.deepEqual(await told('opened'), ['https://jobs.example.com/1?a=b', shop]);
+  assert.ok((await readdir(join(home, 'practice', 'people'))).every((name) => name.endsWith('-work')), 'and no browser was opened by hand');
+  // What it asks of GradHarbour: a plain place there, nothing else. This computer is not connected, and says so.
+  for (const path of ['../x', 'app/%2e%2e/%2E%2e/agent', '//evil.example', 'https://evil.example', 'app\\x', 'app#x', ' app', '', 7]) await refused('as', { method: 'GET', path }, /page is not on the list/);
+  await refused('as', { method: 'TRACE', path: 'app' }, /not on the list/); await refused('as', { method: 'GET', path: 'app/rooms?customer=practice-eva' }, /not connected to GradHarbour/);
+  for (const [path, words] of [['../x', /not on the list/], ['candidates/c-1/cv/x', /not connected/]]) assert.match(await page.run(`fetch('/as?path=' + ${q(encodeURIComponent(path))}).then(async (r) => r.status + ' ' + (await r.json()).error)`), new RegExp('^409 .*' + words.source));
+  // The day of the real customers, somebody who is no customer, a browser that there is not.
+  for (const what of ['pause', 'start', 'wake']) await refused('day', { what }, /for real customers/);
+  await refused('place', { person: 'somebody', how: 'front' }); await refused('shut', { person: 'practice-eva', use: 'both' }); await refused('rm', {});
+  assert.deepEqual(await post('place', { how: 'beside' }), { status: 200, box: null }, 'where nothing can stand beside the app');
+  passed = '36 forms for three customers from found to sent, 34 of them in ' + took + ' s, each with its own details and sent by a person.';
+  } else if (PART === 'rooms') {
+  const SOME = ['laptop', 'ipad', 'beside', 'phone-sideways', 'small'], [EVA, LIAM, PRIYA] = everybody, [works, line, halted, done] = ['aldermoor', 'dunmarrow', 'brindlewick', 'calder-finch'].map((role) => EVA + '/' + role), [asks, later] = [LIAM + '/brindlewick', LIAM + '/dunmarrow'], [ready, mixed, codes] = [PRIYA + '/calder-finch', PRIYA + '/aldermoor', PRIYA + '/everleigh'];
+  const approve = async (id) => { await page.click(stands('cv', id) + ' button', 'Approve'); await page.gone(stands('cv', id)); }, thinks = (id) => until('the AI is asked for ' + id, async () => { const one = await job(id); return /^Looks in the facts/.test(one.note) && one; }), rules = (customers, change) => page.run(`applyjet.app.api('PUT', 'app/rooms', ${q({ customers, ...change })})`);
+  const writes = ({ person, tab }, name, value) => inChrome(person, tab, `(() => { const box = document.querySelector('[name=${name}]'); box.value = ${q(value)}; box.dispatchEvent(new Event('input', { bubbles: true })); })()`), show_ = async (id) => { await forms(`applyjet.open(job(${q(id)}));`); await page.sees('.form-card h1', (await job(id)).company); };
+  const toRooms = () => page.click('.views button', 'Rooms'), back = async () => { await page.click('.form-head ' + named('Back to all customers')); await page.gone('.form-view'); };
+  // ---------- One customer, or all ----------
+  await page.click('.strip ' + named('One more a day for Priya Muster')); await toasted('Saved: 6 applications a day for Priya.');
+  await page.click('.strip ' + named('One less a day for Priya Muster')); await toasted('Saved: 5 applications a day for Priya.');
+  await page.click('.strip button.open', 'Liam Sample'); await counted({ found: 8, cv: 4 }); await page.sees('.goal.here', 'Liam Sample');
+  await page.click('.goal.here ' + named('Work for Liam Sample')); await toasted('Off. Nothing more is done for Liam.'); await page.sees('.strip button.open', 'Switched off');
+  await rules([LIAM], { pass: 'auto' }); assert.ok((await jobs()).every((one) => one.state === 'new'), 'no form begins for a customer who is switched off'); await rules([LIAM], { pass: 'person' });
+  await page.click('.goal.here ' + named('Work for Liam Sample')); await toasted('On. The computer works for Liam now.');
+  await page.click('.goal.here ' + named('Real forms for Liam Sample')); await toasted('That is for real customers.');
+  await page.click('.strip button.open', 'All customers'); await counted({ found: 24, cv: 12 }); await page.gone('.goal.here');
+  await page.click(stands('found', LIAM + '/kestrel-bay') + ' button', 'Skip'); await toasted('Skipped.'); await counted({ found: 23 });
+  // The CV and its advert side by side: one press approves one CV, and the next one is there.
+  await page.click(stands('cv', done) + ' button', 'Read'); await page.sees('dialog[open] h2', 'Calder Finch'); await page.sees('dialog[open] .advert', 'A made-up job of a made-up employer');
+  await page.until(`document.querySelector('dialog[open] .paper canvas')?.width > 100`, 'the page of the CV');
+  await looks('read', SOME);
+  await page.click('dialog[open] footer button', 'Approve'); await toasted('Approved. The form opens by itself on the computer.');
+  await page.until(`!document.querySelector('dialog[open] h2').textContent.includes('Calder Finch')`, 'the next CV'); await shutSheet();
+  step('one customer, or all');
+
+  // ---------- A form in every state ----------
+  await approve(ready); await approve(asks); await page.click(stands('found', codes) + ' button', 'Write a CV'); await approve(codes);
+  await submit(await becomes(done, 'ready')); await becomes(done, 'sent', 15000); await becomes(ready, 'ready'); await becomes(asks, 'ask'); await until('the code is asked for', async () => (await job(codes)).reason === 'code');
+  // The page has filled in the address of somebody else, who is signed in there: such a form is never sent.
+  await put('hold'); await approve(mixed); await writes(await thinks(mixed), 'email', 'somebody@example.net'); await drop('hold');
+  const wrong = await becomes(mixed, 'stop');
+  assert.deepEqual([wrong.reason, wrong.note], ['mixed', 'Another email address stands in this form: somebody@example.net']); await page.sees(stands('you', mixed), 'Have a look');
+  // One is filled in, one waits for its turn, and one was stopped before it began.
+  await put('hold'); await approve(works); await approve(line); await approve(halted); await thinks(works); assert.deepEqual((await jobs()).filter((one) => one.state === 'work').map((one) => [one.id, one.note]), [[works, (await job(works)).note]], 'one form at work'); await page.sees('header.top .doing', 'Fills in a form');
+  await page.click('.views button', 'Customers'); await page.click('.tile' + named('Brindlewick, Eva Example: In line. Open it')); await press('Stop'); await says('Stopped before it began'); await back();
+  await forms(`applyjet.desk.watched(job(${q(asks)}), 'Olga Owner', true, () => { globalThis.ended = true; });`); await page.sees('.notes .said', 'Olga Owner looks at the form of Brindlewick live');
+  await page.sees('.notes .said', 'Practice email from Everleigh: your code is ' + CODES.everleigh);
+  step('a form in every state');
+
+  // ---------- Every page on every screen ----------
+  await looks('customers'); await page.click('.who button.open' + named('Open Eva Example')); await page.sees('#person h1', 'Eva Example'); await page.sees('#jobs-list .job', 'Everleigh Systems'); await looks('customer', SOME);
+  await toRooms(); await counted({ apply: 3, you: 4, sent: 1 }); await looks('rooms');
+  await page.click('.strip button.open', 'Eva Example'); await page.sees('.goal.here', 'Eva Example'); await looks('rooms-one', SOME); await page.click('.strip button.open', 'All customers');
+  for (const [name, text] of [['turn', 'Your turn'], ['live', 'Live']]) { await shape(SIZES.phone); await page.click('.dock button', text); await looks(name, ['ipad', 'beside', 'phone-sideways', 'phone', 'small']); }
+  await toRooms();
+  for (const id of [asks, ready, codes, mixed, works]) { await show_(id); await page.sees('.form-say', id === works ? 'Looks in the facts' : 'stands'); await looks('form-' + (await job(id)).state, ['beside', 'window']); }
+  // Where nothing can stand beside the app, the page shows as a picture: that of the form that is open, however late the one of the customer before comes.
+  await drop('beside');
+  await page.run(`(() => { const { desk } = applyjet, shoot = desk.picture, image = document.querySelector('.form-shot img'); globalThis.strange = [];
+    desk.picture = async (one) => { const data = await shoot.call(desk, one); await new Promise((done) => { setTimeout(done, 300); }); return data && data + '#' + encodeURIComponent(one.company); };
+    setInterval(() => { const of = decodeURIComponent(image.src.split('#')[1] || ''), open = document.querySelector('.form-card h1')?.textContent; if (of && of !== open) globalThis.strange.push(of + ' in ' + open); }, 10); })()`);
+  for (const id of [asks, ready, codes, mixed]) { await show_(id); await page.until(`document.querySelector('.form-shot img')?.naturalWidth > 200`, 'the picture of the page'); await looks('picture-' + (await job(id)).state, SOME); }
+  assert.deepEqual(await page.run('strange'), []);
+  await put('beside'); await back();
+  await page.click('.strip ' + named('Goals and rules')); await page.sees('dialog[open] h2', 'Goals and rules'); await looks('rules', SOME); await shutSheet();
+  await page.click('header.top ' + named('More')); await page.sees('dialog[open] h2', 'More'); await looks('more', SOME); await shutSheet();
+  await page.click('header.top ' + named('On your phone')); await page.sees('dialog[open] h2', 'On your phone'); await looks('phone', SOME); await shutSheet();
+  step('every page on every screen');
+
+  // ---------- The page of a form beside the app ----------
+  const HERE = [413, 0, 1100, 860], AWAY = [-3200, 40, 1180, 860], at = async (id) => { const { person, tab } = await job(id); return windowOf(person, tab); }, stood = (id, place) => until(async () => id + ' at ' + place + ', it is at ' + await at(id), async () => String(await at(id)) === String(place), 5000);
+  for (const id of [ready, asks, codes, mixed, works]) assert.deepEqual(await at(id), AWAY, id + ' is out of sight');
+  await page.click(stands('you', ready) + ' button', 'Open the form'); await page.sees('.form-card h1', 'Calder Finch'); await page.sees('.form-say', 'The page stands beside this window. Submit is yours.');
+  await stood(ready, HERE); await stood(asks, AWAY); assert.equal(await page.run(`document.querySelector('.form-shot').hidden`), true, 'no picture of a page that stands there');
+  // The next one: first those of the same customer, they stand in the same browser.
+  await page.click('.form-head button', 'Next, 3 wait'); await page.sees('.form-card h1', 'Everleigh Systems'); await stood(codes, HERE); await stood(ready, AWAY);
+  await page.click('.form-head button', 'Next, 3 wait'); await page.sees('.form-card h1', 'Calder Finch');
+  // The wrong address is put right in the page, and Go on takes the form to its end.
+  await show_(mixed); await page.sees('.form-say', 'It has to be priya@example.com.'); await writes(await job(mixed), 'email', 'priya@example.com'); await press('Go on');
+  await compare(await becomes(mixed, 'ready')); await stood(mixed, HERE);
+  // Sent: the next form that waits comes by itself, the same customer's first.
+  await submit(await job(mixed)); await says('Sent'); await page.sees('.form-card h1', 'Calder Finch'); await stood(ready, HERE);
+  await submit(await job(ready)); await says('Sent'); await page.sees('.form-card h1', 'Everleigh Systems'); await stood(codes, HERE);
+  // Its page is closed by hand: the app says so, and Go on opens it again.
+  const { tab } = await job(codes); await inLine(PRIYA, `await cdp.send('Target.closeTarget', { targetId: ${q(tab)} });`);
+  await becomes(codes, 'stop'); await says('The page of this form was closed'); await press('Go on'); await until('the code is asked for again', async () => (await job(codes)).reason === 'code'); assert.notEqual((await job(codes)).tab, tab);
+  await stood(codes, HERE);
+  // The app has the whole screen again, and Escape leaves a form as well.
+  await page.click('header.top ' + named('Give the app the whole screen')); await page.gone('.form-view'); await stood(codes, AWAY); await until('the app has the screen', async () => String((await told('placed')).at(-1)) === ',whole');
+  await page.gone('header.top ' + named('Give the app the whole screen'));
+  await page.click(stands('you', asks) + ' button', 'Open the form'); await page.sees('.form-card h1', 'Brindlewick'); await page.press('Escape'); await page.gone('.form-view'); await stood(asks, AWAY);
+  // Somebody looks at a form from another device: whoever sits here can end it.
+  await page.click('.notes button' + named('End the live look of Olga Owner')); assert.equal(await page.run('globalThis.ended'), true);
+  await answer(await job(asks)); await becomes(asks, 'ready'); await back();
+  step('beside the app');
+
+  // ---------- Pause and Start ----------
+  // Pause holds what is filled in just now, what stands in the line and what is approved meanwhile, and no door opens.
+  await page.click('header.top button', 'Pause'); await page.sees('header.top .doing', 'Paused'); assert.equal((await job(works)).note, 'Stops');
+  await page.click('.views button', 'Customers'); await page.click('.who button.open' + named('Open Liam Sample')); await page.click('#jobs-list .filter button', 'To approve'); await page.click('#jobs-list ' + named('Approve: Dunmarrow')); await toasted('Approved.'); await toRooms();
+  await page.sees(stands('apply', later), 'Next in line'); await rules([PRIYA], { pass: 'auto' }); await rules([PRIYA], { pass: 'person' });
+  await drop('hold'); await until('it stands in the line', async () => { const one = await job(works); return one.state === 'queue' && one.note === 'Paused. It goes on after Start'; });
+  // A form that somebody starts by hand is filled in all the same.
+  await page.click(stands('apply', halted) + ' button', 'Open the form'); await press('Go on'); await becomes(halted, 'ask'); await back();
+  assert.deepEqual((await jobs()).filter((one) => ['queue', 'work'].includes(one.state)).map((one) => [one.id, one.state]), [[works, 'queue'], [line, 'queue']]); assert.equal((await job(later)).state, 'new');
+  await page.click('header.top button', 'Start'); await toasted('It starts now.');
+  // It goes on where it was: what the AI found before it had stopped counts.
+  const again = await becomes(works, 'ready'); await compare(again); assert.ok(again.typed.some((one) => one.by === 'AI' && /Python/.test(one.proof))); assert.equal(again.steps.filter((one) => /^Opened the page/.test(one)).length, 1);
+  await becomes(line, 'ask'); await becomes(later, 'ask'); assert.deepEqual((await told('sent')).sort(), ['aldermoor', 'calder-finch', 'calder-finch']);
+  passed = 'every button of the rooms and of a form does what it says, and every page fits ' + Object.keys(SIZES).length + ' screens, light and dark.';
   } else {
+  const [EVA, LIAM, PRIYA] = everybody, first = (person) => PEOPLE[person].split(' ')[0], mailOf = (person) => person.slice(9) + '@example.com', short = (person) => createHash('sha256').update('gradharbour:' + person).digest('hex').slice(0, 20), people = join(home, 'practice', 'people');
+  const refresh = () => post('signed', { person: EVA, site: 'board', yes: false }), opened = async () => Object.fromEntries((await state()).people.map((one) => [one.id, [one.open.hand && 'hand', one.open.work && 'work'].filter(Boolean).join()]));
   // ---------- Only our own window ----------
-  const base = new URL(desk.first).origin, host = new URL(desk.first).host;
+  const { origin: base, host, port } = new URL(desk.first);
   const raw = (at, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
     const ask = request(base + at, { method, headers }, (answer) => { answer.resume(); resolve({ status: answer.statusCode, cookie: answer.headers['set-cookie']?.[0] }); });
     ask.on('error', reject); ask.end(body);
   });
-  for (const at of ['/', '/state', '/events', '/window.js', '/engine.js', '/start', '/start?code=wrong']) assert.equal((await raw(at)).status, 403, at + ' is shut for everybody else');
-  const second = await desk.more(), opened = await raw(second.slice(base.length)), key = opened.cookie.split(';')[0];
-  assert.match(opened.cookie, /HttpOnly; SameSite=Strict/);
-  assert.equal((await raw(second.slice(base.length))).status, 403, 'the address opens the window once');
+  for (const at of ['/', '/state', '/events', '/window.js', '/engine.js', '/as?path=app', '/start', '/start?code=wrong']) assert.equal((await raw(at)).status, 403, at + ' is shut for everybody else');
+  const second = (await desk.more()).slice(base.length), let_in = await raw(second), key = let_in.cookie.split(';')[0];
+  assert.match(let_in.cookie, /HttpOnly; SameSite=Strict/);
+  assert.equal((await raw(second)).status, 403, 'the address opens the window once');
   assert.equal((await raw('/state', { headers: { cookie: key } })).status, 200);
-  assert.equal((await raw('/state', { headers: { cookie: key, host: 'evil.example:' + host.split(':')[1] } })).status, 403, 'another name that leads to this computer');
-  for (const origin of [undefined, 'https://evil.example', 'http://localhost:' + host.split(':')[1]]) assert.equal((await raw('/shut', { method: 'POST', headers: { cookie: key, ...(origin ? { origin } : {}) }, body: '{}' })).status, 403, 'an order from ' + origin);
+  assert.equal((await raw('/state', { headers: { cookie: key, host: 'evil.example:' + port } })).status, 403, 'another name that leads to this computer');
+  for (const origin of [undefined, 'https://evil.example', 'http://localhost:' + port]) for (const at of ['/shut', '/as', '/day']) assert.equal((await raw(at, { method: 'POST', headers: { cookie: key, ...(origin ? { origin } : {}) }, body: '{}' })).status, 403, 'an order from ' + origin);
   assert.equal((await raw('/people.json', { headers: { cookie: key } })).status, 404);
 
+  // ---------- A small computer: two forms stand open at most ----------
+  const one = LIAM + '/brindlewick', two = EVA + '/brindlewick', three = PRIYA + '/calder-finch';
+  await page.run(`setInterval(() => { globalThis.most = Math.max(globalThis.most || 0, applyjet.jobs().filter((j) => j.running || (j.tab && ['queue', 'ask', 'you', 'ready'].includes(j.state))).length); }, 50)`);
+  for (const id of [one, two]) { await page.click(stands('cv', id) + ' button', 'Approve'); await page.gone(stands('cv', id)); }
+  await becomes(one, 'ask'); await becomes(two, 'ask');
+  await page.click(stands('cv', three) + ' button', 'Approve'); await page.sees(stands('apply', three), 'Next in line');
+  // A question waits without its page: what was filled in is kept, and the page is open again in seconds. So one customer's question never stops another customer's form.
+  await becomes(three, 'ready');
+  const [asks, ...others] = (await jobs()).filter((each) => each.state === 'ask' && !each.tab), other = asks.id === one ? two : one;
+  assert.deepEqual(others, [], 'only as many pages close as others need');
+  await answer(asks); await becomes(asks.id, 'ready');
+  // Now two are filled in and wait for Submit: their pages never close, and the third waits until one of them is sent.
+  assert.equal((await job(other)).tab, null); await answer(await job(other)); await wait(3000); assert.equal((await job(other)).state, 'queue');
+  await submit(await job(three)); await becomes(three, 'sent', 15000); await compare(await becomes(other, 'ready'));
+  assert.equal(await page.run('globalThis.most'), 2);
+  await page.click('.form-head ' + named('Back to all customers')); for (const person of everybody) assert.equal((await post('shut', { person, use: 'work' })).status, 200);
+  step('a small computer');
+
   // ---------- Many accounts, each in its own browser, and they stay ----------
-  const mailOf = (person) => person.slice(9) + '@example.com', sites = (await look(`fetch('/state').then((r) => r.json())`)).sites, network = new URL(sites[0].url);
-  for (const said of await Promise.all(Object.keys(PEOPLE).map((person) => post('work', { person })))) assert.equal(said.status, 200);
-  await Promise.all(Object.keys(PEOPLE).flatMap((person) => sites.map(async (site) => {
-    const tab = await look(`(async () => { const { cdpClient } = await import('/engine.js'), { line } = await import('/work.js'); const cdp = cdpClient(line(${JSON.stringify(person)}));
-      try { return (await cdp.send('Target.createTarget', { url: ${JSON.stringify(site.url)} })).targetId; } finally { await cdp.close(); } })()`);
-    await until('the sign-in of ' + site.label, () => inChrome(person, tab, `Boolean(document.querySelector('input[name=email]') && document.readyState === 'complete')`).catch(no));
-    await inChrome(person, tab, `document.querySelector('input[name=email]').value = '${mailOf(person)}'; document.querySelector('form').submit()`).catch(() => {});
-    assert.equal(await until('signed in', () => inChrome(person, tab, `document.getElementById('who')?.textContent`).catch(no)), mailOf(person));
-  })));
-  for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('I am signed in: Practice network', '#one'); await until('the date', () => look(`document.getElementById('one').textContent.includes('Signed in since')`)); }
-  await picture('accounts');
-  // What the AI writes by. This computer is not connected, so it shows the texts it has and cannot open Operations.
-  await choose('Eva Example');
-  const card = () => look(`document.querySelector('.writing')?.innerText || ''`);
-  await until('the card', async () => /CV template: GradHarbour/.test(await card()));
-  assert.match(await card(), /The one for everybody[\s\S]*Inspiration CV[\s\S]*The standard ones[\s\S]*Read the prompts \(5\)/);
-  await mustClick('Read the prompts', '.writing');
-  const texts = await look(`document.querySelector('.writing .list').innerText`);
-  for (const words of ['Reading an advert', 'Human wording', 'Answers in forms', 'Never round up', 'exactly [skill groups] groups']) assert.ok(texts.includes(words), words);
-  assert.doesNotMatch(texts, /[{}]|\bnull\b/);
-  for (const [name, width, height] of [['prompts-phone', 390, 844], ['prompts-phone-sideways', 844, 390], ['prompts-ipad', 820, 1180], ['prompts-ipad-sideways', 1180, 820], ['prompts-tablet-sideways', 1024, 768], ['prompts-small', 320, 640]]) {
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await look(`document.querySelector('.writing').scrollIntoView()`); await wait(200); await picture(name);
-    assert.equal(await look(`(() => { const one = document.getElementById('one'); return one.scrollWidth <= one.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()`), true, name + ' fits');
-    assert.equal(await look(`[...document.querySelectorAll('.writing :is(button, summary)')].every((x) => x.getBoundingClientRect().height >= 36)`), true, name + ' can be pressed');
+  // A browser that is open by hand takes no order from the app. This check sits in front of it as its person does.
+  const byHand = async (person, path, method = 'GET') => (await fetch(`http://127.0.0.1:${(await readFile(join(people, short(person), 'DevToolsActivePort'), 'utf8')).split('\n')[0]}/json/${path}`, { method })).json();
+  async function sits(person, { url }, script) {
+    const there = (await byHand(person, 'list')).find((each) => each.type === 'page' && each.url.startsWith(url));
+    if (!there) throw new Error(first(person) + ' has no page of ' + url);
+    const wire = new WebSocket(there.webSocketDebuggerUrl);
+    try {
+      return await new Promise((resolve, reject) => {
+        wire.onopen = () => wire.send(q({ id: 1, method: 'Runtime.evaluate', params: { expression: script, returnByValue: true } })); wire.onerror = () => reject(new Error('That page has gone.')); wire.onmessage = ({ data }) => resolve(JSON.parse(data).result?.result?.value);
+      });
+    } finally { wire.close(); }
   }
-  await mustClick('Change the prompts', '.writing'); await until('why not', () => look(`/not connected to GradHarbour/.test(document.getElementById('toast').textContent)`));
-  assert.equal(await look(`document.querySelector('.writing details').open`), true, 'what is open stays open');
-  const people = join(home, 'practice', 'people'), before = await readdir(people);
-  assert.equal(before.length, 3);
-  assert.doesNotMatch(before.join() + await readFile(join(home, 'practice', 'desk.json'), 'utf8'), /eva|liam|priya|example/i, 'no name in the names of the folders, and none in the list');
+  const { sites } = await state(), [network, board] = sites, sheetOf = async (person) => { await page.click('.views button', 'Customers'); await page.click('.who button.open' + named('Open ' + PEOPLE[person])); await page.click('#person ' + named('The browser of ' + PEOPLE[person])); await page.sees('dialog[open] h2', 'The browser of ' + first(person)); };
+  const opens = async (person, site) => { await sheetOf(person); await page.click('dialog[open] ' + named('Open ' + site.label)); await page.gone('dialog[open]'); };
+  for (const person of everybody) for (const site of sites) {
+    await opens(person, site); await page.sees('header.top ' + named('Give the app the whole screen'));
+    if (site !== network) await byHand(person, 'new?' + encodeURIComponent(site.url), 'PUT'); // a Chrome with a window takes a second page from a second start. One without a window refuses that, so the person opens it here
+    await until('the sign-in of ' + site.label, () => sits(person, site, `document.readyState === 'complete' && Boolean(document.querySelector('input[name=email]'))`).catch(no));
+    await sits(person, site, `document.querySelector('input[name=email]').value = '${mailOf(person)}'; document.querySelector('form').submit();`).catch(no);
+    assert.equal(await until('signed in', () => sits(person, site, `document.getElementById('who')?.textContent`).catch(no)), mailOf(person));
+  }
+  const signed = Date.now();
+  for (const person of everybody) { await sheetOf(person); await page.click('dialog[open] ' + named('I am signed in: Practice network')); await page.sees('dialog[open] .line', 'Signed in since'); await shutSheet(); }
+  await sheetOf(EVA); await looks('browser', ['laptop', 'ipad', 'beside', 'phone-sideways', 'small']);
+  await page.click('dialog[open] ' + named('I am signed in: Practice job board')); await page.click('dialog[open] ' + named('Not signed in any more: Practice job board')); await page.sees('dialog[open] ' + named('I am signed in: Practice job board')); await shutSheet();
+  assert.deepEqual((await readdir(people)).sort(), everybody.flatMap((person) => [short(person), short(person) + '-work']).sort());
+  assert.doesNotMatch((await readdir(people)).join() + await readFile(join(home, 'practice', 'desk.json'), 'utf8'), /eva|liam|priya|example/i, 'no name in the names of the folders, and none in the list');
+  // The other browser of the same customer, in which the forms are filled in, stands beside it and knows none of these accounts.
+  assert.equal((await post('cdp', { person: EVA, messages: [{ id: 1, method: 'Target.getTargets' }] })).error, 'The browser is closed.', 'a browser that is open by hand takes no order');
+  assert.equal((await post('work', { person: EVA })).status, 200); assert.deepEqual(await opened(), { [EVA]: 'hand,work', [LIAM]: 'hand', [PRIYA]: 'hand' });
+  const own = await inLine(EVA, `return (await cdp.send('Target.createTarget', { url: ${q(network.url)} })).targetId;`);
+  await until('a sign-in page', () => inChrome(EVA, own, `document.readyState === 'complete' && Boolean(document.querySelector('input[name=email]'))`).catch(no));
+  assert.equal((await post('shut', { person: EVA, use: 'work' })).status, 200); assert.deepEqual(await opened(), { [EVA]: 'hand', [LIAM]: 'hand', [PRIYA]: 'hand' });
   step('six sign-ins');
+
+  // ---------- More ----------
+  const more = async (title) => { await page.click('header.top ' + named('More')); await page.click('dialog[open] ' + named('Open ' + title)); };
+  for (const title of ['Operations', 'Your alerts', 'Computers']) { await more(title); await toasted('This computer is not connected to GradHarbour. Add it in Operations, Team, Computers.'); await page.run(`document.getElementById('app-toast').hidden = true`); }
+  assert.deepEqual(await told('opened'), []);
+  // What the AI writes by. Without a connection these are the texts that this program has. People read and change them in Operations.
+  const { template, prompts } = await post('writing', { person: EVA }), texts = prompts.map((each) => each.label + '\n' + each.text).join('\n');
+  assert.deepEqual([template.name, prompts.length], ['GradHarbour', 5]);
+  for (const words of ['Reading an advert', 'Human wording', 'Answers in forms', 'Never round up', 'exactly {skill_groups} groups']) assert.ok(texts.includes(words), words);
+  assert.doesNotMatch(texts, /\bnull\b/);
   // Another AI: a model on this computer. It is tested first, and one that does not know what the facts say is not used.
-  const dialog = () => look(`document.getElementById('mind').innerText`);
-  await mustClick('AI: Claude'); await until('the choice', async () => /Which AI helps/.test(await dialog()));
-  if (process.env.PICTURES) for (const [name, width, height] of [['ai-phone', 390, 844], ['ai-ipad', 820, 1180], ['ai-ipad-sideways', 1180, 820], ['ai-phone-sideways', 844, 390]]) {
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await wait(200); await picture(name);
-    assert.equal(await look(`(() => { const d = document.getElementById('mind'), r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth; })()`), true, name + ' fits');
-  }
-  const pick = (kind) => look(`document.querySelector('#mind input[value=${kind}]').click()`);
-  await pick('gpt'); await until('a box for the key', async () => /made-up customers only/i.test(await dialog()) && await look(`document.querySelector('#mind input[type=password]') !== null`));
-  await pick('local'); await until('the two models', () => look(`document.querySelectorAll('#mind select option').length === 2`));
-  await look(`(() => { const list = document.querySelector('#mind select'); list.value = 'says-yes'; list.dispatchEvent(new Event('change')); })()`);
-  await mustClick('Test and use', '#mind'); assert.match(await until('it is refused', async () => /Not used/.test(await dialog()) && dialog()), /0 of 8|1 of 8|2 of 8|3 of 8/);
-  await look(`(() => { const list = document.querySelector('#mind select'); list.value = 'reads-well'; list.dispatchEvent(new Event('change')); })()`);
-  await mustClick('Test and use', '#mind'); await until('it is used', async () => /Passed: 8 of 8/.test(await dialog()));
-  if (process.env.PICTURES) await picture('ai-passed');
-  await mustClick('Done', '#mind'); await until('the window says so', () => look(`document.getElementById('mind-open').textContent === 'AI: On this computer'`));
-  const byModel = await post('answers', { person: 'practice-eva', role: 'aldermoor', questions: [{ id: 'q', question: 'Have you used Python at work?', kind: 'choice', options: ['Yes', 'No'] }] });
-  assert.deepEqual(byModel.answers.map((one) => one.answer), ['Yes'], 'the chosen AI answers the forms');
+  const mind = (kind) => page.click(`dialog[open] label.pick:has(input[value=${kind}])`), test = async (name) => { await page.pick('dialog[open] select', name); await page.click('dialog[open] button', 'Test and use'); };
+  await more('AI for the forms'); await page.sees('dialog[open] h2', 'Which AI answers the forms?');
+  await mind('gpt'); await page.sees('dialog[open] .note', 'For made-up customers only'); await page.sees('dialog[open] input[type=password]'); await looks('ai', ['laptop', 'ipad', 'beside', 'phone-sideways', 'small']);
+  await mind('local'); await page.until(`document.querySelectorAll('dialog[open] select option').length === 2`, 'the two models');
+  await test('says-yes'); await page.sees('dialog[open] .result.stop', 'Not used:'); assert.match(await page.text('dialog[open] .result.stop'), /Not used: [0-3] of 8 right/);
+  await test('reads-well'); await page.sees('dialog[open] .result.good', 'Passed: 8 of 8 right'); await shutSheet();
+  await page.click('header.top ' + named('More')); await page.sees('dialog[open] .line', 'In use: On this computer'); assert.doesNotMatch(await page.text('dialog[open]'), /Practice/, 'practice has no way into practice'); await shutSheet();
+  const byModel = await post('answers', { person: EVA, role: 'aldermoor', questions: [{ id: 'q', question: 'Have you used Python at work?', kind: 'choice', options: ['Yes', 'No'] }] });
+  assert.deepEqual(byModel.answers.map((each) => each.answer), ['Yes'], 'the chosen AI answers the forms');
+  // The picture for a phone. A camera has read this pattern once (OpenCV), and it leads to the app.
+  assert.equal(createHash('sha256').update(await page.run(`import('/qr.js').then(({ squares }) => squares('https://gradharbour.com/staff/app').map((row) => row.map(Number).join('')).join('/'))`)).digest('hex'), 'b87f03ca36aaf4e15ef9a6e4c89accb1fd6249ce9708b3a1f8f1cb25208e1b97');
   step('another AI');
-  // The program ends and starts again, as after a night or an update. Now by hand, with no program connected to the browser.
-  await desk.end();
+
+  // ---------- The program ends and starts again, as after a night or an update ----------
+  await wait(Math.max(0, signed + 32000 - Date.now())); // Chrome writes a sign-in down within half a minute. Here it is ended at once, because it has no window that could be closed
+  for (const person of everybody) { await sheetOf(person); await page.click('dialog[open] ' + named('Close the browser')); await page.sees('dialog[open] .line', 'It is closed.'); await shutSheet(); }
+  assert.deepEqual(await opened(), { [EVA]: '', [LIAM]: '', [PRIYA]: '' });
+  await desk.end(); await page.sees('.notes .said', 'The program behind this window has ended. Close it and open ApplyJet again.');
   step('ended');
-  await until('the window says that the program is gone', () => look(`document.getElementById('notes').textContent.includes('has ended')`));
-  step('it says so');
-  await writeFile(join(folder, 'told.txt'), '');
-  desk = await startDesk();
-  await send('Page.navigate', { url: desk.first });
-  step('started');
-  await until('the customers again', () => look(`window.applyjet && document.querySelectorAll('.person').length === 3`));
-  for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('Open Practice network', '#one'); }
-  await until('three accounts side by side', async () => new Set((await told()).map(([, who]) => who)).size >= 3);
-  assert.deepEqual([...new Set((await told()).map(([site, who]) => site + ' ' + who))].sort(), Object.keys(PEOPLE).map((person) => 'network ' + mailOf(person)).sort(), 'every browser is still signed in, as its own customer');
-  const open = async () => Object.fromEntries((await look(`fetch('/state').then((r) => r.json())`)).people.map((one) => [one.id, one.open]));
-  assert.deepEqual(await open(), { 'practice-eva': 'hand', 'practice-liam': 'hand', 'practice-priya': 'hand' });
-  assert.equal((await post('cdp', { person: 'practice-eva', messages: [{ id: 1, method: 'Target.getTargets' }] })).status, 409, 'a browser that is open by hand takes no order');
-  step('again, by hand');
-  // Another start finds the browsers that stayed open, and closes them before a form is filled in.
-  await desk.end();
-  desk = await startDesk();
-  await send('Page.navigate', { url: desk.first });
-  await until('the customers a third time', () => look(`window.applyjet && document.querySelectorAll('.person').length === 3`));
-  assert.deepEqual(await open(), { 'practice-eva': 'hand', 'practice-liam': 'hand', 'practice-priya': 'hand' }, 'what is open by hand stays open');
-  assert.equal((await post('work', { person: 'practice-eva' })).status, 200);
-  assert.equal((await post('shut', { person: 'practice-liam' })).status, 200);
-  assert.deepEqual(await open(), { 'practice-eva': 'work', 'practice-liam': null, 'practice-priya': 'hand' });
+  await rm(file('seen.txt')); desk = await startDesk(); await show(desk.first);
+  for (const person of everybody) await opens(person, network);
+  await until('three accounts side by side', async () => new Set((await told('seen')).map(([, who]) => who)).size >= 3);
+  assert.deepEqual([...new Set((await told('seen')).map((each) => each.join(' ')))].sort(), everybody.map((person) => 'network ' + mailOf(person)).sort(), 'every browser is still signed in, as its own customer');
+  // Another start finds the browsers that are open by hand. They stay as they are, also while forms are filled in beside them.
+  await desk.end(); desk = await startDesk(); await show(desk.first);
+  assert.deepEqual(await opened(), { [EVA]: 'hand', [LIAM]: 'hand', [PRIYA]: 'hand' });
+  assert.equal((await post('work', { person: EVA })).status, 200); assert.equal((await post('shut', { person: LIAM, use: 'hand' })).status, 200);
+  assert.deepEqual(await opened(), { [EVA]: 'hand,work', [LIAM]: '', [PRIYA]: 'hand' });
+  // Sign out everywhere: both browsers of this customer go, the others stay.
+  await sheetOf(PRIYA); await page.click('dialog[open] ' + named('Delete the browser')); await page.click('dialog.small-sheet button', 'Delete'); await toasted('Deleted.');
+  assert.deepEqual((await readdir(people)).sort(), [EVA, LIAM].flatMap((person) => [short(person), short(person) + '-work']).sort());
+  assert.deepEqual((await state()).people.map((each) => [Object.keys(each.sites).length, each.kept]), [[1, true], [1, true], [0, false]]); await shutSheet();
   step('found again');
-  // Sign out everywhere: the browser of this customer goes, the others stay.
-  await choose('Priya Muster'); await mustClick('Delete', '#one'); await mustClick('Yes, delete', '#one');
-  await until(async () => 'one folder less. The page says: ' + await look(`document.body.innerText.slice(-600)`), async () => (await readdir(people)).length === 2, 20000);
-  assert.equal(Object.keys((await look(`fetch('/state').then((r) => r.json())`)).people.find((one) => one.id === 'practice-priya').sites).length, 0);
-  console.log('ApplyJet window, accounts passed: six accounts stay signed in side by side, nobody else can open the window or give an order.');
+
+  // ---------- One window at a time, and a new version ----------
+  const again = await view.open('here', '/', { width: 1536, height: 780, phone: false }); await again.ask('Page.navigate', { url: await desk.more() });
+  await page.sees('.notes .said', 'ApplyJet is open in another window. Close this one.'); await again.until(`globalThis.applyjet?.jobs().length === 36`, 'the app in the other window'); await again.close();
+  await show(await desk.more());
+  // A new version waits for the forms that are under way.
+  await page.click(stands('cv', LIAM + '/dunmarrow') + ' button', 'Approve'); await becomes(LIAM + '/dunmarrow', 'ask');
+  await put('newer'); await refresh(); await page.sees('.notes .said', 'A new version is here. It starts by itself when no form is under way.'); assert.deepEqual(await told('renewed'), []);
+  await page.click('.notes button', 'Start it now'); await until('it starts again', async () => (await told('renewed')).length); assert.deepEqual(await told('launched'), []);
+  await desk.end(); assert.deepEqual(await told('launched'), [['window', '--practice']], 'the new one opens when this one has ended');
+  passed = 'six accounts stay signed in side by side, nobody else can open the window or give an order, and two forms at most stand open on a small computer.';
   }
-  assert.deepEqual(problems, [], 'no error on the page');
+  assert.deepEqual(faults, [], 'how it looks');
+  assert.deepEqual(page.problems.filter((one) => !/\b409\b|ERR_CONNECTION|ERR_INCOMPLETE|ERR_EMPTY_RESPONSE|ERR_CONTENT_LENGTH/.test(one)), [], 'no error on the page'); // what a page says of a program that has ended
+  console.log('ApplyJet window, ' + PART + ' passed: ' + passed);
+} catch (error) {
+  await picture('trouble').catch(() => {});
+  if (faults.length) console.log('How it looks:\n' + faults.join('\n'));
+  throw error;
 } finally {
-  await writeFile(join(home, 'practice', 'window.end'), ''); // the browsers that are open by hand close too: nothing of this check stays behind
+  await writeFile(join(home, 'practice', 'window.end'), '').catch(() => {}); // the browsers that are open by hand close too: nothing of this check stays behind
   await desk.end();
-  viewer.kill();
+  // A program that made room for a new version leaves its browsers open for it. Here nobody comes for them.
+  await Promise.all((await readdir(join(home, 'practice', 'people')).catch(() => [])).map(async (one) => {
+    const [port, path] = (await readFile(join(home, 'practice', 'people', one, 'DevToolsActivePort'), 'utf8').catch(() => '')).trim().split('\n');
+    if (path) await new Promise((done) => { const wire = new WebSocket('ws://127.0.0.1:' + port + path); wire.onopen = () => wire.send('{"id":1,"method":"Browser.close"}'); wire.onclose = wire.onerror = done; setTimeout(done, 4000).unref(); });
+  }));
+  await view.close();
   model.close(); model.closeAllConnections();
   await wait(500);
   await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});

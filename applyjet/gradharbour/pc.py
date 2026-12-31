@@ -717,13 +717,22 @@ class Computer:
                 stopped = False
                 self.beat(0)
         orders, waits = [o["id"] for o in self.new(said)], self.new(said, form=True)
-        if stopped or self.works == "paused" or not (orders or waits or self.works == "auto" and now >= self.due):
+        busy, linkedin = orders or self.works == "auto" and now >= self.due, said.get("linkedin")
+        if stopped or self.works == "paused" or not (busy or waits or linkedin):
             return BEAT
         try:
             if waits:                                            # first: the page of the form is open. The rest comes with the next look
                 self.able()
                 self.forms(waits)
                 return 1
+            if linkedin:                                         # then a text for LinkedIn: minutes, where a customer takes an hour
+                self.able()
+                window()                                         # it stands on this file as well
+                import linkedin_work
+                if linkedin_work.take(self):
+                    return 1
+                if not busy:
+                    return BEAT
             self.seen.update(dict.fromkeys(orders, now))
             self.due = now + HOUR + random.uniform(0, 300)       # so that computers do not all come at once
             self.able()

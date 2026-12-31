@@ -310,7 +310,7 @@ reset(); await tell([]);
 assert.deepEqual(pushes.map(({ url }) => url).sort(), [PHONE, PAD].sort(), 'a real role: every owner and admin who turned alerts on');
 const READY = 'Ada Demo, Company a-1: the form is ready to submit', to = () => mails.map((mail) => mail.to[0]).sort(), realId = () => one("SELECT id FROM window_forms WHERE form = 'a-1'").id;
 assert.deepEqual(mails.map(({ to: [who], subject }) => [who, subject]).sort(), [['anna@example.com', READY], ['olga@example.com', READY]], 'and an email to every owner and admin');
-assert.ok(mails[0].text.includes('See it live and do it there: https://example.com/staff#apply-queue?live=' + realId() + '\n') || mails[0].text.includes('/staff#apply-queue?live=' + realId() + '\n'), mails[0].text);
+assert.match(mails[0].text, new RegExp('See it live and do it there: https://[\\w.]+/staff/app#form/' + realId() + '\\n'));
 assert.match(mails[0].text, /asks for your log-in/); assert.match(mails[0].text, /\nAnalyst\nFilled in\. Read it, then press Submit yourself\n/, 'the role, and what the form says about itself');
 await tell([]); assert.equal(mails.length, 2, 'once');
 // Another step of the same form at once: the phones hear of it, the next email waits until ten minutes are over.
@@ -341,7 +341,7 @@ run("UPDATE staff_alerts SET mail_day = '2026-01-01' WHERE email = 'olga@example
 assert.deepEqual([to(), one("SELECT mails AS n FROM staff_alerts WHERE email = 'olga@example.com'").n], [['anna@example.com', 'olga@example.com'], 1], 'a new day');
 assert.equal(mails[0].text.match(/whether you are human/g).length, 1, 'the note is not said again when the title says the same');
 // A button for a finger, with the address in full in the words for a mail program without pictures.
-assert.match(mails[0].html, new RegExp('<a href="[^"]+/staff#apply-queue\\?live=' + realId() + '"[^>]*>See it live and do it there</a>'));
+assert.match(mails[0].html, new RegExp('<a href="[^"]+/staff/app#form/' + realId() + '"[^>]*>See it live and do it there</a>'));
 // A test of the email, on the same count.
 mails.length = 0; assert.deepEqual(await push('POST', '/test', { way: 'mail' }), { sent: 1 });
 assert.deepEqual([to(), mails[0].subject, one("SELECT mails AS n FROM staff_alerts WHERE email = 'olga@example.com'").n], [['olga@example.com'], 'A test: alerts arrive here', 2]); assert.match(mails[0].html, /Open Operations<\/a>/);
@@ -392,7 +392,7 @@ assert.deepEqual([(await push('GET', '', undefined, 'anna')).telegram.name, (awa
 telegram.length = 0; assert.equal((await push('POST', '/test', { way: 'telegram' }, 'anna')).sent, 1); assert.equal((await push('POST', '/test', { way: 'telegram' })).sent, 0);
 reset(); await tell([]);
 assert.deepEqual(telegram.map(({ method, data }) => [method, data.chat_id, data.text, data.reply_markup.inline_keyboard[0][0].text, data.reply_markup.inline_keyboard[0][0].url.split('/staff')[1]]),
-  [['sendMessage', '501', 'Company a-1: the page asks whether you are human.', 'Company a-1: see it live', '#apply-queue?live=' + realId()]]);
+  [['sendMessage', '501', 'Company a-1: the page asks whether you are human.', 'Company a-1: see it live', '/app#form/' + realId()]]);
 assert.doesNotMatch(JSON.stringify(telegram), /Ada/, 'Telegram never reads the name of a customer');
 await tell(real({ state: 'you', reason: null, note: 'Ada Demo, ada@example.com is no good address, says the page' })); reset(); await tell([]);
 assert.deepEqual([telegram[0].data.text, telegram.some((one) => /Ada|ada@/.test(JSON.stringify(one)))], ['Company a-1: the form needs a person.', false], 'and no note: a page can write anything into one'); assert.match(mails[0].text, /is no good address/);
@@ -422,7 +422,7 @@ pushes.length = 0; assert.deepEqual([await push('POST', '/test', { way: 'whatsap
 assert.match(JSON.parse(pushes.find(({ url }) => url.includes('graph.facebook')).body).text.body, /^A test from GradHarbour/);
 reset(); await tell([]);
 const whats = pushes.filter(({ url }) => url.includes('graph.facebook')).map(({ body }) => JSON.parse(body));
-assert.deepEqual([whats.length, whats[0]?.to, whats[0]?.text.body.split('\n')[0]], [1, '353850000001', 'Company a-1: the page asks whether you are human.']); assert.match(whats[0].text.body, /\?live=/);
+assert.deepEqual([whats.length, whats[0]?.to, whats[0]?.text.body.split('\n')[0]], [1, '353850000001', 'Company a-1: the page asks whether you are human.']); assert.match(whats[0].text.body, /#form\//);
 assert.deepEqual(await push('PUT', '/whatsapp', { number: '' }), { to: null }); reset(); await tell([]); assert.equal(pushes.filter(({ url }) => url.includes('graph.facebook')).length, 0, 'taken away: no message');
 delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID; assert.equal((await push('GET')).whatsapp, null); run("UPDATE crm_settings SET value = ? WHERE key = 'applydesk'", JSON.stringify(owned));
 await tell(real({ state: 'ready', note: 'Filled in. Read it, then press Submit yourself' })); reset();
