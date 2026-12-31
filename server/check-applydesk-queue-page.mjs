@@ -110,7 +110,7 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   const one = everything.find((item) => item.matchId === id);
   if (id && !verb) return one ? answer({ item: one }) : answer({ error: 'This role is not in the Apply queue.' }, 404);
   if (method === 'POST') await answerWaits;
-  if (verb === 'decide' && JSON.parse(body).take) Object.assign(one, { state: 'ready-to-apply', takenBy: ME });
+  if (verb === 'decide' && JSON.parse(body).decision === 'approve') Object.assign(one, { state: 'ready-to-apply', ...(JSON.parse(body).take ? { takenBy: ME } : {}) });
   if (verb === 'take' && one.refuses) { one.takenBy = 'mate@example.invalid'; return answer({ error: 'mate@example.invalid is working on this role.' }, 409); }
   if (verb === 'pack') return id === 'code' || id === 'hand' ? answer({ pack: { ...pack, cv: { id: everything.find((item) => item.matchId === id).cvId } } }) : answer({ error: 'No pack.' }, 409);
   if (verb === 'cloud') return id === 'hand' ? answer({ session: { state: 'manual', route: 'job-board' }, liveUrl: 'https://live.example.invalid/1' }) : answer({ session: null, liveUrl: null });
@@ -567,6 +567,30 @@ await qa('Approve and take, when the posting was seen open today: the page goes 
   assert.ok(row('today').querySelector('.aq-inside'), 'opened, for the pack');
   assert.equal(status(), 'Approved. You took this role for 2 hours.');
   assert.equal(chipFor('ready-to-decide').textContent, 'Ready to decide 1');
+  everything.splice(-2); await refresh(); await showState('needs-person');
+});
+await qa('under 85 the next step is a better CV, not Approve', async () => {
+  everything.push(make('low', 'ready-to-decide', { cvId: 'cv-9', postingOpen: true, atsScore: 84, atsKind: 'ats-hound' }), make('low-old', 'ready-to-apply', { cvId: 'cv-9', postingOpen: true, atsScore: 66, atsKind: 'ats-hound' }));
+  await refresh(); await showState('ready-to-decide');
+  assert.deepEqual(names('low'), ['Improve the CV', 'Decline']);
+  assert.match(row('low').textContent, /Nothing goes to an employer under 85/);
+  await press('low', 'Improve the CV');
+  assert.ok(row('low').querySelector('.aq-inside'), 'opened, with its CV');
+  await showState('ready-to-apply');
+  assert.deepEqual([names('low-old').slice(0, 2), row('low-old').querySelectorAll('.primary').length], [['Improve the CV', 'Take'], 1], 'also one that was approved before');
+  everything.splice(-2); await refresh(); await showState('needs-person');
+});
+await qa('a form that begins by itself: Approve is enough, and the page says what happens', async () => {
+  everything.push(make('itself', 'ready-to-decide', { cvId: 'cv-9', postingOpen: true, atsScore: 92, atsKind: 'ats-hound', fills: 'on' }), make('asleep', 'ready-to-decide', { cvId: 'cv-9', atsScore: 92, atsKind: 'ats-hound', fills: 'off' }));
+  await refresh(); await showState('ready-to-decide');
+  assert.deepEqual([names('itself'), names('asleep')], [['Approve', 'Decline'], ['Approve', 'Decline']], 'nobody takes it: the computer does');
+  await press('itself', 'Approve');
+  assert.equal(status(), 'Approved. A computer of the team fills in the form now. Then you read it and press Submit.');
+  await press('asleep', 'Approve');
+  assert.equal(status(), 'Approved. The form is filled in as soon as a computer of the team is on.');
+  await showState('ready-to-apply');
+  assert.match(row('itself').textContent, /A computer of the team fills in this form by itself\./);
+  assert.match(row('asleep').textContent, /No computer of the team is on\. The form is filled in as soon as one is\./);
   everything.splice(-2); await refresh(); await showState('needs-person');
 });
 await qa('a role that somebody else took says so when Take is refused', async () => {

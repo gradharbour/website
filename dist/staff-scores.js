@@ -8,6 +8,8 @@ export const SCORERS = {
   requirements: { name: 'Requirements', unit: '%', goal: 80, lowest: 65, low: 'Low', about: 'share of the advert’s listed requirements found in the CV', column: 'Requirements found (%)' },
 };
 export const scorer = (kind) => SCORERS[kind]?.name || 'Unknown scorer';
+// Under it nothing goes to an employer, whoever sends it (applydeskRequireScore, server/applydesk-autopilot.mjs). Another score, or none, says nothing about that.
+export const tooLow = (score, kind) => kind === 'ats-hound' && Number.isFinite(score) && score < SCORERS[kind].lowest;
 export const points = (score, kind) => score + (SCORERS[kind]?.unit || '');
 export const scoreText = (score, kind) => scorer(kind) + ' ' + points(score, kind);
 // limits: the goal and the lowest score of one customer, when they have their own. What is not in it is the limit for everybody.

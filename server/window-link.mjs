@@ -6,8 +6,9 @@
 //   - Nothing here presses Submit. "sent" means that a person pressed it on the computer and the employer's page said thank you.
 //   - A live look is a line between two browsers, the computer's and the phone's. This server only brings the two addresses together, for a moment.
 // The computer, with its key:
-//   GET  /api/agent/window                          { live, people: [{ id, roles: [{ id, company, role, url }] }], next }, the real roles that are ready, of the customers who are switched on.
-//                                                   next: [{ id, on, facts, decide, cv, ready, board }] for every customer on the computer's list, what still has to happen before a form can begin
+//   GET  /api/agent/window                          { live, people: [{ id, roles: [{ id, company, role, url, go }] }], next }, the real roles that are ready, of the customers who are switched on.
+//                                                   go: the window begins this form by itself (WINDOW_GO)
+//                                                   next: [{ id, on, facts, decide, cv, ready, low, board }] for every customer on the computer's list, what still has to happen before a form can begin
 //   POST /api/agent/window/roles/:matchId/open      takes the role and gives what goes into its form
 //   GET  /api/agent/window/roles/:matchId/cv|letter the file
 //   GET  /api/agent/window/writing[?person=id]      { template: { name, mine, style }, prompts: [{ id, label, text, number }] }: what the AI writes by for this
@@ -29,7 +30,7 @@ const WINDOW_ON_MS = 60000; // a window that is open calls every 5 to 20 seconds
 const WINDOW_LOOK_MS = 60000;
 const WINDOW_GRACE_MS = 20000; // who sits there answers at once: no alert
 const WINDOW_QUIET_MS = 60000; // one alert a minute at most, however many forms wait
-const WINDOW_OFF = 'Real forms are not switched on for this customer.';
+const WINDOW_OFF = 'Real forms are not switched on for this customer.', WINDOW_ELSEWHERE = 'This form stands open on another computer.';
 const windowFor = async (db) => (await applydeskSettings(db)).windowFor; // the customers whose real forms may be filled in
 const windowBefore = (at, ms) => new Date(Date.parse(at) - ms).toISOString();
 
@@ -168,31 +169,52 @@ async function windowAlert(env, agent, at) {
 
 // ---------- The real roles for a window ----------
 // What comes first, for whoever has no form there yet: is the customer switched on, are the facts confirmed, how many roles are to be decided (decide), how many of
-// those have no CV yet (write; the CV comes before Approve), approved without a CV (cv), ready, and how many of all of these are on a job site, where a person applies
-// by hand (board). A job site is known by its link too, as in applydeskIsBoard. Numbers, never a role, for the same customers as agentRoster.
+// those have no CV yet (write; the CV comes before Approve), approved without a CV (cv), ready, ready with a CV that scores too low to be sent (low), and how many of all of
+// these are on a job site, where a person applies by hand (board). A job site is known by its link too, as in applydeskIsBoard. Numbers, never a role, for the same customers as agentRoster.
 const BOARD_LINKS = "(m.url LIKE '%linkedin.%' OR m.url LIKE '%indeed.%' OR m.url LIKE '%glassdoor.%')";
 const windowNext = async (db, chosen) => (await all(stmt(db, `SELECT p.candidate_id AS id, CASE WHEN f.confirmed_text IS NOT NULL THEN 'confirmed' WHEN f.draft_text IS NOT NULL THEN 'check' ELSE 'none' END AS facts,
     COUNT(CASE WHEN q.state = 'ready-to-decide' THEN 1 END) AS decide, COUNT(CASE WHEN q.state = 'ready-to-decide' AND m.review_cv_id IS NULL THEN 1 END) AS write,
     COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NULL THEN 1 END) AS cv, COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NOT NULL THEN 1 END) AS ready,
+    COUNT(CASE WHEN q.state = 'ready-to-apply' AND ${cvTooLow('v')} THEN 1 END) AS low,
     json_group_array(CASE WHEN q.state IN ('ready-to-decide', 'ready-to-apply') THEN CASE WHEN q.route = 'job-board' THEN 'job-board' WHEN ${BOARD_LINKS} THEN m.url END END) AS links
   FROM application_permissions p LEFT JOIN customer_facts f ON f.candidate_id = p.candidate_id
-  LEFT JOIN (applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.closed_at IS NULL AND m.withdrawn_at IS NULL) ON q.candidate_id = p.candidate_id
+  LEFT JOIN (applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.closed_at IS NULL AND m.withdrawn_at IS NULL LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id) ON q.candidate_id = p.candidate_id
   WHERE p.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id) GROUP BY p.candidate_id ORDER BY p.candidate_id`)))
   .map(({ id, links, ...row }) => ({ id, on: chosen.includes(id), ...row, board: JSON.parse(links).filter((link) => link && applydeskIsBoard(link)).length }));
+
+// ---------- After Approve a form begins by itself ----------
+// No form begins with a CV under 85 (cvTooLow), and none that stands open on another computer, though its take is over or that computer belongs to the same person. One that
+// only waits for its turn there (queue) is free: whose turn comes first has it (windowOpen).
+const windowElsewhere = (agent, since) => `EXISTS (SELECT 1 FROM window_forms o WHERE o.match_id = q.match_id AND o.agent <> ${agent} AND o.state NOT IN ('queue', 'paused', 'stop', 'sent') AND o.seen_at > ${since})`;
+// By itself only: a role that is ready, whose CV is known to score enough. Not one that a person stopped or where something went wrong, not one whose questions wait for an
+// answer (it is in "needs-person" then), and not one that the cloud browser has in hand.
+const WINDOW_CHOSEN = "SELECT j.value FROM crm_settings z, json_each(z.value, '$.windowFor') j WHERE z.key = 'applydesk'";
+const WINDOW_GO = (states = "'ready-to-apply'") => `(q.state IN (${states}) AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR}
+  AND NOT EXISTS (SELECT 1 FROM window_forms w WHERE w.match_id = q.match_id AND w.state IN ('paused', 'stop', 'sent')) AND NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state IN ${CLOUD_LIVE_STATES}))`;
+// The roles this computer may have: 1 its person, 2 its name, 3 a take older than this is over, 4 a window seen after this is open.
+const windowRoles = () => `FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN application_cv_versions v ON v.id = m.review_cv_id
+    WHERE q.candidate_id IN (${WINDOW_CHOSEN}) AND q.state IN ('ready-to-apply', 'needs-person') AND (q.state = 'ready-to-apply' OR q.taken_by = ?1)
+      AND (q.taken_by IS NULL OR q.taken_by = ?1 OR q.taken_at <= ?3) AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND ${QUEUE_SHOWN}
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) AND NOT ${cvTooLow('v')} AND NOT ${windowElsewhere('?2', '?4')}`;
+const windowMine = (agent, at) => [agent.holder, agent.name, takeCutoff(), windowBefore(at, WINDOW_ON_MS)];
+// For the program that runs all day (engineBeat): when the newest role came that begins by itself on this computer. It opens the window then. Nobody who is paused.
+const windowFill = (agent, at) => [`SELECT MAX(q.state_at) AS since ${windowRoles()} AND ${WINDOW_GO()} AND q.route IS NOT 'job-board' AND NOT ${BOARD_LINKS}
+      AND EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id = q.candidate_id AND p.mode = 'active') AND NOT EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = q.candidate_id AND r.running = 0)`, ...windowMine(agent, at)];
+// For the Apply queue (QUEUE_ITEM): does the form of this role begin by itself, or will it once the role is approved? "on": a computer of the team is there, "off": none is on.
+// before: SQL for the time before which a take is over. A role that somebody took is theirs.
+const WINDOW_FILLS = (before) => `CASE WHEN q.candidate_id IN (${WINDOW_CHOSEN}) AND NOT COALESCE(q.taken_at > ${before}, 0) AND ${WINDOW_GO("'ready-to-decide', 'ready-to-apply'")} THEN CASE WHEN EXISTS (SELECT 1 FROM agent_keys k
+      WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL AND k.works <> 'paused' AND k.last_seen_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${COMPUTER_ON_MINUTES} minutes')) THEN 'on' ELSE 'off' END END`;
 
 async function windowWork(env, agent) {
   const db = env.DB;
   const chosen = await windowFor(db), next = await windowNext(db, chosen);
   if (!chosen.length) return json({ live: false, people: [], next });
-  const rows = await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, q.route, m.company, m.role, m.url FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-    WHERE q.candidate_id IN (SELECT value FROM json_each(?3)) AND q.state IN ('ready-to-apply', 'needs-person') AND (q.state = 'ready-to-apply' OR q.taken_by = ?1) AND (q.taken_by IS NULL OR q.taken_by = ?1 OR q.taken_at <= ?2)
-      AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND m.review_cv_id IS NOT NULL AND ${QUEUE_SHOWN}
-      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) ORDER BY q.state_at, q.match_id LIMIT 300`, agent.holder, takeCutoff(), JSON.stringify(chosen)));
+  const rows = await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, q.route, m.company, m.role, m.url, ${WINDOW_GO()} AS go ${windowRoles()} ORDER BY q.state_at, q.match_id LIMIT 300`, ...windowMine(agent, now())));
   const eligible = await applydeskEligibleFor(db, [...new Set(rows.map((row) => row.person))]), people = new Map();
-  for (const { person, route, ...role } of rows) {
+  for (const { person, route, go, ...role } of rows) {
     if (!eligible.get(person)?.ok || applydeskIsBoard(route, role.url)) continue;
     if (!people.has(person)) people.set(person, { id: person, roles: [] });
-    people.get(person).roles.push(role);
+    people.get(person).roles.push({ ...role, ...(go ? { go: true } : {}) });
   }
   return json({ live: true, people: [...people.values()], next });
 }
@@ -203,7 +225,15 @@ async function windowOpen(env, agent, matchId) {
   if (!found || found.route === 'job-board') fail(404, 'This role is not for the window.');
   if (!(await windowFor(db)).includes(found.candidate_id)) fail(409, WINDOW_OFF);
   await applydeskRequireEligible(db, user, found.candidate_id);
-  await applydeskTake(db, user, matchId);
+  await applydeskRequireScore(db, matchId);
+  // Its turn has come here: from now on it counts as open on this computer. Whoever is first has it; for everybody else nothing is taken and nothing is written down.
+  const at = now(), gone = () => run(stmt(db, 'DELETE FROM window_forms WHERE agent = ?1 AND form = ?2', agent.name, matchId));
+  if (!await stmt(db, `INSERT INTO window_forms (id, agent, form, practice, candidate_id, match_id, state, note, asks_json, state_at, seen_at)
+      SELECT ?1, ?2, q.match_id, 0, q.candidate_id, q.match_id, 'work', '', '[]', ?4, ?4 FROM applydesk_queue q WHERE q.match_id = ?3 AND NOT ${windowElsewhere('?2', '?5')}
+      ON CONFLICT(agent, form) DO UPDATE SET state = 'work', reason = NULL, note = '', asks_json = '[]', answers_json = NULL, told_at = NULL, state_at = excluded.state_at, seen_at = excluded.seen_at RETURNING id`,
+  crypto.randomUUID(), agent.name, matchId, at, windowBefore(at, WINDOW_ON_MS)).first()) { await gone(); fail(409, WINDOW_ELSEWHERE); }
+  // Nobody has to look at the posting first: the window opens the employer's own page, and a page without a form stops there.
+  try { await applydeskTake(db, user, matchId, true); } catch (error) { await gone(); throw error; }
   const input = await applydeskCloudInput(db, found);
   if (!input.cv) fail(409, 'This role has no tailored CV yet.');
   // What the AI may answer from: the same page that the computers read for the cloud browser (form-ai.mjs).

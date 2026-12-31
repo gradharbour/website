@@ -147,6 +147,12 @@ assert.equal((await call('/api/staff/applydesk/settings', { headers: owner })).s
 await start('m1', person('stranger'), 403);
 await start('m1', desk, 409); // desk does not hold it
 assert.equal(log.length, 0);
+// Never with a CV under 85 on ATS Hound. Another score, or none, is for the person who starts it.
+const scored = (score, kind) => sql.prepare("UPDATE application_cv_versions SET ats_score = ?, ats_kind = ? WHERE id = 'v-m1'").run(score, kind);
+scored(84, 'ats-hound');
+assert.equal(msg(await start('m1', owner, 409)), 'This CV scores 84 on ATS Hound. Nothing goes to an employer under 85. Ask for a better CV first.');
+assert.equal(log.length, 0);
+scored(null, null);
 
 // The name falls back to the permission profile when the account profile has none (customers set up through the service).
 sql.prepare("UPDATE candidate_profiles SET name = '' WHERE candidate_id = 'c-a'").run();

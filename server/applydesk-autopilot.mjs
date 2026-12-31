@@ -11,6 +11,7 @@
 //   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason?, take? } -> { match, item, already? }; a decline needs a reason
 //        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56).
 //        take: true with an approve also takes the role, when its posting was seen open in the last 24 hours
+//        An approve is refused for a CV under 85 (applydeskRequireScore)
 //   POST /api/staff/apply-queue/decline         body { roles: [match ids, up to 100], reason } one no for many -> { declined: [ids], refused: [{ matchId, why }] }
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=&customer=&search=&sort=&from=&limit=  the first rows of every state, or the next ones of one state
@@ -165,8 +166,8 @@ function runProblems(saved) {
 
 // state: ready | missing-cv | service-off | no-facts | running | paused | service-ended. missing lists, in plain words,
 // what stops it from starting.
-async function autopilotState(db, env, candidateId) {
-  const [row, cv, permission, services, deletion, mailbox, lastRun] = await Promise.all([
+async function autopilotState(db, env, candidateId, user = null) {
+  const [row, cv, permission, services, deletion, mailbox, lastRun, desk] = await Promise.all([
     stmt(db, 'SELECT * FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
     getCv(db, candidateId),
     stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
@@ -174,11 +175,13 @@ async function autopilotState(db, env, candidateId) {
     stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
     jobAddressRow(db, candidateId),
     stmt(db, 'SELECT finished_at AS finishedAt, found, built, avg_ats AS avgAts, errors_json AS problems FROM applydesk_runs WHERE candidate_id = ? ORDER BY finished_at DESC LIMIT 1', candidateId).first(),
+    applydeskSettings(db),
   ]);
   const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
   const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
   return { state, running: row?.running === 1, lastRun: lastRun ? { ...lastRun, problems: runProblems(lastRun.problems) } : null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0, pausedUntil: row?.paused_until ?? null,
     computer: row?.computer ?? null, sending: env.GRADHARBOUR_SUBMISSIONS_ENABLED === 'true',
+    forms: { on: desk.windowFor.includes(candidateId), mayChange: Boolean(user?.isOwner) }, // do forms begin by themselves after Approve (window-link.mjs)?
     mailbox: Boolean(mailbox?.heard), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
 }
 
@@ -191,7 +194,7 @@ async function autopilotSave(request, env, user, id) {
   // The form of Start (dist/staff-start.js) sends the most CVs a day and the computer with it. A Start without them leaves both as they are.
   if ((data.action === 'cap' || data.dailyCap !== undefined) && (!Number.isInteger(data.dailyCap) || data.dailyCap < 1 || data.dailyCap > 20)) fail(422, 'Choose a daily cap from 1 to 20.');
   if (data.computer && (typeof data.computer !== 'string' || !await stmt(db, 'SELECT 1 AS yes FROM agent_keys WHERE name = ? AND holder IS NOT NULL AND revoked_at IS NULL', data.computer).first())) fail(422, 'This computer is not on the list any more. Choose another one.');
-  const before = await autopilotState(db, env, id);
+  const before = await autopilotState(db, env, id, user);
   if (data.version !== before.version) fail(409, AUTOPILOT_STALE);
   if (data.action === 'start' && before.visaExpired) fail(409, BLOCK_EXPIRED);
   if (data.action === 'start' && !['ready', 'paused'].includes(before.state)) {
@@ -228,7 +231,7 @@ async function autopilotSave(request, env, user, id) {
     const customer = untold.results?.length ? null : await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
     if (customer) await applydeskSwitchMail(env, id, saved.results[0].version, customer.email, true);
   }
-  return json({ autopilot: await autopilotState(db, env, id) });
+  return json({ autopilot: await autopilotState(db, env, id, user) });
 }
 
 const applydeskSwitchMail = (env, id, version, email, on) => applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + version, email, on ? 'Application Support has started for you' : 'Application Support is paused for you',
@@ -385,6 +388,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const gate = user.isAgent ? { ok: true } : await applydeskEligible(db, row.candidateId);
   if (!gate.ok && (approve || !mayClearBlocked(user, row, gate.reason))) fail(409, gate.reason);
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
+  if (approve) await applydeskRequireScore(db, matchId);
   const take = approve && data.take === true;
   if (take) {
     if (holds(row) && row.taken_by !== user.email) fail(409, row.taken_by + ' is working on this role.');
@@ -498,11 +502,13 @@ const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE
 // The row of a role. fitScore: how well it fits the customer's wishes (the run's own number); atsScore: the score of the CV under review, with the
 // scorer it comes from. own: its own person, lead: the lead of its customer, dueOn: the day it should be finished; who does it today is worked
 // out from these (person, workNamed in team-work.mjs). Both scores are null when nobody gave one. atsGoal: the goal this CV was measured against, when the tool said it (queueShown).
-const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
+// fills: a computer of the team begins its form by itself, now or once it is approved: 'on' when one is there, 'off' when none is on (WINDOW_FILLS in window-link.mjs).
+const QUEUE_ITEM = () => `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
     m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, q.assignee_email AS own, c.lead_email AS lead, q.due_on AS dueOn, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
     CASE WHEN q.state IN ('needs-person', 'waiting-customer') THEN (SELECT COUNT(*) FROM form_questions fq WHERE fq.match_id = q.match_id AND fq.answered_at IS NULL) END AS questions,
     CASE WHEN q.state = 'ready-to-apply' AND ${formAiOpen('q.match_id', 'q.candidate_id')} THEN 1 END AS answering,
+    ${WINDOW_FILLS('?1')} AS fills,
     CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
   LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
@@ -514,6 +520,7 @@ const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId,
 function queueItem(item, seen = openCutoff()) {
   const { state, jobUrl, stateAt } = item;
   if (applydeskIsBoard(item.route, jobUrl)) item.route = 'job-board';
+  if (!item.fills || item.route === 'job-board') item.fills = undefined;
   // The posting, while the role is still to do: a person looks at it before anything is decided or sent.
   item.jobUrl = jobUrl && QUEUE_OPEN.includes(state) ? jobUrl : undefined;
   // appliedBy: 'customer' only on a role the person applied to on their own (agents.mjs, QA G14).
@@ -621,7 +628,7 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
         n: (await list(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM applydesk_queue q WHERE q.state = ?1 AND ${QUEUE_SHOWN} LIMIT ?2)`, name, QUEUE_COUNTED + 1))[0].n }))),
     state ? null : list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS}
       WHERE EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.candidate_id = c.id${queueWithin(scope, 1)}) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`, ...queueScope(scope)),
-    ...(state ? [state] : QUEUE_READ_ORDER).map((name) => list(`${QUEUE_ITEM} AND q.state = ?2${only(5)}
+    ...(state ? [state] : QUEUE_READ_ORDER).map((name) => list(`${QUEUE_ITEM()} AND q.state = ?2${only(5)}
       ORDER BY ${queueOrder(name, sort)}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0])), open = new Map(), seen = openCutoff();
@@ -633,7 +640,7 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
 }
 
 async function applydeskQueueOne(db, matchId) {
-  const row = await stmt(db, QUEUE_ITEM + ' AND q.match_id = ?2', takeCutoff(), matchId).first();
+  const row = await stmt(db, QUEUE_ITEM() + ' AND q.match_id = ?2', takeCutoff(), matchId).first();
   return row ? (await queueShown(db, [queueItem(row)])).items[0] : null;
 }
 
@@ -663,20 +670,27 @@ async function applydeskRequireJobOpen(db, matchId) {
   if (job?.withdrawnAt) fail(409, APPLYDESK_STOPPED.customer);
   if (job?.decision === 'declined') fail(409, APPLYDESK_STOPPED.team);
 }
+// "minimum is of while applying job is 85+" (Deepak, 30 December 2026). Only ATS Hound's score says that; a CV without it, such as one a person uploaded, is for a person to judge.
+const cvTooLow = (v) => `(COALESCE(${cvAtsKind(v)}, '') = 'ats-hound' AND ${v}.ats_score < ${AGENT_ATS_FLOOR})`;
+async function applydeskRequireScore(db, matchId) {
+  const cv = await stmt(db, `SELECT v.ats_score AS score FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ? AND ${cvTooLow('v')}`, matchId).first();
+  if (cv) fail(409, 'This CV scores ' + cv.score + ' on ATS Hound. Nothing goes to an employer under ' + AGENT_ATS_FLOOR + '. Ask for a better CV first.');
+}
 // The "needs a person" task is done once its role has left that state, however it left: goes into the same batch, after the queue
 // row's own statement. The role coming back later gets a new task with the new reason (applydeskNotifyNeedsPerson).
 const applydeskTaskDone = (db, matchId, at) => stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1
   WHERE status <> 'done' AND id = (SELECT task_id FROM applydesk_queue WHERE match_id = ?2 AND state <> 'needs-person')`, at, matchId);
 const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = applydesk_queue.candidate_id)';
 
-async function applydeskTake(db, user, matchId) {
+// looks: whoever takes it opens the employer's page at once and sees whether the posting is open (windowOpen).
+async function applydeskTake(db, user, matchId, looks = false) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
   if (QUEUE_OPEN.includes(found.state)) await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireEligible(db, user, found.candidate_id);
   // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked,
   // and nor is anyone for a role already applied: its posting is often gone by then, and an admin still has to follow it up or close it.
-  if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && QUEUE_OPEN.includes(found.state) && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
+  if (!looks && !user.isAgent && !(found.taken_by === user.email && holds(found)) && QUEUE_OPEN.includes(found.state) && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
   const at = now();
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
@@ -1436,7 +1450,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   const id = decodePath(match[1]);
   if (request.method === 'GET') {
     if (!await stmt(env.DB, 'SELECT id FROM candidates WHERE id = ?', id).first()) fail(404, 'No customer has this ID.');
-    return json({ autopilot: await autopilotState(env.DB, env, id) });
+    return json({ autopilot: await autopilotState(env.DB, env, id, user) });
   }
   if (request.method === 'PUT') return autopilotSave(request, env, user, id);
   fail(405, 'Use GET or PUT for the ApplyJet autopilot.');

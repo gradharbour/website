@@ -45,6 +45,7 @@ window.applyjet = { jobs: () => desk.all(), answer: (job, said) => desk.answer(j
 async function load(path = 'state', data) {
   now = await ask(path, data);
   desk.roles(now.people);
+  if (!now.newer) desk.itself(now.people); // the new version begins it
   if (chosen && !now.people.some((one) => one.id === chosen)) chosen = null;
   // A new version came in: with no form under way the window starts again by itself.
   if (now.newer && desk.all().every((job) => ['new', 'sent'].includes(job.state))) await ask('renew', {});
@@ -158,9 +159,9 @@ function firstSteps(person) {
   };
   // Nothing is approved without its CV, and no CV is written before the facts are confirmed.
   const facts = next.facts === 'confirmed', none = next.write ?? 0, waiting = next.decide - none, coming = none + next.cv, written = waiting + next.ready;
-  return make('div', { class: 'card steps' }, make('h2', { text: 'What comes first' }), make('p', { class: 'small', text: 'When all four are done, each role stands here and the button to start is at the top.' }),
+  return make('div', { class: 'card steps' }, make('h2', { text: 'What comes first' }), make('p', { class: 'small', text: 'When all four are done, the form of each role is filled in by itself. You read it and press Submit.' }),
     step('Facts for the CV', facts, facts ? 'Confirmed' : next.facts === 'check' ? 'Read them once and press Confirm. The CVs are written after that.' : 'Not there yet. They are made from the customer’s own CV and details.', !facts && 'facts'),
-    step('CVs', written, !written && !coming ? 'No role is waiting. New ones are found by themselves.' : (written ? many(written, 'CV') + ' written' + (coming ? ', ' + coming + ' to come' : '') : many(coming, 'CV') + ' to come') + (!coming ? '' : facts ? '. They are written by themselves.' : ' when the facts are confirmed')),
+    step('CVs', written && !next.low, next.low ? many(next.low, 'approved CV scores', 'approved CVs score') + ' under 85 on ATS Hound. Nothing is sent with it: ask for a better one.' : !written && !coming ? 'No role is waiting. New ones are found by themselves.' : (written ? many(written, 'CV') + ' written' + (coming ? ', ' + coming + ' to come' : '') : many(coming, 'CV') + ' to come') + (!coming ? '' : facts ? '. They are written by themselves.' : ' when the facts are confirmed'), next.low && 'roles'),
     step('Approve the roles', next.ready, [waiting && many(waiting, 'role waits', 'roles wait') + ' for Approve or Decline', next.ready && many(next.ready, 'role') + ' approved'].filter(Boolean).join('. ') || 'You approve each role when its CV is there.', waiting && 'roles'),
     step('Real forms', next.on, next.on ? 'Switched on for ' + name : 'Switched off. An owner of GradHarbour switches them on for ' + name + '.', !next.on && 'switch'),
     next.board ? make('p', { class: 'small', text: many(next.board, 'role is', 'roles are') + ' on a job site such as LinkedIn. A person applies there by hand, from the Apply queue.' }) : null);

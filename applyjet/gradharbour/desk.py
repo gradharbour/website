@@ -40,6 +40,7 @@ import pc
 PAGE = pathlib.Path(__file__).resolve().parent / "window"
 KEEP = 14 * pc.DAY              # how long the browser of a customer stays who is not on GradHarbour's list any more
 SLOTS = 3                       # customers whose forms are filled in at the same time. The page reads it
+SOON = 60                       # seconds between two looks for a role that was approved
 ORDERS = {"Target.getTargets", "Target.attachToTarget", "Target.detachFromTarget", "Target.createTarget", "Target.activateTarget", "Page.enable", "Page.navigate", "Page.bringToFront",
           "Page.captureScreenshot", "Runtime.evaluate", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText"}
 BY_HAND = re.compile(r"(?:^|\.)(?:linkedin|indeed|glassdoor)\.[a-z.]{2,6}$")
@@ -519,11 +520,14 @@ class Desk:
         self.files = {"/" + p.name: p.read_bytes() for p in PAGE.iterdir() if p.is_file()}     # all of it now: an update may take the folder away
         self.asking = threading.Lock()                           # one conversation with the AI at a time
         self.people, self.asked, self.trouble, self.renewing = [], 0, None, False
+        self.roster, self.listed, self.over = [], 0, threading.Event()
         self.up_till = 0                                         # until when the computer stays awake for a form
         self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        if not practice:
+            threading.Thread(target=self.watch, daemon=True).start()
 
     # ---- what the window hears
     def say(self, message):
@@ -534,14 +538,25 @@ class Desk:
     def changed(self):
         self.say({"t": "state"})
 
+    def watch(self):
+        """Once a minute: was a role approved, or is one gone? The window hears of it when there is something, and begins the form (window.js)."""
+        while not self.over.wait(SOON):
+            before = [(p["id"], p["roles"], p.get("next")) for p in self.people]
+            with contextlib.suppress(Exception):                 # whatever it is: the next look comes in a minute
+                self.look()
+                if before != [(p["id"], p["roles"], p.get("next")) for p in self.people]:
+                    self.changed()
+
     def look(self, now=False):
         """Who the customers are: the made-up ones, or everybody on GradHarbour's list."""
         if self.practice:
             self.people = [{"id": p["id"], "name": p["name"], "email": p["email"], "roles": self.practice.roles(p["id"])} for p in self.practice.people]
-        elif now or time.monotonic() - self.asked > 300 or not self.asked:
+        elif now or time.monotonic() - self.asked > SOON * 0.9 or not self.asked:
             self.asked = time.monotonic()
             try:
-                got = self.computer.ask("GET", "/api/agent/roster")["people"]
+                if now or not self.listed or time.monotonic() - self.listed > 300:      # who the customers are changes seldom, what is approved often
+                    self.roster, self.listed = self.computer.ask("GET", "/api/agent/roster")["people"], time.monotonic()
+                got = self.roster
                 said = self.roles()
                 ready, first = {p["id"]: p["roles"] for p in said["people"]}, {p["id"]: p for p in said.get("next") or []}
                 self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], []), "next": first.get(p["candidateId"])} for p in got]
@@ -833,6 +848,7 @@ class Desk:
 
     def close(self, all_=False):
         """The browsers at work close. One that is open by hand stays, because somebody may be in the middle of something, unless all of it has to go."""
+        self.over.set()
         ends = [threading.Thread(target=one.shut, kwargs={"hard": True}) for one in list(self.browsers.values()) if all_ or one.mode == "work"]
         for one in ends:
             one.start()
@@ -887,6 +903,15 @@ def main(practice=False, show=True):
     if desk.renewing:                                            # the same window again, from the new version. Browsers that are open by hand stay open
         pc.launch("window", *(["--practice"] if practice else []))
     return 0
+
+
+def is_open(home):
+    """Is the window for the real customers open on this computer?"""
+    path = home / "window.lock"
+    if not path.exists():
+        return False
+    with pc.lock(path) as free:
+        return not free
 
 
 def end(home):

@@ -9,7 +9,7 @@
 //   - Every call names a customer by id and email. Anything else is answered as unknown, whether the customer exists or not.
 //
 // Routes, agent key with scope "all" (agentRoute, agents.mjs):
-//   POST /api/agent/beat               { schema, app?, nextRunAt?, since?, take?, runs?, orders? } -> { at, everySeconds, since, changed, stop, orders, runsLeftToday }
+//   POST /api/agent/beat               { schema, app?, nextRunAt?, since?, take?, runs?, orders? } -> { at, everySeconds, since, changed, stop, orders, runsLeftToday, fill? }
 //   POST /api/agent/evals              { candidateId, email, runId?, evals } -> { results }
 //   POST /api/agent/people/:id/facts   { text, cvId } and the header X-Candidate-Email -> { state, version }
 // The settings and the runs' ends are in engine-settings.mjs and agents.mjs; the team's routes are in engine-staff.mjs.
@@ -204,7 +204,7 @@ async function engineBeat(request, env, agent) {
   const problem = computerProblem(data.problem, at), news = engineBeatNews(data.settings);
 
   const { one, list } = readTogether(db);
-  const [newest, lines, people, waiting, working, spend, usage] = await Promise.all([
+  const [newest, lines, people, waiting, working, spend, usage, fill] = await Promise.all([
     one(LIVE_LAST),
     // One more than the most, so that "too many" can be told from "just enough". The lines this key wrote are no news to it. In the order of
     // the table's own id: a plain "id" would be the customer here, and the whole log would be read for it on every beat. Who of the team does
@@ -215,6 +215,8 @@ async function engineBeat(request, env, agent) {
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
     one("SELECT value FROM crm_settings WHERE key = 'spend'"),
     one("SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)),
+    // Forms that begin by themselves need no Claude, so only a computer that somebody paused hears of none (window-link.mjs).
+    forms === 'only' || agent.works === 'paused' || data.problem?.code === 'other' ? null : one(...windowFill(agent, at)),
   ]);
   const byId = new Map(people.map((row) => [row.candidateId, enginePersonOf(row)]));
   const silent = engineLater(at, -ENGINE_SILENT_MINUTES);
@@ -283,7 +285,7 @@ async function engineBeat(request, env, agent) {
   return json({ at, everySeconds: held.length || known.some((run) => mine.has(run.candidateId + ' ' + run.id)) ? 60 : 120, since: last,
     changed: all ? null : [...new Set(lines.filter((line) => line.id && line.who !== agent.email).map((line) => line.id))],
     stop, orders: held.map((order) => ({ ...order, note: order.note || '', ...(order.kind === 'answers' ? { email: byId.get(order.candidateId)?.email } : {}) })), runsLeftToday: Math.max(0, cap - (usage?.used || 0)),
-    works: agent.works, app: computerApp() });
+    works: agent.works, app: computerApp(), ...(fill?.since ? { fill: fill.since } : {}) });
 }
 
 // ---------- The end of a run (POST /api/agent/runs, agentRun in agents.mjs) ----------

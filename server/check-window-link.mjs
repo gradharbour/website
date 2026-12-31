@@ -126,7 +126,7 @@ for (const wrong of [{ state: 'submit' }, { form: '../x' }, { state: 'ask', asks
 // ---------- A real role: only of a customer whom an owner switched on ----------
 const OFF = 'Real forms are not switched on for this customer.';
 // Nobody is switched on, and the window can say what comes first for each customer: numbers, never a role or a detail.
-const next = async () => (await agent('')).next, step = { on: false, facts: 'confirmed', decide: 0, write: 0, cv: 0, ready: 0, board: 0 };
+const next = async () => (await agent('')).next, step = { on: false, facts: 'confirmed', decide: 0, write: 0, cv: 0, ready: 0, low: 0, board: 0 };
 assert.deepEqual(await agent(''), { live: false, people: [], next: [{ id: 'ada', ...step, ready: 4, board: 1 }, { id: 'ben', ...step, facts: 'none', ready: 1 }] });
 put('customer_facts', { candidate_id: 'ben', draft_text: '# Ben Demo', draft_at: at, updated_at: at });
 run("UPDATE applydesk_queue SET state = 'ready-to-decide' WHERE match_id = 'a-1'");
@@ -390,6 +390,78 @@ assert.equal((await call('/api/staff/window/next')).count, 0, 'no alert for a wi
   assert.equal((await ask('/api/agent/window/writing', { headers: {} })).status, 401);
 }
 
+// ---------- After Approve a form begins by itself, on one computer, and never with a CV under 85 ----------
+{
+  for (const who of ['ada', 'ben']) await switched(who, true, 200);
+  const role = (id, { score = 92, kind = 'ats-hound', state = 'ready-to-apply', since = at } = {}) => {
+    put('matches', { id, candidate_id: 'ben', company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: 'https://careers.' + id + '.example/' + id, notes: '', created_at: at });
+    put('application_cv_versions', { id: 'v-' + id, candidate_id: 'ben', match_id: id, filename: 'tailored.pdf', bytes: 10, created_at: at, ats_score: score, ats_kind: score === null ? null : kind });
+    run('UPDATE matches SET review_cv_id = ?, decision = ? WHERE id = ?', 'v-' + id, state === 'ready-to-decide' ? 'pending' : 'approved', id);
+    put('applydesk_queue', { match_id: id, candidate_id: 'ben', state, route: 'company-portal', assignee_email: 'olga@example.com', state_at: since, updated_at: since });
+  };
+  const list = async (by) => ((await agent('', undefined, 200, by)).people.find((row) => row.id === 'ben')?.roles || []).filter(({ id }) => id !== 'b-1').map(({ id, go }) => (go ? id + '!' : id)).sort().join(' ');
+  const beat = async (by = key, more = {}) => (await call('/api/agent/beat', { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', app: 'v1', take: 0, ...more }, headers: { authorization: 'Bearer ' + by } })).fill;
+  assert.equal(await beat(), undefined, 'nothing to fill in');
+  const [first, newest] = [minutes(-30), minutes(-10)];
+  role('b-2', { since: first }); role('b-3', { score: 84 }); role('b-4', { score: null }); role('b-5', { score: 70, kind: 'requirements' }); role('b-6', { score: 85, since: newest });
+  assert.equal(await list(), 'b-2! b-4 b-5 b-6!', 'under 85 there is no form; a CV without this score waits for a person who starts it');
+  const LOW = 'This CV scores 84 on ATS Hound. Nothing goes to an employer under 85. Ask for a better CV first.';
+  assert.equal((await agent('/roles/b-3/open', {}, 409)).error, LOW);
+  assert.equal(queue('b-3').by, null, 'and nobody has it in hand after that');
+  assert.equal((await next()).find((row) => row.id === 'ben').low, 1);
+  // The program that runs all day hears of the newest one, so that it opens the window; whatever Claude's log-in is like, but not on a computer that is paused.
+  assert.deepEqual([await beat(), await beat(second), await beat(key, { problem: { code: 'claude-signed-out', text: null, until: null } })], [newest, newest, newest]);
+  run("UPDATE agent_keys SET works = 'paused' WHERE label = 'One'");
+  assert.deepEqual([await beat(), await beat(second)], [undefined, newest]);
+  run("UPDATE agent_keys SET works = 'auto' WHERE label = 'One'");
+  assert.equal(await beat(key, { problem: { code: 'other', text: 'Paused on this computer', until: null } }), undefined);
+  // Nobody has to look at the posting first: the window opens the employer's own page, and a page without a form stops there.
+  // Two computers may both have it in their row. Whose turn comes first has it, and the other one's line about it is gone.
+  for (const by of [key, second]) await tell({ ...real({ state: 'queue' }), form: 'b-2' }, [], by);
+  assert.equal(await list(second), 'b-2! b-4 b-5 b-6!');
+  await agent('/roles/b-2/open', {});
+  assert.equal((await agent('/roles/b-2/open', {}, 409, second)).error, 'This form stands open on another computer.');
+  assert.deepEqual(sql.prepare("SELECT state FROM window_forms WHERE form = 'b-2'").all().map(({ state }) => state), ['work'], 'it counts as open from here on, before the window says anything');
+  assert.deepEqual([await list(), await list(second)], ['b-2! b-4 b-5 b-6!', 'b-4 b-5 b-6!'], 'one computer has it');
+  // Also when the two hours of the take are over, and also on a second computer of the same person: as long as the form stands open there.
+  run("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = 'b-2'", minutes(-150));
+  assert.equal(await list(second), 'b-4 b-5 b-6!');
+  assert.equal((await agent('/roles/b-2/open', {}, 409, second)).error, 'This form stands open on another computer.');
+  assert.equal(queue('b-2').by, 'olga@example.com', 'whoever comes too late takes nothing');
+  run("UPDATE window_forms SET seen_at = ? WHERE form = 'b-2'", minutes(-3));
+  assert.equal(await list(second), 'b-2! b-4 b-5 b-6!', 'the window there was closed: the next computer may');
+  // What a person stopped, or what went wrong, begins again only when somebody says so.
+  for (const state of ['paused', 'stop']) { await tell({ ...real({ state }), form: 'b-2' }); assert.equal(await list(), 'b-2 b-4 b-5 b-6!', state); }
+  run("UPDATE window_forms SET state = 'ready' WHERE form = 'b-2'");
+  assert.equal(await list(), 'b-2! b-4 b-5 b-6!', 'filled in, and then the window was closed: it is filled in again');
+  // While a question waits for its answer nothing begins, and neither beside the cloud browser.
+  run("UPDATE applydesk_queue SET state = 'needs-person', reason = 'unreadable', taken_by = 'olga@example.com', taken_at = ? WHERE match_id = 'b-2'", minutes(-1));
+  assert.equal(await list(), 'b-2 b-4 b-5 b-6!');
+  put('applydesk_cloud_sessions', { id: 'cloud-1', match_id: 'b-6', candidate_id: 'ben', context_id: 'c-1', state: 'running', started_by: 'olga@example.com', last_activity_at: at, created_at: at, updated_at: at });
+  assert.equal(await list(), 'b-2 b-4 b-5 b-6');
+  assert.equal(await beat(), undefined);
+  run("DELETE FROM applydesk_cloud_sessions WHERE id = 'cloud-1'");
+  // Approve: under 85 it is refused, and with real forms on it says whether a computer is there to fill it in.
+  role('b-7', { score: 84, state: 'ready-to-decide' }); role('b-8', { score: 90, state: 'ready-to-decide' }); role('b-9', { score: 90, state: 'ready-to-decide' });
+  const decide = (id, more, status) => call('/api/staff/apply-queue/' + id + '/decide', post({ decision: 'approve', ...more }), status);
+  assert.equal((await decide('b-7', {}, 409)).error, LOW);
+  assert.equal(queue('b-7').state, 'ready-to-decide');
+  assert.equal((await decide('b-8', {}, 200)).item.fills, 'on');
+  run('UPDATE agent_keys SET last_seen_at = ?', minutes(-20));
+  assert.equal((await decide('b-9', {}, 200)).item.fills, 'off');
+  const fills = async () => Object.fromEntries((await call('/api/staff/apply-queue')).items.filter(({ candidateId }) => candidateId === 'ben').map((item) => [item.matchId, item.fills]));
+  run('UPDATE agent_keys SET last_seen_at = ?', minutes(0));
+  assert.deepEqual(await fills(), { 'b-1': undefined, 'b-2': undefined, 'b-3': undefined, 'b-4': undefined, 'b-5': undefined, 'b-6': 'on', 'b-7': undefined, 'b-8': 'on', 'b-9': 'on' }, 'the queue says of which roles');
+  assert.equal(await list(), 'b-2 b-4 b-5 b-6! b-8! b-9!');
+  await switched('ben', false, 200);
+  assert.deepEqual([await list(), await beat()], ['', undefined], 'switched off: nothing begins');
+  await switched('ben', true, 200);
+  run("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'ben'");
+  assert.deepEqual([await list(), await beat()], ['', undefined], 'a customer who is paused: nothing either');
+  run("UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = 'ben'");
+  run("UPDATE applydesk_queue SET state = 'closed' WHERE candidate_id = 'ben'"); run("DELETE FROM window_forms WHERE form LIKE 'b-%'");
+}
+
 // ---------- What goes, goes ----------
 await tell([form(), { ...real(), form: 'a-2' }]);
 run('UPDATE window_forms SET seen_at = ?', minutes(-25 * 60));
@@ -401,4 +473,4 @@ assert.deepEqual(sql.prepare('SELECT form FROM window_forms').all().map((item) =
 run("UPDATE agent_keys SET revoked_at = ? WHERE label = 'One'", minutes(0));
 assert.equal((await forms()).forms.length, 0, 'a computer that was taken off the list shows nothing');
 assert.equal((await ask('/api/agent/window', { headers: { authorization: 'Bearer ' + key } })).status, 401);
-console.log('Link of the ApplyJet window passed: real roles only with the switch, questions and answers both ways, one look, alerts to the right phones.');
+console.log('Link of the ApplyJet window passed: real roles only with the switch, a form begins by itself after Approve and never under 85, questions and answers both ways, one look, alerts to the right phones.');

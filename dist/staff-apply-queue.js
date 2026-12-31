@@ -10,13 +10,14 @@ import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { foldFilters } from '/staff-desk.js';
 import { cvPanel } from '/staff-cv-panel.js';
+import { SCORERS, tooLow } from '/staff-scores.js';
 import { roleStory } from '/staff-timeline.js';
 import { letterLinks } from '/staff-cv-view.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
 import { whenShown } from '/staff-views.js';
-import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, FILLS, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 let STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -380,11 +381,14 @@ function stepsFor(item) {
   // Its advert was seen closed, so that is settled before anything else is done for the role.
   const flagged = Boolean(item.advertClosedAt);
   const markGone = () => choice('Mark job closed', askJobGone(item), { main: flagged, primary: flagged });
+  // Under 85 nothing goes to an employer: its CV is made better first. "Improve CV" stands under the CV of the opened role.
+  const low = tooLow(item.atsScore, item.atsKind);
+  const improve = () => choice('Improve the CV', () => openRole(item), { main: true, primary: !flagged });
   if (item.state === 'ready-to-decide') {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
-    const atOnce = takesAtOnce(item, me.email);
+    const atOnce = !low && takesAtOnce(item, me.email);
     return [flagged ? markGone() : null, atOnce ? choice('Approve and take', () => approveTake(item), { main: true, primary: true }) : null,
-      item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: !flagged && !atOnce })
+      low ? improve() : item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, FILLS[item.fills]?.[0] || 'Role approved.'), { main: true, primary: !flagged && !atOnce })
       : item.factsWait ? choice('Confirm the facts', () => openCustomer({ id: item.candidateId, tab: 'details', part: 'Facts for the CV' }), { main: true, primary: !flagged })
       : choice('Add the CV', () => showJob(item), { main: true, primary: !flagged }), item.factsWait && !item.cvId ? choice('Add the CV', () => showJob(item)) : null, choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
       el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), [...Object.entries(DECLINE_REASONS), [JOB_GONE, 'The job is closed']].map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
@@ -397,8 +401,9 @@ function stepsFor(item) {
   if (flagged && me.decides && (!item.takenBy || mine || me.owner)) all.push(markGone());
   // What its form asks is answered in the box at the top of the page, for all forms of the customer at once.
   if (item.questions && forms?.asks(item.matchId) && (!item.takenBy || mine || me.owner)) all.push(choice('Answer', () => forms.show(item.candidateId), { main: true, primary: true }));
+  if (low && item.state === 'ready-to-apply' && me.decides) all.push(improve());
   if (!item.takenBy) {
-    all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: !flagged }));
+    all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: !flagged && !low }));
   } else if (mine) {
     all.push(choice('Release', () => act(item, 'release', {}, 'Released.')));
   }
@@ -568,6 +573,8 @@ function rowFor(item) {
     Number.isFinite(item.fitScore) || Number.isFinite(item.atsScore) ? el('p', { class: 'aq-scores' },
       Number.isFinite(item.fitScore) ? chip('Fit ' + item.fitScore + ' of 100') : null, scoreChip(item.atsScore, item.atsKind, item.atsLimits ?? {})) : null,
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
+    !item.blocked && ['ready-to-decide', 'ready-to-apply'].includes(item.state) && tooLow(item.atsScore, item.atsKind) ? el('p', { class: 'aq-note', text: 'Nothing goes to an employer under ' + SCORERS['ats-hound'].lowest + '. Ask for a better CV first.' }) : null,
+    !item.blocked && item.state === 'ready-to-apply' && FILLS[item.fills] ? el('p', { class: 'aq-note', text: FILLS[item.fills][1] }) : null,
     item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
     item.note && !(item.questions && forms?.asks(item.matchId)) ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
   const kept = leftOn(item);

@@ -4,7 +4,8 @@ One window on a computer of the team for all customers. Every customer has a bro
 are filled in while you watch. The work asked for by Akshay on 28 December 2026: "logins can be saved for multiple people, even multiple LinkedIn accounts".
 
 **Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and eleven made-up employers
-(`--practice`). For real customers it is built and tested with made-up ones, and off until an owner switches one customer on, with a founder's written OK
+(`--practice`). For real customers it was tried on 31 December 2026 with two open forms of real employers (Teamtailor and Workable), up to Submit and never over it: 2 to 30 seconds each,
+and at most two questions for a person. It is off until an owner switches one customer on, with a founder's written OK
 ([the link to Operations](#the-link-to-operations)). The first OK: Akshay, 29 December 2026, for their own profile only. Nothing here sends anything by itself.
 
 ## Open it
@@ -14,7 +15,7 @@ It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so th
 
 **No form yet?** The window says what comes first for this customer, in the order in which it happens: 1. the facts for the CV confirmed, 2. the CVs written (by themselves), 3. the roles approved, which needs their CV,
 4. real forms switched on (an owner). Each button opens Operations where the next press is: **Confirm** under the facts, **Approve** in the Apply queue of this customer, **Switch on** in their settings. The blue one is next.
-It also says how many roles are on a job site such as LinkedIn: those never come into the window. After that the roles stand there and **Start all** is at the top. Whoever comes back to the window from Operations sees it at once; the arrow at the top right looks again too.
+It also says how many roles are on a job site such as LinkedIn: those never come into the window. After that the form of each role is filled in by itself (below). Whoever comes back to the window from Operations sees it at once; the arrow at the top right looks again too.
 
 ## Many accounts, side by side
 
@@ -43,7 +44,19 @@ When a form begins, a browser that is open by hand is closed first, politely. Wh
 
 ## Filling in forms
 
-**Start all** begins. One form for each customer at a time, three customers side by side (`SLOTS` in `desk.py`). What each card says:
+**By itself, after Approve.** When somebody approves a role in Operations, its form begins on a computer of the team within about two minutes, and stops at Submit:
+
+| | |
+| --- | --- |
+| For whom | Customers whose real forms are switched on, while their service runs. Never a job site, never a CV under 85 on ATS Hound (nobody can start that one either). A CV without this score begins only when a person presses Start |
+| Which computer | Any computer of the team that is on and not paused, whoever approved. The first one has it; a form that stands open on one computer begins on no other. Its AI does not have to be logged in: then a person gets the questions |
+| The window is closed | It opens by itself when a role is approved (`fill` in `pc.py`), once. Whoever closes it is left alone until the next role is approved |
+| How many | One form for each customer at a time, and up to five of one customer that wait for Submit or an answer (`MOST_OPEN` in `work.js`). The next one begins when one of them is sent |
+| Not by itself | A form that a person stopped, one where something went wrong, one whose question waits for its answer, and while somebody has the customer's browser open by hand |
+
+The Apply queue says it at the role: "A computer of the team fills in this form by itself", or that no computer is on.
+
+**Start all** does the same by hand. One form for each customer at a time, three customers side by side (`SLOTS` in `desk.py`). What each card says:
 
 | Word | What it means |
 | --- | --- |
