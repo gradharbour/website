@@ -20,6 +20,7 @@ Owners and admins open it: the button at the top of Operations, or `/staff/app`.
 | Your turn | `#turn` | Everything that waits for a person, one thing at a time: forms, facts, answers from HR, CVs, LinkedIn. On a wide screen it stands at the right of every page |
 | Live | `#live` | The forms on the computers |
 | One form | `#form/<id>` | The link of an alert. It opens that form at once, after the log-in if need be, and is used up by that |
+| What runs by itself; Gmail accounts | the round button with the three dots | Two windows over every page, described below |
 
 Everything that is set once for a customer (services, details, templates, access, deleting) stays in Operations. The app leads there: `PLACES` in `dist/staff-app.js`.
 
@@ -66,6 +67,32 @@ Nothing moves away from under a finger or the mouse: news waits until it rests. 
 
 Files: `server/app-rooms.mjs` (the address `/api/staff/app/rooms`, its contract is at the top), `dist/staff-app-rooms.js`, the block "Rooms" in `dist/staff-app.css`. The check is `server/check-app-rooms.mjs`: made-up customers, first the server, then every button in a real browser.
 
+## What runs by itself
+
+Every automation in one window, each with the time it ran last and how that went: the job pages of all employers, the best jobs for each customer, the CVs and forms of every computer, the Gmail accounts, the emails to HR,
+and the jobs of the night. What the hourly check found stands on top, for owners only, because it can name a customer.
+
+**How often the employers are read** is chosen here: weekdays at 06:30, weekdays at 06:30 and 13:00 (Irish time), or only when asked. **Read now** starts one reading at once. It is the same setting as in Operations, Jobs found, Requests.
+
+The window asks once a minute. While a reading runs it asks every 5 seconds, and only for that one number (`?part=jobs`). A page that nobody sees asks nothing.
+
+## The Gmail accounts
+
+All customers in one list. Whoever needs something stands first.
+
+| | What it is | How it stays |
+| --- | --- | --- |
+| **Read by itself, day and night** | GradHarbour reads the job Gmail in the cloud: what employers answer, and the codes that career pages send ([JOB-MAILBOX.md](JOB-MAILBOX.md)) | One yes at Google. It holds until the customer takes it back, changes the password, or does not use the mailbox for half a year. Every computer may be off |
+| **On this computer** | The customer's own browser is signed in to Gmail. It stands in the app on a computer only | One sign-in by a person. Then the browser stays signed in, as many customers side by side as there are |
+
+- **Connect** opens the page of Google beside the app, in that customer's own browser. A person chooses the address and presses Allow. **Email the link** sends the customer an email with the same button.
+- **Sign in** opens Gmail there. Above the pages stand **Copy email** and **Copy password** (out of Passwords of the customer) until it is done. A person types: software never signs in at Google.
+- **Nobody has to say that it worked.** Chrome writes "Inbox (3) - name@gmail.com - Gmail" on its window, and the program reads that line, no page, no email, no cookie and no password (`applyjet/gradharbour/mails.py`). Written down is yes, another account or no, and when.
+- **Another account** in the browser of a customer, or a Gmail that is signed out, is said above every page of the app, with a button that leads there.
+- Once a day each Gmail that was signed in is opened for a moment out of sight, one after the other, and closed again. So one that Google signed out is seen before somebody needs it. Not while that browser is in use, and not when the computer is short of memory. **Check all** does it at once.
+
+Files: `server/app-auto.mjs` (the addresses, its contract is at the top), `dist/staff-app-auto.js`, `dist/staff-app-gmail.js`. Checks: `server/check-app-auto.mjs`, and the part `accounts` of `server/check-apply-window.mjs` with three real browsers.
+
 ## How it stays in step
 
 Operations, the app on every computer and the app on every phone read and write the same rows. Nothing is kept in the app, and nothing is decided there: a press goes to the same address that Operations uses.
@@ -73,6 +100,7 @@ Operations, the app on every computer and the app on every phone read and write 
 - Every 5 seconds a small question: did anything move, what do the computers do just now, which forms wait (`GET /api/staff/app/pulse`). It reads about 20 rows. Every 15 seconds when nobody used the device for 2 minutes and nothing is at work; not at all while the page is not in sight.
 - Only when something moved are the numbers read again (`GET /api/staff/app?part=now`, today alone). The two weeks before are read at the start, on a new day and every half hour.
 - A box is drawn again only when what it shows is different (`place` in `dist/staff-app-kit.js`). While somebody presses, types or has a list open, it waits; one that waited never draws over a newer one.
+- Operations hears of a change within 5 seconds, the customer's own page within 10 (`dist/live.js`). When nobody used them for 2 minutes it is 15 and 30.
 - `server/check-app-board.mjs` presses a thing on one screen and measures when it stands on the other: within 8 seconds, or it fails.
 
 ## Who may do what
@@ -89,6 +117,7 @@ Access, services, deleting, the team and its computers are not on that list.
 | `dist/staff-app-rooms.js`, `-board.js`, `-turn.js`, `-ask.js`, `-live.js`, `-person.js` | Rooms, Customers, Your turn, what a form asks, Live, one customer |
 | `dist/staff-app-jobs.js`, `-cv.js`, `-linkedin.js`, `-hr.js`, `-people.js` | The tabs of a customer. Each has one function, `draw(app, one, box)`. How the LinkedIn work goes: [LINKEDIN.md](LINKEDIN.md) |
 | `dist/staff-app.html`, `dist/staff-app-web.js` | The website side: the page, and what it hands to `startApp` |
+| `dist/staff-app-auto.js`, `dist/staff-app-gmail.js`, `server/app-auto.mjs` | "What runs by itself" and "Gmail accounts" |
 | `applyjet/gradharbour/window/window.js` | The computer side, which hands over the same things |
 | `server/app-board.mjs`, `server/app-rooms.mjs`, `server/app-person.mjs` | The numbers and the small question, the rooms and their doors, the app on a computer |
 

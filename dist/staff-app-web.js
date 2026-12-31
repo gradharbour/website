@@ -1,7 +1,7 @@
 // The ApplyJet app on the website, at /staff/app: for a phone, a tablet or any browser. It asks the server as the person who is logged in here. The forms stand on the computers of the
 // team; this page sees them live and lends them a hand (staff-live-look.js, server/window-link.mjs).
 import { round, sheet, el, button } from '/staff-app-kit.js';
-import { startApp } from '/staff-app.js';
+import { MORE, startApp } from '/staff-app.js';
 
 async function api(method, path, body) {
   let answer;
@@ -20,8 +20,8 @@ const forms = { list: () => list.filter((form) => form.on), read: readForms, cha
 // The computers of the team, from here: every one that this person may change.
 const works = (app, value) => Promise.all(app.data.computers.filter((one) => one.on).map((one) => api('PATCH', 'computers/' + encodeURIComponent(one.name), { works: value })));
 const engine = { pause: (app) => works(app, 'paused'), start: (app) => works(app, 'auto') };
-const tools = { list: (app) => round('more', 'More', () => { const box = sheet('More', [['Operations', 'Everything else: services, access, settings', 'home'], ['Your alerts', 'How this device tells you that a form waits', 'alerts'], ['Computers', 'Add a computer of the team', 'computers']]
-  .map(([title, text, page]) => el('div', { class: 'line' }, el('div', { class: 'grow' }, el('b', { text: title }), el('span', { class: 'small', text })), button('Open', 'soft', () => { box.close(); app.operations(page); }, { 'aria-label': 'Open ' + title })))); }) };
+const tools = { list: (app) => round('more', 'More', () => { const box = sheet('More', [...MORE(app), ['Operations', 'Everything else: services, access, settings', 'home'], ['Your alerts', 'How this device tells you that a form waits', 'alerts'], ['Computers', 'Add a computer of the team', 'computers']]
+  .map(([title, text, page]) => el('div', { class: 'line' }, el('div', { class: 'grow' }, el('b', { text: title }), el('span', { class: 'small', text })), button('Open', 'soft', async () => { box.close(); if (typeof page === 'function') await page(); else app.operations(page); }, { 'aria-label': 'Open ' + title })))); }) };
 
 // A link such as /staff/app#form/<id> keeps its place through the log-in (login.js).
 try {

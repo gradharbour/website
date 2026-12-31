@@ -629,6 +629,19 @@ body.staff-page .ph-about span::before { content: '✓'; display: inline-block; 
 body.staff-page .ph-about :checked + span::before { opacity: 1; }
 /* The buttons stay beside the words, which take a second line where there is little room. What a press did stands under them. */
 body.staff-page .ph-ways > li > .cd-cv-main { flex: 1 1 100px; }
+body.staff-page .ph .cd-said { display: block; }
+body.staff-page .ph .cd-said[hidden] { display: none; }
+/* In a row it stands in the place of the small words, which keep their room: no row grows or shrinks for it. */
+body.staff-page .ph .cd-cv-main > :is(.cd-ws-sub, .cd-said) { grid-area: 2 / 1; }
+body.staff-page .ph .cd-cv-main:has(> .cd-said:not([hidden])) > .cd-ws-sub { visibility: hidden; }
+body.staff-page .ph legend > .cd-said { display: inline; margin-left: 10px; font-weight: 400; }
+body.staff-page .ph legend > .cd-said[hidden] { display: none; }
+@media (max-width: 760px) {
+  /* No room beside the title on a phone: it stands in its place, in one line. */
+  body.staff-page .ph legend:has(> .cd-said:not([hidden])) { position: relative; width: 100%; color: transparent; }
+  body.staff-page .ph legend > .cd-said { position: absolute; inset: 0 auto auto 0; margin: 0; color: var(--d-good); white-space: nowrap; }
+  body.staff-page .ph legend > .cd-said[data-error] { color: var(--d-bad); }
+}
 body.staff-page .ph-ways > li > .cd-said { flex: 1 1 100%; }
 body.staff-page .ph .ph-about > .cd-said { margin-top: 8px; }
 body.staff-page .ph > .cd-fold > .cd-said { margin-bottom: 14px; }

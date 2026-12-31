@@ -12,6 +12,8 @@ none can see another:
             through a pipe that no other program and no page can reach. There is no open port. Only the orders in ORDERS go through: none of them opens the store
             where Chrome keeps who is signed in, or its passwords
 
+Who is signed in to Gmail stands in the title of its window (mails.py).
+
 The app is a page of this program (window/), served to this computer alone, and most of it is the website's own (dist/staff-app.js, packed by server/pack-computers.mjs).
 What it asks of GradHarbour goes through this program with the computer's key, in the name of the person of this computer (server/app-person.mjs). The code that fills
 in a form is the website's too (window/engine.js). It types a password only into the log-in of a career page, and only while an owner has that switched on for the customer (window/enter.js).
@@ -37,6 +39,7 @@ import time
 import urllib.parse
 import webbrowser
 
+import mails
 import minds
 import pc
 import practice_accounts
@@ -200,9 +203,9 @@ class Chrome:
             return self.stayed() is None
         return False
 
-    def flags(self, box=None):
-        """box: where its window opens. Without one it is at work, and has no window before the first form."""
-        out = [f"--user-data-dir={self.folder}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble", f"--window-name={self.name}",
+    def flags(self, box=None, alone=False):
+        """box: where its window opens. Without one it is at work, and has no window before the first form. alone: a window of its own, on which the name of the page stands and not the customer's."""
+        out = [f"--user-data-dir={self.folder}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble", "--new-window" if alone else f"--window-name={self.name}",
                *([f"--window-position={box[0]},{box[1]}", f"--window-size={box[2]},{box[3]}"] if box else LIGHT)]
         return out + (["--headless=new"] if os.environ.get("GRADHARBOUR_HEADLESS") else []) + (["--no-sandbox"] if sys.platform == "linux" and os.environ.get("CI") else [])
 
@@ -222,10 +225,10 @@ class Chrome:
             raise Busy("Chrome is not installed on this computer. Install it from google.com/chrome.")
         return found
 
-    def hand(self, url, box):
+    def hand(self, url, box, alone=False):
         with self.lock:
             self.first()
-            child = subprocess.Popen([self.program(), *self.flags(box), url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+            child = subprocess.Popen([self.program(), *self.flags(box, alone), url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             if self.now():                                       # it is open: this one hands the page over to it as a new tab, and ends
                 return
             pc.write(self.folder / "gradharbour.pid", str(child.pid))
@@ -360,6 +363,8 @@ class Shelf:
     def signed(self, key, site, yes):
         sites = dict(self.read().get(key, {}).get("sites", {}))
         sites.pop(site, None)
+        if site == mails.SITE and not yes and (self.read().get(key, {}).get("mail") or {}).get("is") == "in":
+            self.change(key, mail=None)
         if yes:
             sites[site] = time.strftime("%Y-%m-%d")
         self.change(key, sites=sites)
@@ -370,7 +375,7 @@ class Shelf:
         while not (gone := all([pc.drop(self.where(key, use)) for use in USES])) and time.monotonic() < end:
             time.sleep(0.5)
         if gone:
-            self.change(key, sites=None, missing=None)
+            self.change(key, sites=None, missing=None, mail=None)
         return gone
 
     def sweep(self, here, now=None):
@@ -432,7 +437,8 @@ class Practice:
         return f"http://{name}.localhost:{self.port}{path}"
 
     def sites(self):
-        return [{"key": "network", "label": "Practice network", "url": self.at("network"), "board": True}, {"key": "board", "label": "Practice job board", "url": self.at("board"), "board": True}]
+        return [{"key": "network", "label": "Practice network", "url": self.at("network"), "board": True}, {"key": "board", "label": "Practice job board", "url": self.at("board"), "board": True},
+                {"key": mails.SITE, "label": "Practice mail", "url": self.at("mail")}]
 
     def roles(self, person):
         return [{"id": name, "company": company, "role": role, "url": self.at(name, "/job")} for name, company, role in self.employers]
@@ -451,7 +457,7 @@ class Practice:
                 name, path = self.name(), self.path.split("?")[0]
                 if path in ("/controls.js", "/look.css"):
                     return self.give(200, practice.files[path[1:]], "text/css" if path.endswith("css") else "text/javascript")
-                if name in ("network", "board"):
+                if name in ("network", "board", "mail"):
                     return self.job_site(name) if path == "/" else self.give(404, b"")
                 named = lambda words: next((x for x in practice.files if x[3:] == words + ".html"), None)  # noqa: E731
                 found = (named(name + "-advert") if path == "/job" else None) or named(name)
@@ -459,7 +465,7 @@ class Practice:
 
             def do_POST(self):
                 name, path, body = self.name(), self.path.split("?")[0], self.body()
-                if name in ("network", "board"):
+                if name in ("network", "board", "mail"):
                     said = urllib.parse.parse_qs(body.decode()).get("email", [""])[0][:80]
                     who = said if re.fullmatch(r"[\w.+-]+@example\.com", said) else ""
                     return self.give(303, b"", more={"Location": "/", "Set-Cookie": f"who={who}; Max-Age={30 * pc.DAY if who else 0}; HttpOnly; SameSite=Lax; Path=/"})
@@ -481,11 +487,11 @@ class Practice:
                 """Where a practice customer signs in, to see that each browser keeps its own."""
                 who = dict(x.strip().split("=", 1) for x in (self.headers.get("Cookie") or "").split(";") if "=" in x).get("who", "")
                 practice.seen.append((name, who))
-                what = {"network": "Practice network", "board": "Practice job board"}[name]
+                what = {"network": "Practice network", "board": "Practice job board", "mail": "Practice mail"}[name]
                 page = (f"<h1>Signed in</h1><p class=note>You are signed in to the {what} as <b id=who>{who}</b>. Close this window: next time you are still signed in.</p><form method=post><input type=hidden name=email value=''><button class=go>Sign out</button></form>"
                         if who else f"<h1>Sign in</h1><p class=note>The {what} does not exist: it is for practice. Any address that ends in @example.com works.</p><form method=post><label class=field><span class=name>Email</span><input name=email type=email required></label>"
                         "<label class=field><span class=name>Password</span><input name=password type=password></label><button class=go>Sign in</button></form>")
-                self.give(200, f"<!doctype html><html lang=en><meta charset=utf-8><title>{what}</title><link rel=stylesheet href=/look.css><main>{page}</main>".encode(), "text/html; charset=utf-8")
+                self.give(200, f"<!doctype html><html lang=en><meta charset=utf-8><title>{f'Inbox (2) - {who} - ' if who and name == 'mail' else ''}{what}</title><link rel=stylesheet href=/look.css><main>{page}</main>".encode(), "text/html; charset=utf-8")
         practice.files.setdefault("look.css", b"")
         return Pages
 
@@ -541,6 +547,7 @@ class Desk:
         self.up_till = 0                                         # until when the computer stays awake for a form
         self.shown = None                                        # the app's own Chrome
         self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
+        self.mails = mails.Mails(self, short)                    # who is signed in to Gmail
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -681,9 +688,9 @@ class Desk:
 
     def state(self, now=False):
         kept, most = self.shelf.read(), self.most()
-        people = [{**p, "open": {use: self.browser(p["id"], use).now() is not None for use in USES}, "sites": kept.get(short(p["id"]), {}).get("sites", {}),
+        people = [{**p, "open": {use: self.browser(p["id"], use).now() is not None for use in USES}, "sites": kept.get(short(p["id"]), {}).get("sites", {}), "mail": self.mails.told(p["id"], kept),
                    "kept": any(self.shelf.where(short(p["id"]), use).is_dir() for use in USES)} for p in self.look(now)]
-        return {"practice": bool(self.practice), "people": people, "sites": self.practice.sites() if self.practice else SITES, "slots": min(SLOTS, most), "most": most, "aside": screen.aside(), "trouble": self.trouble,
+        return {"practice": bool(self.practice), "people": people, "mailing": bool(self.mails.now or self.mails.line), "sites": self.practice.sites() if self.practice else SITES, "slots": min(SLOTS, most), "most": most, "aside": screen.aside(), "trouble": self.trouble,
                 "chrome": bool(find_chrome()), "newer": self.newer(), "mind": self.mind(), "day": self.day(), "name": self.computer.state.get("name"), "url": (self.computer.state.get("url") or "").rstrip("/")}
 
     def mind(self):
@@ -776,6 +783,9 @@ class Desk:
                 self.browsers[who, use] = Chrome(self.shelf.where(short(who), use), p["name"], lambda text: self.say({"t": "cdp", "p": who, "m": text}), self.changed)
             return self.browsers[who, use]
 
+    def site(self, key):
+        return next((s for s in (self.practice.sites() if self.practice else SITES) if s["key"] == key), None)
+
     # ---- what the window may ask
     def do(self, what, d):
         who = str(d.get("person") or "")
@@ -785,8 +795,15 @@ class Desk:
         if what == "as":
             return self.as_person(d)
         if what == "hand":                                       # in the customer's own browser: a site of the list, or a page that somebody pressed
-            site = next((s for s in (self.practice.sites() if self.practice else SITES) if s["key"] == d.get("site")), None)
-            self.browser(who, "hand").hand(site["url"] if site else self.page(d.get("url")), box)
+            site = self.site(d.get("site"))
+            one, gmail = self.browser(who, "hand"), bool(site) and site["key"] == mails.SITE
+            self.mails.leave(who)
+            if gmail:
+                self.mails.asked[who] = time.monotonic()
+            one.hand(site["url"] if site else self.page(d.get("url")), box, alone=gmail)
+        elif what == "mails":                                    # who is signed in to Gmail: looks at everybody's, out of sight
+            self.mails.all()
+            self.changed()
         elif what == "open":                                     # in the browser of whoever sits here
             webbrowser.open(self.page(d.get("url")))
         elif what == "work":
@@ -804,7 +821,7 @@ class Desk:
                 raise Busy("Something in that window asks a question. Close it there.")
             self.changed()
         elif what == "signed":
-            if not any(s["key"] == d.get("site") for s in (self.practice.sites() if self.practice else SITES)):
+            if not self.site(d.get("site")):
                 raise Busy("This site is not on the list.")
             self.person(who)
             self.shelf.signed(short(who), d["site"], d.get("yes") is True)

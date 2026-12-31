@@ -38,6 +38,7 @@ export function rehearsal(desk, people, changed, rests = () => false) {
   const STATE = (one) => ({ found: 'ready-to-decide', cv: 'ready-to-decide' })[at(one)] || (one.state === 'sent' ? 'applied' : is(NEEDS, one) ? 'needs-person' : 'ready-to-apply');
   const item = (one) => ({ matchId: one.id, candidateId: one.person, company: one.company, role: one.title, state: STATE(one), reason: one.reason, note: one.note, jobUrl: one.url, cvId: at(one) === 'found' ? null : one.id, atsScore: at(one) === 'found' ? null : scoreOf(one), fills: 'on' });
   const autopilot = (id) => ({ autopilot: { version: 1, state: off.has(id) ? 'off' : 'on', running: !off.has(id), missing: [], dailyCap: ruleOf(id).goal, forms: { on: true, mayChange: false }, mailbox: null } });
+  const linked = new Set();
   // What the app asks: [method, path, answer].
   const ANSWERS = [
     ['GET', /^app(?:\?part=now)?$/, board],
@@ -54,6 +55,10 @@ export function rehearsal(desk, people, changed, rests = () => false) {
     ['GET', /^candidates\/([^/]+)\/autopilot$/, (_, id) => autopilot(id)],
     ['PUT', /^candidates\/([^/]+)\/autopilot$/, ({ action, dailyCap }, id) => { if (action === 'cap') ruleOf(id).goal = dailyCap; else if (action === 'pause') { off.add(id); desk.pause(jobs(id)); } else { off.delete(id); desk.start(jobs(id).filter((one) => one.state === 'paused')); } flow(); return autopilot(id); }],
     ['POST', /^engine\/orders$/, ({ customers, kind, matchId }) => { for (const id of customers) for (const one of jobs(id)) if (kind === 'cv' ? one.id === matchId : at(one) === 'found') stage.set(one.id, 'cv'); flow(); return {}; }],
+    // The Gmail accounts: the first customer is connected, the others are as soon as somebody presses. The practice mail takes any password.
+    ['GET', /^app\/gmail$/, () => ({ at: new Date().toISOString(), ready: true, used: 1, most: 100, customers: people().map(({ id, name, email }, index) => { const on = !index || linked.has(id); return { id, name, address: email, state: on ? 'connected' : 'none', word: on ? 'Connected' : 'Not connected', by: on ? 'google' : null, read: on ? new Date().toISOString() : null, left: null, code: on ? 'same' : null, sent: null }; }) })],
+    ['POST', /^candidates\/([^/]+)\/connect-here$/, (_, id) => { linked.add(id); return { address: people().find((one) => one.id === id).email }; }],
+    ['GET', /^candidates\/[^/]+\/portal-accounts$/, () => ({ accounts: [{ id: 'mail', site: 'gmail' }] })], ['POST', /^candidates\/[^/]+\/portal-accounts\/mail\/reveal$/, () => ({ password: 'practice' })],
     ['GET', /^cvs\/(.+)$/, (_, id) => ({ cv: { id }, role: { jobUrl: job(id).url }, score: { value: scoreOf(job(id)), matched: [], missing: [] } })],
     ['GET', /^roles\/(.+)\/advert$/, (_, id) => ({ body: job(id).title + ' at ' + job(id).company + '\n\nA made-up job of a made-up employer, for practice. Nothing is sent to anybody.' })],
   ];

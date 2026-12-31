@@ -377,7 +377,16 @@ try {
   step('filled in and sent');
 
   // ---------- What went wrong in one form stopped that one alone, and a person puts it right ----------
-  const openForm = async (role) => { await rooms(); await there.sees(card('you', role), (await job(role)).note); /* the card stands where it stays: a press while it moves does not count */ await there.click(card('you', role) + ' button', 'Open the form'); await there.sees('.form-card', (await job(role)).name.split('-')[0].replace(/^./, (x) => x.toUpperCase())); };
+  const openForm = async (role) => { await rooms(); await there.sees(card('you', role), (await job(role)).note); /* the card stands where it stays: a press while it moves does not count */ 
+    // A new card that comes on top moves the others, and a press in that moment does not count (dist/staff-app-rooms.js). A person presses again, and so does this.
+    const name = (await job(role)).name.split('-')[0].replace(/^./, (x) => x.toUpperCase());
+    const open = () => there.run(`Boolean(sight('.form-card', ${JSON.stringify(name)}))`); // the card of the form before is still there, out of sight
+    for (let n = 0; n < 3 && !(await open()); n += 1) {
+      await there.click(card('you', role) + ' button', 'Open the form');
+      for (let look = 0; look < 12 && !(await open()); look += 1) await new Promise((done) => { setTimeout(done, 250); });
+    }
+    await there.sees('.form-card', name);
+  };
   const lost = await job(LOST);
   assert.match(lost.note, /^The CV did not arrive/, lost.note);
   assert.equal((await inForm(lost, 'window.filled()')).cv, '', 'and nothing else is handed to the employer as the CV');

@@ -35,6 +35,14 @@ The link in the email works for 7 days, for one mailbox, and a new email ends it
 
 When the activity log says "Google gave no connection", the customer read "Google did not answer". Look in the logs of the Worker for "Gmail connection failed": `invalid_client` is a wrong value in step 7 below, 403 a Gmail API that is not switched on (step 2), anything else a Google that was slow or down.
 
+### On a computer of the team, without an email
+
+ApplyJet, the round button with the three dots, **Gmail accounts**: every customer, who is read, and since when. **Connect** opens the same page as the button in the email, in the customer's own browser on that computer. A person of the team chooses the address and presses Allow.
+It is meant for the Gmail that a customer made only for job applications and gave us the password of. For any other mailbox send the email: its owner says yes.
+
+One customer has one link. When an email went out already, **Connect** opens the link of that email, and the button in it goes on working. A page that was opened this way counts as no email: the first one still goes by itself, and "Connect email sent" does not stand there.
+Only owners and admins can do it, and the activity log says who did it for whom: "Job mailbox: connect page opened by the team".
+
 ### Set it up: a founder, once, in Google Cloud (console.cloud.google.com)
 
 1. Make a project "GradHarbour" with the company account.

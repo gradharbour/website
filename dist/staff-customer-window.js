@@ -62,8 +62,9 @@ const at = (name) => win.box.querySelector('.cd-ws-' + name);
 function frame() {
   if (win.box) return win.box;
   const box = el('dialog', { class: 'cd-ws dash', 'aria-labelledby': 'cd-ws-title' },
-    el('div', { class: 'cd-ws-top' }, el('div', { class: 'cd-ws-head' }), el('div', { class: 'cd-ws-tabs', role: 'tablist', 'aria-label': 'Customer' }),
-      el('p', { class: 'cd-ws-status', role: 'status', 'aria-live': 'polite' })),
+    el('div', { class: 'cd-ws-top' }, el('div', { class: 'cd-ws-head' }), el('div', { class: 'cd-ws-tabs', role: 'tablist', 'aria-label': 'Customer' })),
+    // What was saved, and what is new. It floats over the foot of the window: nothing moves under a hand that is about to press.
+    el('p', { class: 'cd-ws-status g-float', role: 'status', 'aria-live': 'polite' }),
     el('div', { class: 'cd-ws-body', id: 'cd-ws-body', role: 'tabpanel', tabindex: '-1' }));
   // A press on the dimmed page around the window closes it, as Escape does.
   box.addEventListener('click', (event) => { if (event.target === box) box.close(); });
@@ -76,10 +77,15 @@ function frame() {
   new ResizeObserver(([head]) => box.style.setProperty('--top', head.target.offsetHeight + 'px')).observe(at('top'));
   return box;
 }
+let read = 0;
 function say(text, error = false) {
   const status = at('status');
+  clearTimeout(read);
   status.textContent = text;
   status.toggleAttribute('data-error', error);
+  if (!text) return;
+  at('body').dataset.room = ''; // what stands last in the tab can be scrolled out from under it
+  if (!error) read = setTimeout(() => { status.textContent = ''; }, 9000); // good news has been read by then, what went wrong stays
 }
 
 function closed() {
@@ -92,7 +98,8 @@ function closed() {
   win.address = null;
   if (address === null) return;
   // After a window of its own step that is a second step at the same address: the next window opened from here takes it (keepAddress).
-  if (location.hash.startsWith(PLACE)) history.replaceState(win.stepped ? { windowAt: address } : null, '', location.pathname + location.search + address);
+  // The browser tells about a close with its next picture. An address that somebody opened before that is the way to another customer, and stays.
+  if (location.hash === win.here) history.replaceState(win.stepped ? { windowAt: address } : null, '', location.pathname + location.search + address);
   const back = win.opener?.isConnected ? win.opener : document.querySelector('[data-customer="' + CSS.escape(pane?.id || '') + '"] .cd-name');
   back?.focus();
 }
@@ -106,6 +113,7 @@ function keepAddress() {
   if (!inside) win.stepped = true;
   const same = inside || (history.state?.windowAt ?? null) === location.hash;
   history[same ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + PLACE + query);
+  win.here = location.hash;
 }
 
 function paintHead() {
@@ -170,6 +178,7 @@ function paintBody() {
   win.pane.given = null;
   at('body').replaceChildren(...TABS.find(([id]) => id === win.tab)[2](win.pane).flat().filter(Boolean));
   at('body').scrollTop = 0;
+  at('body').toggleAttribute('data-room', Boolean(at('status').textContent));
   win.used = false;
 }
 
@@ -192,6 +201,7 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
     win.opener = document.activeElement;
     // An address that opened the window is no place to come back to.
     win.address = location.hash.startsWith(PLACE) ? '#customers' : location.hash;
+    win.here = location.hash.startsWith(PLACE) ? location.hash : null;
     win.scrolled = scrollY;
     win.stepped = false;
     box.showModal();
@@ -250,6 +260,7 @@ async function follow({ detail, timeStamp }, old = null) {
 function showNews() {
   if (!win.used && !at('body').scrollTop) { paintBody(); return; }
   say('Something changed here meanwhile.');
+  clearTimeout(read); // it stays until somebody presses
   at('status').append(' ', act('Show it', () => { say(''); paintBody(); at('body').focus({ preventScroll: true }); }, { class: 'button secondary compact' }));
 }
 window.addEventListener('gh:customer-changed', (event) => follow(event));

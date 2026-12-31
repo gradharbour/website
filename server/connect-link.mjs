@@ -30,6 +30,10 @@ async function connectTokens(env, mailId) {
 const CONNECT_ENDED = `(l.ended_at IS NOT NULL OR l.used_at IS NOT NULL OR COALESCE((SELECT s.sent_at FROM service_mail s WHERE s.id = l.mail_id), l.asked_at) <= ??
   OR EXISTS (SELECT 1 FROM job_mailboxes b WHERE b.candidate_id = l.candidate_id AND b.connected_at > l.asked_at))`;
 
+// A link that no email carries: a team computer opened its page itself, in the customer's own browser (connectHere, app-auto.mjs). Its id begins with CONNECT_HERE. It is no email, so nobody counts it as one:
+// "Connect email sent" does not stand there, the first email still goes by itself, and it does not have to wait.
+const CONNECT_HERE = 'here-', connectOpenedHere = (l) => `substr(${l}.mail_id, 1, ${CONNECT_HERE.length}) = '${CONNECT_HERE}'`;
+
 // The customer behind a link that still works, else null: guessed, used, ended and foreign are all the same to who asks.
 async function connectLinkOf(env, token) {
   if (!/^[\w-]{43}$/.test(token || '')) return null;
@@ -44,7 +48,7 @@ async function connectLinkOf(env, token) {
 const CONNECT_AGAIN_MINUTES = 10;
 const CONNECT_NO_GOOGLE = /@(?:outlook|hotmail|live|msn|yahoo|ymail|rocketmail|icloud|me|mac)\.(?:com?\.)?[a-z]{2,3}$/i;
 // customer: the alias of candidates.
-const connectStateSql = (customer) => `(SELECT json_object('asked', l.asked_at, 'opened', l.opened_at, 'wrong', l.wrong_at, 'used', l.used_at, 'ended', l.ended_at, 'sent', COALESCE(s.sent_at, CASE WHEN s.id IS NULL THEN l.asked_at END),
+const connectStateSql = (customer) => `(SELECT json_object('asked', l.asked_at, 'here', ${connectOpenedHere('l')}, 'opened', l.opened_at, 'wrong', l.wrong_at, 'used', l.used_at, 'ended', l.ended_at, 'sent', COALESCE(s.sent_at, CASE WHEN s.id IS NULL THEN l.asked_at END),
   'failed', s.sent_at IS NULL AND (s.attempts >= ${SERVICE_MAIL_TRIES} OR substr(s.bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) = '${SERVICE_MAIL_ENDED}'), 'since', (SELECT b.connected_at FROM job_mailboxes b WHERE b.candidate_id = l.candidate_id))
   FROM connect_links l LEFT JOIN service_mail s ON s.id = l.mail_id WHERE l.candidate_id = ${customer}.id) AS connectJson`;
 // Where the last connect email of a customer stands: { state, at, word }, or null. 'at' is the moment it came there.
@@ -53,6 +57,7 @@ function connectStateOf(json, at = now()) {
   if (!link) return null;
   const say = (state, word, since) => ({ state, word, at: since, sentAt: link.sent || null });
   if (link.used || link.since > link.asked) return say('connected', 'Connected', link.used || link.since);
+  if (link.here) return link.wrong && !link.ended ? { ...say('wrong', 'Wrong Gmail chosen', link.wrong), sentAt: null } : null;
   if (link.ended) return say('ended', 'Link ended', link.ended);
   if (link.failed) return say('failed', 'Connect email not sent', link.asked);
   const from = link.sent || link.asked, until = new Date(Date.parse(from) + CONNECT_DAYS * 86400000).toISOString();
@@ -74,7 +79,7 @@ async function connectPeople(env, ids, at = now()) {
   const db = env.DB;
   const rows = await all(stmt(db, `SELECT c.id, c.email, ${CUSTOMER_NAME} AS name, ${applicationEmailSql('c')} AS address, (SELECT b.address FROM job_mailboxes b WHERE b.candidate_id = c.id AND b.disconnected_at IS NULL) AS google, ${connectStateSql('c')},
       (SELECT b.address FROM job_mailboxes b WHERE b.candidate_id = c.id) AS before, ${connectUsedSql} AS used, EXISTS (SELECT 1 FROM job_inboxes i WHERE i.candidate_id = c.id AND i.secret_hash IS NOT NULL AND i.heard_at IS NOT NULL) AS forwarded,
-      (SELECT l.asked_at FROM connect_links l WHERE l.candidate_id = c.id) AS askedAt FROM candidates c ${CUSTOMER_NAME_JOINS}
+      (SELECT l.asked_at FROM connect_links l WHERE l.candidate_id = c.id AND NOT ${connectOpenedHere('l')}) AS askedAt FROM candidates c ${CUSTOMER_NAME_JOINS}
     WHERE CASE WHEN ?1 IS NULL THEN EXISTS (SELECT 1 FROM customer_services v WHERE v.candidate_id = c.id AND v.removed_at IS NULL AND v.expires_on >= ?2) ELSE c.id IN (SELECT value FROM json_each(?1)) END ORDER BY c.created_at, c.id LIMIT 500`,
   ids && JSON.stringify(ids), todayInDublin()));
   if (!rows.length) return [];
@@ -96,7 +101,7 @@ async function connectWrites(env, id, { kind = 'connect', mail = 'connect-' + id
   const db = env.DB, [token] = await connectTokens(env, mail);
   return [stmt(db, `INSERT INTO connect_links (candidate_id, token_hash, mail_id, asked_at, asked_by) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id = ?1)
       ON CONFLICT(candidate_id) DO UPDATE SET token_hash = excluded.token_hash, mail_id = excluded.mail_id, asked_at = excluded.asked_at, asked_by = excluded.asked_by, opened_at = NULL, wrong_at = NULL, used_at = NULL, ended_at = NULL
-      WHERE connect_links.asked_at <= ?6 RETURNING candidate_id AS id`, id, await connectHash(token), mail, at, by, new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString()),
+      WHERE connect_links.asked_at <= ?6 OR ${connectOpenedHere('connect_links')} RETURNING candidate_id AS id`, id, await connectHash(token), mail, at, by, new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString()),
     stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at, payload_json) SELECT mail_id, candidate_id, ?2, ?3, ?4 FROM connect_links WHERE mail_id = ?1`, mail, kind, at, again ? '{"again":true}' : null),
     stmt(db, `DELETE FROM service_mail WHERE candidate_id = ?1 AND kind IN ('connect', 'reconnect') AND sent_at IS NULL AND id <> ?2 AND EXISTS (SELECT 1 FROM connect_links WHERE mail_id = ?2)`, id, mail)];
 }

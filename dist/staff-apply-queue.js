@@ -777,8 +777,10 @@ function linkedForm() {
 }
 // The link did its work: loading the page again does not open the form a second time.
 const doneWith = (show) => { if (show.live) history.replaceState(history.state, '', location.pathname + location.search + '#apply-queue'); };
+let formsAt = 0; // when the forms were asked for last: news comes every few seconds, and a page without a form asks again after 15 at the earliest
 async function readWindows(show = null) {
   if (!me.decides) return;
+  formsAt = Date.now();
   try {
     if (!windows) {
       if (!(await api('/api/staff/window')).forms.length) { if (show) { tell('This form does not wait any more. It was sent or closed.'); doneWith(show); } return; }
@@ -1174,7 +1176,7 @@ whenStaffReady((session) => {
   });
   window.addEventListener('gh:work-changed', ({ detail }) => given(detail));
   // The first form on a computer shows by itself. After that the box reads its own news.
-  window.addEventListener('gh:live', () => { if (!windows && onScreen()) started.then(() => readWindows()); });
+  window.addEventListener('gh:live', () => { if (!windows && onScreen()) started.then(() => (Date.now() - formsAt < 14500 ? null : readWindows())); });
   // Saved by this person in the customer's window or on another screen: dist/live.js leaves that out, so the queue asks here.
   window.addEventListener('gh:customer-changed', ({ detail }) => { if (!detail.live && !ownStep) follow(); });
 });

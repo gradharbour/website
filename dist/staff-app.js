@@ -16,6 +16,8 @@ const part = encodeURIComponent, PLACES = { home: () => '', customers: () => 'cu
   details: (id) => `customers?customer=${part(id)}&tab=details`, services: (id) => `customers?customer=${part(id)}&tab=services`, account: (id) => `customers?customer=${part(id)}&tab=account`, template: (id) => `customers?customer=${part(id)}&tab=resume`, live: (form) => 'apply-queue?live=' + part(form), templates: () => 'control?view=rules&page=templates', prompts: () => 'control?view=rules', outreach: (view) => (view ? 'hiring-contacts?view=' + view : 'control?view=outreach') };
 const ADDRESS = /^#(?:c\/([^/]+)(?:\/(\w+))?|(turn|live|rooms|customers))$/, FORM = /^#form\/([\w-]+)$/; // nothing: the rooms, where the work is seen. #form/<id>: one form, from an alert
 
+// The first rows of "More", on a computer and on the website.
+export const MORE = (app) => [['What runs by itself', 'Every automation, and when it ran last', app.auto], ['Gmail accounts', 'Which are read by themselves, and who is signed in', app.gmail]];
 // born: hears of the app before its first numbers are there.
 export function startApp(host, born = () => {}) {
   const app = { here: host.here, data: null, api: host.api, file: host.file, open: host.open, operations: (page, ...about) => host.operations(PLACES[page](...about)), forms: host.forms, copy, extra: (one) => host.person?.(app, one) || [],
@@ -23,6 +25,8 @@ export function startApp(host, born = () => {}) {
     go(id, tab = 'jobs') { location.hash = id ? `#c/${encodeURIComponent(id)}/${tab}` : '#customers'; },
     back: () => { location.hash = from; },
     // A form that is open on a computer. What it asks is answered here when it stands somewhere else, all the rest is done in the form itself.
+    // Two windows that are opened now and then, so they are loaded then.
+    gmail: async () => (await import('/staff-app-gmail.js')).gmailWindow(app, host.mail), auto: async () => (await import('/staff-app-auto.js')).autoWindow(app, app),
     form: (form) => (form.state === 'ask' && app.here !== 'computer' ? parts.turn.answer({ id: form.match, customer: form.customer, company: form.company, role: form.role, kind: 'ask', form }) : app.forms.show(form)),
     presses: 0, wake: () => host.engine.wake?.(), badge: () => drawDock(),
     look: () => read(), changed: () => { app.presses += 1; return read(); }, // changed: somebody pressed something, and what a tab has read is old

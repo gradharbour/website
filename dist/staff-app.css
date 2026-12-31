@@ -79,7 +79,7 @@ button { border: 0; background: none; cursor: pointer; text-align: inherit; padd
 
 /* ---------- The three parts ---------- */
 .halls { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-.part { overflow-y: auto; overscroll-behavior: contain; padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 12px; min-width: 0; scrollbar-width: thin; }
+.part { overflow-y: auto; overscroll-behavior: contain; padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 12px; min-width: 0; scrollbar-width: thin; scrollbar-gutter: stable; }
 .part > * { flex: none; }
 .dock { display: grid; grid-template-columns: repeat(4, 1fr); padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); background: var(--bar); border-top: 1px solid var(--hair); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%); }
 .dock button { position: relative; display: grid; justify-items: center; gap: 1px; min-height: 46px; padding: 5px 4px 3px; border-radius: 12px; color: var(--soft); font-size: 12px; font-weight: 600; }
@@ -636,3 +636,32 @@ code.secret { user-select: all; -webkit-user-select: all; }
   .long { display: none; } .short { display: inline; } .keys-row:not(.tall) .short { display: none; }
 }
 @media (max-width: 699px) and (pointer: coarse) { .keys-row.tall > .grow { line-height: 40px; } }
+
+/* ---------- The Gmail accounts of all customers, and what runs by itself (staff-app-gmail.js, staff-app-auto.js) ---------- */
+dialog.gmail-sheet:has([data-here]) { width: min(1000px, calc(100vw - 24px)); }
+.gmail-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.gmail-said { flex: 1 1 260px; display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.gmail-top .field { flex: 0 1 270px; display: flex; align-items: center; gap: 9px; } .gmail-top .field input { flex: 1; min-width: 0; min-height: 36px; padding: 4px 11px; }
+#gmail-said { margin: 0; }
+.gmails { display: grid; }
+.gmails > .note { margin-bottom: 10px; }
+.gmail { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.25fr); gap: 6px 14px; align-items: center; padding: 9px 0; min-height: 60px; border-top: 1px solid var(--hair); }
+.gmails[data-here] .gmail { grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.05fr); }
+.gmail-heads { min-height: 0; padding: 0 0 6px; border-top: 0; font-size: 12.5px; font-weight: 600; color: var(--soft); }
+.gmail-who b, .gmail-who .small { display: block; overflow-wrap: anywhere; }
+.gmail-is { display: flex; align-items: center; gap: 6px 10px; min-width: 0; }
+.gmail-is > .grow { display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.gmail-is .acts { flex: none; flex-wrap: nowrap; gap: 4px; }
+.auto { display: grid; gap: 12px; }
+.auto .card { box-shadow: 0 0 0 1px var(--hair); padding-bottom: 5px; }
+.auto .card > h3 { margin-bottom: 2px; }
+@media (max-width: 859px) {
+  .gmails .gmail, .gmails[data-here] .gmail { grid-template-columns: 36px minmax(0, 1fr); }
+  .gmails .gmail-heads { display: none; }
+  .gmails > .gmail:nth-child(1 of .gmail:not(.gmail-heads)) { border-top: 0; padding-top: 2px; }
+  .gmail-is { grid-column: 1 / -1; flex-wrap: wrap; justify-content: space-between; }
+  .gmails[data-here] .gmail-is > .grow::before { content: attr(data-title); font-size: 12px; font-weight: 600; color: var(--soft); }
+  .gmail-is .acts { flex-wrap: wrap; }
+}
+@media (max-width: 559px) { .auto .line:has(select) { flex-wrap: wrap; } .auto .line:has(select) > .grow { flex: 1 1 100%; } .gmail-top .field { flex: 1 1 100%; } }
+@media (pointer: coarse) { .gmail-top .field input { min-height: 40px; font-size: 16px; } }

@@ -43,7 +43,9 @@ async function open(who, width, height) {
   await page.ask('Page.addScriptToEvaluateOnNewDocument', { source: MADE_UP });
   await page.reload(); await page.quiet();
   const at = (name) => `.ph [data-way="${name}"]`;
-  const says = async (name, words) => { await page.sees(at(name) + ' > .cd-said', words); assert.equal(await page.text(at(name) + ' > .cd-said'), words); };
+  const says = async (name, words) => { await page.sees(at(name) + ' .cd-said', words); assert.equal(await page.text(at(name) + ' .cd-said'), words); };
+  // Good news takes no line of its own: whoever goes on pressing finds every box and button where it was.
+  const places = () => page.run("JSON.stringify([...document.querySelectorAll('.ph [data-way], .ph-about label')].map((one) => Math.round(one.getBoundingClientRect().top)))");
   const press = async (name, button, words) => {
     await page.click(at(name) + ' button', button); await says(name, words);
     assert.deepEqual(await page.run(faultsOf('.ph')), [], `${who}, ${width}: after ${button}`);
@@ -59,11 +61,11 @@ async function open(who, width, height) {
     const answer = await worker.fetch(new Request('https://gradharbour.example/api/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
       body: JSON.stringify({ message: { chat: { id: 5, type: 'private', first_name: 'Olga' }, text: '/start ' + code } }) }), env, { waitUntil() {} });
     assert.match((await answer.json()).text, /^Connected\./);
-    await says('telegram', 'Telegram is connected. Send a test to see one.'); await page.sees(at('telegram'), 'To Olga, since');
+    await says('telegram', 'Telegram is connected. Send a test to see one.'); assert.match(await page.run(`document.querySelector('${at('telegram')} .cd-ws-sub').textContent`), /^To Olga, since/); // the news stands in its place until the next press
   };
   const picture = async (name) => { if (pictures) await writeFile(join(pictures, `${name}-${width}.png`), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
   await show();
-  return { page, at, says, press, show, hide, connect, picture };
+  return { page, at, says, press, show, hide, connect, picture, places };
 }
 const ways = async (one) => {
   const { press } = one, email = one.who + '@example.com';
@@ -77,7 +79,7 @@ const ways = async (one) => {
 };
 
 for (const [width, height] of [[1536, 639], [390, 844]]) {
-  const one = { who: 'owner', ...await open('owner', width, height) }, { page, at, says, press, show, hide, connect, picture } = one;
+  const one = { who: 'owner', ...await open('owner', width, height) }, { page, at, says, press, show, hide, connect, picture, places } = one;
   await picture('alerts');
   for (const wide of [true, false]) {
     await page.run(letters(wide)); await page.quiet();
@@ -86,10 +88,14 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
   }
   await ways(one);
   // What this person hears of: one press each, kept at once.
-  const choose = async (words, kept, said) => { await page.click('.ph-about label', words); await says('about', said); const { hear_check: you, hear_question: ask, hear_ready: ready } = alerts('owner@example.com'); assert.equal([you, ask, ready].join(''), kept, words); };
+  const choose = async (words, kept, said) => { await page.run(`sight('.ph-about label', '${words}').scrollIntoView({ block: 'center', behavior: 'instant' }); 1`); const before = await places(); await page.click('.ph-about label', words); await says('about', said); assert.equal(await places(), before, `${width}: nothing moves when ${words} is pressed`); const { hear_check: you, hear_question: ask, hear_ready: ready } = alerts('owner@example.com'); assert.equal([you, ask, ready].join(''), kept, words); };
   assert.deepEqual(await page.run("[...document.querySelectorAll('.ph-about input')].map((one) => [one.value, one.checked])"), [['you', true], ['ask', true], ['ready', true]]);
-  await choose('Ready to submit', '110', 'Saved.'); await choose('Questions', '100', 'Saved.'); await choose('Human checks', '000', 'Saved. With all three off no alert comes.');
-  await choose('Human checks', '100', 'Saved.'); await choose('Questions', '110', 'Saved.'); await choose('Ready to submit', '111', 'Saved.');
+  for (const wide of [true, false]) {
+    await page.run(letters(wide));
+    await choose('Ready to submit', '110', 'Saved.'); await choose('Questions', '100', 'Saved.'); await choose('Human checks', '000', 'Saved. No alert comes now.');
+    if (wide) { await picture('alerts-news'); assert.deepEqual(await page.run(faultsOf('.ph')), [], `${width}: the news in wide letters`); }
+    await choose('Human checks', '100', 'Saved.'); await choose('Questions', '110', 'Saved.'); await choose('Ready to submit', '111', 'Saved.');
+  }
   // Telegram: the button leads to the steps. A wrong token is refused beside its box, the right one leads on to the person's own chat.
   await page.click(at('telegram') + ' button', 'Set it up'); await page.sees(at('bot') + ' .ph-steps', '@BotFather'); await picture('alerts-telegram');
   await page.type('#ph-token', 'no token'); await press('bot', 'Save', 'This is not the token of a bot. BotFather sends it: numbers, a colon and a long row of letters.');
@@ -127,7 +133,7 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
   await page.type('#ph-number', '087 555 0199'); await page.click(at('number') + ' button', 'Save'); await says('whatsapp', 'Alerts go to +353 87 555 0199. Send a test to see one.');
   await press('whatsapp', 'Send a test', 'Sent. It comes in a moment.'); assert.deepEqual([whats.at(-1).to, whats.at(-1).text.body.split('\n')[0]], ['353875550199', 'A test from GradHarbour. Alerts arrive here.']);
   refuse = true; await press('whatsapp', 'Send a test', 'WhatsApp did not take it. Write a short message to the company number from your phone, then try again.'); refuse = false;
-  await press('whatsapp', 'Turn off', 'Alerts on WhatsApp are off.'); await page.sees(at('whatsapp'), 'It needs your own number.');
+  await press('whatsapp', 'Turn off', 'Alerts on WhatsApp are off.'); assert.match(await page.run(`document.querySelector('${at('whatsapp')} .cd-ws-sub').textContent`), /It needs your own number\.$/);
   delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID;
   // How it looks with every box open, on every size people have, light and dark.
   await page.run("for (const one of document.querySelectorAll('.ph details')) one.open = true; 1");

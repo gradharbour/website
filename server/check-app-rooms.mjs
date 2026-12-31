@@ -248,7 +248,7 @@ said('at the same moment two computers, two people, and three people with two co
   }
   for (const method of ['POST', 'DELETE', 'PATCH']) await call(ROOMS, { method, data: { customers: ['aoife'] } }, 405);
   for (const [data, words] of [[{}, /Choose 1 to 200 customers/], [{ customers: [], goal: 5 }, /Choose 1 to 200/], [{ customers: Array.from({ length: 201 }, (_, n) => 'c' + n), goal: 5 }, /Choose 1 to 200/], [{ customers: [7], goal: 5 }, /Choose 1 to 200/], [{ customers: 'conor', goal: 5 }, /Choose 1 to 200/],
-    [{ customers: ['conor'], goal: 7 }, /Choose a goal: 1, 2, 3/], [{ customers: ['conor'], goal: '5' }, /Choose a goal/], [{ customers: ['conor'], pass: 'yes' }, /Choose auto or person/], [{ customers: ['conor'], jobs: 'all' }, /Choose add or suggest/], [{ customers: ['conor'] }, /Nothing to change/], [{ again: 7 }, /Choose/]])
+    [{ customers: ['conor'], goal: 21 }, /Choose a goal: 1, 2, 3/], [{ customers: ['conor'], goal: '5' }, /Choose a goal/], [{ customers: ['conor'], pass: 'yes' }, /Choose auto or person/], [{ customers: ['conor'], jobs: 'all' }, /Choose add or suggest/], [{ customers: ['conor'] }, /Nothing to change/], [{ again: 7 }, /Choose/]])
     assert.match((await put_(data, 422)).error, words, JSON.stringify(data).slice(0, 80));
   assert.deepEqual((await put_({ customers: ['conor', 'nobody-here'], goal: 12 })).refused.map((one) => [one.id, one.why]), [['nobody-here', 'No customer has this ID.']]);
 
@@ -488,11 +488,11 @@ said('at the same moment two computers, two people, and three people with two co
     await page.click(at(forNora), 'I sent it'); await page.click('dialog button', 'Yes, it is sent'); await page.said('Written down: sent to ' + companyOf(forNora)); await page.in('sent', forNora);
     assert.deepEqual(rows('SELECT status, submitted_on AS day FROM applications WHERE match_id = ?', forNora), [{ status: 'submitted', day: day(0) }]); await page.sees('.goal[data-customer=nora]', '2 of 5 sent');
     // Real forms are off for Omar, so no form begins again by itself.
-    assert.ok(!(await page.run(`document.querySelector('.slot[data-job="${forOmar}"]').innerText`)).includes('Fill in again')); await page.click(at(forOmar), 'Open the job page'); await page.opens(link(forOmar));
+    assert.ok(!(await page.run(`document.querySelector('.slot[data-job="${forOmar}"]').innerText`)).includes('Fill in again')); await page.click(at(forOmar), 'Open the job'); await page.opens(link(forOmar));
     await page.click(at(forOmar), 'Closed'); await page.said('Closed: this job is over.'); await page.away(forOmar); assert.ok(row('SELECT closed_at AS at FROM matches WHERE id = ?', forOmar).at);
-    await page.in('you', over, 'Is the job still open?'); await page.click(at(over), 'Open the job page'); await page.opens(link(over));
+    await page.in('you', over, 'Is the job still open?'); await page.click(at(over), 'Open the job'); await page.opens(link(over));
     await page.click(at(over), 'Still open'); await page.said('Good. It counts as open for a day.'); await page.in('cv', over, 'Approve');
-    await page.click(at(linked), 'Open the job page'); await page.opens('https://www.linkedin.com/jobs/view/4000');
+    await page.click(at(linked), 'Open the job'); await page.opens('https://www.linkedin.com/jobs/view/4000');
     await page.click('[data-room=you] .door button', 'Alerts'); await page.opens('/staff#your-alerts');
     // A form, live: the one of this card.
     const ready = roles('sean', 'ready-to-apply').find((id) => row("SELECT 1 AS yes FROM window_forms WHERE match_id = ? AND state = 'ready'", id));
@@ -502,7 +502,7 @@ said('at the same moment two computers, two people, and three people with two co
     await page.click(at(off), 'Switch on'); await page.click('dialog button', 'Switch on'); await page.said('Real forms are on for Omar. You press Submit.'); await page.in('apply', off, 'Next in line'); assert.ok(real().includes('omar'));
     // The story of a job: what happened with it, its CV and its page, and "Not this one".
     const [, , third] = roles('conor', 'ready-to-decide'), sentCard = rows("SELECT match_id AS id FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = 'sunita' AND a.submitted_on = ?", day(0))[0].id;
-    await page.click(`.slot[data-job="${sentCard}"] .job-name`); await page.sees('dialog h2', companyOf(sentCard)); await page.sees('.story li'); await page.fine('story', '.sheet'); await page.click('dialog button', 'Open the job page'); await page.opens(link(sentCard));
+    await page.click(`.slot[data-job="${sentCard}"] .job-name`); await page.sees('dialog h2', companyOf(sentCard)); await page.sees('.story li'); await page.fine('story', '.sheet'); await page.click('dialog button', 'Open the job'); await page.opens(link(sentCard));
     await page.click('dialog button', 'Read the CV and the advert'); await page.sees('dialog.wide h2', NAMES.sunita); await page.press('Escape'); await page.gone('dialog');
     await page.click(`.slot[data-job="${third}"] .job-name`); await page.click('dialog button', 'Not this one'); await page.sees('dialog h2', 'Why not ' + companyOf(third)); await page.click('dialog button', 'Wrong level'); await page.said('Declined.'); await page.away(third);
     assert.equal(row('SELECT decision FROM matches WHERE id = ?', third).decision, 'declined');
@@ -512,10 +512,11 @@ said('at the same moment two computers, two people, and three people with two co
     // Several presses are one saving. Everybody gets their own number, and nobody else's changes.
     const tile = (id) => `.goal[data-customer=${id}]`, less = (id) => tile(id) + ' .stepper button[aria-label^="One less"]', more = (id) => tile(id) + ' .stepper button[aria-label^="One more"]', goals = () => Object.fromEntries(Object.keys(NAMES).map((id) => [id, own(id)['gh.day_goal']])), cap = (id) => row('SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = ?', id).cap;
     const were = goals(); page.requests.length = 0;
-    await page.click(more('conor')); await page.click(more('conor')); await page.click(less('sean')); await page.until(`document.querySelector('${tile('conor')} .stepper b').textContent === '15'`, 'the new number');
+    for (let n = 0; n < 5; n += 1) await page.click(more('conor')); // one by one
+    await page.click(less('sean')); await page.until(`document.querySelector('${tile('conor')} .stepper b').textContent === '15'`, 'the new number');
     await page.said('Saved: the goals of 2 customers.'); await page.quiet(); assert.deepEqual(goals(), { ...were, conor: 15, sean: 4 }); assert.deepEqual([cap('conor'), cap('sean')], [15, 12], 'as many CVs a day as the goal, at least');
     assert.equal(page.count('PUT /api/staff/app/rooms'), 2, 'one saving for each number'); await page.sees(tile('conor'), ' of 15 sent');
-    await page.click(more('sunita')); await page.said('Saved: 10 applications a day for Sunita.'); assert.deepEqual([own('sunita')['gh.day_goal'], cap('sunita')], [10, 10]);
+    await page.click(more('sunita')); await page.click(more('sunita')); await page.said('Saved: 10 applications a day for Sunita.'); assert.deepEqual([own('sunita')['gh.day_goal'], cap('sunita')], [10, 10]);
     browser.answer('owner', 'PUT /api/staff/app/rooms', 503, { error: 'The server is busy. Try again.' });
     await page.click(more('sunita')); await page.said('The server is busy. Try again.'); await page.until(`document.querySelector('${tile('sunita')} .stepper b').textContent === '10'`, 'the number that the server has'); browser.answer('owner', 'PUT /api/staff/app/rooms');
 
@@ -569,7 +570,8 @@ said('at the same moment two computers, two people, and three people with two co
     assert.deepEqual(await desk.run(`[document.querySelectorAll('[data-room=apply] .door button').length, document.querySelectorAll('.slot[data-job="${off}"] .acts button').length]`), [0, 0], 'no way to the real forms'); await desk.in('apply', off, 'Real forms are off');
     await desk.click(tile('conor') + ' .open'); await desk.sees(chosenRing('conor')); await desk.quiet(); assert.ok(await desk.run(`document.querySelector('.own [aria-label^="Real forms for"]').disabled`)); await desk.fine('one customer');
     await desk.click('.goal.all .round'); await desk.sees('.rules'); assert.ok(await desk.run(`[...document.querySelectorAll('.rules [aria-label^="Real forms for"]')].every((one) => one.disabled)`));
-    await desk.click(line('liam') + ' .stepper button[aria-label^="One less"]'); await desk.said('Saved: 10 applications a day for Liam.'); assert.equal(own('liam')['gh.day_goal'], 10); await desk.press('Escape'); await desk.gone('dialog');
+    for (let n = 0; n < 2; n += 1) await desk.click(line('liam') + ' .stepper button[aria-label^="One less"]');
+    await desk.said('Saved: 10 applications a day for Liam.'); assert.equal(own('liam')['gh.day_goal'], 10); await desk.press('Escape'); await desk.gone('dialog');
     await desk.click('.goal.all .open'); await desk.gone('.goal.here'); await desk.quiet();
     // "I sent it" by somebody who is no owner: the role is taken in hand first. With motion on the card flies to its new room, once, and lands.
     const media = (one, motion, theme) => one.ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }, { name: 'prefers-color-scheme', value: theme }] });

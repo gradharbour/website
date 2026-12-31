@@ -237,3 +237,6 @@ ok 031403142
 ok pass@gradharbour.com
 # the address on the website's own contact page
 ok support@gradharbour.com
+ok name@gmail.com
+ok Eva.Jobs+x@googlemail.com
+ok evajobs@gmail.com

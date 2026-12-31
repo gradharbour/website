@@ -31,7 +31,7 @@ role is approved whose form begins here (`fill` in `pc.py`). Whoever closes it i
 | A browser for each customer | A real Chrome with a folder of its own. Ten customers are ten LinkedIn, ten Indeed and ten Gmail accounts, all signed in at the same time. None sees another |
 | Sign in once | **Open** beside LinkedIn, Indeed, Gmail and the others. The person signs in, with **Copy email** and **Copy password** under Passwords of the customer. The next time they are still signed in |
 | Who does it | On the job sites and at Google always a person, and in a Chrome that no program is connected to. On the career page of an employer the window signs in and makes accounts by itself, once an owner switched that on for the customer ([PASSWORDS.md](PASSWORDS.md)). It never solves a CAPTCHA |
-| **I am signed in** | A note for the team, with the day. It is what a person said, not something the program looked up |
+| **I am signed in** | A note for the team, with the day. It is what a person said, not something the program looked up. Gmail says it by itself: who is signed in stands on its window ([APPLYJET-APP.md](APPLYJET-APP.md), "The Gmail accounts") |
 | **Sign out everywhere here** | Deletes the browser of this customer from this computer, and everything it was signed in to. The log-ins under Passwords stay |
 
 LinkedIn, Indeed and Glassdoor may still ask for a check when an account is used on a new computer, and may limit an account that many people or too many clicks

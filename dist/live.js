@@ -3,12 +3,13 @@
 //   gh:live              after every answer, also when nothing is new: the page is up to date. detail: the server's answer
 //   gh:changed           detail: the server's answer: { id, all, changes, runs } for the team, { id } on the customer's page
 //   gh:customer-changed  detail: { id, live: true } for each customer in it; { id: null, live: true, all: true } when there is too much to name
-// The team's page asks every 15 seconds while somebody uses it and every minute when nobody did for 2 minutes, the customer's page every
-// 30 seconds. A page nobody can see asks nothing, and asks at once when it is looked at again.
+// The team's page asks every 5 seconds while somebody uses it and every 15 when nobody did for 2 minutes, the customer's page every 10
+// seconds and then every 30. A page nobody can see asks nothing, and asks at once when it is looked at again.
 import { api } from '/portal-shared.js';
 
 const PATHS = { customer: '/api/changes', team: '/api/staff/changes' };
 const SECOND = 1000;
+const PACE = { team: [5, 15], customer: [10, 30] }; // seconds between two questions: while the page is used, and when nobody used it for 2 minutes
 const LEAST = 3 * SECOND; // between two questions, also for somebody who goes back and forth between tabs
 const MOST = 300 * SECOND; // the longest wait while the connection or the server is away
 // A log-in that ended, a page this person may not open, or a newer release that is asked in another way: asking again would not help.
@@ -27,7 +28,8 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
   const mine = new Map();
   const saved = (key) => mine.set(key, now());
 
-  const gap = () => (soon ? LEAST : Math.min((team ? (now() - used < 120 * SECOND ? 15 : 60) : 30) * SECOND * 2 ** fails, MOST));
+  const [quick, calm] = PACE[team ? 'team' : 'customer'];
+  const gap = () => (soon ? LEAST : Math.min((now() - used < 120 * SECOND ? quick : calm) * SECOND * 2 ** fails, MOST));
   function plan() {
     stop(timer);
     if (!page.hidden && !over && !asking) timer = wait(question, Math.max(0, asked + gap() - now()));
@@ -79,7 +81,7 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
   function use() {
     const idle = now() - used >= 120 * SECOND;
     used = now();
-    if (idle && team) plan();
+    if (idle) plan();
   }
   page.addEventListener('visibilitychange', look);
   win.addEventListener('online', look);

@@ -105,7 +105,9 @@ try {
   const card = (room, role) => `[data-room="${room}"] [data-job="practice-eva/${role}"]`;
   const start = async (role) => {
     if (await there.run(`Boolean(document.querySelector('.form-view')?.checkVisibility())`)) await there.click('.form-head [aria-label="Back to all customers"]');
-    if (await there.run(`Boolean(document.querySelector(${JSON.stringify(card('found', role))}))`)) await there.click(card('found', role) + ' button', 'Write a CV');
+    // A job that moves under the pointer in this very moment: such a press does not count (dist/staff-app-rooms.js), and a person presses again.
+    const asks = () => there.run(`[...document.querySelectorAll(${JSON.stringify(card('found', role) + ' button')})].some((one) => one.textContent.includes('Write a CV'))`);
+    for (let n = 0; n < 4 && await asks(); n += 1) { await there.click(card('found', role) + ' button', 'Write a CV'); for (let look = 0; look < 8 && await asks(); look += 1) await wait(250); }
     await there.click(card('cv', role) + ' button', 'Approve');
   };
   const inForm = (tab, expression) => there.run(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
@@ -309,7 +311,7 @@ try {
   await page.click('.ph button', 'Connect Telegram'); await page.sees('.ph', 'press Start there');
   const linked = new URL(await page.run("document.querySelector('.ph a').href")).searchParams.get('start'), secret = telegram.find(([method]) => method === 'setWebhook')[1].secret_token;
   await page.run(`fetch('/api/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': '${secret}' }, body: JSON.stringify({ message: { chat: { id: 5, type: 'private', first_name: 'Olga' }, text: '/start ${linked}' } }) }).then((one) => one.json())`);
-  await page.sees('.ph', 'Telegram is connected'); await page.sees('.ph', 'To Olga, since');
+  await page.sees('.ph', 'Telegram is connected'); assert.match(await page.run(`document.querySelector('.ph [data-way="telegram"] .cd-ws-sub').textContent`), /^To Olga, since/);
   await page.click('.ph summary', 'The bot for everybody'); await page.click('.ph summary', 'Live view on mobile data');
   const wide = `(() => { const out = [], wide = innerWidth; if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
     for (const x of document.querySelectorAll('.fw *, .ph *')) if (x.checkVisibility() && !x.closest('svg') && x.getClientRects().length) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.left) + ' ' + Math.round(r.right)); }

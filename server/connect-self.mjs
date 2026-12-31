@@ -23,7 +23,7 @@ async function connectSelf(env, at = now()) {
   const result = { asked: [], tasks: 0 };
   if (!jobMailboxEnabled(env)) return result;
   const db = env.DB;
-  const rows = await all(stmt(db, `SELECT a.candidate_id AS id, s.value AS mark, l.asked_at AS asked, (SELECT value FROM crm_settings WHERE key = 'support') AS support
+  const rows = await all(stmt(db, `SELECT a.candidate_id AS id, s.value AS mark, CASE WHEN ${connectOpenedHere('l')} THEN NULL ELSE l.asked_at END AS asked, (SELECT value FROM crm_settings WHERE key = 'support') AS support
     FROM applydesk_autopilot a LEFT JOIN automation_state s ON s.key = '${CONNECT_SELF}' || a.candidate_id LEFT JOIN connect_links l ON l.candidate_id = a.candidate_id
     WHERE a.running = 1 AND ${CONNECT_SELF_ON} AND (s.value IS NULL OR s.value ->> '$.next' <= ?1)
       AND NOT EXISTS (SELECT 1 FROM job_mailboxes b WHERE b.candidate_id = a.candidate_id)
