@@ -17,13 +17,15 @@ const ALERT_ABOUT = { you: 'hear_check', ask: 'hear_question', ready: 'hear_read
 const ALERT_HEARD = Object.entries(ALERT_ABOUT).map(([state, column]) => column + ' AS ' + state).join(', ');
 const alertAbout = (row) => Object.fromEntries(Object.keys(ALERT_ABOUT).map((state) => [state, row?.[state] !== 0]));
 const alertHeard = async (env, email) => alertAbout(await stmt(env.DB, `SELECT ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, email).first());
-// Who wants to hear of which of these forms ({ id, state }). Who wants the same ones stands together: [[emails, forms]].
+// A form that is filled in, with its own human check left, is about both: the check and Submit.
+const alertsOf = ({ state, reason }) => (state === 'ready' && reason === 'captcha' ? ['ready', 'you'] : [state]);
+// Who wants to hear of which of these forms ({ id, state, reason }). Who wants the same ones stands together: [[emails, forms]].
 async function alertWants(env) {
   const said = new Map((await all(stmt(env.DB, `SELECT email, ${ALERT_HEARD} FROM staff_alerts`))).map((row) => [row.email, alertAbout(row)]));
   return (emails, forms) => {
     const groups = new Map();
     for (const email of emails) {
-      const mine = forms.filter(({ state }) => said.get(email)?.[state] ?? true), mark = mine.map(({ id }) => id).join();
+      const mine = forms.filter((form) => alertsOf(form).some((about) => said.get(email)?.[about] ?? true)), mark = mine.map(({ id }) => id).join();
       if (!mine.length) continue;
       if (!groups.has(mark)) groups.set(mark, [[], mine]);
       groups.get(mark)[0].push(email);
@@ -33,9 +35,9 @@ async function alertWants(env) {
 }
 // Emails about forms: who of these people gets one now, counted. Not who switched them off or had the most for today.
 const ALERT_MAILS = 15; // for each person in a UTC day. Log-in codes go by the same service
-const alertMailTo = (env, emails, at) => all(stmt(env.DB, `INSERT INTO staff_alerts (email, mail_day, mails) SELECT value, ?2, 1 FROM json_each(?1) WHERE true
+const alertMailTo = (env, emails, at, most = ALERT_MAILS) => all(stmt(env.DB, `INSERT INTO staff_alerts (email, mail_day, mails) SELECT value, ?2, 1 FROM json_each(?1) WHERE true
   ON CONFLICT(email) DO UPDATE SET mails = CASE WHEN staff_alerts.mail_day = excluded.mail_day THEN staff_alerts.mails + 1 ELSE 1 END, mail_day = excluded.mail_day
-    WHERE staff_alerts.mail = 1 AND (staff_alerts.mail_day IS NOT excluded.mail_day OR staff_alerts.mails < ?3) RETURNING email, mails`, JSON.stringify(emails), at.slice(0, 10), ALERT_MAILS));
+    WHERE staff_alerts.mail = 1 AND (staff_alerts.mail_day IS NOT excluded.mail_day OR staff_alerts.mails < ?3) RETURNING email, mails`, JSON.stringify(emails), at.slice(0, 10), most));
 // One such email. items: [{ title, text, words, url }], each with a button. It says 'sent', 'failed' or 'off' (applydeskTeamMail).
 function alertMail(env, email, subject, items, foot, key) {
   const text = items.map((item) => [item.title, item.text, item.words + ': ' + item.url].filter(Boolean).join('\n')).join('\n\n') + '\n\n' + foot.join('\n');

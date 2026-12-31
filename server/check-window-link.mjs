@@ -296,7 +296,8 @@ await tell([]);
 assert.equal(pushes.length, 0, 'who sits there does it at once: no alert in the first moment');
 reset(); await tell([]);
 assert.deepEqual(pushes.map(({ url }) => url), [PHONE], 'practice: only the person of this computer');
-assert.equal(mails.length, 0, 'and no email');
+assert.deepEqual(mails.map(({ to: [who], subject }) => [who, subject]), [['olga@example.com', 'Practice, Everleigh Foods: the page asks whether you are human']], 'and one email to the same person, so that the whole way can be tried');
+assert.match(mails[0].text, /\nData analyst\n[^]*made up[^]*3 of these emails a day/);
 await tell([]); await tell(form({ form: 'practice-eva:other', company: 'Other', state: 'ready', note: 'Filled in' }));
 run("UPDATE window_forms SET state_at = ? WHERE told_at IS NULL", minutes(-1)); await tell([]);
 assert.equal(pushes.length, 1, 'one alert a minute, however many forms wait');
@@ -315,11 +316,20 @@ await tell([]); assert.equal(mails.length, 2, 'once');
 // Another step of the same form at once: the phones hear of it, the next email waits until ten minutes are over.
 mails.length = 0; pushes.length = 0;
 await tell(real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }));
-run('UPDATE window_forms SET state_at = ?', minutes(-1)); run('INSERT INTO window_forms (id, agent, form, practice, person, company, state, state_at, seen_at, mailed_at) SELECT ?, agent, ?, 1, ?, ?, ?, ?, ?, ? FROM window_forms LIMIT 1', 'earlier', 'practice-eva:earlier', 'Eva', 'Earlier', 'sent', minutes(-5), minutes(-5), minutes(-5));
+run('UPDATE window_forms SET mailed_at = ?, state_at = ?', minutes(-5), minutes(-1));
 await tell([]); assert.deepEqual([pushes.length, mails.length], [2, 0], 'phones at once, no second email within ten minutes');
-run("UPDATE window_forms SET mailed_at = ? WHERE id = 'earlier'", minutes(-11)); await tell([]);
+run('UPDATE window_forms SET mailed_at = ?', minutes(-11)); await tell([]);
 assert.deepEqual([pushes.length, to(), mails[0].subject], [2, ['anna@example.com', 'olga@example.com'], 'Ada Demo, Company a-1: the page asks whether you are human'], 'then it goes, with the words of the page');
-run("DELETE FROM window_forms WHERE id = 'earlier'");
+await tell([]); assert.equal(mails.length, 2, 'and once for this step');
+// Practice never takes the room of real forms: it waits for no real email and holds none back, and stops after three emails a day.
+run('UPDATE window_forms SET mailed_at = ?', minutes(-2)); run('UPDATE staff_alerts SET mails = 0'); mails.length = 0;
+await tell(form({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' })); run('UPDATE window_forms SET state_at = ? WHERE practice = 1', minutes(-1)); await tell([]);
+assert.deepEqual(mails.map((mail) => mail.subject), ['Practice, Everleigh Foods: the page asks whether you are human']);
+for (const [n, sent] of [[2, 1], [3, 0], [14, 0]]) {
+  mails.length = 0; run("UPDATE staff_alerts SET mails = ? WHERE email = 'olga@example.com'", n); run('UPDATE window_forms SET mailed_at = NULL WHERE practice = 1'); await tell([]);
+  assert.equal(mails.length, sent, n + ' alert emails already today');
+}
+run('DELETE FROM window_forms WHERE practice = 1'); run("UPDATE staff_alerts SET mails = 3 WHERE email = 'olga@example.com'");
 // Who does not want them, and the most for one day.
 await push('PUT', '/mail', { on: false }, 'anna'); assert.deepEqual([(await push('GET', '', undefined, 'anna')).mail, (await push('GET')).mail], [false, true]);
 reset(); await tell([]); assert.deepEqual(to(), ['olga@example.com']);
@@ -346,6 +356,15 @@ await tell([real({ state: 'you', reason: 'captcha', note: 'The page asks whether
 run("UPDATE window_forms SET practice = 0, match_id = 'a-2', candidate_id = 'ada', person = NULL WHERE form = 'practice-eva:pinebrook'"); reset(); await tell([]);
 assert.deepEqual(mails.map((mail) => [mail.to[0], mail.subject]).sort(), [['anna@example.com', 'Ada Demo, Company a-2: the form has a question'], ['olga@example.com', '2 forms wait for a person']], 'each hears of their own ones');
 run("DELETE FROM window_forms WHERE form = 'practice-eva:pinebrook'"); await push('PUT', '/about', { about: 'you', on: true }, 'anna');
+// A form that is filled in, with only its own human check and Submit left: it says both, and reaches who wants to hear of the one or of the other.
+await tell(real({ state: 'ready', reason: 'captcha', note: 'Filled in. Read it, do the human check, then press Submit yourself' }));
+const LAST = 'Ada Demo, Company a-1: the form is filled in, its human check is left', hears = async (you, ready) => { await push('PUT', '/about', { about: 'you', on: you }, 'anna'); await push('PUT', '/about', { about: 'ready', on: ready }, 'anna'); run('UPDATE staff_alerts SET mails = 1'); reset(); await tell([]); return to(); };
+assert.deepEqual([await hears(true, false), await hears(false, true), await hears(false, false), await hears(true, true)], [['anna@example.com', 'olga@example.com'], ['anna@example.com', 'olga@example.com'], ['olga@example.com'], ['anna@example.com', 'olga@example.com']]);
+assert.deepEqual([...new Set(mails.map(({ subject }) => subject))], [LAST]); assert.match(mails[0].text, /\nAnalyst\nFilled in\. Read it, do the human check, then press Submit yourself\n/);
+await push('PUT', '/about', { about: 'you', on: false }, 'anna');
+assert.deepEqual((({ count, state, reason }) => ({ count, state, reason }))(await call('/api/staff/window/next', { headers: person('anna') })), { count: 1, state: 'ready', reason: 'captcha' }, 'the alert on a phone names it too');
+await push('PUT', '/about', { about: 'you', on: true }, 'anna');
+await tell(real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }));
 
 // ---------- Telegram ----------
 const HOOK = '/api/telegram/webhook', chat = (text, id = 501, more = {}) => ({ update_id: 1, message: { message_id: 1, chat: { id, type: 'private', first_name: 'Anna\n' }, text, ...more } });

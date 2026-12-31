@@ -195,6 +195,7 @@ sys.path[:0] = [sys.argv[1]]
 import desk
 SAYS = {"Have you used Python at work?": ("Yes", "Python"), "Which email marketing tools have you used?": ("Mailchimp", "Mailchimp"), "How many years have you worked in finance?": ("6", "Six years")}
 desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
+desk.pc.python = lambda where=None, window=True: pathlib.Path(sys.executable)
 desk.SOON = float(os.environ.get("SOON", desk.SOON))
 def proven(self, d):
     with open(sys.argv[3], "a", encoding="utf-8") as f:
@@ -231,6 +232,12 @@ try {
 
   // ---------- Only who is switched on ----------
   assert.deepEqual([await jobs(), await there.run(`document.getElementById('mode').hidden`)], [[], true], 'real customers, and no role while nobody is switched on');
+  // Whoever wants to try it first has practice beside the customers: the same window with made-up ones, in a window of its own.
+  await writeFile(join(home, 'start.pyw'), 'import pathlib, sys\npathlib.Path(__file__).with_name("began.txt").write_text(" ".join(sys.argv[1:]))\n');
+  await picture(there, 'customers');
+  await there.click('.people .row button', 'Open');
+  await there.sees('#toast', 'Practice opens in a window of its own.');
+  assert.equal(await until('the practice window', () => readFile(join(home, 'began.txt'), 'utf8')), 'window --practice');
   // No form yet: the window says what comes first, with a button to the place in Operations.
   const steps = () => there.run("[...document.querySelectorAll('.steps .row')].map((row) => [row.querySelector('b').innerText, row.dataset.done, row.querySelector('button')?.getAttribute('aria-label') || ''])");
   await there.click('.person', 'Conor'); await there.sees('.steps', 'What comes first');

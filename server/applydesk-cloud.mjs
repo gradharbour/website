@@ -28,6 +28,7 @@ const CLOUD_NO_BROWSER = 'The cloud browser is not connected yet.';
 const CLOUD_STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
 const CLOUD_OLD_CV = 'The CV was replaced after this form was filled. Nothing was sent. Close the session and start again.';
 const CLOUD_METHODS = ['open', 'look', 'fill', 'liveView', 'submit', 'close'];
+const CHECK_LEFT = 'the form is filled in, its human check is left'; // the window on a computer says it too (windowSays)
 const CLOUD_MANUAL_TEXT = 'apply by hand in the live view';
 // Browser minutes per Dublin day (audit item 87). Cloudflare's Workers Free plan gives 10 browser minutes a day; a paid plan can set
 // APPLYDESK_BROWSER_MINUTES higher. A session is counted from its start to its close (or to now while it is open). No new session starts
@@ -233,6 +234,11 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
       [reason, words] = ['unreadable', 'the form insists on something only a person can fill'];
       note = ('The form insists on this, and only a person can fill it, in the live view. It is not kept here: ' + byHand).slice(0, 500);
     } else if (page?.gone) [reason, words] = ['unreadable', "the employer's page says that the job is gone"];
+    // Its own human check comes last, because a tick is good for about two minutes only.
+    else if (page?.human === true) {
+      reason = 'captcha';
+      if (page.atReview === true) [words, note] = [CHECK_LEFT, 'The form is filled in. Only its human check is left: do it in the live view, then tap Done, continue.'];
+    }
     else if (page?.atReview !== true) reason = 'unreadable';
     break;
   }
@@ -309,7 +315,8 @@ async function applydeskCloudContinue(env, user, matchId) {
   if (!browser) fail(503, CLOUD_NO_BROWSER);
   const session = await cloudLive(db, matchId);
   if (!session || session.state !== 'paused') fail(409, 'There is no paused session for this role.');
-  const check = applydeskCloudCheck(await browser.look(session.provider_session_id));
+  // The check at the end of a form that is filled in has to be done. One in front of the form is over when the form is there, whatever stands at its end.
+  const page = await browser.look(session.provider_session_id), check = applydeskCloudCheck(page, session.pause_reason === 'captcha' && page?.atReview === true);
   // The page still wants a code: it may have come by now (applydeskCloudCode, in the run below). Anything else is still for the person.
   if (check && !(check === 'code' && !session.code_tried_at && session.route !== 'job-board' && (await applydeskSettings(db)).cloudCodes)) {
     await stmt(db, 'UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE id = ?', now(), session.id).run();
@@ -342,7 +349,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
   let page;
   try { page = await browser.look(session.provider_session_id); } catch { page = null; }
-  const blocked = page ? (applydeskCloudCheck(page) || (page.atReview === true ? null : 'unreadable')) : 'unreadable';
+  const blocked = page ? (applydeskCloudCheck(page, true) || (page.atReview === true ? null : 'unreadable')) : 'unreadable';
   if (blocked) {
     await applydeskCloudPause(env, db, session, 'review', blocked, now());
     fail(409, CLOUD_STILL);

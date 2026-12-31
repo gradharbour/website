@@ -63,7 +63,9 @@ function peopleList() {
       needs ? make('span', { class: 'chip warn', text: many(needs, 'for you', 'for you') }) : works ? make('span', { class: 'chip work', text: 'Working' }) : person.open ? make('span', { class: 'chip', text: 'Open' }) : null,
       make('span', { class: 'small', text: words[0].toUpperCase() + words.slice(1) }));
   });
-  $('people').replaceChildren(make('h1', { text: 'Customers' }), ...list, ...(list.length ? [] : [make('div', { class: 'card empty' }, make('h2', { text: 'Nobody here yet' }), make('p', { text: 'Customers with a running service appear here by themselves.' }))]));
+  $('people').replaceChildren(make('h1', { text: 'Customers' }), ...list, ...(list.length ? [] : [make('div', { class: 'card empty' }, make('h2', { text: 'Nobody here yet' }), make('p', { text: 'Customers with a running service appear here by themselves.' }))]),
+    ...(now.practice ? [] : [make('div', { class: 'card' }, make('div', { class: 'row' }, make('div', {}, make('b', { text: 'Practice' }), make('div', { class: 'small', text: 'Made-up customers and employers. Try everything: nothing is sent to anybody.' })),
+      button('Open', 'soft', press(async () => { await ask('practice', {}); toast('Practice opens in a window of its own.'); }), { 'aria-label': 'Open practice' })))]));
 }
 
 // ---------- One customer ----------

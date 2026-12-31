@@ -107,17 +107,21 @@ async function browserPage(cdp, targetId = null) {
 // What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
 // a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
 const BROWSER_CHECKS = [
-  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check|performing security verification|verif(?:y|ies|ying) (?:that )?you are not a (?:ro)?bot/i],
+  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|complete (?:the|this) security check|security check to (?:access|continue|proceed)|performing security verification|verif(?:y|ies|ying) (?:that )?you are not a (?:ro)?bot/i],
   ['code', 'code-field', /verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent/i],
   ['account', null, /create (?:an |your )?account|register (?:an account )?to apply|sign up to apply/i],
   // A sign-in wall, not a "Log in" link in the page header (audit item 50): a password box, or words that ask for a sign-in first.
   ['sign-in', 'password-field', /\b(?:sign|log)[- ]?(?:in|on) (?:to (?:apply|continue|proceed|view|access|your account|start)|first|before|required|is required)\b|\bplease (?:sign|log)[- ]?(?:in|on)\b|\byou (?:must|need to|have to|will need to) (?:be )?(?:sign(?:ed)?|log(?:ged)?)[- ]?(?:in|on)\b|\b(?:sign|log)[- ]?in (?:required|needed)\b/i],
 ];
-function applydeskCloudCheck(page) {
+// The words that Google and hCaptcha want on a page that hides their badge. They ask nobody anything.
+const BROWSER_PROTECTED = /[^.\n]*\bprotected by (?:google )?\w*captcha\b[^\n]*/gi;
+// last: at the end of a form, where its own human check is a person's too. Before that it does not stand in the way: the form is filled in first.
+function applydeskCloudCheck(page, last = false) {
   const flags = Array.isArray(page?.flags) ? page.flags : [];
-  const text = typeof page?.text === 'string' ? page.text : '';
+  // Where the form itself is, the words of the page say nothing: an advert asks for a "security check", its footer offers to "create an account".
+  const text = page?.form === true || typeof page?.text !== 'string' ? '' : page.text.replace(BROWSER_PROTECTED, ' ');
   for (const [reason, flag, words] of BROWSER_CHECKS) if ((flag && flags.includes(flag)) || words.test(text)) return reason;
-  return null;
+  return last && page?.human === true ? 'captcha' : null;
 }
 
 // Page-side helpers shared by every script, so look, fill and submit agree on what is visible, what is a code box and which
@@ -273,8 +277,9 @@ const BROWSER_HELPERS = `
 const GONE_WORDS = /(?:could ?n[o'’]t|can ?no?['’]?t) find (?:this|that|the) (?:job|page|position|role|vacancy|posting|opening)|(?:job|position|role|vacancy|posting|opening|page)\b[^.!?\n]{0,40} (?:no longer (?:available|open|active|exists?|accepting)|(?:has been|is|was) (?:now )?(?:closed|filled|removed)|not found|does ?n[o'’]t exist)|no longer accepting applications|applications? (?:are|have|is|has)(?: now)? closed/i;
 
 // What a person must do on this page and whether the form is filled and on its last step. Runs inside the page.
-// flags: captcha (a CAPTCHA widget or frame), password-field, code-field. atReview: a final submit button (above) shows and
-// its form has at least one required field and none left empty. The text is what applydeskCloudCheck reads.
+// flags: captcha (a human check in front of the form), password-field, code-field. form: the form of the application is here, with a place for a file or
+// its last button, and no password. human: that form has a human check of its own, and nobody has done it yet. atReview: a final submit button (above) shows
+// and its form has at least one required field and none left empty. The text is what applydeskCloudCheck reads.
 const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   const flags = [];
   // Only a challenge a person can see counts. Google's invisible reCAPTCHA (corner badge, size=invisible frame, hidden challenge
@@ -286,16 +291,28 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
     for (let p = el; p && p.nodeType === 1; p = p.parentElement) if (getComputedStyle(p).opacity === '0') return false;
     return true;
   };
-  const invisibleKind = (el) => /size=invisible/i.test(el.getAttribute('src') || '') || el.getAttribute('data-size') === 'invisible' || el.closest('.grecaptcha-badge');
+  // Nor is a button: Google's own example hangs the invisible kind on the button of the form.
+  const invisibleKind = (el) => /size=invisible/i.test(el.getAttribute('src') || '') || el.getAttribute('data-size') === 'invisible' || el.closest('.grecaptcha-badge, button, a, [role=button], input') || el.getBoundingClientRect().height < 30;
   const challengeFrame = (f) => /recaptcha|hcaptcha|challenges\\.cloudflare\\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test(f.getAttribute('src') || '');
-  if ([...document.querySelectorAll('iframe')].some((f) => challengeFrame(f) && !invisibleKind(f) && onScreen(f))
-    || [...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].some((el) => !invisibleKind(el) && onScreen(el))
-    || /i'?m not a robot|(?:verify|confirm|prove) (that )?you(?:'re| are) (?:(?:a )?human|not a robot)/i.test(document.body ? document.body.innerText : '')) flags.push('captcha');
+  // The answer of a check goes into a hidden field beside its box. The box stays on the page with its tick, so only the answer says that it is done.
+  const ANSWERS = '[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]';
+  const answered = (box) => {
+    for (let part = box, i = 0; part && i < 5; part = part.parentElement, i++) { const fields = [...part.querySelectorAll(ANSWERS)]; if (fields.length) return fields.some((one) => one.value); }
+    return false;
+  };
+  // A box of a known maker: by its frame, by the class and key that a page gives it (what holds boxes or buttons of the form is no such box), or by its
+  // answer field, for a page draws Turnstile with a script of its own, and its frame stands where no script finds it.
+  const checks = [...[...document.querySelectorAll('iframe')].filter(challengeFrame), ...[...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].filter((el) => !el.querySelector('input:not([type=hidden]), select, button')),
+    ...[...document.querySelectorAll('[name="cf-turnstile-response"]')].map((one) => one.parentElement).filter(Boolean)];
+  const toDo = checks.some((el) => !invisibleKind(el) && onScreen(el) && !answered(el));
   const inputs = [...document.querySelectorAll('input')].filter((el) => el.type !== 'hidden' && shown(el));
   const split = codeBoxes().length > 1;
+  // A place for a file is often hidden behind a button of the page. In a step that is still hidden there are other boxes beside it: that one is not here yet.
+  const placed = (el) => { let part = null; for (let one = el; one && !shown(one); one = one.parentElement) part = one; return !part || part.querySelectorAll('input:not([type=hidden]), select, textarea').length < 2; };
+  const final = finalButton(), form = !inputs.some((el) => el.type === 'password') && (Boolean(final) || openBoxes().some((el) => el.type === 'file' && placed(el)));
+  if (!form && (toDo || /i'?m not a robot|(?:verify|confirm|prove) (that )?you(?:'re| are) (?:(?:a )?human|not a robot)/i.test(document.body ? document.body.innerText : ''))) flags.unshift('captcha');
   if (inputs.some((el) => el.type === 'password')) flags.push('password-field');
   if (split || inputs.some((el) => el.type !== 'password' && (el.getAttribute('autocomplete') === 'one-time-code' || /one.?time|\\botp\\b|verification code|security code|enter (the )?code|code (we|was) (sent|emailed)/.test(describe(el))))) flags.push('code-field');
-  const final = finalButton();
   // The buttons Yes and No often stand on a hidden box that only Yes ticks. With No chosen the question is answered all the same.
   const saidNo = (el) => {
     let box = el.parentElement;
@@ -311,7 +328,7 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   const text = (document.body ? document.body.innerText : '').replace(/\\s+\\n/g, '\\n').slice(0, ${BROWSER_TEXT_MAX});
   // The employer's page says that the advert is over. Only where no form is: an advert may say such words of something else.
   const over = ${GONE_WORDS}.test(text.slice(0, 3000));
-  return { text, flags, gone: over && !formHere(), atReview: Boolean(final) && fields.length > 0 && !fields.some(empty) && unchecked.length === 0, url: location.href };
+  return { text, flags, form, human: form && toDo, gone: over && !formHere(), atReview: Boolean(final) && fields.length > 0 && !fields.some(empty) && unchecked.length === 0, url: location.href };
 })()`;
 
 // Fills ordinary empty fields and attaches the CV. Never touches password, code or hidden fields, never ticks a box and

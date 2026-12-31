@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { packComputers } from './pack-computers.mjs';
 
 // The ApplyJet window (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, a real Chrome for each of three made-up customers, and
-// the eleven made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
+// the twelve made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
 // out before a person presses Submit. Fictional people only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => path && existsSync(path));
@@ -142,7 +142,7 @@ try {
   const job = async (person, role) => (await jobs()).find((one) => one.id === person + '/' + role);
   step('open');
   if (PART === 'forms') {
-  // ---------- Three customers, eleven forms each ----------
+  // ---------- Three customers, twelve forms each ----------
   for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('Start all', '#one'); }
   // Stop works in the middle of a form. What a person writes meanwhile stays when it goes on.
   await choose('Liam Sample');
@@ -190,6 +190,8 @@ try {
   for (const [person, list] of Object.entries(asked)) assert.equal(list.filter((one) => one === 'Postal code').length, 1, person + ' is asked the same thing once for all forms');
 
   step('filled');
+  // A human check at the end of a form is a person's, like Submit: the form is filled in and waits for both. Every other form waits for Submit alone.
+  for (const one of await jobs()) assert.deepEqual([one.role, one.reason || null, one.note], one.role === 'larkspur-mills' ? [one.role, 'captcha', 'Filled in. Read it, do the human check, then press Submit yourself'] : [one.role, null, 'Filled in. Read it, then press Submit yourself']);
   // Every form holds the details of its own customer, and no word of another.
   const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town: 'Dublin, County Dublin, Ireland', python: 'Yes', notice: ['month', '1 month'], pay: '42000', move: 'Yes', visa: 'Stamp 1G', school: 'Fictional University', year: '2022', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', title: 'Data Assistant' },
     'practice-liam': { first: 'Liam', last: 'Sample', phone: '2', town: 'Cork, Ireland', python: 'No', notice: ['short', '2 weeks'], pay: '47000', move: 'Yes', visa: 'EU/EEA/UK citizen', school: 'Made-up College', year: '2019', tools: 'Dotdigital', english: 'Native', licence: 'Yes', title: 'Accounts Assistant' },
@@ -200,7 +202,7 @@ try {
       brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
       'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
       fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa, adult: 'Yes', heard: 'Job posting' }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
-      isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv } }[one.role];
+      'larkspur-mills': { full, email: mail, phone, cv }, isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv } }[one.role];
     for (const [field, value] of Object.entries(want)) assert.deepEqual(has[field], value, one.id + ', ' + field);
     for (const other of Object.values(WHO)) if (other !== me) assert.doesNotMatch(JSON.stringify(has), new RegExp(other.first + '|' + other.last + '\\b(?! *Institute)|000000' + other.phone), one.id + ' has nothing of ' + other.first);
   }));
@@ -250,7 +252,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: false });
 
   step('sizes');
-  console.log('ApplyJet window, forms passed: 33 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+  console.log('ApplyJet window, forms passed: 36 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
   } else {
   // ---------- Only our own window ----------
   const base = new URL(desk.first).origin, host = new URL(desk.first).host;

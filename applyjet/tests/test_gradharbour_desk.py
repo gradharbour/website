@@ -241,6 +241,15 @@ class Window(unittest.TestCase):
         self.assertRaises(desk.Busy, chrome.tell, {"id": 8, "method": "Target.getTargets"})
         chrome.hang_up()
 
+    def test_practice(self):
+        """the window of the real customers opens the one for practice, with made-up customers and twelve made-up employers"""
+        window = desk.Desk(self.box)
+        self.addCleanup(window.server.server_close)
+        self.addCleanup(window.server.shutdown)
+        with unittest.mock.patch.object(pc, "launch") as opened:
+            self.assertEqual(window.do("practice", {}), {"ok": True})
+        opened.assert_called_once_with("window", "--practice")
+
     def test_new_version(self):
         """the window sees that a newer program came in, and starts again only then"""
         window = desk.Desk(self.box)

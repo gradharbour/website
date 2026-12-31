@@ -9,7 +9,7 @@ const BASE = '/api/staff/window', NOT_FOUND = 'This device and the computer do n
 const PASSWORD = 'Passwords are typed at the computer, never here.';
 // What to do about it from here. The window on the computer has its own words for whoever sits there.
 const HERE = { captcha: 'Do it here in the picture. The form goes on by itself.', code: 'Tap the box, type the code below and press Type it. The form goes on by itself.', account: PASSWORD, 'sign-in': PASSWORD,
-  'by-hand': 'Do it here, then press Go on.', look: 'Put it right here, then press Go on.', ready: 'Press Submit in the picture.' };
+  'by-hand': 'Do it here, then press Go on.', look: 'Put it right here, then press Go on.', ready: 'Press Submit in the picture.', last: 'Both here in the picture. A tick is good for about two minutes.' };
 const sentences = (...texts) => texts.filter(Boolean).map((text) => text.replace(/\.?$/, '.')).join(' ');
 const KEYS = ['Enter', 'Backspace', 'Tab', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'];
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -98,7 +98,7 @@ export async function liveLook(form, closed = () => {}) {
 
   // ---------- The line ----------
   function hear(message) {
-    if (message.t === 'state') { paint(message.state); help.textContent = message.state === 'sent' ? 'Sent. The employer has it.' : sentences(message.note, HERE[message.state === 'ready' ? 'ready' : message.reason]); help.hidden = !help.textContent; }
+    if (message.t === 'state') { paint(message.state); help.textContent = message.state === 'sent' ? 'Sent. The employer has it.' : sentences(message.note, HERE[message.state !== 'ready' ? message.reason : message.reason === 'captcha' ? 'last' : 'ready']); help.hidden = !help.textContent; }
     else if (message.t === 'busy') help.textContent = 'The form is being filled in just now. Wait until it asks for you.';
     else if (message.t === 'secret') { help.textContent = PASSWORD; help.hidden = false; }
     else if (message.t === 'hidden') say('This page is LinkedIn, Indeed or Glassdoor. Work on it at the computer itself.');

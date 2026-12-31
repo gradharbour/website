@@ -3,14 +3,15 @@
 One window on a computer of the team for all customers. Every customer has a browser of their own that stays signed in, and the forms of employers
 are filled in while you watch. The work asked for by Akshay on 28 December 2026: "logins can be saved for multiple people, even multiple LinkedIn accounts".
 
-**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and eleven made-up employers
+**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and twelve made-up employers
 (`--practice`). For real customers it was tried on 31 December 2026 with two open forms of real employers (Teamtailor and Workable), up to Submit and never over it: 2 to 30 seconds each,
 and at most two questions for a person. The forms of eight more job sites were read the same day without typing anything ([what it can read](APPLYDESK-CLOUD.md)). It is off until an owner switches one customer on, with a founder's written OK
 ([the link to Operations](#the-link-to-operations)). The first OK: Akshay, 29 December 2026, for their own profile only. Nothing here sends anything by itself.
 
 ## Open it
 
-`gradharbour open`, or **ApplyJet** in the Start menu of Windows. `gradharbour open --practice` opens it with made-up customers: no real customer, no real employer.
+`gradharbour open`, or **ApplyJet** in the Start menu of Windows. **Practice**, under the customers, opens a second window with made-up customers and employers: nothing is sent to anybody
+(`gradharbour open --practice` does the same). [Try the whole way](#try-the-whole-way) there first.
 It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install.
 
 **No form yet?** The window says what comes first for this customer, in the order in which it happens: 1. the facts for the CV confirmed, 2. the CVs written (by themselves), 3. the roles approved, which needs their CV,
@@ -62,8 +63,8 @@ The Apply queue says it at the role: "A computer of the team fills in this form 
 | --- | --- |
 | Working | It fills in. **Stop** stops at once, what stands there stays |
 | Question | Nobody knows the answer: not the saved details, not an earlier answer, and the AI found no proof in the facts. Asked once for all forms of the customer, today and later |
-| Your turn | A code from an email, a CAPTCHA, an account or a sign-in. Do it in the browser of the customer, and the form goes on by itself |
-| Submit it | Everything is filled in. Read it and press Submit yourself. The window sees the thank-you page and says **Sent** |
+| Your turn | A code from an email, a human check (CAPTCHA) in front of the form, an account or a sign-in. Do it in the browser of the customer, and the form goes on by itself |
+| Submit it | Everything is filled in. Read it and press Submit yourself. The window sees the thank-you page and says **Sent**. When the form has a human check of its own, that is left for you too: read first, then do the check and press Submit, one right after the other. The tick is good for about two minutes |
 | Stopped | **Go on** fills in only what is still empty. What a person wrote is never changed |
 | Look here | Something went wrong, in one sentence |
 
@@ -130,13 +131,13 @@ sends all the same is still recorded, so that nobody sends it twice.
 ## Alerts
 
 A form that waits longer than 20 seconds sends an alert to every owner and admin. Its link asks for the log-in when there is none, then the form opens live: a human check is done right there, by hand. A
-question opens where it is answered. For a practice form only the person of that computer hears of it, and never by email.
+question opens where it is answered. For a practice form only the person of that computer hears of it, by email at most three times a day.
 
 **The bell > Your alerts** (also at the forms in the Apply queue) is where each person chooses:
 
 | Way | What it is like | To set up |
 | --- | --- | --- |
-| Email | On from the start. One for all forms every ten minutes at most, and 15 a day for each person: log-in codes go by the same free service (100 a day). It names the customer | Nothing |
+| Email | On from the start. One for all forms every ten minutes at most, also when a form goes on to its next step, and 15 a day for each person: log-in codes go by the same free service (100 a day). It names the customer | Nothing |
 | This device | A phone, tablet or computer says it at once, at most once a minute | **Turn on here**, on each device. On an iPhone or iPad see below |
 | Telegram | The same, as a message with a button for each form | **Set it up**, once for everybody by an owner, then **Connect Telegram** by each person |
 | WhatsApp | To one number of an owner | Waits for the company number at Meta: **See how** opens the steps ([WHATSAPP.md](WHATSAPP.md)). Then **Set it up** takes the owner's number. Meta lets a company write freely only for 24 hours after the person wrote to it |
@@ -164,10 +165,19 @@ the bot says at the start how to use your own browser: Android, Settings > Chat 
 fixed words such as "the page asks whether you are human", never the customer and never what a page says. The token of the bot is kept encrypted. Only Telegram can speak to `POST /api/telegram/webhook`: it sends a word along
 that is made from the token and our own key. Who is no owner or admin any more hears nothing, whatever they had set up.
 
+### Try the whole way
+
+With a made-up employer, in about three minutes. It needs a computer of the team that is on.
+
+1. On that computer: **ApplyJet**, then **Practice**. Choose **Eva Example**, then **Larkspur Mills**, and press **Start**. The form fills itself in and waits, because its human check and Submit are a person's.
+2. After about half a minute the alert is there: an email, and one on your phone or on Telegram when you set that up. Press its button and log in.
+3. The form stands on your phone, live. Read it, tap the box **I am a person**, then **Submit application**. The window says **Sent**. Nothing went to anybody.
+
 ## See a form live, from anywhere
 
 **See it live** shows the customer's tab on your phone or iPad. A tap there is a click here; **Type it** writes into the box you tapped; two fingers make it larger. A human check (CAPTCHA) is done that
-way, by your own hand, and so is Submit. The software stops at a human check and waits for you.
+way, by your own hand, and so is Submit. The software never does one: in front of a form it stops and waits for you, and one at the end of a form it leaves to you, with Submit. Some checks refuse a browser that a program
+steers, even when a person taps. Then the only way is by hand: **Stop**, close the form, and open the page of the role in a browser of your own.
 
 - The picture goes straight from that computer to your device, encrypted. Our server only brings the two together, and nothing is kept.
 - The window on the computer says who looks, at the top, whichever customer is open. **End it** ends it at once. After ten quiet minutes it ends by itself.
@@ -227,8 +237,8 @@ Checks, each of them with made-up people and without the internet:
 
 | Check | What it tries |
 | --- | --- |
-| `node server/check-apply-window.mjs` | The packed program with real browsers: 33 forms for three customers, accounts that stay, another AI, every size upright and sideways |
-| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form after a log-in, a computer that is off |
+| `node server/check-apply-window.mjs` | The packed program with real browsers: 36 forms for three customers, accounts that stay, another AI, every size upright and sideways |
+| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, the whole way from the email to Submit, an alert that opens its form after a log-in, a computer that is off |
 | `node server/check-your-alerts.mjs` | The window **Your alerts**: every button pressed, on a laptop and a phone, for an owner and an admin, and the words it says |
 | `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 15 forms, every box and file compared, Submit by a person, what is stored, a missing CV, one switched off, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
