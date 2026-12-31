@@ -388,6 +388,7 @@
   <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
   <button class="button secondary" id="more-leads" type="button" hidden>Load older leads</button>
 </section>
+<div class="s-stack">
 <section class="portal-panel" id="mailings" data-need="ops" hidden>
   <h2 data-help="mailings">Email marketing</h2>
   <p id="mailings-who">Loading…</p>
@@ -425,6 +426,7 @@
   </div>
 </section>
 </div>
+</div>
 <div class="s-view" id="team" data-need="audit" hidden>
 <div class="s-stack">
 <section class="portal-panel" id="access" data-need="team" hidden>
@@ -441,7 +443,16 @@
   <details class="s-fold"><summary>What each access opens</summary>
     <table class="gh-founder-table s-opens"><thead><tr id="access-opens-head"></tr></thead><tbody id="access-opens"></tbody></table>
   </details>
-  <div class="s-see-as" role="group" aria-labelledby="see-as-title"><p><strong id="see-as-title">See Operations as</strong> Look at the pages with a smaller access. Nothing can be changed while you look.</p><div class="portal-actions" id="see-as"></div></div>
+  <details class="s-fold"><summary>See Operations as someone with less access</summary>
+    <div class="s-see-as"><p>Look at the pages with a smaller access. Nothing can be changed while you look.</p><div class="portal-actions" id="see-as" role="group" aria-label="See Operations as"></div></div>
+  </details>
+</section>
+<section class="portal-panel" id="team-email" data-need="team" hidden>
+  <h2 data-help="team-email">Email the team</h2>
+  <button class="button primary compact" id="team-email-open" type="button" disabled>Write an email</button>
+  <div class="te-box" id="team-email-box" hidden></div>
+  <p class="portal-feedback" id="team-email-feedback" role="status" tabindex="-1" hidden></p>
+  <div id="team-email-past" hidden><h3 class="te-sent-title">Sent lately</h3><ul class="te-sent" id="team-email-sent"></ul></div>
 </section>
 </div>
 <div class="s-stack">
@@ -451,14 +462,6 @@
   <p class="portal-feedback" id="computer-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="computer-list" class="portal-list" hidden></ul>
   <button class="button primary compact" id="computer-add" type="button">Add a computer</button>
-</section>
-<section class="portal-panel" id="team-email" data-need="team" hidden>
-  <h2 data-help="team-email">Email the team</h2>
-  <button class="button primary compact" id="team-email-open" type="button" disabled>Write an email</button>
-  <div class="te-box" id="team-email-box" hidden></div>
-  <p class="portal-feedback" id="team-email-feedback" role="status" tabindex="-1" hidden></p>
-  <h3 class="te-sent-title">Sent lately</h3>
-  <ul class="te-sent" id="team-email-sent"></ul>
 </section>
 <section class="portal-panel" id="agents" data-need="audit" hidden>
   <h2>Keys for ApplyJet</h2>

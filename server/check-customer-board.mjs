@@ -370,6 +370,20 @@ try {
       await page.run(`[...document.querySelectorAll('${W} button')].find((node) => node.textContent === 'Confirm').scrollIntoView({ block: 'center' })`); await page.quiet(); await picture(page, 'facts-confirm'); await sideways(page, W, 'facts-confirm');
       await page.click(W + ' button.primary', 'Confirm'); await page.sees(W + ' .cd-ws-status', 'The next free computer goes on with this customer now.');
       assert.deepEqual({ ...sql.prepare("SELECT f.confirmed_by AS who, (SELECT count(*) FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run' AND state = 'waiting') AS orders FROM customer_facts f WHERE f.candidate_id = 'ben'").get() }, { who: 'olga@example.com', orders: 1 });
+      // Adverts ask for skills that no fact says. The window of Start says so and leads there. Only what somebody presses goes in, and the work goes on at once.
+      sql.exec("DELETE FROM engine_orders");
+      const thin = (id, words) => { put('matches', { id: 'm-thin-' + id, candidate_id: 'ben', company: 'Thin ' + id, role: 'Data Analyst', location: 'Dublin', url: 'https://jobs.example/thin-' + id, notes: '', decision: 'pending', created_at: now });
+        return { kind: 'fact', matchId: 'm-thin-' + id, text: 'The facts are too thin for this advert: it can reach 71 on ATS Hound, 85 is the lowest. Confirm what is true: ' + words }; };
+      put('engine_runs', { id: 'run-thin-1', candidate_id: 'ben', agent: 'desk', state: 'done', started_at: now, beat_at: now, finished_at: now, waits_json: JSON.stringify([thin(1, 'Power BI, dbt, stakeholder reporting'), thin(2, 'Power BI, Kafka')]) });
+      await page.click(W + ' [role="tab"]', 'Overview'); await page.click(W + ' .cb-press button', 'Who does it'); await page.sees(S + ' .ck-list', 'Adverts ask for 4 skills that no fact says');
+      await page.quiet(); await picture(page, 'start-words');
+      await page.click(S + ' .ck button', 'Look'); await page.gone(S); await page.sees(W + ' .cd-words', 'Power BI');
+      await page.click(W + ' .cd-word', 'Kafka'); await page.click(W + ' .cd-word', 'Kafka'); await page.click(W + ' .cd-word', 'Power BI'); await page.click(W + ' .cd-word', 'dbt');
+      await page.run(`document.querySelector('${W} .cd-words').scrollIntoView({ block: 'center' })`); await page.quiet(); await picture(page, 'facts-words'); await sideways(page, W, 'facts-words');
+      await page.click(W + ' [data-words]', 'Add 2 true skills'); await page.sees(W + ' .cd-ws-status', 'Added. The next free computer goes on with this customer now.');
+      await page.gone(W + ' .cd-word', 'Power BI'); await page.sees(W + ' .cd-word', 'Kafka');
+      assert.deepEqual({ ...sql.prepare("SELECT f.confirmed_text AS text, (SELECT count(*) FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run' AND state = 'waiting') AS orders FROM customer_facts f WHERE f.candidate_id = 'ben'").get() }, { text: '## Experience\n\n### Analyst | Acme, Dublin | Jan 2020 - Mar 2023\n\n## Skills\n- Power BI, dbt', orders: 1 });
+      sql.exec("DELETE FROM matches WHERE id LIKE 'm-thin-%'; DELETE FROM engine_runs WHERE id = 'run-thin-1'");
       await page.click(W + ' [role="tab"]', 'Overview'); await page.sees(W + ' .cb-live', 'Asked for.');
       put('engine_runs', { id: 'run-board-2', candidate_id: 'ben', agent: 'desk', started_at: now, beat_at: new Date().toISOString() });
       await page.run('document.dispatchEvent(new Event("visibilitychange"))'); await page.sees(W + ' .cb-today', 'Working now'); await page.sees(W + ' .cb-live', 'desk is at work');

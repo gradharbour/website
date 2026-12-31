@@ -102,8 +102,8 @@ body.staff-page :is(#service-operations-issues, #service-integration-controls) >
 body.staff-page :is(.d-health, .d-rows) > .d-hit:not(:hover, :focus-within) { border-radius: 0; clip-path: inset(0 8px); }
 /* Two panels beside each other are narrow: what a row says takes a second line there, it is not cut off. */
 body.staff-page :is(#growth, #older-engine) .set-row > summary > .crm-summary { overflow: visible; white-space: normal; }
-/* A wide screen puts two panels beside each other. The leads board takes the whole width, so the channels stand beside the calls above it. */
-body.staff-page #growth.is-active { grid-auto-flow: row dense; }
+/* A wide screen puts two panels beside each other. The leads board takes the whole width, so the emails and the channels stand beside the calls above it; an email to the team that is being written does too. */
+body.staff-page :is(#growth, #team).is-active { grid-auto-flow: row dense; }
 body.staff-page .portal-panel table { background: none; } /* no box of its own: the panel is the box */
 /* What a panel answers has the same blue everywhere, also when it stands straight under the title of the panel. */
 body.staff-page .portal-panel > .portal-feedback:not([data-error]) { color: var(--blue-dark); }
@@ -137,9 +137,8 @@ body.staff-page .s-opens :is(.is-yes, .is-some) { font-weight: 650; }
   body.staff-page .s-opens td::before { content: attr(data-label); display: block; color: var(--d-ink-2); font-size: 12px; font-weight: 500; }
 }
 /* See Operations as: the choice under the table, and the bar while it is on. The other bars and messages at the foot stand above it. */
-body.staff-page .s-see-as { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+body.staff-page .s-see-as { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 4px 0 10px; }
 body.staff-page .s-see-as > p { flex: 1 1 320px; margin: 0; color: var(--muted); font-size: 14px; }
-body.staff-page .s-see-as strong { display: block; color: var(--ink); font-size: 14.5px; }
 body.staff-page .s-see-as > .portal-actions { margin: 0; }
 body.staff-page .s-see-bar { z-index: 31; flex-wrap: nowrap; }
 body.staff-page.is-seeing .s-view.is-active { padding-bottom: 96px; }

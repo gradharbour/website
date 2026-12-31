@@ -24,7 +24,7 @@ const WATCH = `globalThis.moved = []; const nameOf = (node) => { const one = nod
 const settled = 'new Promise((done) => setTimeout(() => { const all = moved; moved = []; done(all); }, 120))';
 const names = { active: "[...document.querySelectorAll('.s-view.is-active')].map((one) => one.id + (one.classList.contains('is-coming') ? ' comes' : '')).join(', ')", marked: "document.querySelector('#staff-tabs a[aria-current]')?.hash.slice(1)" };
 const moves = async (view) => { const all = await view.run(settled), sum = all.reduce((n, one) => n + one.value, 0); return sum < 0.01 ? '' : sum.toFixed(3) + ': ' + all.map((one) => one.what).join(' | '); };
-const go = async (view, page) => { await view.run(`location.hash = '#${page}'; 1`); await view.until(`${names.active} === '${page}'`, page); await view.quiet(); };
+const go = async (view, page) => { await view.run(`location.hash = '#${page}'; 1`); await view.until(`${names.active} === '${page}' && !document.querySelector('.is-filling')`, page); await view.quiet(); };
 
 for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 }, '28px'], ['a phone', { width: 390, height: 844, phone: true }, '24px']]) {
   const view = await browser.open('owner', '/staff', size);

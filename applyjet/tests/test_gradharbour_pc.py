@@ -220,7 +220,7 @@ class Alone(unittest.TestCase):
             for _ in range(3):
                 box.beat()
             opened.assert_called_once_with("window")
-            self.assertTrue(pc.Computer().state["filled"] == first, "and it is known after a new start")
+            self.assertTrue(pc.Computer().state["filled"] == first, "and it is known in the next program")
             said["fill"] = second
             with pc.lock(box.home / "window.lock") as mine:
                 self.assertTrue(mine)
@@ -235,6 +235,18 @@ class Alone(unittest.TestCase):
                 said["fill"] = "2026-12-31T11:00:00.000Z"
                 box.beat()                                       # no Chrome: no window, and the work goes on
             self.assertEqual(opened.call_count, 2)
+            # The computer was switched off with a form that had not begun: it gets its window again. A newer program that took over (wait) opens nothing twice.
+            for wait, opens in ((60, 2), (0, 3)):
+                again = pc.Computer()
+
+                def turn(one=again):
+                    one.beat()
+                    one.quitting = True
+                    return 0
+                again.ask, again.turn = box.ask, turn
+                with unittest.mock.patch.object(pc, "icon"), unittest.mock.patch.object(again, "leftovers"), unittest.mock.patch.object(again, "wait"):
+                    again.run(wait)
+                self.assertEqual(opened.call_count, opens)
 
     def test_update_later(self):
         """an update that broke off is tried again the same day. Only a program that does not start waits for the next one"""

@@ -1104,6 +1104,11 @@ assert.equal((await put('templates', { items: [{ ...items[0], body: 'Hi {name}, 
 const channels = await call('/api/staff/crm/channels', { headers: owner });
 assert(channels.channels.some((row) => row.source === 'linkedin' && row.label === 'LinkedIn' && row.total >= 2));
 assert(channels.channels.some((row) => row.source === 'facebook' && row.fitChecks === 1));
+// Names of old forms that are no channel are one line together, and no form is lost.
+sql.exec("UPDATE public_enquiries SET source = 'old-' || source WHERE source IN ('linkedin', 'facebook')");
+const joined = (await call('/api/staff/crm/channels', { headers: owner })).channels, forms = (list) => list.reduce((sum, row) => sum + row.total, 0);
+assert.deepEqual([joined.filter((row) => row.label === 'Not recorded').length, forms(joined)], [1, forms(channels.channels)]);
+sql.exec("UPDATE public_enquiries SET source = substr(source, 5) WHERE source LIKE 'old-%'");
 assert.deepEqual((await call('/api/staff/crm/channels?from=2021-01-01&to=2021-01-02', { headers: owner })).channels, []);
 await call('/api/staff/crm/channels', { headers: bookingStaff }, 403);
 await call('/api/staff/crm/channels?to=2021-13-01', { headers: owner }, 422);

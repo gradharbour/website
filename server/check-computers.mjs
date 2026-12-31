@@ -375,8 +375,12 @@ at$('computers').hidden = false;
 page.show('team');
 await page.modules.staffComputers.openComputers();
 await page.until(() => at$('computer-now').textContent.startsWith('No computer is on'), 'the words when nothing works');
+// What is rarely needed stands behind the three dots of a line.
+const rowOf = (name) => at$('computer-list').children.find((row) => row.textContent.startsWith(name));
+const menuOf = (name) => { const menu = rowOf(name).querySelector('.cd-pop'); menu.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState: 'open' })); return menu; };
 // Who has none, or one that is not connected, gets the steps by email.
-assert.match(at$('computer-list').textContent, /Race Not seen yet.*Email me the steps/s);
+assert.match(rowOf('Race').textContent, /Race Not seen yet/);
+assert.deepEqual(menuOf('Race').children.map((one) => one.textContent), ['Rename', 'Email me the steps', 'Remove']);
 put("UPDATE agent_keys SET revoked_at = ? WHERE label = 'Race'", minutes(0));
 await page.modules.staffComputers.openComputers();
 assert.match(at$('computer-list').textContent, /Your computer Not connected yet.*The email says how to connect one/s);
@@ -410,7 +414,7 @@ await page.until(() => /Office is added and works/.test(page.document.body.textC
 assert.equal(stepsNow(), 'good good good good good good good good good');
 assert(!at$('computer-list').textContent.includes('New Windows computer'));
 assert.match(at$('computer-list').textContent, /Office.*It waits for work.*Yours · Windows/s);
-page.button('Remove', at$('computer-list').children.find((row) => row.textContent.startsWith('Office'))).click();
+page.button('Remove', menuOf('Office')).click();
 await page.until(() => at$('computer-feedback').textContent === 'Office is removed.', 'it is taken away');
 // What stops a computer and when it goes on are two sentences.
 put("UPDATE agent_keys SET last_seen_at = ?, problem_json = ? WHERE name = 'owner-desk-pc-2'", minutes(0), JSON.stringify(limit));

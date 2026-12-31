@@ -36,7 +36,7 @@ Under Team, Team access, each person has one choice, **Access**: Admin, Applicat
 
 **What each access opens** under the list is one table, folded: every permission in plain words, and Yes, Some or No for each access. The server makes it from the same list it checks every request with (`ROLE_CAN`, `RIGHT_NAMES` and `accessOpens` in `server/staff.mjs`), so it can not say something else. A new permission needs a plain name there; `check-staff-levels` stops without one.
 
-**See Operations as** (owners, under the same table) opens the pages as Admin, Applications or Bookings sees them. A bar at the bottom says so, with **Back to your own**. The choice belongs to that one browser tab. The server answers with the rights of that access and refuses every change, so nothing is saved, and a line of the bell stays new; opening a customer's CV is still written to the activity log. The work shown is the owner's own, not that of a teammate.
+**See Operations as someone with less access** (owners, a line to open under the same table) opens the pages as Admin, Applications or Bookings sees them. A bar at the bottom says so, with **Back to your own**. The choice belongs to that one browser tab. The server answers with the rights of that access and refuses every change, so nothing is saved, and a line of the bell stays new; opening a customer's CV is still written to the activity log. The work shown is the owner's own, not that of a teammate.
 
 `check-staff-levels` asks for every address with every access, and `check-staff-pages` opens every page as each of them in a real browser.
 

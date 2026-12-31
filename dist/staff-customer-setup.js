@@ -45,7 +45,8 @@ const MODE = { active: ['Applications on', 'good'], paused: ['Paused', 'warn'], 
 
 export function detailsTab(pane) {
   // The facts say how they stand on their line. Without them the rest of the tab is here all the same.
-  return [later(() => Promise.all([pane.ask('details-checklist'), pane.ask('application-service'), pane.ask('facts').catch(() => null)]), ([list, service, known]) => details(pane, list, service, known), 'the details')];
+  // Whoever is led to the facts sees them as they are now: a run may have written something since this window was opened.
+  return [later(() => Promise.all([pane.ask('details-checklist'), pane.ask('application-service'), pane[pane.options.part === FACTS ? 'again' : 'ask']('facts').catch(() => null)]), ([list, service, known]) => details(pane, list, service, known), 'the details')];
 }
 
 function details(pane, list, service, known) {
@@ -214,24 +215,52 @@ function factsFold(pane, known) {
   }, 'the facts'), { open: asked });
   return box;
 }
+// The words go on a line of their own under the skills, where the CV may use them. A text without that part gets one.
+export function withWords(text, words) {
+  const lines = text.trimEnd().split('\n'), line = '- ' + words.join(', '), start = lines.findIndex((one) => /^##\s.*\bskills?\b/i.test(one));
+  if (start < 0) return [...lines, '', '## Skills', line].join('\n');
+  let end = lines.findIndex((one, index) => index > start && /^##?\s/.test(one));
+  if (end < 0) end = lines.length;
+  while (end > start + 1 && !lines[end - 1].trim()) end -= 1;
+  return [...lines.slice(0, end), line, ...lines.slice(end)].join('\n');
+}
+// Skills that adverts ask for and no fact proves (asked: engineFactsAsked in server/engine-staff.mjs). Somebody presses the ones that are true, and nothing else goes in.
+function wordsPart(asked, add) {
+  const chosen = new Set();
+  const press = act('Choose what is true', async () => {
+    press.disabled = true;
+    try { await add([...chosen]); } catch (error) { said.textContent = error.message; said.toggleAttribute('data-error', true); press.disabled = false; }
+  }, { class: 'button primary compact', 'data-words': '', disabled: true });
+  const said = el('p', { class: 'cd-said', role: 'status' });
+  const button = ({ word, roles }) => {
+    const one = el('button', { type: 'button', class: 'cd-word', 'aria-pressed': 'false', 'aria-label': word + ', ' + plural(roles, 'job'), onclick: () => {
+      if (!chosen.delete(word)) chosen.add(word);
+      one.setAttribute('aria-pressed', String(chosen.has(word)));
+      press.disabled = !chosen.size;
+      press.textContent = chosen.size ? 'Add ' + plural(chosen.size, 'true skill') : 'Choose what is true';
+    } }, el('span', { text: word }), roles > 1 ? el('small', { text: String(roles) }) : null);
+    return one;
+  };
+  return part('Adverts ask for this', note('No fact says these yet, so the jobs wait: their CV would stay under 85. Press only what this person has really done. The number says how many jobs ask for it.'),
+    el('div', { class: 'cd-words', role: 'group', 'aria-label': 'Skills that adverts ask for' }, asked.map(button)), el('div', { class: 'cd-ws-actions' }, press), said);
+}
 function factsView(pane, page) {
-  const { state, version, cv, open, draft, confirmed } = page, check = state === 'check';
+  const { state, version, cv, open, asked = [], draft, confirmed } = page, check = state === 'check';
   // Written here and refused, because the facts changed meanwhile: it stands in the box again, beside the new text.
   const written = pane.written;
   pane.written = null;
-  const save = async (text, confirm) => {
-    let told = confirm ? 'Confirmed. The next CV is written from these facts.' : 'Saved as the draft. Read it, then confirm it.', wrong = false;
+  const save = async (text, confirm, added = false) => {
+    let told = added ? 'Added. The jobs that waited for it are tried again with the next run.' : confirm ? 'Confirmed. The next CV is written from these facts.' : 'Saved as the draft. Read it, then confirm it.', wrong = false;
     try {
       const { goesOn } = await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } });
-      if (goesOn) told = 'Confirmed. The next free computer goes on with this customer now.';
+      if (goesOn) told = (added ? 'Added' : 'Confirmed') + '. The next free computer goes on with this customer now.';
     }
     catch (error) {
       if (error.status !== 409) throw error; // the text stays where it is, with the reason under it
       [told, wrong] = [error.message + (confirm ? '' : ' Yours is still in the box below.'), true];
       if (!confirm) pane.written = text;
     }
-    await pane.again('facts');
-    pane.go('details', { part: FACTS });
+    pane.go('details', { part: FACTS }); // and it asks for them anew
     pane.say(told, wrong);
     pane.changed();
   };
@@ -252,6 +281,8 @@ function factsView(pane, page) {
     check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Settle these lines first, under "Change the text":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : null,
     check || confirmed ? el('div', { class: 'cd-fact-pair' }, check ? factsText('Draft', draft, confirmed, 'From ' + when(draft.at)) : null, confirmed ? factsText('Confirmed', confirmed, check ? draft : null, when(confirmed.at) + ' by ' + confirmed.by) : null) : null,
     check ? el('div', { class: 'cd-ws-actions' }, press) : null,
+    // What is confirmed stays confirmed. A draft is still to be read, so the words go into the draft.
+    asked.length && (check || confirmed) ? wordsPart(asked, (words) => save(withWords((check ? draft : confirmed).text, words), !check, !check)) : null,
     fold(check || confirmed ? 'Change the text' : 'Write the facts yourself', '', change, { open: written != null }),
   ].flat().filter(Boolean);
 }

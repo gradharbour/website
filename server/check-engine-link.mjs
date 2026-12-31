@@ -941,7 +941,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   const C = { candidateId: 'cara', email: 'cara@example.com' };
   const path = '/api/staff/candidates/cara/facts';
   const save = (data, status, who = mate) => staff(path, { method: 'PUT', who, data }, status);
-  assert.deepEqual(await staff(path), { state: 'none', version: 0, cv: { id: 'cv-cara', filename: 'cv.pdf', createdAt: (await staff(path)).cv.createdAt }, open: [], draft: null, confirmed: null });
+  assert.deepEqual(await staff(path), { state: 'none', version: 0, cv: { id: 'cv-cara', filename: 'cv.pdf', createdAt: (await staff(path)).cv.createdAt }, open: [], asked: [], draft: null, confirmed: null });
   await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size: to be confirmed', cvId: 'cv-cara' } }, 201);
   const page = await staff(path);
   assert(calls <= 4, 'facts: ' + calls);
@@ -983,6 +983,27 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
     }
     put("DELETE FROM engine_orders WHERE candidate_id = 'cara'");
     put("UPDATE customer_facts SET draft_text = ?, draft_at = ?, confirmed_text = ?, confirmed_at = ?, confirmed_by = ?, version = ? WHERE candidate_id = 'cara'", kept.draft_text, kept.draft_at, kept.confirmed_text, kept.confirmed_at, kept.confirmed_by, kept.version);
+  }
+  // The facts are too thin for some adverts, and the runs said which skills are missing: they stand together, the ones that most roles ask for first. What the facts say
+  // already, a role that is over and one that has its CV do not count. Adding a true one lets the work go on at once.
+  {
+    assert((await readFile(new URL('../applyjet/gradharbour/truth.py', import.meta.url), 'utf8')).includes('is the lowest. Confirm what is true: "'), 'the program says it in these words, and the page reads the skills after them');
+    const wait = (id, words) => ({ kind: 'fact', matchId: id, text: 'The facts are too thin for this advert: it can reach 71 on ATS Hound, 85 is the lowest. Confirm what is true: ' + words });
+    for (const id of ['t-1', 't-2', 't-over']) put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, closed_at) VALUES (?, 'cara', ?, 'Analyst', 'Dublin', ?, '', 'pending', ?, ?)", id, id, job(id), minutes(-600), id === 't-over' ? minutes(-5) : null);
+    const run = (id, minute, waits) => put("INSERT INTO engine_runs (id, candidate_id, agent, state, waits_json, started_at, beat_at, finished_at) VALUES (?, 'cara', 'desk-1', 'done', ?, ?, ?, ?)", id, JSON.stringify(waits), minutes(minute), minutes(minute), minutes(minute));
+    run('r-thin-0001', -90, [wait('t-1', 'Kafka, an old word')]);
+    run('r-thin-0002', -80, [wait('t-1', 'Power BI, C++, Acme'), wait('t-2', 'power BI, dbt'), wait('t-over', 'COBOL'), { kind: 'login', matchId: 't-2', text: 'x' }]);
+    const page = await staff(path);
+    assert(calls <= 4, 'facts: ' + calls);
+    assert.deepEqual(page.asked, [{ word: 'power BI', roles: 2 }, { word: 'C++', roles: 1 }, { word: 'dbt', roles: 1 }].map((one) => ({ ...one, word: one.word === 'power BI' ? page.asked[0].word : one.word })));
+    assert.equal(page.asked[0].word.toLowerCase(), 'power bi');
+    const kept = get("SELECT * FROM customer_facts WHERE candidate_id = 'cara'");
+    const other = await save({ version: page.version, text: page.confirmed.text + '\n\n## Skills\n- reading', confirm: true });
+    assert.deepEqual([other.goesOn, other.asked.length], [undefined, 3], 'nothing that a role waited for');
+    const helped = await save({ version: other.version, text: other.confirmed.text + '\n- C++, Power BI', confirm: true });
+    assert.deepEqual([helped.goesOn, helped.asked, runs().length], [true, [{ word: 'dbt', roles: 1 }], 1]);
+    put("DELETE FROM engine_orders WHERE candidate_id = 'cara'"); put("DELETE FROM engine_runs WHERE id LIKE 'r-thin-%'"); put("DELETE FROM matches WHERE id LIKE 't-%' AND candidate_id = 'cara'");
+    put("UPDATE customer_facts SET confirmed_text = ?, confirmed_at = ?, confirmed_by = ?, version = ? WHERE candidate_id = 'cara'", kept.confirmed_text, kept.confirmed_at, kept.confirmed_by, kept.version);
   }
   // The tool sends the same draft again: nothing new to check. The other customer never sees any of it.
   assert.equal((await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size: to be confirmed', cvId: 'cv-cara' } })).state, 'duplicate');

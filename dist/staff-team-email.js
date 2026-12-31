@@ -126,7 +126,8 @@ function start() {
 async function read() {
   team = await api(ROUTE);
   open.disabled = false;
-  sentBox.replaceChildren(...(team.sent.length ? team.sent.map(({ at, by, subject, people: count }) => el('li', {}, el('b', { text: subject }), el('span', { text: shortWhen(at) + ' to ' + many(count) + ', by ' + workName(by) }))) : [el('li', { class: 'is-empty', text: 'Nothing was sent yet.' })]));
+  sentBox.replaceChildren(...team.sent.map(({ at, by, subject, people: count }) => el('li', {}, el('b', { text: subject }), el('span', { text: shortWhen(at) + ' to ' + many(count) + ', by ' + workName(by) }))));
+  sentBox.parentElement.hidden = !team.sent.length;
 }
 export function openTeamEmail() {
   open.addEventListener('click', start);

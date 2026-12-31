@@ -755,6 +755,8 @@ class Computer:
             self.log(f"on, version {self.version()}")
             self.note(pid=os.getpid())
             self.shows = True
+            if not wait:                                         # switched on again, not only a newer program: what was approved and did not begin gets its window
+                self.note(filled=None)
             self.leftovers()
             icon(True)
             pause = 60
