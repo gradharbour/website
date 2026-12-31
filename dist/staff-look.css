@@ -619,17 +619,20 @@ html body.customer-page.dash.staff-page .fw-rest summary { padding-inline: 12px;
 body.staff-page .fw .fq-foot > .cd-ws-sub { flex: 1 1 200px; min-width: 0; }
 body.staff-page .ph { display: grid; gap: 16px; }
 body.staff-page .ph .cd-ws-sub, body.staff-page .ph .cd-said { margin: 0; }
-body.staff-page .ph-steps { display: grid; gap: 6px; margin: 0; padding-left: 20px; font-size: 14.5px; line-height: 1.45; }
+body.staff-page .ph-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; overflow-wrap: anywhere; margin: 0; padding-left: 20px; font-size: 14.5px; line-height: 1.45; }
+body.staff-page #wa-meta { scroll-margin-top: 150px; } /* the title of its box stays in sight */
 body.staff-page .ph > .cd-fold { padding: 2px 16px; }
 body.staff-page .ph-about { min-width: 0; margin: 0; padding: 0; border: 0; }
 body.staff-page .ph-about > legend { margin-bottom: 8px; padding: 0; font-size: 13.5px; font-weight: 600; }
 html body.customer-page.dash.staff-page .ph-about .fq-options > label { flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 8px 14px 8px 10px; font-size: 14px; }
 body.staff-page .ph-about span::before { content: '✓'; display: inline-block; width: 18px; font-weight: 700; opacity: 0; }
 body.staff-page .ph-about :checked + span::before { opacity: 1; }
-@media (max-width: 600px) {
-  body.staff-page .ph-ways > li > .cd-cv-main { flex: 1 1 100px; }
-  html body.customer-page.dash.staff-page .ph-ways .button { padding-inline: 12px; }
-}
+/* The buttons stay beside the words, which take a second line where there is little room. What a press did stands under them. */
+body.staff-page .ph-ways > li > .cd-cv-main { flex: 1 1 100px; }
+body.staff-page .ph-ways > li > .cd-said { flex: 1 1 100%; }
+body.staff-page .ph .ph-about > .cd-said { margin-top: 8px; }
+body.staff-page .ph > .cd-fold > .cd-said { margin-bottom: 14px; }
+@media (max-width: 600px) { html body.customer-page.dash.staff-page .ph-ways .button { padding-inline: 12px; } }
 body.staff-page .ph-bot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; margin: 10px 0; }
 body.staff-page .ph-bot label { grid-column: 1 / -1; font-size: 13.5px; font-weight: 600; }
 body.staff-page .ph-bot input { min-width: 0; min-height: 44px; margin: 0; }

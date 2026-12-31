@@ -393,11 +393,19 @@ await hear(chat('/stop'), SECRET, 403); assert.deepEqual((await push('GET')).tel
 // ---------- WhatsApp to the owner, once the company number is connected ----------
 Object.assign(env, { WHATSAPP_TOKEN: 'w'.repeat(40), WHATSAPP_PHONE_NUMBER_ID: '123456' });
 reset(); await tell([]); assert.equal(pushes.filter(({ url }) => url.includes('graph.facebook')).length, 0, 'no number, no message');
-const owned = JSON.parse(one("SELECT value FROM crm_settings WHERE key = 'applydesk'").value); run("UPDATE crm_settings SET value = ? WHERE key = 'applydesk'", JSON.stringify({ ...owned, ownerWhatsapp: '+353850000001' }));
+const owned = JSON.parse(one("SELECT value FROM crm_settings WHERE key = 'applydesk'").value);
+// The number is put in where all the ways are, by an owner. Whatever else stands in these settings stays as it is.
+assert.deepEqual((await push('GET')).whatsapp, { to: null }); assert.equal((await push('GET', '', undefined, 'anna')).whatsapp, undefined);
+await push('PUT', '/whatsapp', { number: '+353850000001' }, 'anna', 403); for (const number of ['12', 5, null, undefined]) await push('PUT', '/whatsapp', { number }, 'olga', 422);
+assert.deepEqual(await push('PUT', '/whatsapp', { number: '085 000 0001' }), { to: '+353 85 000 0001' }); assert.deepEqual((await push('GET')).whatsapp, { to: '+353 85 000 0001' });
+assert.deepEqual(JSON.parse(one("SELECT value FROM crm_settings WHERE key = 'applydesk'").value), { ...owned, ownerWhatsapp: '+353850000001' });
+pushes.length = 0; assert.deepEqual([await push('POST', '/test', { way: 'whatsapp' }), await push('POST', '/test', { way: 'whatsapp' }, 'anna')], [{ sent: 1 }, { sent: 0 }]);
+assert.match(JSON.parse(pushes.find(({ url }) => url.includes('graph.facebook')).body).text.body, /^A test from GradHarbour/);
 reset(); await tell([]);
 const whats = pushes.filter(({ url }) => url.includes('graph.facebook')).map(({ body }) => JSON.parse(body));
 assert.deepEqual([whats.length, whats[0]?.to, whats[0]?.text.body.split('\n')[0]], [1, '353850000001', 'Company a-1: the page asks whether you are human.']); assert.match(whats[0].text.body, /\?live=/);
-delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID; run("UPDATE crm_settings SET value = ? WHERE key = 'applydesk'", JSON.stringify(owned));
+assert.deepEqual(await push('PUT', '/whatsapp', { number: '' }), { to: null }); reset(); await tell([]); assert.equal(pushes.filter(({ url }) => url.includes('graph.facebook')).length, 0, 'taken away: no message');
+delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID; assert.equal((await push('GET')).whatsapp, null); run("UPDATE crm_settings SET value = ? WHERE key = 'applydesk'", JSON.stringify(owned));
 await tell(real({ state: 'ready', note: 'Filled in. Read it, then press Submit yourself' })); reset();
 gone.add(PHONE); run("UPDATE booking_access SET enabled = 0 WHERE email = 'anna@example.com'");
 reset(); await tell([]);

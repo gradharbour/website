@@ -3,6 +3,8 @@
 //   pulled    something round that is far taller than a line: its row has pulled it out of shape
 //   cut       words that are longer than their button, tab or title and end without "…"
 //   edge      words that touch the edge of the coloured box they stand in
+//   words     what a program says and no person: [object Object], undefined, NaN, null
+//   over      words that run over the edge of the panel or window they stand in, or over the edge of the screen, where nothing scrolls sideways
 //   covered   two things to press that lie on each other, or a button on the word that says how something stands
 //   outside   something to press that stands beyond the edge of the window, where nothing scrolls sideways
 //   squeezed  a panel so thin that nobody can read it, because its neighbours took the room
@@ -21,6 +23,7 @@ export const faultsOf = (page) => `(() => {
     return { one, left, right, top, bottom, lost }; };
   const press = [...root.querySelectorAll('button, a.button, select, input:not([type=hidden]), summary, textarea')].filter(seen);
   for (const one of [...press, ...root.querySelectorAll('.d-chip, .badge')].filter(seen)) if (one.offsetHeight > 56 && one.tagName !== 'TEXTAREA' && parseFloat(getComputedStyle(one).borderTopLeftRadius) >= one.offsetHeight / 3) said.push(name(one) + ' is pulled out of shape: ' + one.offsetWidth + ' by ' + one.offsetHeight);
+  const PANEL = '.portal-panel, .d-card, .lk-folds, .s-band', FRAME = PANEL + ', .d-sheet, dialog';
   const HOLDS = 'button, a.button, [role=tab], .d-chip, h2, h3, th', texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   // The box with a colour of its own and round corners that words stand in.
   const filled = new Map(), fillOf = (one) => {
@@ -29,6 +32,17 @@ export const faultsOf = (page) => `(() => {
     return filled.get(one);
   };
   for (let text; (text = texts.nextNode());) {
+    if (/\\[object |\\b(?:undefined|NaN|null)\\b/.test(text.data) && seen(text.parentElement)) said.push('"' + text.data.trim().slice(0, 40) + '" is no word that a person writes');
+    const frame = text.data.trim() && seen(text.parentElement) ? text.parentElement.closest(FRAME) : null;
+    if (frame && !/auto|scroll/.test(getComputedStyle(frame).overflowX)) { // a box that slides itself shows the rest when it slides
+      let one = text.parentElement;
+      while (one !== frame && getComputedStyle(one).overflowX === 'visible' && !/absolute|fixed/.test(getComputedStyle(one).position)) one = one.parentElement;
+      let slides = false; // a row of boxes that slides sideways: what stands beyond the screen comes into reach
+      for (let box = frame; box && !slides; box = box.parentElement) slides = /auto|scroll/.test(getComputedStyle(box).overflowX);
+      const range = document.createRange(); range.selectNodeContents(text);
+      const words = range.getBoundingClientRect(), edge = frame.getBoundingClientRect(), right = slides ? edge.right : Math.min(edge.right, innerWidth), left = slides ? edge.left : Math.max(edge.left, 0);
+      if (one === frame && words.width >= 1 && (words.right > right + 1 || words.left < left - 1)) said.push('"' + text.data.trim().slice(0, 40) + '" runs over the edge of its box');
+    }
     const fill = text.data.trim() && seen(text.parentElement) ? fillOf(text.parentElement) : null;
     if (fill) {
       const range = document.createRange(); range.selectNodeContents(text);
@@ -53,7 +67,7 @@ export const faultsOf = (page) => `(() => {
       && ![a.one, b.one].some((one) => one.matches('input[type=checkbox], input[type=radio], input[type=file]') || one.closest('.is-sticky'))) said.push(name(a.one) + ' and ' + name(b.one) + ' lie on each other');
   }
   // The panels as one sees them: a box in a box belongs to the outer one. What a box ends with is the lowest thing in it that has words, a line or a colour of its own.
-  const panels = [...root.querySelectorAll('.portal-panel, .d-card, .lk-folds, .s-band')].filter((one) => seen(one) && getComputedStyle(one).position !== 'fixed' && !one.parentElement.closest('.portal-panel, .d-card, .lk-folds, .s-band')).map((one) => ({ one, at: one.getBoundingClientRect() }));
+  const panels = [...root.querySelectorAll(PANEL)].filter((one) => seen(one) && getComputedStyle(one).position !== 'fixed' && !one.parentElement.closest(PANEL)).map((one) => ({ one, at: one.getBoundingClientRect() }));
   const called = (one) => name(one.querySelector('h2, h3') || one);
   for (const { one, at } of panels) {
     if (at.width < ${THIN}) said.push(called(one) + ' is squeezed to ' + Math.round(at.width) + ' points');

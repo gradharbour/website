@@ -38,7 +38,8 @@ fallback when no number is saved. It is kept nowhere else: no page or script hol
 
 ## Connecting to Meta (Deepak does these steps)
 
-Nothing is sent or received until these are set. Replies are kept in Operations as "Not sent" until then.
+Nothing is sent or received until these are set. Replies are kept in Operations as "Not sent" until then. An owner reads the same steps in Operations > WhatsApp > Number and assistant > **Connect the number at Meta**; the
+secrets can also be added in Cloudflare's dashboard: Workers & Pages > `www` > Settings > Variables and Secrets.
 
 1. In Meta Business Suite, create a WhatsApp Business app and add the number. A number used in the WhatsApp or
    WhatsApp Business phone app must be removed from it first (export its chats; this cannot be undone).
