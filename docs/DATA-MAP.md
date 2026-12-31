@@ -1309,7 +1309,7 @@ What an employer said about an application, as a short entry. Read from the cust
 
 ### role_adverts
 
-The text of the advert, as it was when the CV was written. Only the team sees it. It is left out of the backups.
+The text of the advert, as it was when the CV was written, or as a person of the team pasted it. Only the team sees it. It is left out of the backups.
 
 - One row: one role whose advert was sent.
 - Personal data: no.
@@ -1320,7 +1320,7 @@ The text of the advert, as it was when the CV was written. Only the team sees it
 | --- | --- | --- | --- |
 | `match_id` | text, key | yes | The role. Points to [matches](#matches).id. |
 | `body` | text | yes | The text, up to 60,000 letters. |
-| `agent` | text | yes | The agent that sent it. |
+| `agent` | text | yes | The agent that sent it, or the email of the person of the team who pasted it. |
 | `read_at` | text | yes | When the advert was read. |
 
 ### role_notes

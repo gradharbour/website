@@ -104,6 +104,13 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
     await listWaits;
     return list;
   }
+  if (url.pathname === '/api/staff/engine/orders') {
+    const { matchId } = JSON.parse(body), one = everything.find((item) => item.matchId === matchId);
+    if (one.noOrder) return answer({ asked: [], refused: [{ customer: 'c-1', code: 'paused', why: 'The team paused this customer.' }] });
+    one.left = { kind: 'asked', text: '' };
+    return answer({ asked: [{ customer: 'c-1', id: 1 }], refused: [] }, 201);
+  }
+  if (method === 'PUT' && url.pathname.endsWith('/advert')) { Object.assign(everything.find((item) => item.matchId === url.pathname.split('/')[4]), { reason: null, left: undefined }); return answer({ advert: { readAt: '2026-12-31T00:00:00.000Z', size: 9 } }, 201); }
   if (url.pathname.startsWith('/api/staff/roles/')) return answer({ role: { id: 'code' }, why: { verdict: 'Good fit', sure: 'high', real: 'yes', missing: ['SAP'], first: ['Excel'], reasons: [{ need: 'Reports', fit: 'strong', proof: 'Three years' }] }, advert: null, links: [],
     entries: [{ at: '2026-12-22T10:00:00.000Z', day: '2026-12-22', timed: true, topic: 'Jobs', kind: '', title: 'Role found', text: '', who: '', ref: null }], before: null });
   const [, id, verb] = /^\/api\/staff\/apply-queue\/([^/]+)(?:\/([a-z]+))?/.exec(url.pathname) || [];
@@ -525,6 +532,39 @@ await qa('a role whose CV waits for the facts leads there', async () => {
   await press('no-facts', 'Confirm the facts');
   assert.deepEqual(opened, [{ id: 'c-1', tab: 'details', part: 'Facts for the CV' }]);
   everything.splice(-2); await refresh(); await showState('needs-person');
+});
+await qa('a role without a CV says why, and its first button is the cure', async () => {
+  const opened = []; page.addEventListener('gh:open-customer', (event) => opened.push(event.detail.part));
+  const wall = 'unreadable: a program can\'t read the page of this advert', advert = 'You build reports for the finance team every week. '.repeat(8);
+  everything.push(make('thin', 'ready-to-decide', { left: { kind: 'fact', text: 'The facts are too thin for this advert: it can reach 69 on ATS Hound, 85 is the lowest.' } }), make('poor', 'ready-to-decide', { left: { kind: 'cv', text: 'The CV failed our checks 5 times' } }),
+    make('wall', 'ready-to-decide', { reason: 'unreadable', left: { kind: 'form', text: wall } }), make('wall-old', 'ready-to-decide', { reason: 'unreadable', noOrder: true }), make('being-written', 'ready-to-decide', { left: { kind: 'asked', text: '' } }));
+  await refresh(); await showState('ready-to-decide');
+  assert.deepEqual(['thin', 'poor', 'wall', 'wall-old', 'being-written'].map((id) => [names(id)[0], row(id).querySelector('.aq-side').querySelector('.cd-ws-sub').textContent]), [
+    ['Add true skills', 'No tailored CV yet: the confirmed facts reach 69 of 85'], ['Write it again', 'No tailored CV yet: no version passed our checks'], ['Paste the advert', 'No tailored CV yet: no program can read the advert'],
+    ['Paste the advert', 'No tailored CV yet: no program can read the advert'], ['Add the CV', 'No tailored CV yet: a computer of the team writes it']]);
+  assert.equal(row('being-written').querySelectorAll('.primary').length, 0, 'nothing to press while it is written');
+  for (const id of ['thin', 'poor', 'wall']) assert.equal(row(id).querySelectorAll('.primary').length, 1, 'one main button: ' + id);
+  await press('thin', 'Add true skills');
+  assert.deepEqual(opened, ['Facts for the CV']);
+  sentToServer = [];
+  await press('poor', 'Write it again');
+  assert.deepEqual([sentToServer[0], status()], ['POST /api/staff/engine/orders {"kind":"cv","customers":["c-1"],"matchId":"poor"}', 'Asked. The next computer of the team that is on writes the CV.']);
+  assert.match(row('poor').textContent, /a computer of the team writes it/);
+  // The advert is pasted: too little is said at once and not sent, and then the CV is asked for.
+  await press('wall', 'Paste the advert');
+  sentToServer = [];
+  const paste = async (id, text) => { form(id).querySelector('textarea').value = text; await form(id).fire('submit'); await settle(); };
+  await paste('wall', '');
+  assert.match(status(), /Paste the text of the advert first/);
+  await paste('wall', 'You build reports.');
+  assert.deepEqual([sentToServer, status()], [[], 'This is not the whole advert: it has only 3 words. Copy all of it.']);
+  await paste('wall', advert);
+  assert.deepEqual([sentToServer.slice(0, 2).map((line) => line.slice(0, 60)), status()], [['PUT /api/staff/roles/wall/advert ' + JSON.stringify({ text: advert }).slice(0, 27), 'POST /api/staff/engine/orders {"kind":"cv","customers":["c-1"],"matchId":"wall"}'.slice(0, 60)], 'Saved. The next computer of the team that is on writes the CV.']);
+  assert.ok(!form('wall') && !names('wall').includes('Paste the advert'), 'the box is gone');
+  await press('wall-old', 'Paste the advert');
+  await paste('wall-old', advert);
+  assert.equal(status(), 'The advert is saved. The CV is not asked for yet: The team paused this customer.');
+  everything.splice(-5); await refresh(); await showState('needs-person');
 });
 await qa('ticks and one Decline for many, with a reason; what stays says why', async () => {
   const ready = { cvId: 'cv-9' };

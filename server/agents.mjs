@@ -948,7 +948,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
   if (person.deleting) return json({ person: summary, knowledgeVersion: await knowledgeVersion({ ...env, DB: db }) });
-  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules, templates] = await Promise.all([
+  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules, templates, adverts] = await Promise.all([
     knowledgeVersion({ ...env, DB: db }),
     all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
@@ -968,11 +968,13 @@ async function agentContext(request, env, candidateId, since = null) {
       FROM (SELECT waits_json, settings_rev AS rev, started_at AS at FROM engine_runs WHERE candidate_id = ? AND state <> 'working' AND waits_json LIKE '%matchId%' ORDER BY started_at DESC LIMIT 60) e, json_each(e.waits_json) w
       WHERE w.value ->> 'kind' IN ('form', 'login', 'cv', 'fact') GROUP BY 1`, person.candidateId)),
     all(stmt(db, WRITER_RULES_SQL)), cvTemplatesOf(db, person.candidateId),
+    all(stmt(db, `SELECT d.match_id AS id, d.read_at AS at, ${ADVERT_PASTED()} AS pasted FROM matches m JOIN role_adverts d ON d.match_id = m.id WHERE m.candidate_id = ?`, person.candidateId)),
   ]);
   // waitsFor: why the last run left a role without a CV to a person. A computer that keeps nothing reads it here, and does not begin the role again.
-  // When no true CV was good enough, that lasts until the facts or the settings change. waitsApp: the version of the program that gave up.
+  // When no true CV was good enough, that lasts until the facts or the settings change, and all of it until a person pasted the advert. waitsApp: the version of the program that gave up.
   const settingsRev = engineRev(parts, person.services, shared?.updatedAt);
-  const stands = new Map(waits.filter((row) => !['cv', 'fact'].includes(row.kind) || engineCvRev(row.rev) === engineCvRev(settingsRev)).map((row) => [row.id, { waitsFor: row.text, waitsApp: row.app }]));
+  const kept = new Map(adverts.map((row) => [row.id, row]));
+  const stands = new Map(waits.filter((row) => (!['cv', 'fact'].includes(row.kind) || engineCvRev(row.rev) === engineCvRev(settingsRev)) && !(kept.get(row.id)?.pasted && kept.get(row.id).at > row.at)).map((row) => [row.id, { waitsFor: row.text, waitsApp: row.app }]));
   // declineReason: why the team declined a role (audit item 56), so the run ranks similar roles lower. Team-only: never on a customer page.
   const declined = new Map(declines.map((row) => [row.id, row.reason]));
   // form: the answers the customer gave on the service form (city, right to work, visa, sponsorship, phone, notice, pay, roles,
@@ -995,6 +997,8 @@ async function agentContext(request, env, candidateId, since = null) {
     // queue: where the role stands in the team's queue, or null. addedBy: 'tool' for a role an agent brought, else 'team'.
     matches: matches.filter((match) => fresh(match.id)).map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null,
       queue: role.get(match.id)?.queue || null, addedBy: byTool.has(match.id) ? 'tool' : 'team', ...(!match.reviewCvId && stands.has(match.id) ? stands.get(match.id) : {}),
+      // advertAt: the text of its advert is kept here (GET /api/agent/roles/:id/advert). advertBy 'team': a person pasted it, so it counts before the page.
+      ...(kept.has(match.id) ? { advertAt: kept.get(match.id).at, advertBy: kept.get(match.id).pasted ? 'team' : 'tool' } : {}),
       ...(declined.has(match.id) ? { declineReason: declined.get(match.id) } : {}) })) });
 }
 
@@ -1078,6 +1082,7 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
   const advert = pathname.match(/^\/api\/agent\/roles\/([^/]+)\/advert$/);
   if (advert && method === 'PUT') return roleAdvertRoute(request, env, agent, decodePath(advert[1])); // role-timeline.mjs
+  if (advert && method === 'GET') return roleAdvertRead(request, env, url, decodePath(advert[1]));
   const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
   if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   const cvCover = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/cover-letter$/);

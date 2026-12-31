@@ -589,6 +589,14 @@ const summaries = (who) => get('SELECT COUNT(*) AS n FROM applydesk_runs WHERE c
     run('r-aoife-left-1', -500, rev, [{ kind: 'form', matchId: two, text: 'unreadable: an old word' }, { kind: 'login', matchId: one, text: 'an old word' }]);
     run('r-aoife-left-2', -400, rev, [{ kind: 'login', matchId: two, text: 'The form asks for a log-in', app: 'v2' }]);
     assert.deepEqual((await left())[two], ['The form asks for a log-in', 'v2'], 'the newest word counts');
+    // An advert that a person pasted after that: the role is free again, and the tool hears that the text is here. One that a program sent changes nothing.
+    const kept = (agent, minute) => put("INSERT INTO role_adverts (match_id, body, agent, read_at) VALUES (?, 'You bring Excel', ?, ?) ON CONFLICT(match_id) DO UPDATE SET agent = excluded.agent, read_at = excluded.read_at", two, agent, minutes(minute));
+    const about = async () => { const { waitsFor, advertAt, advertBy } = (await file(A)).matches.find((match) => match.id === two); return [Boolean(waitsFor), Boolean(advertAt), advertBy]; };
+    assert.deepEqual(await about(), [true, false, undefined]);
+    kept('desk-1', -10); assert.deepEqual(await about(), [true, true, 'tool']);
+    kept('mate@example.com', -410); assert.deepEqual(await about(), [true, true, 'team'], 'the run looked again after it was pasted');
+    kept('mate@example.com', -10); assert.deepEqual(await about(), [false, true, 'team']);
+    put('DELETE FROM role_adverts');
     put("INSERT INTO applydesk_autopilot (candidate_id, running, version, daily_cap, updated_by, updated_at) VALUES ('aoife', 1, 9, 4, 'x', ?) ON CONFLICT(candidate_id) DO UPDATE SET version = version + 1", minutes(0));
     assert.equal(Object.keys(await left()).length, 2, 'Start and Pause change nothing about a CV');
     put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('aoife', '{\"schedule.min_fit\":71}', 91, 'owner@example.com', ?) ON CONFLICT(candidate_id) DO UPDATE SET version = 91", minutes(0));

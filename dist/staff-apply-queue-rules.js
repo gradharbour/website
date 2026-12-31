@@ -12,6 +12,22 @@ export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked &
 // Why a role needs a person, in short words: for the queue and for My work.
 export const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'New account', code: 'Log-in code', unreadable: 'Page unreadable' };
 
+// Why a role to decide has no CV yet, in a few words, and what a person can do about it. left: what the last run said about it (queueLeft in server/applydesk-autopilot.mjs).
+export function cvMissing(item) {
+  if (item.state !== 'ready-to-decide' || item.cvId) return null;
+  const { kind, text = '' } = item.left || {};
+  if (kind === 'asked') return { why: 'a computer of the team writes it', step: 'wait' };
+  if (item.factsWait) return { why: 'the facts are not confirmed', step: 'facts' };
+  if (item.employerFull) return { why: item.employerFull, step: '' };
+  if (kind === 'fact') { const reach = /it can reach (\d+)/.exec(text)?.[1]; return { why: reach ? 'the confirmed facts reach ' + reach + ' of 85' : 'the confirmed facts are too thin for this advert', step: 'facts' }; }
+  if (kind === 'cv') return { why: 'no version passed our checks', step: 'again', said: text };
+  if (kind === 'form' || kind === 'login' || item.reason === 'unreadable') return { why: 'no program can read the advert', step: 'paste', said: text };
+  return { why: '', step: '' };
+}
+// The advert that a person pasted is whole: with fewer words the server refuses it (ADVERT_LEAST in server/role-timeline.mjs).
+export const ADVERT_LEAST = 60;
+export const wordsOf = (text) => String(text || '').split(/\s+/).filter(Boolean).length;
+
 // Work that is waiting for a person and nobody holds yet.
 export const needsHands = (item) => !item.blocked && !item.takenBy
   && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');

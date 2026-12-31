@@ -1138,14 +1138,14 @@
     },
     "role_adverts": {
       "group": "jobs",
-      "about": "The text of the advert, as it was when the CV was written. Only the team sees it. It is left out of the backups.",
+      "about": "The text of the advert, as it was when the CV was written, or as a person of the team pasted it. Only the team sees it. It is left out of the backups.",
       "row": "one role whose advert was sent",
       "personal": "no",
       "kept": "As long as the role.",
       "columns": {
         "match_id": { "about": "The role.", "link": "matches.id" },
         "body": "The text, up to 60,000 letters.",
-        "agent": "The agent that sent it.",
+        "agent": "The agent that sent it, or the email of the person of the team who pasted it.",
         "read_at": "When the advert was read."
       }
     },

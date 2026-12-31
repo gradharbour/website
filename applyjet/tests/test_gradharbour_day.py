@@ -400,6 +400,40 @@ class Day(hours.Agent):
                                                                           'The page is not the advert, it says "Sign in to continue". Open it in a browser'))
         self.assertEqual(self.push(cid)[0], {})
 
+    def test_pasted_advert(self):
+        """the page lets no program read it, and a person pastes the advert: the CV is written from that text, on this computer and on one that keeps nothing,
+        and the page is not asked for it any more"""
+        cid, = self.customers("p-nora")
+        self.board[:] = [self.advert("Wall Foods", url="https://careers.wall.example/jobs/1", text="")]
+        fake, read = run.tool, []
+
+        def tool(c, name, *words, **how):
+            if words[0] == "jd" and "--from-file" not in words:
+                read.append(words[1])
+                return 1, json.dumps({"ok": False, "wall": "Sign in to continue"})
+            return fake(c, name, *words, **how)
+        with unittest.mock.patch.object(run, "tool", tool):
+            self.go("start")
+            self.assertEqual(self.go("next", cid)["roles"], [])
+            self.go("finish", cid)
+            match = next(m["id"] for m in self.there("p-nora")["matches"] if "wall" in m["url"])
+            self.assertEqual((len(read), self.op("state")["queue"][match]["reason"]), (1, "unreadable"))
+            self.op("paste", match=match, text=hours.AD + "\nThis line stands only in what the person pasted.")
+            self.assertEqual((self.op("state")["queue"][match]["reason"], self.op("state")["queue"][match]["note"]), (None, None))
+            self.op("order", customers=["p-nora"], kind="cv", matchId=match)
+            self.go("start", "--customers", "1")
+            page = self.go("next", cid)
+            self.assertIn("This line stands only in what the person pasted.", page["page"])
+            self.assertNotIn("handoff", {k for k, v in next(d for d in self.folder(cid).values() if d["company"] == "Wall Foods").items() if v})
+            self.assertEqual(len(read), 1, "the page is not asked again")
+            self.go("finish", cid, "--failed", "Stopped by the test", "--cloud")
+            self.assertEqual(self.op("state")["orders"][-1]["state"], "failed")
+
+            self.op("order", customers=["p-nora"], kind="cv", matchId=match)       # nothing of the customer is left on this computer
+            self.go("start", "--customers", "1")
+            self.assertIn("This line stands only in what the person pasted.", self.go("next", cid)["page"])
+            self.assertEqual(len(read), 1)
+
     def test_network_away(self):
         """the network is away for two starts: nothing new begins before the last run has arrived"""
         cid, = self.customers("p-nora")

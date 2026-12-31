@@ -2,10 +2,10 @@
 //   GET    /api/staff/candidates/:id/timeline   ?topic= &before=   the whole customer (only who may read the activity log, staffNeed)
 //   GET    /api/staff/roles/:id                 why the role was chosen, where else it stands, whether its advert is kept, its offer, and its timeline
 //   GET    /api/staff/roles/:id/timeline        ?before=           older entries of the role
-//   GET    /api/staff/roles/:id/advert          the text of the advert
+//   GET    /api/staff/roles/:id/advert          the text of the advert. PUT { text }: a person pastes it, when no program can read the page (roleAdvertPaste)
 //   POST   /api/staff/roles/:id/notes           { note }           a note of the team. DELETE .../notes/:noteId takes one away
 // Everything by day, over all customers, is the activity log (staffActivity in staff.mjs), with the topics and words of this file.
-//   PUT    /api/agent/roles/:id/advert          plain text: the tool keeps the advert it read (roleAdvertRoute)
+//   PUT    /api/agent/roles/:id/advert          plain text: the tool keeps the advert it read (roleAdvertRoute). GET reads what is kept (roleAdvertRead)
 // An answer holds { entries, before }: the entries as dist/timeline.js draws them, and from where the older ones go on (null: that was all).
 // Each table gives its newest TIMELINE_ROWS rows in one batch. A table that has more says up to where it is complete, and the answer ends at
 // the latest of these places, so no entry is missing between two others.
@@ -29,7 +29,7 @@ const TIMELINE_LOG = Object.fromEntries(Object.entries({
 // name who did it, and an update that changed something else than the status or the note is nowhere else.
 const TIMELINE_AGAIN = timelineNames(['Match added', 'Application recorded', 'Past application imported', 'Application submitted by the engine', 'Application emailed to the employer', 'Employer update recorded', 'Support message sent', 'Support reply sent',
   'Tailored CV added', 'Asked the engine', 'Run summary', 'ApplyJet moved a role to Applied', 'Session booked', 'Created task', 'Task moved to', 'Automation: created task', 'ApplyJet: created', 'Hiring contact email sent by hand', 'Outreach email sent', 'Outreach answer read', 'Outreach answer decided', 'Job closed',
-  'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept']);
+  'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept', 'Advert pasted']);
 // Who only looked: with the log-ins, and in no other list.
 const TIMELINE_LOOKS = ['Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Base CV read'];
 const TIMELINE_ALERTS = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
@@ -271,6 +271,7 @@ async function roleTimelineRoute(request, env, url, user) {
     if (request.method === 'DELETE' && noteId) return roleNoteRemove(env, user, role, noteId);
     fail(405, 'Use POST to add a note and DELETE to take one away.');
   }
+  if (what === 'advert' && request.method === 'PUT') return roleAdvertPaste(request, env, user, role);
   if (request.method !== 'GET' || noteId) fail(405, 'Use GET to read this role.');
   const some = applyOnly(roleCan(await operationsRole(env, user))); // "Applications": what is about applying, and no way to other pages
   if (what === 'advert') {
@@ -339,13 +340,45 @@ async function roleNoteRemove(env, user, role, noteId) {
 // The tool sends the text it read once, when it has written the CV, so an interview can be prepared after the advert has closed. It is kept and
 // shown as text only, to the team only. The same text again changes nothing; a new one takes the place of the old one.
 const ADVERT_MOST = 60000;
+const ADVERT_LEAST = 60; // words, as LEAST in applyjet/gradharbour/run.py: with fewer it is not the whole advert
+const advertText = (text) => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+const ADVERT_KEPT = `INSERT INTO role_adverts (match_id, body, agent, read_at) SELECT id, ?2, ?3, ?4 FROM matches WHERE id = ?1
+      ON CONFLICT(match_id) DO UPDATE SET body = excluded.body, agent = excluded.agent, read_at = excluded.read_at`;
+// A text whose agent is an email address was pasted by that person: the tool then takes it before the page (agentContext, advertBy).
+function ADVERT_PASTED() { return "instr(d.agent, '@') > 0"; }
+
+// Some pages let no program read them, and nothing goes around that. A person opens the page, copies the advert and pastes it here. The role is no longer
+// "Page unreadable", and the tool hears of the change with the next look at the customer's list.
+async function roleAdvertPaste(request, env, user, role) {
+  const db = env.DB, { text } = await readJson(request, ADVERT_MOST * 4);
+  if (typeof text !== 'string') fail(422, 'Send the text of the advert.');
+  const body = advertText(text), words = body.split(/\s+/).filter(Boolean).length;
+  if (words < ADVERT_LEAST) fail(422, 'This is not the whole advert: it has only ' + words + (words === 1 ? ' word.' : ' words.') + ' Copy all of it.');
+  if (body.length > ADVERT_MOST) fail(422, 'This is longer than one advert. Paste only the advert of this role.');
+  if (role.leaving) fail(409, 'This customer asked us to delete their data. Nothing can be written any more.');
+  if (role.application) fail(409, 'This role is already applied for. What was sent stays as it is.');
+  const at = now();
+  await batch(db, [stmt(db, ADVERT_KEPT, role.id, body, user.email, at),
+    stmt(db, `UPDATE applydesk_queue SET reason = CASE WHEN state = 'ready-to-decide' AND reason = 'unreadable' THEN NULL ELSE reason END, note = CASE WHEN state = 'ready-to-decide' AND reason = 'unreadable' THEN NULL ELSE note END,
+      updated_at = ?2 WHERE match_id = ?1`, role.id, at),
+    trackActivity(db, 'staff', user, 'Advert pasted', role.id, at, { candidateId: role.customer, details: { role: role.id }, afterWrite: true })]);
+  return json({ advert: { readAt: at, size: body.length } }, 201);
+}
+
+async function roleAdvertRead(request, env, url, roleId) {
+  const person = await agentPerson(env.DB, url.searchParams.get('candidateId'), request.headers.get('X-Candidate-Email'));
+  agentAllowed(person, 'match', undefined, 403);
+  const row = await stmt(env.DB, 'SELECT d.body AS text, d.read_at AS readAt FROM matches m JOIN role_adverts d ON d.match_id = m.id WHERE m.id = ?1 AND m.candidate_id = ?2', roleId, person.candidateId).first();
+  return json(row || fail(404, 'No advert is kept for this role of this person.'));
+}
+
 async function roleAdvertRoute(request, env, agent, roleId) {
   const db = env.DB;
   if (contentType(request) !== 'text/plain') fail(415, 'Send the text of the advert as text/plain.');
   let body;
   try { body = new TextDecoder('utf-8', { fatal: true }).decode(await readBody(request, ADVERT_MOST * 4)); }
   catch (error) { if (error instanceof ApiError) throw error; fail(422, 'Send the text of the advert in UTF-8.'); }
-  body = body.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+  body = advertText(body);
   if (!body || body.length > ADVERT_MOST) fail(422, 'Send the text of the advert, up to ' + ADVERT_MOST + ' characters.');
   const person = await agentPerson(db, request.headers.get('X-Candidate-Id'), request.headers.get('X-Candidate-Email'));
   agentAllowed(person, 'match', undefined, 403);
@@ -353,8 +386,7 @@ async function roleAdvertRoute(request, env, agent, roleId) {
   if (!role) fail(404, 'This role is not one of this person.');
   if (role.same) return json({ state: 'duplicate', id: role.id });
   const at = now();
-  await batch(db, [stmt(db, `INSERT INTO role_adverts (match_id, body, agent, read_at) SELECT id, ?2, ?3, ?4 FROM matches WHERE id = ?1
-      ON CONFLICT(match_id) DO UPDATE SET body = excluded.body, agent = excluded.agent, read_at = excluded.read_at`, role.id, body, agent.name, at),
+  await batch(db, [stmt(db, ADVERT_KEPT, role.id, body, agent.name, at),
     trackActivity(db, 'agent', agent, 'Advert kept', role.id, at, { candidateId: person.candidateId, afterWrite: true })]);
   return json({ state: 'created', id: role.id }, 201);
 }

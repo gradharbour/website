@@ -212,6 +212,17 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 
 What can be done now stands first: roles of a customer who is paused come last in every order, and in Ready to decide a role with its CV stands before one without, because nothing is approved without a CV. A role that waits only because nobody confirmed the facts says so and has the button **Confirm the facts**. `/staff#apply-queue?customer=<id>` opens the roles of one customer, `/staff#customers?customer=<id>&tab=details&part=facts` their facts.
 
+**A role without a CV.** Its row says why there is none, and offers the way on:
+
+| The row says | Button |
+|---|---|
+| The facts are too thin, with the words the advert asks for | **Add true skills**: opens the customer's facts, with one button for each missing word |
+| Nobody confirmed the facts | **Confirm the facts** |
+| No program can read the advert | **Paste the advert**: open the posting, copy its text, paste it. At least 60 words. The CV is then asked for by itself |
+| The CV did not pass its check | **Write it again** |
+
+The pasted text takes the place of an older one, stands in the role's window under The advert, and is used for the CV and to prepare an interview. It is not possible after the application was sent or while the customer is leaving.
+
 **On the computers.** For owners and admins, while the ApplyJet window is open on a computer of the team: how far each form there is, its question, and **See it live** for the steps that only a person does. **Alerts on this device** makes a phone, tablet or computer say when a form waits. The whole of it: [APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#the-link-to-operations).
 
 **Forms ask for answers.** At the top of the page, and of My work, stands one card for each customer whose form asks something that neither the saved details nor the AI could answer. The AI goes first, when a computer of the team is on: the role says "The AI answers its form", and its answers stand beside the filled form with the facts they come from. Tap the answers and press **Save and go on**: the forms go on one after the other, and each line says how far it came. "Use it for later forms too" is ticked: the same thing is not asked again. A consent box is ticked for that one form only, by the person who taps it. A PPS number is never asked: no application needs it, and its box stays empty. What was answered stands in the customer's window under Details > Answers for forms.
