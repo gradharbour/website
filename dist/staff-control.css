@@ -203,6 +203,16 @@ body.staff-page .cd-fact-lines { max-height: min(320px, 42vh); margin-top: 4px; 
 body.staff-page .cd-fact-lines:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 body.staff-page .cd-fact-lines p { min-height: .6em; margin: 0 0 2px; }
 body.staff-page .cd-fact-lines mark { padding: 1px 3px; border-radius: 4px; background: var(--d-warn-soft); color: inherit; }
+/* Skills that adverts ask for: pressed is true. */
+body.staff-page .cd-words { display: flex; flex-wrap: wrap; gap: 8px; }
+html body.staff-page .cd-word {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 34px; padding: 4px 14px; border: 1px solid var(--d-line); border-radius: 999px;
+  background: var(--d-card, var(--surface)); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer;
+}
+body.staff-page .cd-word small { color: var(--d-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+html body.staff-page .cd-word[aria-pressed="true"] { border-color: var(--d-good); background: var(--d-good-soft); color: var(--d-good); }
+html body.staff-page .cd-word[aria-pressed="true"]::before { content: "\2713"; }
+@media (max-width: 1000px), (pointer: coarse) { html body.staff-page .cd-word { min-height: 44px; } }
 /* On a phone the parts of Control take a second row when one is too short. */
 @media (max-width: 640px) {
   body.staff-page #control-views { width: 100%; }

@@ -57,7 +57,7 @@ So one computer looks after about four customers in an hour, and about 50 in a w
 3. **Nothing under 85.** What the confirmed facts cannot reach is told to the team with the words that are missing, before a CV is written.
 4. **People do two things:** approve, and read the form and press Submit. Everything between begins by itself.
 
-What limits it: a computer has to be on, Claude's own limit on the log-in of that computer, and how much is confirmed in the facts of a customer. With thin facts hardly any advert can reach 85.
+What limits it: a computer has to be on, Claude's own limit on the log-in of that computer, and how much is confirmed in the facts of a customer. With thin facts hardly any advert can reach 85. So the skills that waiting adverts ask for stand as buttons under **Facts for the CV**: a person presses the ones that are true, and the work goes on at once.
 
 ## What step 3 does not do yet
 

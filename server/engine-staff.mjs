@@ -419,18 +419,35 @@ const ENGINE_OPEN_FACT = /to be confirmed|^\W*missing: one line for each job|no 
 // take the marks out by hand. A mark on a line of its own stays: that one is a real question.
 const engineFactsRead = (text) => (text || '').split('\n').filter((line) => !/^\*\*DRAFT, to be confirmed\.\*\*/.test(line)).map((line) => line.replace(/^(## .*\S) \(to be confirmed\)\s*$/, '$1')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 const engineOpenFacts = (text) => (text || '').split('\n').filter((line) => ENGINE_OPEN_FACT.test(line)).map((line) => line.trim().slice(0, 200)).slice(0, 50);
+// Skills that open adverts ask for and that no fact of the customer proves, as the program wrote them when the facts could not reach the lowest score (thin in
+// applyjet/gradharbour/truth.py): [{ word, roles }], the ones that most roles wait for first. A person says which of them are true. text: what is confirmed by now.
+const FACTS_ASKED = 'Confirm what is true: ', FACTS_WORDS = 24;
+const factsSay = (text, word) => new RegExp('(?<![\\p{L}\\p{N}])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'iu').test(text);
+function engineFactsAsked(rows, text) {
+  const words = new Map();
+  for (const { said } of rows) for (const word of (said.split(FACTS_ASKED)[1] || '').split(', ').map((one) => one.trim()).filter((one) => one && one.length <= 60)) {
+    const key = word.toLowerCase();
+    words.set(key, { word: words.get(key)?.word || word, roles: (words.get(key)?.roles || 0) + 1 });
+  }
+  return [...words.values()].filter(({ word }) => !factsSay(text, word)).sort((a, b) => b.roles - a.roles || (a.word < b.word ? -1 : 1)).slice(0, FACTS_WORDS);
+}
+
 async function engineFactsPage(env, id) {
-  const { one } = readTogether(env.DB);
-  const [person, row, cv] = await Promise.all([one('SELECT id, EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = candidates.id) AS deleting FROM candidates WHERE id = ?', id), one('SELECT * FROM customer_facts WHERE candidate_id = ?', id),
-    one('SELECT id, filename, created_at AS createdAt FROM candidate_cvs WHERE candidate_id = ?', id)]);
+  const { one, list } = readTogether(env.DB);
+  const [person, row, cv, thin] = await Promise.all([one('SELECT id, EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = candidates.id) AS deleting FROM candidates WHERE id = ?', id), one('SELECT * FROM customer_facts WHERE candidate_id = ?', id),
+    one('SELECT id, filename, created_at AS createdAt FROM candidate_cvs WHERE candidate_id = ?', id),
+    // The newest word about each role that still waits without a CV, out of the last runs that said so.
+    list(`SELECT w.value ->> 'text' AS said, MAX(e.at) AS at FROM (SELECT waits_json, started_at AS at FROM engine_runs WHERE candidate_id = ? AND state <> 'working' AND waits_json LIKE '%${FACTS_ASKED.trim()}%' ORDER BY started_at DESC LIMIT 30) e,
+      json_each(e.waits_json) w JOIN matches m ON m.id = w.value ->> 'matchId' AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.review_cv_id IS NULL AND m.decision <> 'declined'
+      WHERE w.value ->> 'kind' = 'fact' GROUP BY m.id`, id)]);
   if (!person) fail(404, 'No customer has this ID.');
   const drafted = engineFactsRead(row?.draft_text), newer = Boolean(row?.draft_at && (!row.confirmed_at || row.draft_at > row.confirmed_at) && row.draft_text !== row.confirmed_text);
-  return { deleting: Boolean(person.deleting), view: { state: newer ? 'check' : row?.confirmed_text ? 'confirmed' : 'none', version: row?.version ?? 0, cv, open: engineOpenFacts(newer ? drafted : row?.confirmed_text),
+  return { deleting: Boolean(person.deleting), view: { state: newer ? 'check' : row?.confirmed_text ? 'confirmed' : 'none', version: row?.version ?? 0, cv, open: engineOpenFacts(newer ? drafted : row?.confirmed_text), asked: engineFactsAsked(thin, (newer ? drafted : row?.confirmed_text) || ''),
     draft: row?.draft_text ? { text: drafted, cvId: row.draft_cv_id, at: row.draft_at } : null,
     confirmed: row?.confirmed_text ? { text: row.confirmed_text, cvId: row.confirmed_cv_id, by: row.confirmed_by, at: row.confirmed_at } : null } };
 }
 
-// Confirmed: the task about it is done (engineFactsTask, engine-link.mjs). waited: a draft was there and nothing was confirmed yet, so the work had stopped to
+// Confirmed: the task about it is done (engineFactsTask, engine-link.mjs). waited: a draft was there and nothing was confirmed yet, or roles waited for a skill that is confirmed now, so the work had stopped to
 // wait for it. The next free computer is asked to go on at once then and not with its next hour: the same order that "Run now" gives. Only when this save won.
 function engineFactsGoOn(db, id, user, at, waited) {
   const mine = 'EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = ?1 AND f.confirmed_at = ?2 AND f.confirmed_by = ?3)';
@@ -455,7 +472,8 @@ async function engineFactsSave(request, env, user, id) {
   if (deleting) fail(409, BLOCK_DELETING);
   const stale = async () => json({ error: 'The facts changed in the meantime. Look at the new text first.', current: (await engineFactsPage(env, id)).view }, 409);
   if (view.version !== data.version) return stale();
-  const at = now(), waited = Boolean(data.confirm && !view.confirmed && view.draft);
+  // helps: it says now what a role waited for. Both ways the work can go on at once.
+  const at = now(), helps = view.asked.some(({ word }) => factsSay(text, word)), waited = Boolean(data.confirm && (helps || !view.confirmed && view.draft));
   const [saved] = await batch(db, [
     data.confirm ? stmt(db, `INSERT INTO customer_facts (candidate_id, confirmed_text, confirmed_cv_id, confirmed_by, confirmed_at, version, updated_at) SELECT c.id, ?2, ?3, ?4, ?5, 1, ?5 FROM candidates c WHERE c.id = ?1 AND (?6 = 0 OR EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = c.id))
         ON CONFLICT(candidate_id) DO UPDATE SET confirmed_text = excluded.confirmed_text, confirmed_cv_id = excluded.confirmed_cv_id, confirmed_by = excluded.confirmed_by, confirmed_at = excluded.confirmed_at, version = customer_facts.version + 1,
