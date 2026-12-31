@@ -27,7 +27,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 
-const mails = [], pushes = [], gone = new Set(), telegram = [], TOKEN = '123456789:' + 'Ab_-'.repeat(9), blocked = new Set();
+const mails = [], pushes = [], gone = new Set(), relays = [], telegram = [], TOKEN = '123456789:' + 'Ab_-'.repeat(9), blocked = new Set();
 globalThis.fetch = async (url, options = {}) => {
   if (String(url).startsWith('https://api.telegram.org/bot')) {
     const [token, method] = String(url).slice(28).split('/'), data = JSON.parse(options.body);
@@ -37,7 +37,7 @@ globalThis.fetch = async (url, options = {}) => {
     return Response.json({ ok: true, result: method === 'getMe' ? { username: 'made_up_bot' } : true });
   }
   if (String(url).startsWith('https://api.resend.com')) { mails.push(JSON.parse(options.body)); return Response.json({ id: 'e' }); }
-  if (String(url).includes('/v1/turn/keys/')) return Response.json({ iceServers: [{ urls: ['turn:turn.example:443'], username: 'u', credential: 'c' }] });
+  if (String(url).includes('/v1/turn/keys/')) { relays.push([String(url).split('/')[6], options.headers.Authorization]); return options.headers.Authorization.includes('wrong') ? Response.json({}, { status: 403 }) : Response.json({ iceServers: [{ urls: ['turn:turn.example:443'], username: 'u', credential: 'c' }] }, { status: 201 }); }
   pushes.push({ url: String(url), headers: options.headers, body: options.body });
   return new Response(null, { status: gone.has(String(url)) ? 410 : 201 });
 };
@@ -329,6 +329,7 @@ assert.match(mails.find((mail) => mail.to[0] === 'olga@example.com').text, /last
 reset(); await tell([]); assert.deepEqual([to(), pushes.length], [['anna@example.com'], 2], 'fifteen a day for each person: the log-in codes go by the same service');
 run("UPDATE staff_alerts SET mail_day = '2026-01-01' WHERE email = 'olga@example.com'"); reset(); await tell([]);
 assert.deepEqual([to(), one("SELECT mails AS n FROM staff_alerts WHERE email = 'olga@example.com'").n], [['anna@example.com', 'olga@example.com'], 1], 'a new day');
+assert.equal(mails[0].text.match(/whether you are human/g).length, 1, 'the note is not said again when the title says the same');
 // A button for a finger, with the address in full in the words for a mail program without pictures.
 assert.match(mails[0].html, new RegExp('<a href="[^"]+/staff#apply-queue\\?live=' + realId() + '"[^>]*>See it live and do it there</a>'));
 // A test of the email, on the same count.
@@ -456,8 +457,16 @@ assert.deepEqual(await looked(no.id), { no: 'This form has no page open just now
 await look({ offer: 'v=0 phone' }, 201);
 run('UPDATE window_looks SET asked_at = ?', minutes(-2));
 assert.deepEqual([(await tell([])).looks, one('SELECT COUNT(*) AS n FROM window_looks').n], [[], 0], 'gone after a minute');
-Object.assign(env, { GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't' });
+// The relay for mobile data: an owner puts its key in, it is tried at once and kept encrypted. A key in the settings of the site comes before it.
+const relay = (method, data, who = 'olga', status = 200) => call('/api/staff/window/relay', { method, ...(data ? { data } : {}), headers: person(who) }, status), KEY = { id: 'ab12'.repeat(8), token: 'k1' + 'Zz9_'.repeat(12) };
+assert.match(JSON.stringify((await call('/api/staff/window/line')).line), /^\[\{"urls":\["stun:/); assert.equal((await push('GET')).relay, null); assert.equal((await push('GET', '', undefined, 'anna')).relay, undefined);
+await relay('PUT', KEY, 'anna', 403); await relay('DELETE', undefined, 'anna', 403); await relay('PUT', { ...KEY, id: 'x' }, 'olga', 422); await relay('PUT', { ...KEY, token: 'short' }, 'olga', 422); assert.equal(relays.length, 0, 'nothing is asked with a key that cannot be one');
+assert.match((await relay('PUT', { ...KEY, token: 'wrong'.repeat(10) }, 'olga', 422)).error, /does not know this key/); assert.equal((await push('GET')).relay, null);
+await relay('PUT', { id: ' ' + KEY.id, token: KEY.token + '\n' }); assert.deepEqual([(await push('GET')).relay, relays.at(-1)], ['here', [KEY.id, 'Bearer ' + KEY.token]]);
 assert.equal((await call('/api/staff/window/line')).line[0].credential, 'c');
+for (const table of ['automation_state', 'staff_activity']) assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM ' + table).all()).includes(KEY.token.slice(4)), 'the token stands nowhere: ' + table);
+Object.assign(env, { GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't' }); await call('/api/staff/window/line'); assert.deepEqual([(await push('GET')).relay, relays.at(-1)], ['settings', ['k', 'Bearer t']]);
+await relay('DELETE'); assert.equal((await call('/api/staff/window/line')).line[0].credential, 'c');
 assert.ok(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet: opened a form on a computer live'").n >= 3, 'every look stands in the activity');
 run('UPDATE window_forms SET seen_at = ?', minutes(-3));
 await look({ offer: 'v=0 phone' }, 409);

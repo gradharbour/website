@@ -274,6 +274,16 @@ try {
   await page.run(`fetch('/api/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': '${secret}' }, body: JSON.stringify({ message: { chat: { id: 5, type: 'private', first_name: 'Olga' }, text: '/start ${linked}' } }) }).then((one) => one.json())`);
   await page.sees('.ph', 'Telegram is connected'); await page.sees('.ph', 'To Olga, since');
   await page.click('.ph summary', 'The bot for everybody');
+  // Mobile data: this site has a key in its settings. Without one an owner puts it in here. No relay answers in this check, so the test on the device says so; a stand-in finds one.
+  await page.sees('.ph summary', 'Live view on mobile data');
+  delete env.GRADHARBOUR_TURN_KEY_ID; await page.press('Escape'); await page.gone('.ph'); await page.click('.fw-head button', 'Your alerts');
+  await page.click('.ph summary', 'Live view on mobile data'); await page.type('#ph-relay-id', 'ab12'.repeat(8)); await page.type('#ph-relay', 'k1' + 'Zz9_'.repeat(12));
+  assert.deepEqual(await page.run(faultsOf('.ph')), [], 'the two boxes of the relay'); await picture(page, 'alerts-relay-phone');
+  await page.click('.ph-bot:has(#ph-relay) button', 'Save'); await page.sees('.ph', 'The relay is set up');
+  await page.click('.ph summary', 'Live view on mobile data'); await page.click('.ph button', 'Test it on this device'); await page.sees('.ph', 'This device does not reach the relay');
+  await page.run("globalThis.realPeer = RTCPeerConnection; globalThis.RTCPeerConnection = class extends EventTarget { createDataChannel() {} createOffer() {} close() {} async setLocalDescription() { this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { type: 'relay' } })); } }; 1");
+  await page.click('.ph button', 'Test it on this device'); await page.sees('.ph', 'This device reaches the relay'); await page.run('globalThis.RTCPeerConnection = realPeer; 1');
+  await page.click('.ph summary', 'Live view on mobile data'); await page.click('.ph summary', 'The bot for everybody');
   const wide = `(() => { const out = [], wide = innerWidth; if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
     for (const x of document.querySelectorAll('.fw *, .ph *')) if (x.checkVisibility() && !x.closest('svg') && x.getClientRects().length) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.left) + ' ' + Math.round(r.right)); }
     for (const x of document.querySelectorAll('.fw button, .ph button')) if (x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) out.push('button ' + x.textContent);
