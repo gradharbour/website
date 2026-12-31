@@ -174,8 +174,13 @@ way, by your own hand, and so is Submit. The software stops at a human check and
 - While the program fills in, nobody can type. **Go on** and the state are on the phone too.
 - Each look stands in the activity log.
 
-In some mobile networks the two cannot find each other. The view says so and has **Try again**. Then use the same Wi-Fi, or set up a relay: Cloudflare > Realtime > TURN makes a key, which goes into `GRADHARBOUR_TURN_KEY_ID` and
-`GRADHARBOUR_TURN_TOKEN` ([HOSTING.md](HOSTING.md)).
+In some mobile networks the two cannot find each other. The view says so and has **Try again**. Then use the same Wi-Fi, or set up Cloudflare's relay, once for everybody (an owner, two minutes; the first 1,000 GB a month are free):
+
+1. In Cloudflare: **Realtime > TURN Server**. Create a TURN key. Its token is shown only once.
+2. In Operations: the bell > **Your alerts** > **Live view on mobile data**. Put the ID and the token in and press **Save**: the key is tried at once and kept encrypted.
+3. **Test it on this device**, on a phone with its Wi-Fi switched off.
+
+The relay passes the picture on encrypted and cannot read it. A key in the site's settings (`GRADHARBOUR_TURN_KEY_ID` and `GRADHARBOUR_TURN_TOKEN`, [HOSTING.md](HOSTING.md)) comes before it.
 
 **The whole computer** on a phone is a ready-made tool's work, such as Chrome Remote Desktop: install it on that computer, with a PIN of its own. It also reaches Chrome's own windows and a computer
 where the ApplyJet window is closed. We build nothing for it.

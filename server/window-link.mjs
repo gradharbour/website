@@ -21,6 +21,7 @@
 //   POST /api/staff/window/forms/:id/answers        { answers: [{ key, answer, keep }] }, practice only: a real role is answered in the Apply queue
 //   POST /api/staff/window/forms/:id/look           { offer } -> { id };  GET /api/staff/window/looks/:id -> { answer } or { no }
 //   GET  /api/staff/window/line                     the servers that help two browsers to find each other
+//   PUT  /api/staff/window/relay                    { id, token }: an owner puts in the key of Cloudflare's relay, for mobile data. DELETE takes it away
 // Tables: window_forms, window_looks (0069).
 const WINDOW_STATES = ['queue', 'work', 'ask', 'you', 'ready', 'paused', 'stop', 'sent'];
 const WINDOW_WAITS = "('ask', 'you', 'ready')";
@@ -185,7 +186,7 @@ async function windowMail(env, letters, role, at) {
   await Promise.all(may.map(({ email, mails }) => {
     const [, forms] = letters.find(([emails]) => emails.includes(email)), about = (one) => `${role(one).customer}, ${role(one).company}: ${windowSays(one)}`;
     return alertMail(env, email, forms.length === 1 ? about(forms[0]) : forms.length + ' forms wait for a person',
-      forms.map((one) => ({ title: about(one) + '.', text: [role(one).role, one.note].filter(Boolean).join('\n'), words: one.state === 'ask' ? 'Answer it' : 'See it live and do it there', url: windowLiveLink(env, one) })),
+      forms.map((one) => ({ title: about(one) + '.', text: [role(one).role, one.note.toLowerCase().replace(/\.$/, '') === windowSays(one) ? '' : one.note].filter(Boolean).join('\n'), words: one.state === 'ask' ? 'Answer it' : 'See it live and do it there', url: windowLiveLink(env, one) })),
       ['The button asks for your log-in, then it opens the form. The computer has to stay on.', ...(mails >= ALERT_MAILS ? ['This is the last of these emails today. Alerts on your phone and on Telegram go on.'] : []),
         'You get these emails as an owner or admin. Choose what you hear of, or switch them off, in Operations: the bell, then Your alerts.'], 'window:' + forms[0].id + ':' + forms[0].since + ':' + email);
   }));
@@ -299,18 +300,44 @@ async function windowAgentRoute(request, env, url, agent) {
 }
 
 // ---------- Operations ----------
-// The browsers find each other over a public helper of Cloudflare. With a TURN key of Cloudflare the line also stands where a phone network lets nothing in.
-async function windowLine(env) {
-  const plain = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
-  if (!env.GRADHARBOUR_TURN_KEY_ID || !env.GRADHARBOUR_TURN_TOKEN) return plain;
+// The browsers find each other over a public helper of Cloudflare. With a TURN key of Cloudflare, its relay, the line also stands where a phone network lets nothing in.
+const RELAY_KEY = 'live-relay';
+// The key of the relay: from the site's settings, else the one that an owner put in under "Your alerts" (kept encrypted).
+async function windowRelay(env) {
+  if (env.GRADHARBOUR_TURN_KEY_ID && env.GRADHARBOUR_TURN_TOKEN) return { id: env.GRADHARBOUR_TURN_KEY_ID, token: env.GRADHARBOUR_TURN_TOKEN, fixed: true };
+  const kept = await sealedRead(env, RELAY_KEY);
+  return kept && { id: kept.name, token: kept.secret };
+}
+// Its addresses, with a log-in that is good for an hour: { line }, or { status } of the refusal.
+async function relayAsk({ id, token }) {
   try {
-    const answer = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.GRADHARBOUR_TURN_KEY_ID)}/credentials/generate-ice-servers`, { method: 'POST', signal: AbortSignal.timeout(5000),
-      headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_TURN_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 3600 }) });
-    const { iceServers } = await answer.json();
-    if (answer.ok && Array.isArray(iceServers) && iceServers.length) return iceServers;
+    const answer = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(id)}/credentials/generate-ice-servers`, { method: 'POST', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 3600 }) });
+    const { iceServers } = await answer.json().catch(() => ({}));
+    if (answer.ok && Array.isArray(iceServers) && iceServers.length) return { line: iceServers };
     console.error('TURN refused:', answer.status);
-  } catch (error) { console.error('TURN failed:', error?.name || 'Error'); }
-  return plain;
+    return { status: answer.status };
+  } catch (error) { console.error('TURN failed:', error?.name || 'Error'); return { status: 0 }; }
+}
+async function windowLine(env) {
+  const relay = await windowRelay(env);
+  return (relay && (await relayAsk(relay)).line) || [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+}
+// PUT { id, token }: an owner puts the key of the relay in, and it is tried at once. DELETE takes it away.
+async function windowRelayRoute(request, env, user, at) {
+  const db = env.DB;
+  if (!user.isOwner) fail(403, 'Only an owner can change the relay.');
+  if (request.method === 'DELETE') {
+    await batch(db, [stmt(db, 'DELETE FROM automation_state WHERE key = ?', RELAY_KEY), auditStaff(db, user, 'ApplyJet: took the relay of the live view away', null, at, true)]);
+    return json({ relay: null });
+  }
+  const data = await readJson(request, 1000), [id, token] = [data.id, data.token].map((one) => (typeof one === 'string' ? one.trim() : ''));
+  if (!/^[0-9a-f]{32}$/i.test(id)) fail(422, 'This is not the ID of a TURN key: it has 32 letters and numbers.');
+  if (!/^[\w.~+/=-]{40,200}$/.test(token)) fail(422, 'This is not the token of a TURN key. Cloudflare shows it once, when the key is made.');
+  const { line, status } = await relayAsk({ id, token });
+  if (!line) fail(422, [400, 401, 403, 404].includes(status) ? 'Cloudflare does not know this key. Copy both again.' : 'Cloudflare did not answer. Try again in a moment.');
+  await batch(db, [await sealedKeep(env, RELAY_KEY, id, token, at), auditStaff(db, user, 'ApplyJet: put the relay of the live view in', null, at, true)]);
+  return json({ relay: 'here' });
 }
 
 async function windowForms(env, user) {
@@ -330,6 +357,7 @@ async function staffWindowRoute(request, env, url, user) {
   const { pathname } = url, method = request.method, db = env.DB, at = now();
   if (pathname === '/api/staff/window' && method === 'GET') return json(await windowForms(env, user));
   if (pathname === '/api/staff/window/line' && method === 'GET') return json({ line: await windowLine(env) });
+  if (pathname === '/api/staff/window/relay' && ['PUT', 'DELETE'].includes(method)) return windowRelayRoute(request, env, user, at);
   if (pathname === '/api/staff/window/next' && method === 'GET') {
     const [{ forms }, heard] = await Promise.all([windowForms(env, user), alertHeard(env, user.email)]);
     const waits = forms.filter((one) => one.on && heard[one.state] && !one.answered && (!one.practice || one.mine));

@@ -3083,6 +3083,7 @@ Some places hold many small things, each under a name. `<...>` stands for what t
 | `support-ai:<mail>` | asked: AI was asked for a draft to this mail. person: a person answers it. Goes after 7 days. |
 | `push-key` | The pair of keys that signs alerts on phones. The private half is encrypted. |
 | `telegram-bot` | The name of our bot on Telegram and its token, which is encrypted. |
+| `live-relay` | The ID of the key for Cloudflare’s relay (the live view on mobile data) and its token, which is encrypted. |
 | `work-day:<day>:<teammate>` | The morning email to this teammate: how often it was tried, then sent. Earlier days are removed. |
 | `computer-mail:<computer or teammate>` | When the email about this computer went out, or the first steps to this teammate. |
 | `computer-mail-try:<computer>` | How often that email failed. |

@@ -619,7 +619,7 @@ html body.customer-page.dash.staff-page .fw-rest summary { padding-inline: 12px;
 body.staff-page .fw .fq-foot > .cd-ws-sub { flex: 1 1 200px; min-width: 0; }
 body.staff-page .ph { display: grid; gap: 16px; }
 body.staff-page .ph .cd-ws-sub, body.staff-page .ph .cd-said { margin: 0; }
-body.staff-page .ph-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
+body.staff-page .ph-steps { display: grid; gap: 6px; margin: 0; padding-left: 20px; font-size: 14.5px; line-height: 1.45; }
 body.staff-page .ph > .cd-fold { padding: 2px 16px; }
 body.staff-page .ph-about { min-width: 0; margin: 0; padding: 0; border: 0; }
 body.staff-page .ph-about > legend { margin-bottom: 8px; padding: 0; font-size: 13.5px; font-weight: 600; }
@@ -633,6 +633,7 @@ body.staff-page .ph-about :checked + span::before { opacity: 1; }
 body.staff-page .ph-bot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; margin: 10px 0; }
 body.staff-page .ph-bot label { grid-column: 1 / -1; font-size: 13.5px; font-weight: 600; }
 body.staff-page .ph-bot input { min-width: 0; min-height: 44px; margin: 0; }
+body.staff-page .ph-bot input:has(+ label) { grid-column: 1 / -1; }
 body.staff-page .nb-foot { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 /* The live look fills the whole screen. The notch of a phone and the bar at its foot stay free. */
 body.staff-page .ll { display: none; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border: 0; background: var(--d-card, var(--card)); color: var(--ink); }

@@ -16,6 +16,18 @@ async function pushSeal(env, what = PUSH_KEY, use = 'AES-GCM') {
   const base = await crypto.subtle.importKey('raw', jobEncoder.encode(secret), 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: jobEncoder.encode(what) }, base, { name: use, length: 256, ...(use === 'HMAC' ? { hash: 'SHA-256' } : {}) }, false, use === 'HMAC' ? ['sign'] : ['encrypt', 'decrypt']);
 }
+// Something secret that an owner puts in on a page, such as the token of a bot: kept encrypted in automation_state, beside a name that may be shown.
+async function sealedRead(env, key) {
+  const row = await stmt(env.DB, 'SELECT value FROM automation_state WHERE key = ?', key).first(), kept = jsonOr(row?.value, null), seal = kept?.sealed ? await pushSeal(env, key) : null;
+  if (!seal) return null;
+  try { return { name: kept.name, secret: jobDecoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: jobUnbase64(kept.iv) }, seal, jobUnbase64(kept.sealed))) }; } catch { return null; } // another secret on the server: an owner puts it in again
+}
+async function sealedKeep(env, key, name, secret, at) {
+  const seal = await pushSeal(env, key);
+  if (!seal) fail(503, 'The server cannot keep this safely yet: it has no key of its own.');
+  const iv = crypto.getRandomValues(new Uint8Array(12)), sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, seal, jobEncoder.encode(secret)));
+  return stmt(env.DB, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', key, JSON.stringify({ name, iv: jobBase64Url(iv), sealed: jobBase64Url(sealed) }), at);
+}
 // { open: the public half as browsers take it, sign: the private one }. Another secret on the server: a new pair, and every phone turns alerts on again.
 async function pushKeys(env) {
   const db = env.DB, seal = await pushSeal(env);

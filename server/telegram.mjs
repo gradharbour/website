@@ -42,9 +42,8 @@ function alertMail(env, email, subject, items, foot, key) {
 }
 
 async function tgBot(env) {
-  const row = await stmt(env.DB, 'SELECT value FROM automation_state WHERE key = ?', TG_KEY).first(), kept = jsonOr(row?.value, null), seal = kept?.sealed ? await pushSeal(env, TG_KEY) : null;
-  if (!seal) return null;
-  try { return { name: kept.name, token: jobDecoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: jobUnbase64(kept.iv) }, seal, jobUnbase64(kept.sealed))) }; } catch { return null; } // another secret on the server: an owner gives the token again
+  const kept = await sealedRead(env, TG_KEY);
+  return kept && { name: kept.name, token: kept.secret };
 }
 // What Telegram has to send along, so that nobody else can speak for it. Made from the token and the server's own secret, kept nowhere.
 async function tgHook(env, token) {
@@ -77,8 +76,8 @@ async function tgTo(env, letters) {
 
 // How this person hears of forms, for the window "Your alerts".
 async function alertWays(env, user) {
-  const [row, bot] = await Promise.all([stmt(env.DB, `SELECT mail, telegram_chat AS chat, telegram_name AS name, telegram_since AS since, ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, user.email).first(), tgBot(env)]);
-  return { mail: row?.mail !== 0, about: alertAbout(row), telegram: { bot: bot?.name ?? null, ...(bot && row?.chat ? { name: row.name || 'Your chat', since: row.since } : {}) }, ...(user.isOwner ? { owner: true, whatsapp: waConnected(env) } : {}) };
+  const [row, bot, relay] = await Promise.all([stmt(env.DB, `SELECT mail, telegram_chat AS chat, telegram_name AS name, telegram_since AS since, ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, user.email).first(), tgBot(env), user.isOwner ? windowRelay(env) : null]);
+  return { mail: row?.mail !== 0, about: alertAbout(row), telegram: { bot: bot?.name ?? null, ...(bot && row?.chat ? { name: row.name || 'Your chat', since: row.since } : {}) }, ...(user.isOwner ? { owner: true, whatsapp: waConnected(env), relay: relay ? (relay.fixed ? 'settings' : 'here') : null } : {}) };
 }
 
 async function staffAlertWaysRoute(request, env, url, user) {
@@ -117,15 +116,12 @@ async function staffAlertWaysRoute(request, env, url, user) {
   }
   const data = await readJson(request, 500), token = typeof data.token === 'string' ? data.token.trim() : '';
   if (!TG_TOKEN.test(token)) fail(422, 'This is not the token of a bot. BotFather sends it: numbers, a colon and a long row of letters.');
-  const seal = await pushSeal(env, TG_KEY);
-  if (!seal) fail(503, 'Alerts are not set up on the server yet.');
   const me = await tgCall(token, 'getMe');
   if (!me.ok || !/^\w{3,40}$/.test(me.result?.username || '')) fail(422, me.status === 401 || me.status === 404 ? 'Telegram does not know this token. Copy it again from BotFather.' : 'Telegram did not answer. Try again in a moment.');
   const hook = await tgCall(token, 'setWebhook', { url: automationOrigin(env) + '/api/telegram/webhook', secret_token: await tgHook(env, token), allowed_updates: ['message'], drop_pending_updates: true });
   if (!hook.ok) fail(502, 'Telegram did not take our address. Try again in a moment.');
-  const iv = crypto.getRandomValues(new Uint8Array(12)), sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, seal, jobEncoder.encode(token)));
   if (before && before.token !== token) await tgCall(before.token, 'deleteWebhook');
-  await batch(db, [stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', TG_KEY, JSON.stringify({ name: me.result.username, iv: jobBase64Url(iv), sealed: jobBase64Url(sealed) }), at),
+  await batch(db, [await sealedKeep(env, TG_KEY, me.result.username, token, at),
     ...(before?.name === me.result.username ? [] : [forget]), auditStaff(db, user, 'Turned alerts on Telegram on for the team', null, at, true)]);
   return json({ bot: me.result.username });
 }
