@@ -206,14 +206,18 @@ async function detailsSaveOnce(env, user, origin, sent, linkedinWas, by = null) 
   if (has('linkedin')) sent.linkedin = sent.linkedin === linkedinWas || (!sent.linkedin && linkedinWas === undefined) ? linkBefore : linkedinProfileUrl(sent.linkedin) || '';
   // Only what was sent is checked, with the answer it belongs to: a date with its status, one salary with the other.
   const form = { mail: 'each', sponsorship: '', authorised: '', ...sent };
-  for (const pair of [['visaType', 'visaExpiry'], ['expectedPay', 'minimumPay']]) if (has(...pair)) for (const key of pair) if (form[key] === undefined) form[key] = known[key];
+  for (const pair of [['visaType', 'visaExpiry'], ['expectedPay', 'minimumPay'], ['lives', 'phone']]) if (has(...pair)) for (const key of pair) if (form[key] === undefined) form[key] = known[key];
+  // Permission and pay are those of a country: a new country is checked with the permission that is saved, and a phone gets the code of the place where they live.
+  form.country ??= known.country;
+  if (has('country')) form.visaType ??= known.visaType;
+  if (has('lives') && known.phone) sent.phone ??= known.phone;
   const clean = serviceProfile(form, true);
   const next = { ...known };
   for (const key of Object.keys(sent)) next[key] = clean[key];
   if (has('visaType')) { sent.visaExpiry ??= clean.visaExpiry; next.visaExpiry = clean.visaExpiry; sent.workRight ??= next.workRight || ''; }
   const profile = detailsWhole(next);
   const missing = detailsMissing(profile).filter(([key]) => has(key));
-  if (missing.length && !by) fail(422, 'Fill in: ' + missing.map(([, label]) => label).join(', ') + '.');
+  if (missing.length && !by) fail(422, 'Fill in: ' + missing.map(([, label]) => detailsLabel(label, profile.country)).join(', ') + '.');
   const at = now();
   if (has('roles', 'locations')) profile.jobWantedAt = at;
   // How the team got the answers stays on record, as for its other work on the set-up (customer-setup.mjs).
@@ -291,7 +295,8 @@ function detailsCopies(db, candidateId, profile, sent, at, saved = ['1']) {
   const copy = (key, value = String(profile[key] ?? '')) => (sent.includes(key) || value ? value : null);
   const level = detailsLevel(profile.seniority || '');
   const seniority = !level || DETAILS_LEVELS.some(([word]) => word === level) ? level : null;
-  const pay = Number.isSafeInteger(profile.minimumPay) ? profile.minimumPay : null;
+  // The older record knows six kinds of money (0008_search_preferences.sql). An amount in another one stays in the form alone.
+  const money = landMoney(profile.country || 'IE'), pay = Number.isSafeInteger(profile.minimumPay) && ['EUR', 'GBP', 'USD', 'CAD', 'AUD', 'INR'].includes(money) ? profile.minimumPay : null;
   const payKept = sent.includes('minimumPay') || pay !== null ? 0 : 1;
   const visa = profile.visaType ? { type: VISA_TO_PERMISSION[profile.visaType] ?? null, end: SERVICE_VISA_NO_EXPIRY.includes(profile.visaType) ? null : profile.visaExpiry || null } : null;
   return [
@@ -304,13 +309,13 @@ function detailsCopies(db, candidateId, profile, sent, at, saved = ['1']) {
     candidateId, ...[copy('name'), copy('locations'), copy('roles'), copy('skills'), DETAILS_EDUCATION_COPY[profile.educationLevel] ?? null], at, ...proof,
     copy('name'), copy('locations'), copy('roles'), copy('skills'), DETAILS_EDUCATION_COPY[profile.educationLevel] ?? null),
     stmt(db, `INSERT INTO candidate_search_preferences (candidate_id) SELECT ? WHERE ${guard} ON CONFLICT(candidate_id) DO NOTHING`, candidateId, ...proof),
-    // A minimum in another currency was given in the older form and is not the euro amount asked here: an empty box leaves it.
+    // A minimum in another currency was given in the older form and is not the amount asked here: an empty box leaves it.
     stmt(db, `UPDATE candidate_search_preferences SET seniority = COALESCE(?, seniority),
-        minimum_annual_pay = CASE WHEN ? = 1 OR (? IS NULL AND currency NOT IN ('', 'EUR')) THEN minimum_annual_pay ELSE ? END,
-        currency = CASE WHEN ? = 1 OR (? IS NULL AND currency NOT IN ('', 'EUR')) THEN currency WHEN ? IS NULL THEN '' ELSE 'EUR' END,
+        minimum_annual_pay = CASE WHEN ? = 1 OR (? IS NULL AND currency NOT IN ('', ?)) THEN minimum_annual_pay ELSE ? END,
+        currency = CASE WHEN ? = 1 OR (? IS NULL AND currency NOT IN ('', ?)) THEN currency WHEN ? IS NULL THEN '' ELSE ? END,
         permission_type = COALESCE(?, permission_type), permission_end = CASE WHEN ? = 1 THEN ? ELSE permission_end END
       WHERE candidate_id = ? AND ${guard}`,
-    sent.includes('seniority') || seniority ? seniority : null, payKept, pay, pay, payKept, pay, pay, visa?.type ?? null, visa ? 1 : 0, visa?.end ?? null, candidateId, ...proof),
+    sent.includes('seniority') || seniority ? seniority : null, payKept, pay, money, pay, payKept, pay, money, pay, money, visa?.type ?? null, visa ? 1 : 0, visa?.end ?? null, candidateId, ...proof),
   ];
 }
 

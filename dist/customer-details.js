@@ -3,10 +3,10 @@
 // all the customer does: our team decides on every role and every CV. The save that completes the details turns applications on.
 import { api, byId, dateLabel, own, run, tell, viewing } from '/portal-shared.js';
 import { chip, el, have, me, plural, problem, read, saveTips, set, sure, toast, use, weApply } from '/customer-kit.js';
+import { landName } from '/countries.js';
+import { DATELESS, fillLands, IRISH, landRows, moneyFor, moneyWords, statusFor } from '/land-rows.js';
 
 const view = byId('profile');
-const DATELESS = ['citizen', 'eu-eea-uk', 'stamp-4']; // a status without an end date
-const IRISH = ['stamp-4', 'stamp-1g', 'stamp-2', 'critical-skills', 'general-employment'];
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
 const filled = {}; // the answers the page shows as saved
 const answerOf = (item) => item.key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -35,24 +35,34 @@ function addLanguage({ language = '', level = 'B2' } = {}) {
 const languages = () => [...languageRows.children].map((row) => ({ language: row.querySelector('input').value.trim(), level: row.querySelector('select').value })).filter((entry) => entry.language);
 byId('language-add').addEventListener('click', () => addLanguage()?.focus());
 
+// The first country has its answers in "Right to work" and "Job wanted". Every further one has a row with its own.
+for (const select of view.querySelectorAll('[name="lives"], [name="country"]')) fillLands(select);
+const lands = landRows({ fields: 'cp-fields', button: 'button secondary compact', taken: () => filled.country || 'IE' });
+byId('land-rows').append(lands.rows);
+byId('land-add').addEventListener('click', () => lands.add()?.focus());
+
 function fill(group) {
   for (const field of fieldsOf(group)) {
     const value = String(filled[field.name] ?? '');
     // A saved answer that is not in the list any more stays an answer.
     if (field.tagName === 'SELECT' && value && ![...field.options].some((option) => option.value === value)) field.append(el('option', { value, text: value }));
     field.value = value;
+    if (field.name === 'country' && !value) field.value = 'IE';
     if (field.tagName === 'SELECT' && field.selectedIndex < 0) field.selectedIndex = 0; // a list without an empty line starts with its first one
+    if (/Pay$/.test(field.name)) moneyFor(field, filled.country || 'IE');
   }
   if (group.form.contains(languageRows)) {
     languageRows.replaceChildren();
     for (const entry of filled.languages || []) addLanguage(entry);
   }
+  if (group.form.contains(lands.rows)) lands.fill(filled.more, have('details').items);
   if (group.form.elements.visaType) showVisa();
 }
 
 // The end date is asked only for a status that has one, the note only for "Other", which says nothing by itself.
 const visa = view.querySelector('[data-group="Right to work"] form').elements;
 function showVisa() {
+  statusFor(visa.visaType, visa.country.value);
   const type = visa.visaType.value;
   const dated = Boolean(type) && !DATELESS.includes(type);
   visa.visaExpiry.parentElement.hidden = !dated;
@@ -63,20 +73,21 @@ function showVisa() {
   visa.workRight.required = type === 'other';
   byId('visa-source').hidden = !IRISH.includes(type);
 }
-visa.visaType.addEventListener('change', showVisa);
+for (const one of [visa.visaType, visa.country]) one.addEventListener('change', showVisa);
 
 const openItems = (group) => have('details').items.filter((item) => item.group === group.name && item.required && item.status !== 'done');
 const inWords = (field) => {
   const value = filled[field.name];
   if (field.tagName === 'SELECT') return field.selectedOptions[0]?.textContent;
-  return field.type === 'date' ? dateLabel(value) : /Pay$/.test(field.name) ? '€' + Number(value).toLocaleString('en-IE') : String(value);
+  return field.type === 'date' ? dateLabel(value) : /Pay$/.test(field.name) ? moneyWords(value, filled.country || 'IE') : String(value);
 };
 // What a closed group shows: how much is missing, or its main answers.
-const MAIN = { Contact: ['name', 'phone', 'city'], 'Right to work': ['visaType', 'visaExpiry'], 'Job wanted': ['roles', 'locations', 'expectedPay'],
+const MAIN = { Contact: ['name', 'phone', 'city'], 'Right to work': ['country', 'visaType', 'visaExpiry'], 'Other countries': [], 'Job wanted': ['roles', 'locations', 'expectedPay'],
   'Experience and education': ['educationLevel', 'educationSubject', 'educationSchool'], 'More answers': [] };
 function showGroup(group) {
   const open = openItems(group);
   const words = MAIN[group.name].filter((name) => filled[name]).map((name) => inWords(group.form.elements[name]));
+  if (group.form.contains(lands.rows)) words.push(...(filled.more || []).map((one) => landName(one.country)));
   group.box.querySelector('.cp-fold-now').replaceChildren(open.length ? chip(open.length + ' needed', 'warn') : words.join(' · '));
   // Under a field: why it is out of date.
   for (const note of group.form.querySelectorAll('.cp-why')) note.remove();
@@ -99,6 +110,7 @@ for (const group of groups) {
     run(group.form, said, async () => {
       const values = Object.fromEntries(fieldsOf(group).map((field) => [field.name, field.value.trim()]));
       if (group.form.contains(languageRows)) values.languages = languages();
+      if (group.form.contains(lands.rows)) values.more = lands.read();
       if ('linkedin' in values) values.linkedinWas = filled.linkedin || ''; // so a newer link that our team saved meanwhile is not lost
       const edits = group.edits;
       const off = have('details').service.mode === null;

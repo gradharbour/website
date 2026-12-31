@@ -3256,9 +3256,9 @@ Some places hold many small things, each under a name. `<...>` stands for what t
 | `roles, locations, industries, exclusions` | What they look for, as text with commas: job titles, places, industries, and employers to leave out. |
 | `workModes, employmentTypes, programmeTypes, seniority` | What kind of job, as text: at home or in the office, the contract, a graduate programme or an internship, and the level. |
 | `facts, skills, experience, answers` | What a CV and a form may say: confirmed facts, skills, years of experience, and answers to use again. |
-| `minimumPay, expectedPay` | The least they want and what to write in a form, in whole euro for a year. |
+| `minimumPay, expectedPay` | The least they want and what to write in a form, whole amounts for a year in the money of country (EUR for IE). |
 | `authorised, sponsorship, workRight` | authorised: yes or no, may they work in Ireland? sponsorship: needs or no. workRight: the same in their own words. |
-| `visaType, visaExpiry` | citizen, eu-eea-uk, stamp-4, stamp-1g, stamp-2, critical-skills, general-employment or other. visaExpiry: until when it is valid. |
+| `visaType, visaExpiry` | citizen, eu-eea-uk, stamp-4, stamp-1g, stamp-2, critical-skills, general-employment, other (its name stands in workRight) or none (no permission yet). Stamps and the two permits: Ireland alone. visaExpiry: until when it is valid. |
 | `noticePeriod, startDate, availability, commute` | noticePeriod: immediate, 1-week, 2-weeks, 1-month, 2-months or 3-months. startDate: a day. The others are free text. |
 | `availabilityReplies` | true or false: may the older service send their free times when an employer asks? |
 | `currentTitle, currentEmployer` | The job they have now. |
@@ -3268,5 +3268,7 @@ Some places hold many small things, each under a name. `<...>` stands for what t
 | `diversity` | prefer-not: forms get “prefer not to say”. answer-own: the team asks the customer each time. |
 | `mail` | How often they want an email: each, digest or none. |
 | `dailyLimit` | The most applications a day, 1 to 20. |
-| `country` | Always IE. |
+| `country` | The country that roles, locations, permission and pay above are for, two letters. IE for everybody who never chose one. |
+| `lives` | The country they live in, two letters. It gives a phone number without a code its code. Empty: not known. |
+| `more` | Up to 7 further countries they look for work in, each with its own country, locations, authorised, visaType, visaExpiry, workRight, sponsorship, expectedPay and minimumPay. They count for jobs there alone (landOf, dist/countries.js). |
 | `jobWantedAt` | When roles and locations were last saved. After 120 days the customer is asked whether they are still right. |

@@ -172,6 +172,8 @@ for (const [id, person] of Object.entries(CUSTOMERS)) {
 }
 // What the computers hand in for a role: the CV and the letter, each with its own bytes.
 function addRole(id, name, { score = 90, state = 'ready-to-apply' } = {}) {
+    // Every change on the site leaves a line, and by that line an open window hears that something is new.
+    put('staff_activity', { actor_kind: 'staff', actor_id: 'anna', actor_email: 'anna@example.com', action: 'Tailored CV added', subject_id: id + '-' + name, candidate_id: id, occurred_at: new Date().toISOString() });
     const person = CUSTOMERS[id], match = id + '-' + name, version = 'v-' + match, bytes = (kind) => Buffer.from(kind + ' of ' + match + ', ' + person.details.name + '\u0000\u00ff'.repeat(50));
     put('matches', { id: match, candidate_id: id, company: name[0].toUpperCase() + name.slice(1).replace('-', ' '), role: 'Analyst', location: 'Dublin', url: pageOf(name), notes: '', created_at: at });
     const word = person.only !== 'pdf', pdf = Buffer.concat([bytes('PDF CV'), Buffer.alloc(match === 'sunita-dunmarrow' ? 1.5e6 : 0, 7)]), docx = bytes('Word CV'), letter = bytes('letter');
@@ -255,7 +257,7 @@ try {
   const REFUSED = ['role=' + LOST + '&kind=cv', '/role?person=sunita&role=sunita-harrowgate', '/code'];
   const quiet = () => { assert.deepEqual(there.problems.filter((text) => !/robots/.test(text) && !(/ 40[49] \(/.test(text) && REFUSED.some((one) => text.endsWith(one))) && !/404 .*advert$/.test(text) && !/424 .*role=maria-everleigh$/.test(text)), []); return there.problems; };
   const picture = async (page, name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
-  const toasted = (words) => there.sees('#app-toast', words), rooms = () => there.click('.views button', 'Rooms'), look = () => there.run("window.dispatchEvent(new Event('focus'))"), launched = async () => (existsSync(began) ? (await readFile(began, 'utf8')).split(/\r?\n/).filter(Boolean) : []);
+  const toasted = (words) => there.sees('#app-toast', words), rooms = () => there.click('.views button', 'Rooms'), look = () => there.run("for (const name of ['focus', 'online']) window.dispatchEvent(new Event(name))"), launched = async () => (existsSync(began) ? (await readFile(began, 'utf8')).split(/\r?\n/).filter(Boolean) : []);
   step('open');
 
   // ---------- Only who is switched on ----------

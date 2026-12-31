@@ -251,12 +251,12 @@ export function gmailCompose(mailbox, to, subject = '', body = '') {
 export const gmailThread = (mailbox, thread) =>
   'https://mail.google.com/mail/u/?' + part('authuser', mailbox || '') + '#all/' + encodeURIComponent(thread);
 export const whatsappText = (chat, text = '') => chat + (text ? '?text=' + encodeURIComponent(text) : '');
-// A phone number as it was typed, as a WhatsApp chat link, or null when it leads nowhere: an Irish number may be written
+// A phone number as it was typed, as a WhatsApp chat link, or null when it leads nowhere: an Irish mobile may be written
 // 08x xxx xxxx, others need their country code. The same rule as crmWhatsApp in server/crm.mjs.
 export function whatsappLink(phone) {
   let number = String(phone || '').trim();
   if (/^(\+|00)/.test(number)) number = number.replace(/\(\s*0\s*\)/, '');
-  number = number.replace(/[\s().-]/g, '').replace(/^00/, '+').replace(/^0(?=\d{8,9}$)/, '+353');
+  number = number.replace(/[\s().-]/g, '').replace(/^00/, '+').replace(/^0(?=8[35679]\d{7}$)/, '+353');
   return /^\+[1-9]\d{7,14}$/.test(number) ? 'https://wa.me/' + number.slice(1) : null;
 }
 export const linkedinSearch = (name) => 'https://www.linkedin.com/search/results/people/?' + part('keywords', name);

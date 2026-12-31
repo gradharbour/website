@@ -428,10 +428,16 @@ said('at the same moment two computers, two people, and three people with two co
     await page.said('Approved.'); browser.late('owner', 'POST ' + decide(forSean)); assert.deepEqual(state(forSean), { state: 'ready-to-apply', reason: null, who: 'owner@example.com' });
     browser.answer('owner', 'POST ' + decide(best), 409, { error: 'This role changed a moment ago. Look at it again.' });
     await page.click(at(best), 'Approve'); await page.said('This role changed a moment ago. Look at it again.'); await page.in('cv', best, 'Approve'); assert.equal(state(best).state, 'ready-to-decide');
-    browser.answer('owner', 'POST ' + decide(best));
+    // A second press a moment later, on the card that came there meanwhile, does not count, and the app says so. The clock stands still, so the moment is the same on every computer.
+    browser.late('owner', 'POST ' + decide(best), 1500); await page.quiet(); await sleep(350);
+    const one_ = await spotOf(at(best), 'Approve'), waiting = pending(), clock = (more) => page.run(`(() => { const now = globalThis.still ??= performance.now(); performance.now = () => now + ${more}; })()`), presses = async () => { await mouse('mousePressed', one_); await mouse('mouseReleased', one_); };
+    await mouse('mouseMoved', { x: 2, y: 2 }); await mouse('mouseMoved', one_); await clock(0); await presses(); await page.in('apply', best);
+    await clock(400); await presses(); await page.said('The page moved just then. Press again.'); await page.run('delete performance.now');
+    await page.said('This role changed a moment ago. Look at it again.'); await page.in('cv', best, 'Approve'); assert.deepEqual(pending(), waiting, 'nobody was approved by it');
+    browser.late('owner', 'POST ' + decide(best)); browser.answer('owner', 'POST ' + decide(best));
     // A double click on Approve, slow or fast: the card goes, another one comes under the mouse, and the second press is not for that one.
     for (const [id, pause] of [[first, 130], [linked, 30]]) {
-      await page.quiet(); const before = pending(), there = await spotOf(at(id), 'Approve');
+      await page.quiet(); await sleep(350); const before = pending(), there = await spotOf(at(id), 'Approve'); // a person sees the button before the first press (dist/staff-app-kit.js, SEEN)
       await mouse('mouseMoved', { x: 2, y: 2 }); await mouse('mouseMoved', there);
       for (const n of [1, 2]) { await mouse('mousePressed', there, n); await mouse('mouseReleased', there, n); await sleep(pause); }
       await page.until(`document.querySelector('.slot[data-job="${id}"]').closest('.room').dataset.room !== 'cv'`, 'the card goes on'); await page.quiet();

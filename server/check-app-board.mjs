@@ -181,6 +181,25 @@ try {
   await page.sees('#person', 'Where Claude can not write, ChatGPT does');
   await press(page, '[role=switch][aria-label^="ChatGPT may write"]'); assert.deepEqual(gpt(), []); await page.sees('#person', 'Only Claude writes for Aoife');
   await press(page, '#person .btn', 'Connect it'); assert.equal(await opened(page), '/staff#customers?customer=aoife&tab=account');
+  // Where Aoife lives and looks for work: the team adds a country with its own permission and pay. Seán has the same phone number until hers is put right.
+  {
+  const saved = () => JSON.parse(row("SELECT profile_json AS json FROM application_permissions WHERE candidate_id = 'aoife'").json), box = (key, n = 2) => `dialog[open] .land-row:nth-child(${n}) [data-key="${key}"]`, { name: _name, ...before } = saved();
+  put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.phone', ?) WHERE candidate_id = 'sean'", before.phone);
+  await page.reload(); await page.sees('#jobs-lands .line', 'Ireland'); await page.sees('#jobs-lands .chip', 'Same phone'); await page.sees('#jobs-lands .note', 'Seán Ó Súilleabháin has the same phone number'); await page.quiet();
+  await page.click('#jobs-lands .btn', 'Change'); await page.sees('dialog[open] .land-row', 'Ireland'); assert.equal(await page.run("document.querySelectorAll('dialog[open] .land-row > button').length"), 0, 'the first country stays');
+  await page.pick('dialog[open] .land-top select', 'IN'); await page.run("document.querySelector('dialog[open] input[type=tel]').value = ''; 1"); await page.type('dialog[open] input[type=tel]', '98765 43210');
+  await page.click('dialog[open] .btn', 'Add a country'); await page.pick(box('country'), 'CH'); await page.sees('dialog[open] .land-row label', 'Expected salary (CHF per year)');
+  await page.type(box('locations'), 'Zürich'); await page.pick(box('authorised'), 'yes'); await page.pick(box('visaType'), 'other'); await page.type(box('workRight'), 'Permit B'); await page.run(`{ const one = document.querySelector('${box('visaExpiry')}'); one.value = '2028-06-01'; one.dispatchEvent(new Event('input', { bubbles: true })); } 1`);
+  await page.pick(box('sponsorship'), 'no'); await page.type(box('expectedPay'), '95000');
+  await look(page, 'lands-window');
+  await press(page, 'dialog[open] .btn.main', 'Save');
+  const { lives, phone, more, country: _country, ...others } = saved(), { phone: _phone, lives: _lives, more: _more, country: _home, ...same } = before;
+  assert.deepEqual([lives, phone, more], ['IN', '+91 9876543210', [{ country: 'CH', locations: 'Zürich', authorised: 'yes', visaType: 'other', visaExpiry: '2028-06-01', workRight: 'Permit B', sponsorship: 'no', expectedPay: 95000, minimumPay: null }]]);
+  for (const [key, value] of Object.entries(same)) if (value) assert.deepEqual(others[key], value, key + ' stays as it was');
+  await page.sees('#jobs-lands .line', 'Switzerland'); await page.sees('#jobs-lands .small', 'Zürich · Permit B until 1 Jun 2028'); await page.sees('#jobs-lands .line', 'Lives in India'); assert.equal(await page.run("Boolean(document.querySelector('#jobs-lands .chip.warn')?.textContent === 'Same phone')"), false);
+  await look(page, 'lands');
+  await page.click('#jobs-lands .btn', 'Change'); await page.sees('dialog[open] .land-row', 'Switzerland'); await page.click('dialog[open] .land-row summary', 'Switzerland'); await page.click('dialog[open] .land-row > .btn', 'Remove'); await press(page, 'dialog[open] .btn.main', 'Save'); assert.deepEqual(saved().more, []);
+  }
   await page.run("document.getElementById('app-toast')?.remove(); 1"); await page.pick('#person .pick', '15'); await page.sees('#app-toast', 'Saved: up to 15 CVs a day.');
   assert.equal(row("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'aoife'").cap, 15);
   await page.click('.person .round[aria-label="Back"]'); await page.sees('.board .who');

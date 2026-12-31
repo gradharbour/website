@@ -36,6 +36,11 @@ export function addLink(parent, text, url, options) {
   if (element) parent.append(element);
 }
 
+// What this page saved itself: the customer in the address ('' when it names none) -> how many of these are on their way, and when the last one was answered. dist/live.js reads it: the line
+// that such a save writes is no news here.
+export const saves = new Map();
+const customerIn = (path) => decodeURIComponent(/^\/api\/staff\/candidates\/([^/?]+)/.exec(path)?.[1] ?? '');
+
 // timeout: milliseconds before giving up (20 seconds; a CV upload passes longer, as a slow phone connection needs it).
 // keepalive: the browser finishes this request even when the page is closing (small saves only). A refused request throws
 // the server's sentence; error.status is its HTTP status and error.answer the whole answer, for screens that treat one answer in a special way.
@@ -87,9 +92,15 @@ async function ask(path, { method = 'GET', data, body, headers = {}, timeout = 2
     request.body = JSON.stringify(data);
     request.headers = { ...headers, 'content-type': 'application/json' };
   }
+  if (method === 'GET') return answerOf(path, request);
+  const key = customerIn(path), one = saves.get(key) || { going: 0, at: 0 };
+  saves.set(key, one); one.going += 1;
+  try { return await answerOf(path, request); } finally { one.going -= 1; one.at = Date.now(); }
+}
+async function answerOf(path, request) {
   let response;
   try { response = await fetch(own(path), request); } catch {
-    const verb = method === 'GET' ? 'load this information' : 'complete that request';
+    const verb = request.method === 'GET' ? 'load this information' : 'complete that request';
     throw new Error('We couldn’t ' + verb + '. Please try again.');
   }
   if (response.status === 204) return null;

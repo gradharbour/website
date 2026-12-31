@@ -1,6 +1,7 @@
 // The jobs of one customer in the ApplyJet app: from the advert to "Sent", with what can be done at each step. The words and rules are those of the Apply queue in Operations.
 import { button, chip, el, empty, firstName, forget, icon, line, note, place, sheet, toggle } from '/staff-app-kit.js';
 import { cvMissing } from '/staff-apply-queue-rules.js';
+import { lands } from '/staff-app-lands.js';
 import { score } from '/staff-app-turn.js';
 
 const STATES = { 'needs-person': 'Need you', 'ready-to-decide': 'To approve', 'ready-to-apply': 'To fill in', 'waiting-customer': 'Asked the customer', applied: 'Sent', reply: 'Answered', closed: 'Closed' };
@@ -9,8 +10,8 @@ const known = new Map(); // customer -> { list, counts, key, state }
 export async function draw(app, one, box) {
   const mine = known.get(one.id) || { state: '', more: {} }, id = encodeURIComponent(one.id), { jobs } = one, first = firstName(one.name);
   known.set(one.id, mine);
-  if (!box.children.length) box.append(el('section', { class: 'card flow' }), el('section', { class: 'card', id: 'jobs-list' }), el('section', { class: 'card' }));
-  const [flow, list, more] = box.children;
+  if (!box.children.length) box.append(el('section', { class: 'card flow' }), el('section', { class: 'card', id: 'jobs-list' }), el('section', { class: 'card' }), el('section', { class: 'card', id: 'jobs-lands' }));
+  const [flow, list, more, where] = box.children;
   const steps = [[jobs.found, 'Found today'], [jobs.judged, 'Read today'], [jobs.decide + jobs.write, 'To approve', 'ready-to-decide', jobs.decide ? 'warn' : ''], [jobs.fill, 'To fill in', 'ready-to-apply'], [jobs.person, 'Need you', 'needs-person', jobs.person ? 'warn' : ''], [jobs.week, 'Sent this week', 'applied']];
   place(flow, steps, () => steps.map(([count, text, state, tone]) => el('button', { type: 'button', class: tone || '', disabled: !state, on: () => { mine.state = state; show(); } }, el('b', { text: String(count) }), el('span', { text }))));
   // Asked anew when something of this customer changed.
@@ -21,6 +22,7 @@ export async function draw(app, one, box) {
   }
   if (!box.isConnected) return;
   show(); setting();
+  await lands(app, one, where, key);
 
   function show() {
     const { counts, items } = mine, there = Object.keys(STATES).filter((state) => counts[state]);

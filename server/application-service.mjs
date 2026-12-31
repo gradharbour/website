@@ -12,8 +12,45 @@ const serviceHex = async (value) => Array.from(new Uint8Array(await crypto.subtl
 
 // Application answers (Task 16): what job portals ask besides the CV. They sit in the saved profile (profile_json).
 // Visa fields are for portal questions only; they never reach a CV or a cover letter.
-const SERVICE_VISA_TYPES = ['citizen', 'eu-eea-uk', 'stamp-4', 'stamp-1g', 'stamp-2', 'critical-skills', 'general-employment', 'other'];
-const SERVICE_VISA_NO_EXPIRY = ['citizen', 'eu-eea-uk', 'stamp-4'];
+// The stamps and the two permits are Irish. In any other country it is a citizen, a citizen of the EU, another permit with its name in the note, or no permission yet.
+const SERVICE_VISA_TYPES = ['citizen', 'eu-eea-uk', 'stamp-4', 'stamp-1g', 'stamp-2', 'critical-skills', 'general-employment', 'other', 'none'];
+const SERVICE_VISA_IRISH = ['stamp-4', 'stamp-1g', 'stamp-2', 'critical-skills', 'general-employment'];
+const SERVICE_VISA_NO_EXPIRY = ['citizen', 'eu-eea-uk', 'stamp-4', 'none'];
+// Customers live and look for work anywhere (Deepak, 31 December 2026: "make sure data should not get mixed up as our customers can be from any part of world"). lives: where they live
+// now. country: the country that permission, pay and places speak about (Ireland for everybody who was here before this was asked). more: one row for each further country, with the same
+// answers for that country alone. landOf (dist/countries.js) gives the answers for the country of a job, and nothing of another one.
+const SERVICE_LAND_MORE = 7;
+function serviceLand(value, label) {
+  const code = field(value, label, 2).toUpperCase();
+  if (code && !LAND.has(code)) fail(422, 'Choose ' + label.toLowerCase() + ' from the list.');
+  return code;
+}
+function serviceMore(rows, main, draft) {
+  if (rows == null || rows === '') return [];
+  if (!Array.isArray(rows) || rows.length > SERVICE_LAND_MORE) fail(422, 'List up to ' + (SERVICE_LAND_MORE + 1) + ' countries.');
+  const seen = new Set([main]);
+  return rows.map((row) => {
+    if (!row || typeof row !== 'object') fail(422, 'Each country needs its own answers.');
+    const country = serviceLand(row.country, 'Country');
+    if (!country) fail(422, 'Choose the country.');
+    const name = landName(country);
+    if (seen.has(country)) fail(422, name + ' is on the list already.');
+    seen.add(country);
+    const visaType = serviceChoice(row.visaType, SERVICE_VISA_TYPES.filter((type) => country === 'IE' || !SERVICE_VISA_IRISH.includes(type)), 'Visa or residence status for ' + name);
+    const visaExpiry = SERVICE_VISA_NO_EXPIRY.includes(visaType) ? '' : permissionEndCheck(serviceDate(row.visaExpiry, 'Permission valid until'));
+    if (!draft && visaType && !SERVICE_VISA_NO_EXPIRY.includes(visaType) && !visaExpiry) fail(422, 'Enter the date your permission for ' + name + ' is valid until.');
+    const most = landPayMost(country), expectedPay = serviceWhole(row.expectedPay, 'Expected salary for ' + name, 1, most), minimumPay = serviceWhole(row.minimumPay, 'Minimum salary for ' + name, 1, most);
+    if (expectedPay !== null && minimumPay !== null && expectedPay < minimumPay) fail(422, 'Expected salary for ' + name + ' cannot be lower than the minimum.');
+    return { country, locations: field(row.locations, 'Locations in ' + name, 400), authorised: serviceChoice(row.authorised, ['yes', 'no'], 'Answer for ' + name), visaType, visaExpiry, workRight: field(row.workRight, 'Note on the right to work', 600),
+      sponsorship: serviceChoice(row.sponsorship, ['needs', 'no'], 'Answer on sponsorship for ' + name), expectedPay, minimumPay };
+  });
+}
+// The country of a job: what the job system said, else what its place names when that is one country alone.
+function landOfRole({ country, location } = {}) {
+  if (LAND.has(country)) return country;
+  const named = jpLands(location || '', '').split(' ').filter((code) => LAND.has(code));
+  return named.length === 1 ? named[0] : '';
+}
 const SERVICE_NOTICE = ['immediate', '1-week', '2-weeks', '1-month', '2-months', '3-months'];
 const SERVICE_EDUCATION = ['secondary', 'certificate', 'bachelor', 'master', 'phd', 'other'];
 const SERVICE_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
@@ -35,7 +72,7 @@ function serviceDate(value, label) {
 
 function serviceWhole(value, label, min, max) {
   if (value === '' || value == null) return null;
-  const number = typeof value === 'number' ? value : /^\d{1,8}$/.test(String(value).trim()) ? Number(value) : NaN;
+  const number = typeof value === 'number' ? value : /^\d{1,10}$/.test(String(value).trim()) ? Number(value) : NaN;
   if (!Number.isSafeInteger(number) || number < min || number > max) fail(422, 'Enter ' + label.toLowerCase() + ' as a whole number from ' + min + ' to ' + max + '.');
   return number;
 }
@@ -43,12 +80,14 @@ function serviceWhole(value, label, min, max) {
 function serviceAnswersProfile(data, draft, minimumPay) {
   const phone = field(data.phone, 'Phone', 40);
   const digits = phone.replace(/\D/g, '').length;
-  if (phone && (!/^\+?[\d\s().-]+$/.test(phone) || digits < 7 || digits > 20)) fail(422, 'Enter a phone number with 7 to 20 digits.');
+  if (phone && (!/^\(?\+?[\d\s().-]+$/.test(phone) || digits < 7 || digits > 20)) fail(422, 'Enter a phone number with 7 to 20 digits.');
+  const lives = serviceLand(data.lives, 'Country you live in'), whole = phoneWhole(phone, lives);
+  if (phone && lives && !whole) fail(422, 'This phone number does not fit ' + landName(lives) + '. For a number from another country begin with + and its code.');
   const visaType = serviceChoice(data.visaType, SERVICE_VISA_TYPES, 'Visa or residence status');
   // Some statuses have no end date: a leftover date from an earlier choice is dropped.
   const visaExpiry = SERVICE_VISA_NO_EXPIRY.includes(visaType) ? '' : permissionEndCheck(serviceDate(data.visaExpiry, 'Permission valid until'));
   if (!draft && visaType && !SERVICE_VISA_NO_EXPIRY.includes(visaType) && !visaExpiry) fail(422, 'Enter the date your permission is valid until.');
-  const expectedPay = serviceWhole(data.expectedPay, 'Expected salary', 1, 10000000);
+  const expectedPay = serviceWhole(data.expectedPay, 'Expected salary', 1, landPayMost(data.country || 'IE'));
   if (expectedPay !== null && minimumPay !== null && expectedPay < minimumPay) fail(422, 'Expected salary cannot be lower than your minimum salary.');
   const languages = data.languages == null || data.languages === '' ? [] : data.languages;
   if (!Array.isArray(languages) || languages.length > 10) fail(422, 'List up to 10 languages.');
@@ -60,7 +99,7 @@ function serviceAnswersProfile(data, draft, minimumPay) {
   });
   const diversity = data.diversity == null || data.diversity === '' ? 'prefer-not' : data.diversity;
   if (!['prefer-not', 'answer-own'].includes(diversity)) fail(422, 'Choose how to answer diversity questions.');
-  return { phone, city: field(data.city, 'City or county', 80), visaType, visaExpiry, noticePeriod: serviceChoice(data.noticePeriod, SERVICE_NOTICE, 'Notice period'),
+  return { phone: whole && !/^\(?(\+|00)/.test(phone) ? whole : phone, lives, city: field(data.city, 'City or county', 80), visaType, visaExpiry, noticePeriod: serviceChoice(data.noticePeriod, SERVICE_NOTICE, 'Notice period'),
     startDate: serviceDate(data.startDate, 'Earliest start date'), expectedPay, currentTitle: field(data.currentTitle, 'Current job title', 120),
     currentEmployer: field(data.currentEmployer, 'Current employer', 120), educationLevel: serviceChoice(data.educationLevel, SERVICE_EDUCATION, 'Highest education'),
     educationSubject: field(data.educationSubject, 'Subject', 120), educationSchool: field(data.educationSchool, 'College or university', 160),
@@ -81,7 +120,7 @@ function serviceAnswersMissing(profile) {
 }
 
 // A save that omits the application answers (the staff set-up form) keeps what the customer already saved: omitted keys come from the previous profile.
-const SERVICE_ANSWER_KEYS = ['phone', 'city', 'visaType', 'visaExpiry', 'noticePeriod', 'startDate', 'expectedPay', 'currentTitle', 'currentEmployer', 'educationLevel',
+const SERVICE_ANSWER_KEYS = ['phone', 'lives', 'country', 'more', 'city', 'visaType', 'visaExpiry', 'noticePeriod', 'startDate', 'expectedPay', 'currentTitle', 'currentEmployer', 'educationLevel',
   'educationSubject', 'educationSchool', 'educationYear', 'languages', 'relocate', 'drivingLicence', 'portfolio', 'diversity'];
 function serviceKeepAnswers(data, ...previous) {
   const rows = previous.filter(Boolean).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
@@ -104,7 +143,9 @@ function serviceProfile(data,draft=false) {
     ['programmeTypes','Programme preferences',120],
   ]) values[key] = field(data[key], label, max, !draft && ['name','roles','locations','workRight','facts','experience'].includes(key));
   const salary = data.minimumPay === '' || data.minimumPay == null ? null : Number(data.minimumPay);
-  if (salary !== null && (!Number.isSafeInteger(salary) || salary < 1 || salary > 10000000)) fail(422, 'Enter a valid minimum annual salary in euro.');
+  const country = serviceLand(data.country, 'Country you look for work in') || 'IE';
+  if (salary !== null && (!Number.isSafeInteger(salary) || salary < 1 || salary > landPayMost(country))) fail(422, 'Enter a valid minimum annual salary.');
+  if (country !== 'IE' && SERVICE_VISA_IRISH.includes(data.visaType)) fail(422, 'This status is an Irish one. Choose the one for ' + landName(country) + '.');
   if (!(draft?['','needs','no']:['needs','no']).includes(data.sponsorship) || !(draft?['','yes','no']:['yes','no']).includes(data.authorised) ||
       !['each','digest','none'].includes(data.mail)) fail(422, 'Choose work eligibility, sponsorship and email preferences.');
   if (!draft && (!serviceList(values.roles, 'Target roles', 400).length || !serviceList(values.locations, 'Locations', 400).length)) fail(422, 'Enter at least one role and location.');
@@ -113,7 +154,7 @@ function serviceProfile(data,draft=false) {
   const linkedin = httpsUrl(data.linkedin,'LinkedIn profile');
   if (linkedin && !['www.linkedin.com','linkedin.com'].includes(new URL(linkedin).hostname)) fail(422,'Enter your LinkedIn profile URL.');
   // jobWantedAt: when the roles and locations were last saved (the checklist asks again after 120 days).
-  return { ...values, country: 'IE', minimumPay: salary, sponsorship: data.sponsorship, authorised: data.authorised, mail: data.mail,
+  return { ...values, country, more: serviceMore(data.more, country, draft), minimumPay: salary, sponsorship: data.sponsorship, authorised: data.authorised, mail: data.mail,
     linkedin,dailyLimit,availabilityReplies:data.availabilityReplies === true, ...serviceAnswersProfile(data, draft, salary), jobWantedAt: draft ? '' : now() };
 
 }

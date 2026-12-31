@@ -188,6 +188,7 @@
                 <label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>
                 <label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="40" required></label>
                 <label>City or county<input name="city" autocomplete="address-level2" maxlength="80" required></label>
+                <label>Country you live in <small>optional</small><select name="lives" autocomplete="country"><option value="">Choose one</option></select></label>
                 <label>LinkedIn profile <small>optional</small><input name="linkedin" inputmode="url" maxlength="2048" spellcheck="false" autocapitalize="off"></label>
                 <label>Portfolio or website <small>optional</small><input name="portfolio" type="url" maxlength="2048" spellcheck="false"></label>
               </div>
@@ -199,13 +200,23 @@
             <summary><h3>Right to work</h3><span class="cp-fold-now"></span></summary>
             <form class="portal-form">
               <div class="cp-fields">
-                <label>Visa or residence status<select name="visaType" required><option value="">Choose one</option><option value="citizen">Citizen or permanent resident where I want to work</option><option value="eu-eea-uk">EU, EEA or UK citizen</option><option value="stamp-4">Stamp 4</option><option value="stamp-1g">Stamp 1G</option><option value="stamp-2">Stamp 2</option><option value="critical-skills">Critical Skills Employment Permit</option><option value="general-employment">General Employment Permit</option><option value="other">Other</option></select></label>
+                <label>Country you look for work in<select name="country" required></select></label>
+                <label>Visa or residence status<select name="visaType" required><option value="">Choose one</option><option value="citizen">Citizen or permanent resident where I want to work</option><option value="eu-eea-uk">EU, EEA or UK citizen</option><option value="stamp-4">Stamp 4</option><option value="stamp-1g">Stamp 1G</option><option value="stamp-2">Stamp 2</option><option value="critical-skills">Critical Skills Employment Permit</option><option value="general-employment">General Employment Permit</option><option value="other">Other</option><option value="none">No permission yet</option></select></label>
                 <label>Permission valid until<input name="visaExpiry" type="date"></label>
                 <label>Authorised to work where you apply<select name="authorised" required><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
                 <label>Sponsorship<select name="sponsorship" required><option value="">Choose one</option><option value="needs">I need sponsorship</option><option value="no">I do not need sponsorship</option></select></label>
                 <label class="is-wide">Note on your right to work<textarea name="workRight" maxlength="600" rows="2"></textarea></label>
               </div>
               <p class="cp-small">As you told us. We record it; we do not check it or advise on it. <span id="visa-source" hidden>Official source: <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">Irish Immigration Service</a></span></p>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
+            </form>
+          </details>
+          <details class="cp-fold" id="your-countries" data-group="Other countries">
+            <summary><h3>Other countries</h3><span class="cp-fold-now"></span></summary>
+            <form class="portal-form">
+              <p class="cp-small">Only when you look for work in more than one country. Each one has its own permission and salary.</p>
+              <div id="land-rows"></div>
+              <button class="button secondary compact" id="land-add" type="button" data-add>Add a country</button>
               <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
             </form>
           </details>

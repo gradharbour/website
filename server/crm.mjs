@@ -723,14 +723,14 @@ async function crmMarkSpam(request, env, user, id) {
   return json({ id, ...saved });
 }
 
-// A phone number as a WhatsApp chat link. Irish numbers may be written 08x xxx xxxx; others need their country code. The
+// A phone number as a WhatsApp chat link. Irish mobiles may be written 08x xxx xxxx; others need their country code: 06 12 34 56 78 is one in France. The
 // "(0)" in +353 (0)87 is only for calls inside the country, so it goes when the country code is there.
 function crmWhatsApp(phone) {
   let number = String(phone || '').trim();
   if (/^(\+|00)/.test(number)) number = number.replace(/\(\s*0\s*\)/, '');
   number = number.replace(/[\s().-]/g, '');
   if (number.startsWith('00')) number = '+' + number.slice(2);
-  if (/^0\d{8,9}$/.test(number)) number = '+353' + number.slice(1);
+  if (/^08[35679]\d{7}$/.test(number)) number = '+353' + number.slice(1);
   return /^\+[1-9]\d{7,14}$/.test(number) ? 'https://wa.me/' + number.slice(1) : null;
 }
 

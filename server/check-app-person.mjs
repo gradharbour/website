@@ -74,6 +74,7 @@ const ASK = [
   ['GET app/auto', 'app/auto', undefined, 200],
   ['POST scrapes', 'scrapes', { kind: 'project', repeat: 'morning' }, 201],
   ['DELETE scrapes/:id', (last) => 'scrapes/' + last.ask.id, undefined, 200],
+  ['POST scrape-keep', 'scrape-keep', { countries: ['IE', 'GB', 'DE'] }, 200],
   ['GET app/gmail', 'app/gmail', undefined, 200],
   ['POST candidates/:id/connect-here', 'candidates/ada/connect-here', {}, 503], // no Google here
   ['GET app/rooms', 'app/rooms'],
@@ -84,6 +85,8 @@ const ASK = [
   ['GET candidates/:id/autopilot', 'candidates/ada/autopilot', undefined, 200],
   ['PUT candidates/:id/autopilot', 'candidates/ada/autopilot', (last) => ({ version: last.autopilot.version, action: 'cap', dailyCap: 7 }), 200],
   ['PUT candidates/:id/autopilot', 'candidates/ada/autopilot', (last) => ({ version: last.autopilot.version - 1, action: 'pause' }), 409],
+  ['GET candidates/:id/details-checklist', 'candidates/ada/details-checklist', undefined, 200],
+  ['PUT candidates/:id/details', 'candidates/ada/details', { values: { lives: 'IE', more: [{ country: 'DE', locations: 'Berlin', authorised: 'yes', visaType: 'eu-eea-uk', visaExpiry: '', workRight: '', sponsorship: 'no', expectedPay: '55000', minimumPay: '' }] }, channel: 'phone', note: '' }, 200],
   ['GET candidates/:id/facts', 'candidates/ada/facts', undefined, 200],
   ['PUT candidates/:id/facts', 'candidates/ada/facts', { version: 2, text: '# Facts\n- Tester', confirm: true }, 409],
   ['PUT candidates/:id/facts', 'candidates/ada/facts', (last) => ({ version: last.current.version, text: '# Facts\n- Tester at Harbour Foods', confirm: true }), 200],

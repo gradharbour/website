@@ -118,7 +118,7 @@ async function applydeskCloudPause(env, db, row, from, reason, at, note = null, 
 // The ordinary fields from the details checklist (the same ones as the apply pack) and the tailored CV. Never a password or a code.
 async function applydeskCloudInput(db, row) {
   const [match, version, permission, checklist] = await Promise.all([
-    stmt(db, 'SELECT review_cv_id AS cvId FROM matches WHERE id = ?', row.match_id).first(),
+    stmt(db, 'SELECT review_cv_id AS cvId, location FROM matches WHERE id = ?', row.match_id).first(),
     stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
       v.docx_bytes AS docxBytes, v.cover_letter_text AS coverLetter, p.letter_docx_name AS letterDocx, p.letter_docx_bytes AS letterDocxBytes, p.letter_docx_sha256 AS letterDocxSha256,
       p.letter_pdf_name AS letterPdf, p.letter_pdf_bytes AS letterPdfBytes, p.letter_pdf_sha256 AS letterPdfSha256
@@ -130,10 +130,11 @@ async function applydeskCloudInput(db, row) {
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
   // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
-  const known = { ...profile, ...checklist.answers };
-  const bank = applydeskFormBank(known), said = { 'notice-period': bank.notice, phone: bank.phone }; // "1 month", not the short form it is saved in
+  // Permission and pay count for the country of this job alone (formAnswersAt).
+  const everywhere = { ...profile, ...checklist.answers }, land = landOfRole({ location: match?.location }), known = formAnswersAt(everywhere, land);
+  const bank = applydeskFormBank(everywhere, land), said = { 'notice-period': bank.notice, phone: bank.phone }; // "1 month", not the short form it is saved in
   const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
-    .map((item) => ({ key: item.key, label: item.label, value: said[item.key] || text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+    .map((item) => ({ key: item.key, label: detailsLabelIn(item, known.country), value: said[item.key] || text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // Name and email come from the customer's own record: the same ones the team uses on any application. The email is the one on the CV.
   const person = await stmt(db, `SELECT p.name, ${applicationEmailSql('c')} AS email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, row.candidate_id).first();
   fields.unshift(...applydeskFormNames(person?.name || profile.name));
@@ -212,7 +213,7 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
   let reason = stop(page), note = null, words = null;
   // Twice at most: a code in the middle of a form, and the rest of the form after it.
   for (let turn = 0; turn < 2 && !reason; turn++) {
-    const filled = await browser.fill(sessionId, await applydeskCloudInput(db, row));
+    const input = await applydeskCloudInput(db, row), filled = await browser.fill(sessionId, input);
     // What went into each field is kept for the audit trail (never a secret field). A failed save never stops the session.
     try { await applydeskFormSave(db, row, filled?.typed); } catch (error) { console.error('ApplyJet form entries not saved:', error?.name || 'Error'); }
     const before = await browser.look(sessionId), coded = stop(before) === 'code';
@@ -220,6 +221,13 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
     reason = stop(page);
     if (coded && !reason && turn === 0) continue;
     if (reason) break;
+    // A page that is signed in as somebody else fills in their details by itself. That form is never sent.
+    const other = formStranger(await browser.who(sessionId), input.fields, [...input.given.own.values(), ...input.given.kept.values(), ...(Array.isArray(filled?.typed) ? filled.typed.map((one) => one.value) : [])]);
+    if (other) {
+      [reason, words] = ['unreadable', `another ${other.what} stands in this form`];
+      note = `Another ${other.what} stands in this form: ${other.text}. It has to be ${other.right}. Put it right in the live view, then tap Done, continue.`.slice(0, 500);
+      break;
+    }
     // A required question that no saved answer covers is never guessed (audit item 45): the AI answers what the facts prove, a person the rest on
     // the Apply queue page, and the form goes on (form-ai.mjs, form-questions.mjs).
     const asks = Array.isArray(filled?.unanswered) ? filled.unanswered.filter((ask) => ask && typeof ask.key === 'string' && typeof ask.question === 'string') : [];
