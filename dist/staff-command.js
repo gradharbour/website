@@ -529,10 +529,11 @@ function todayParts() {
     show('today');
   });
   const parts = { day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub', id: 'cc-stamp' }), first: el('div'),
-    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), graph: el('div'), calls: el('div'), behind: el('div'), side: el('div', { class: 'lk-folds' }, canAudit ? feed : null, ...foldsBelow), log };
+    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), graph: el('div'), calls: el('div'), behind: el('div'), side: el('div', { class: 'lk-folds' }, canAudit ? feed : null, ...foldsBelow), over: el('div', { class: 'lk-over' }), log };
+  parts.over.append(parts.graph, parts.calls, parts.behind, parts.side);
   root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Overview ', helpButton('overview'), ' ', parts.day),
     el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact lk-refresh', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': onTouch() ? null : 'Refresh (r)', onclick: refresh }), more)),
-  parts.first, parts.tiles, el('div', { class: 'lk-over' }, parts.graph, parts.calls, parts.behind, parts.side));
+  parts.first, parts.tiles, parts.over);
   return parts;
 }
 function drawToday() {
@@ -551,6 +552,10 @@ function drawToday() {
   redraw(today.graph, weeksCard(overview.weeks));
   redraw(today.behind, behindCard(progress));
   redraw(today.calls, callsCard(overview));
+  // A short list leaves no empty place: what comes next stands under it (staff-look.css). Until it is here, who is behind counts as some.
+  const calls = nextCalls(overview).length, late = progress ? whoIsBehind(progress).length : 2;
+  today.over.classList.toggle('is-short', calls < 2);
+  today.over.classList.toggle('is-bare', calls + late < 3);
   redraw(today.log, ...recentActivity());
   setStamp();
 }
@@ -664,10 +669,11 @@ function firmCard() {
 // How far this week is, as a bar. The words beside the name then say only what else is behind.
 const weekGoal = (row) => el('span', { class: 'lk-goal' }, el('span', { class: 'd-sub' }, row.appliedThisWeek + ' of ' + row.weeklyGoal, el('i', { text: ' this week' })), meter(row.appliedThisWeek / row.weeklyGoal, nameOf(row) + ' this week'));
 const whyBehind = (row) => (row.weeklyGoal ? row.behind.filter((text) => !/^Below weekly goal/.test(text)) : row.behind).join(' · ') || 'Below the weekly goal';
+const whoIsBehind = (progress) => progress.customers.filter((row) => row.onPlan && row.behind.length);
 function behindCard(progress) {
   if (!progress) return card('behind-title', 'Behind on their plan', null, quiet(answers.get(PROGRESS)?.error ? 'This list did not load. Press Refresh to try again.' : 'Loading…'));
   const gap = (row) => Math.max(0, (row.weeklyGoal || 0) - row.appliedThisWeek);
-  const rows = progress.customers.filter((row) => row.onPlan && row.behind.length).sort((a, b) => gap(b) - gap(a) || b.pendingReview - a.pendingReview);
+  const rows = whoIsBehind(progress).sort((a, b) => gap(b) - gap(a) || b.pendingReview - a.pendingReview);
   return card('behind-title', 'Behind on their plan', progress.onPlan ? el('span', { class: 'd-sub', text: progress.behind + ' of ' + progress.onPlan + (progress.onPlan === 1 ? ' customer' : ' customers') }) : null,
     rows.length ? lines(rows.map((row) => line({ lead: face(nameOf(row)), actions: row.weeklyGoal ? weekGoal(row) : null, text: nameOf(row), sub: whyBehind(row), tip: 'Opens the customer', about: nameOf(row), links: customerLinks(row), run: () => openCustomer({ id: row.id, email: row.email }) })), { name: 'behind', limit: 4, lead: 'face' })
       : quiet(progress.onPlan ? 'Everyone is on plan.' : 'No customer has a service yet.'));

@@ -197,7 +197,7 @@ export async function openPage({ views = {}, html = [], modules, late = [], open
   const requests = [];
   const store = new Map();
   const globals = { document: page, Element, HTMLElement: Element, location: { hash: '', origin: 'https://gradharbour.example' }, scrollTo() {},
-    history: { replaceState(state, title, address) { if (address.startsWith('#')) location.hash = address; } }, addEventListener() {}, innerWidth: 1200,
+    history: { replaceState(state, title, address) { if (address.startsWith('#')) location.hash = address; } }, addEventListener() {}, innerWidth: 1200, innerHeight: 800,
     localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) }, requestAnimationFrame: (run) => setTimeout(run, 16),
     MutationObserver: class { constructor(run) { this.run = run; } observe(target, options) { observers.push({ target, options, run: this.run }); }
       disconnect() { observers = observers.filter((watch) => watch.run !== this.run); } },

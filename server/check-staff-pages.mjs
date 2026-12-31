@@ -139,6 +139,7 @@ try {
   put('staff_notices', { id: 9002, email: 'olga@example.com', kind: 'news', ref_id: '9001', by_email: 'anna@example.com', created_at: iso(1) });
   // An owner looks as Applications: the pages of that access, no change, a sentence that says so, and the way back.
   const olga = await browser.open('olga', '/staff#team', { width: 390, height: 844 });
+  await olga.click('#access summary', 'See Operations as someone with less access');
   await olga.sees('#see-as button', 'Applications');
   const saved = () => JSON.stringify(['applydesk_queue', 'booking_access', 'staff_tasks', 'staff_people', 'staff_notices'].map((table) => sql.prepare('SELECT * FROM ' + table).all())), stood = saved();
   await olga.click('#see-as button', 'Applications');

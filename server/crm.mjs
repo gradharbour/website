@@ -809,7 +809,14 @@ async function crmChannels(env, query) {
     SUM(${CRM_FORM_KIND} IN ('intro-call', 'session')) AS calls, SUM(${CRM_FORM_KIND} = 'fit-check') AS fitChecks
     FROM public_enquiries e WHERE e.spam_status <> 'spam' AND e.shelf IS NOT 'deleted' AND (? IS NULL OR e.created_at >= ?) AND (? IS NULL OR e.created_at < ?)
     GROUP BY 1 ORDER BY total DESC, source`, range.start, range.start, range.end, range.end));
-  return json({ channels: rows.map((row) => ({ ...row, label: crmChannelLabel(row.source) })), from: range.from, to: range.to });
+  // Old forms carry names that are no channel of the list: all of them are one line.
+  const byName = new Map();
+  for (const row of rows) {
+    const label = crmChannelLabel(row.source), one = byName.get(label);
+    if (one) for (const count of ['total', 'calls', 'fitChecks']) one[count] += row[count];
+    else byName.set(label, { ...row, label });
+  }
+  return json({ channels: [...byName.values()].sort((a, b) => b.total - a.total), from: range.from, to: range.to });
 }
 
 // ---------- The company Gmail bridge (docs/crm-bridge.gs) ----------

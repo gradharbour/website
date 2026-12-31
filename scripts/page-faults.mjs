@@ -2,7 +2,7 @@
 // live site (paste what faultsOf gives into the console). It measures what a person can press and read:
 //   pulled    something round that is far taller than a line: its row has pulled it out of shape
 //   cut       words that are longer than their button, tab or title and end without "…"
-//   covered   two things to press that lie on each other
+//   covered   two things to press that lie on each other, or a button on the word that says how something stands
 //   outside   something to press that stands beyond the edge of the window, where nothing scrolls sideways
 //   empty     a place of the page with nothing in it: under a panel while the next one stands far below, or at the end of a panel (docs/LOOK.md, rule 9)
 const ROOM = 100;
@@ -32,7 +32,7 @@ export const faultsOf = (page) => `(() => {
     const words = range.getBoundingClientRect(), room = box.getBoundingClientRect();
     if (words.width >= 1 && (words.right > room.right + 3 || words.left < room.left - 3)) said.push(name(one) + ' is cut off: ' + Math.round(words.width) + ' in ' + Math.round(room.width));
   }
-  const all = press.map(shown), boxes = all.filter((box) => box.right - box.left > 2 && box.bottom - box.top > 2);
+  const all = [...press, ...[...root.querySelectorAll('.d-chip')].filter((one) => seen(one) && !one.closest('button, a, summary'))].map(shown), boxes = all.filter((box) => box.right - box.left > 2 && box.bottom - box.top > 2);
   for (const box of all) if (box.lost) said.push(name(box.one) + ' stands beyond the edge');
   for (const [n, a] of boxes.entries()) {
     for (const b of boxes.slice(n + 1)) if (!a.one.contains(b.one) && !b.one.contains(a.one) && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4 && getComputedStyle(a.one).position !== 'fixed' && getComputedStyle(b.one).position !== 'fixed'

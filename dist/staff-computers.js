@@ -4,7 +4,7 @@ import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { copy, el, openCustomer, say } from '/staff-crm-kit.js';
 import { inUse, keepFocus, onScreen, shortWhen } from '/staff-desk.js';
-import { act, checkLine, chip, labelled, plural } from '/staff-customer-kit.js';
+import { act, checkLine, chip, drop, labelled, plural } from '/staff-customer-kit.js';
 import { workName } from '/staff-give.js';
 import { stepText } from '/staff-control-runs.js';
 
@@ -82,11 +82,13 @@ function computerRow(row) {
   works.addEventListener('change', () => { works.disabled = true; change(row, { works: works.value }, row.label + ': ' + WORKS.find(([value]) => value === works.value)[1].toLowerCase() + '.'); });
   const lost = row.problem?.stops ? row.problem.code !== 'claude-limit' : !row.on && row.works !== 'paused';
   const old = answer.newest && row.version && !row.version.includes(answer.newest) ? 'gets the new version by itself' : '';
+  // What is rarely needed stands behind the three dots; they have the keyboard again after it.
+  const more = drop('…', () => [act('Rename', () => rename(row, dots), { 'aria-label': 'Rename ' + row.label }), lost ? mailButton({ name: row.name }, row.mine, row.name) : null, act('Remove', () => remove(row, dots), { 'aria-label': 'Remove ' + row.label })], { name: 'More for ' + row.label, quiet: true }), dots = more.children[0];
+  dots.dataset.id = 'more:' + row.name;
   return el('li', { class: 's-member', 'data-computer': row.name }, el('h3', {}, row.label, ' ', word),
     el('p', {}, sentence), row.problem && !row.problem.stops ? el('p', { text: 'Last problem: ' + row.problem.text }) : null,
     el('p', { class: 'gh-small', text: [who(row), SYSTEM[row.system], old, lost && mailed(row)].filter(Boolean).join(' · ') }),
-    row.may ? el('div', { class: 'portal-actions' }, works, act('Rename', ({ currentTarget }) => rename(row, currentTarget), { 'data-id': 'name:' + row.name, 'aria-label': 'Rename ' + row.label }), lost ? mailButton({ name: row.name }, row.mine, row.name) : null,
-      act('Remove', ({ currentTarget }) => remove(row, currentTarget), { 'data-id': 'gone:' + row.name, 'aria-label': 'Remove ' + row.label })) : null);
+    row.may ? el('div', { class: 'portal-actions' }, works, more) : null);
 }
 // The email with the steps, to the person of a computer that is lost or needs them, or to somebody who has none yet.
 const mailButton = (data, mine, key) => act(mine ? 'Email me the steps' : 'Email the steps', async ({ currentTarget }) => {

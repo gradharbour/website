@@ -186,7 +186,7 @@ body.staff-page .cb-tile .cb-tile-name { padding-right: 36px; color: var(--muted
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content #cc-firm.is-one { padding: 8px 16px; }
 body.staff-page #cc-firm.is-one .d-card-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 body.staff-page .d-card { position: relative; }
-/* The graph beside the calls; who is behind beside what is rarely read. */
+/* The graph beside the calls; who is behind beside what is rarely read. With few calls who is behind stands under them, and when that is short as well, what is rarely read too: the graph is as tall as they are. */
 body.staff-page .lk-over { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(290px, 1fr); gap: var(--lk-gap); align-items: stretch; }
 body.staff-page .lk-over > div:not(.lk-folds) > .d-card { box-sizing: border-box; height: 100%; }
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content .lk-folds { align-self: start; padding: 6px 18px; border: 1px solid var(--cg-rim); border-radius: var(--lk-radius); background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow); }
@@ -210,6 +210,15 @@ body.staff-page .lk-goal .cd-meter { width: 100%; height: 6px; }
 html:root[data-theme] body.customer-page.dash.staff-page .cd-meter { background: var(--cg-track); }
 body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair); }
 @media (max-width: 1240px) { body.staff-page .lk-over { grid-template-columns: minmax(0, 1.4fr) minmax(270px, 1fr); } }
+@media (min-width: 961px) {
+  body.staff-page .lk-over.is-short { grid-template-rows: auto 1fr; }
+  body.staff-page .lk-over.is-short > :nth-child(1) { grid-row: 1 / span 2; }
+  body.staff-page .lk-over.is-short > :nth-child(3) { grid-area: 2 / 2; }
+  body.staff-page .lk-over.is-short > .lk-folds { grid-column: 1 / -1; }
+  body.staff-page .lk-over.is-bare:not(:has(.lk-folds details[open])) { grid-template-rows: auto auto 1fr; }
+  body.staff-page .lk-over.is-bare:not(:has(.lk-folds details[open])) > :nth-child(1) { grid-row: 1 / span 3; }
+  body.staff-page .lk-over.is-bare:not(:has(.lk-folds details[open])) > .lk-folds { grid-area: 3 / 2; }
+}
 @media (max-width: 960px) {
   body.staff-page .lk-over { grid-template-columns: minmax(0, 1fr); }
   html:root[data-theme] body.staff-page .f-cc .s-band { grid-template-columns: repeat(3, minmax(min-content, 1fr)); overflow: visible; }
@@ -373,7 +382,7 @@ body.staff-page .customer-content #task-work.portal-panel { grid-template-column
 body.staff-page .customer-content #task-work.portal-panel > #refresh-tasks { grid-column: 3; grid-row: 1; align-self: start; margin: 0; }
 /* One large title on a page; the panels under it are a step smaller. */
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.lk-title, .portal-panel:not([hidden], .is-off), .s-stack:has(> .portal-panel:not([hidden]))) ~ .portal-panel > h2:first-child,
-html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-stack:has(> .portal-panel:not([hidden])) ~ .s-stack > .portal-panel > h2:first-child { font-size: 21px; }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.portal-panel:not([hidden], .is-off), .s-stack:has(> .portal-panel:not([hidden]))) ~ .s-stack > .portal-panel > h2:first-child { font-size: 21px; }
 /* "All pages" on a phone: the tiles stand in the panel itself, without a frame around them. */
 @media (max-width: 720px) { html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs { align-items: end; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; } }
 /* Customers on a phone: the two buttons beside the title, the tabs under them. With a wide letter there is no room beside the title and its help, so the
@@ -490,7 +499,7 @@ body.staff-page .te-sent-title { margin-top: 20px; }
 body.staff-page .te-sent { display: grid; gap: 0; margin: 6px 0 0; padding: 0; list-style: none; }
 body.staff-page .te-sent li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; padding: 10px 0; border-top: 1px solid var(--d-line, rgb(128 128 128 / .25)); }
 body.staff-page .te-sent li:first-child { border-top: 0; }
-body.staff-page .te-sent :is(span, .is-empty) { color: var(--d-ink-2); }
+body.staff-page .te-sent span { color: var(--d-ink-2); }
 @media (max-width: 960px) {
   body.staff-page .te-box { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .te-side { position: static; }
@@ -499,8 +508,9 @@ body.staff-page .te-sent :is(span, .is-empty) { color: var(--d-ink-2); }
 @media (max-width: 600px) { body.staff-page .te-picture { grid-template-columns: 64px minmax(0, 1fr); } body.staff-page .te-picture .button { grid-column: 2; justify-self: start; } }
 
 /* ---------- Email marketing (staff-mailings.js, staff-mailing-write.js) ----------
-   In Growth, over its whole width: the title, who agreed and the button in one row, then a line for each email, as on the Database page (staff-data.css). */
-html body.customer-page.dash.staff-page #mailings { display: flex; flex-wrap: wrap; grid-column: 1 / -1; align-items: center; gap: 8px 16px; }
+   In Growth, beside the calls and over where leads come from: the title, who agreed and the button in one row where there is room, then a line for each email, as on the Database page (staff-data.css). */
+body.staff-page #growth > .s-stack { container: lk-beside / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+html body.customer-page.dash.staff-page #mailings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 html body.customer-page.dash.staff-page #mailings[hidden] { display: none; }
 html:root[data-theme] body.customer-page.dash.staff-page .customer-content #mailings > h2 { margin: 0; }
 body.staff-page .customer-content #mailings > p { flex: 1 1 240px; margin: 0; }
@@ -508,7 +518,7 @@ body.staff-page .customer-content #mailings > .portal-feedback { flex-basis: 100
 body.staff-page #mailings > .button { margin: 0; }
 body.staff-page #mailings > .dp-kind-list { flex: 1 0 100%; min-width: 0; }
 body.staff-page #mailings-list > :is(.mg-none, .crm-all) { grid-column: 1 / -1; color: var(--d-ink-2); font-size: 14px; }
-@media (max-width: 760px) { /* the button stays beside the title, the sentence goes under them */
+@container lk-beside (max-width: 760px) { /* the button stays beside the title, the sentence goes under them */
   html:root[data-theme] body.customer-page.dash.staff-page .customer-content #mailings > h2 { flex: 1 1 0; min-width: 0; }
   body.staff-page .customer-content #mailings > #mailings-who { flex-basis: 100%; order: 1; }
   body.staff-page #mailings > :is(.portal-feedback, .dp-kind-list) { order: 2; }
