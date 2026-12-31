@@ -9,8 +9,8 @@ import { api, saves } from '/portal-shared.js';
 
 const PATHS = { customer: '/api/changes', team: '/api/staff/changes' };
 const SECOND = 1000;
-const PACE = { team: [5, 15], customer: [10, 30] }; // seconds between two questions: while the page is used, and when nobody used it for 2 minutes
-const LEAST = 3 * SECOND; // between two questions, also for somebody who goes back and forth between tabs
+const PACE = { team: [1, 1], customer: [1, 1] }; // seconds between two questions: while the page is used, and when nobody used it for 2 minutes
+const LEAST = SECOND; // between two questions, also for somebody who goes back and forth between tabs
 const AFTER = 2 * SECOND; // a save can write one more line a moment after its answer, as an email that went out
 const MOST = 300 * SECOND; // the longest wait while the connection or the server is away
 // A log-in that ended, a page this person may not open, or a newer release that is asked in another way: asking again would not help.

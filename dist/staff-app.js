@@ -10,7 +10,7 @@ import { turn } from '/staff-app-turn.js';
 
 // The app asks for news every few seconds, a question that costs next to nothing (server/app-board.mjs, appPulse), and reads its numbers again when something moved. So a press on one
 // device is on every other one within seconds. While nothing moves they are read every five minutes, and what was before today every half hour.
-const NEWS = 5000, CALM = 15000, UNUSED = 120000, WHOLE = 300000, PAST = 1800000;
+const NEWS = 1000, CALM = 1000, UNUSED = 120000, WHOLE = 1000, PAST = 1800000;
 // The places in Operations that the app leads to, for its address after the "#".
 const part = encodeURIComponent, PLACES = { home: () => '', customers: () => 'customers', computers: () => 'computers', alerts: () => 'your-alerts', customer: (id) => 'customers?customer=' + part(id), cv: (id, role) => `customers?customer=${part(id)}&tab=resume&job=${part(role)}`,
   details: (id) => `customers?customer=${part(id)}&tab=details`, services: (id) => `customers?customer=${part(id)}&tab=services`, account: (id) => `customers?customer=${part(id)}&tab=account`, template: (id) => `customers?customer=${part(id)}&tab=resume`, live: (form) => 'apply-queue?live=' + part(form), templates: () => 'control?view=rules&page=templates', prompts: () => 'control?view=rules', outreach: (view) => (view ? 'hiring-contacts?view=' + view : 'control?view=outreach') };
