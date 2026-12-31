@@ -158,6 +158,7 @@ export function office({ changed, box, slots = () => 3 }) {
       if (applydeskIsBoard(null, page.url)) return set(job, 'you', YOU.board[0], { help: YOU.board[1], reason: 'board' });
       const reason = applydeskCloudCheck(page);
       if (reason) { await person(job, filler, reason); continue; }
+      if (page.gone) return set(job, 'you', "The employer's page says that this job is gone", { help: 'Look at it in the window of the customer. If it is gone, press "Mark job closed" at the role in the Apply queue.', reason: 'look' });
       stop();
       job.note = 'Fills in the form'; changed();
       const kind = (name) => paper.files[name] && { kind: name, filename: paper.files[name].name, contentType: paper.files[name].type };

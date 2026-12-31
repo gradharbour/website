@@ -708,6 +708,9 @@ body.staff-page .s-stack { display: contents; }
   body.staff-page .aq-list-wrap .aq-who { grid-template-columns: minmax(230px, 2fr) minmax(0, 3fr); align-items: center; column-gap: 20px; }
   body.staff-page .aq-list-wrap .aq-who > * { grid-column: 1 / -1; }
   body.staff-page .aq-list-wrap .aq-who > .aq-head { grid-column: 1; }
+  /* The box to tick stands beside the name, never on a line of its own, and what follows the name stands under it. */
+  body.staff-page .aq-list-wrap .aq-head:has(> .aq-tick) { position: relative; padding-left: 32px; }
+  body.staff-page .aq-list-wrap .aq-head > .aq-tick { position: absolute; left: 0; top: 0; }
   body.staff-page .aq-list-wrap .aq-who > .aq-role { grid-column: 2; }
 }
 @media (min-width: 1360px) {

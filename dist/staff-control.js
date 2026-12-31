@@ -108,7 +108,7 @@ function tr(row) {
     td('who', '', el('button', { type: 'button', class: 'cd-name', 'data-id': row.id + ':name', text: who, onclick: () => go(row, 'overview') }),
       problem ? el('button', { type: 'button', class: 'crm-link ctl-problem', 'data-id': row.id + ':problem', text: problem[0], 'aria-label': problem[0] + '. Open it for ' + who, onclick: () => go(row, problem[1], { part: problem[2] }) }) : null,
       row.said ? el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: row.said }) : null),
-    td(row.pausedUntil ? 'state is-until' : 'state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
+    td(row.pausedUntil || row.deleting ? 'state is-until' : 'state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
     td('decide', 'To decide', row.toDecide ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':decide', text: String(row.toDecide), 'aria-label': plural(row.toDecide, 'role') + ' of ' + who + ' to decide', onclick: () => go(row, 'jobs', { filter: 'waiting' }) }) : el('span', { text: '0' })),
     td('week', 'This week', row.appliedThisWeek + (row.goal ? ' of ' + row.goal : '')),
     td('cap', 'CVs a day', cell(row, 'dailyCap', row.dailyCap, 'CVs a day saved')),
