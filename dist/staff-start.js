@@ -6,7 +6,7 @@
 import { api } from '/portal-shared.js';
 import { sampleDialog } from '/staff-cv-sample.js';
 import { NOBODY, giveLeads, givesWork, load, mayHave, staffTeam, workName, you } from '/staff-give.js';
-import { act, checkLine, el, engineSave, labelled, note, person, plural } from '/staff-customer-kit.js';
+import { act, checkLine, el, engineSave, labelled, note, person, plural, sureForms } from '/staff-customer-kit.js';
 
 const CAPS = [1, 2, 3, 5, 8, 10, 12, 15, 20];
 const works = (row) => row.on && row.works !== 'paused' && !row.problem?.stops;
@@ -67,8 +67,27 @@ export async function openStart({ id, name, lead = null, running = false }, { do
     else rows.push(on.length ? checkLine('good', (chosen || on[0]).label + ' is on', { small: !chosen && on.length > 1 ? plural(on.length, 'computer') + ' can start.' : '' })
       : checkLine('warn', 'No computer is on', { small: list.length ? 'The work begins when one is on.' : 'The work waits until one is added.', side: act(list.length ? 'Computers' : 'Add a computer', toComputers) }));
     rows.push(mailLine());
-    rows.push(auto.sending ? checkLine('good', 'Sending to employers is switched on') : checkLine('wait', 'Sending to employers is switched off for everybody', { small: 'Jobs and CVs are made ready by themselves. Nothing goes to an employer yet.' }));
+    rows.push(formsLine());
+    // The last run wrote no CV, and said why.
+    const { lastRun } = auto;
+    if (lastRun && !lastRun.built && lastRun.problems.length) rows.push(checkLine('wait', 'The last run made no CV', { small: lastRun.problems[0], side: act('Pipeline', () => leave('jobs')) }));
     checks.replaceChildren(...rows);
+  }
+  // What happens after Approve. The switch is an owner's, for one customer at a time (windowFor in the ApplyJet settings).
+  function formsLine() {
+    if (auto.forms.on) return checkLine('good', 'After Approve, the form fills itself in', { small: 'A person looks at it and presses Submit.' });
+    const on = auto.forms.mayChange && can ? act('Switch on', async () => {
+      if (!sureForms(name)) return;
+      on.disabled = true;
+      try {
+        await api('/api/staff/applydesk/window', { method: 'PUT', data: { customer: id, on: true } });
+        auto.forms.on = true;
+        drawChecks();
+        tell('Switched on. After Approve the form is filled in by itself, up to Submit.');
+      } catch (error) { on.disabled = false; tell(error.message, true); }
+      said.focus();
+    }) : null;
+    return checkLine('warn', 'After Approve, a person fills in the form', { small: auto.forms.mayChange ? 'Switch it on, and a computer of the team does it, up to Submit.' : 'An owner can switch on that a computer does it.', side: on });
   }
   function mailLine() {
     if (!mail) return checkLine('warn', 'The inbox did not load', { side: act('Look', () => leave('account')) });

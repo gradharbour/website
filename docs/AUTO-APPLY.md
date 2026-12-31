@@ -32,12 +32,32 @@ Never one shared browser for several customers: their accounts would mix. That i
 
 | | Step | Done when | Now |
 | --- | --- | --- | --- |
-| 1 | Add a computer: each step is seen live, nothing is asked that the program can do by itself | Start gives three finished CVs for a practice customer and nobody helps | **Built.** Not tried on a real computer yet |
+| 1 | Add a computer: each step is seen live, nothing is asked that the program can do by itself | Start gives three finished CVs for a practice customer and nobody helps | **Built.** On 31 December 2026 one press gave two finished CVs for a real profile, from real adverts, with 93 and 90 on ATS Hound (a private copy of the site; the texts came from Claude through a stand-in for its command) |
 | 2 | The window of Start: who, who steps in, which computer, how many, what is missing. The work is given out at once | Every missing thing has a button that fixes it | **Built** |
-| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | The practice forms are complete, and only truly missing details were asked for | **Built, with practice forms only.** Ten made-up employers, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). The AI answers first (`node server/check-form-ai.mjs`). Not tried on a real employer's form, nor with a real answer of Claude |
+| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | The practice forms are complete, and only truly missing details were asked for | **Built.** Eleven made-up employers, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). The AI answers first (`node server/check-form-ai.mjs`). Tried with two open forms of real employers (Teamtailor, Workable), up to Submit: both complete, three questions for a person in all. Not tried yet: a real Greenhouse, Ashby, Lever or Workday form |
 | 4 | GPT, then Grok, then Grok's own computer in the cloud | All write CVs for the same five adverts and pass the same check | Questions of a form: built (`minds.py`), for made-up customers until the makers stand on the privacy notice. CVs: open |
 | 5 | Signing in: a browser that stays signed in for each customer, Workday accounts, Outlook by link, the inbox every 5 minutes | One Workday application is complete from start to end and nobody helped | Open |
 | 6 | Real applications: ten that a founder watches, then five a day, then more | | Open. Real sending is off (`GRADHARBOUR_SUBMISSIONS_ENABLED=false`) |
+
+## Many customers at once
+
+What was measured on 31 December 2026, on one ordinary laptop:
+
+| Work | Time | Side by side |
+| --- | --- | --- |
+| Judge one advert | 15 to 25 seconds | One customer at a time on each computer |
+| One tailored CV, written and checked | 2 to 4 minutes; about 1 minute for each further version | the same |
+| A customer's whole look: find, judge, up to three CVs | 13 to 16 minutes for two CVs | the same |
+| One form of an employer | 2 to 30 seconds, plus the questions that only a person can answer | Three customers on each computer |
+
+So one computer looks after about four customers in an hour, and about 50 in a working day (08:00 to 22:00). A second computer doubles that: nothing has to be set, it takes the next customer.
+
+1. **One line for everybody.** Each running customer takes turns. Roles that wait and new finds take turns too. One customer's trouble never stops the next one.
+2. **No computer is needed in particular.** Whichever is on takes the next customer, and the next form. When one is switched off in the middle, its work goes back into the line.
+3. **Nothing under 85.** What the confirmed facts cannot reach is told to the team with the words that are missing, before a CV is written.
+4. **People do two things:** approve, and read the form and press Submit. Everything between begins by itself.
+
+What limits it: a computer has to be on, Claude's own limit on the log-in of that computer, and how much is confirmed in the facts of a customer. With thin facts hardly any advert can reach 85.
 
 ## What step 3 does not do yet
 

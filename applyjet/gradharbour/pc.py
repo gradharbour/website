@@ -334,6 +334,7 @@ Why: one sentence, why this score
 # ------------------------------------------------------------------ this computer -------
 class Computer:
     claude = None                                                # the command, for a test
+    shows = False                                                # may it open the window? Only the program that runs all day (run)
 
     def __init__(self):
         self.home = home()
@@ -412,7 +413,20 @@ class Computer:
             "schema": "gradharbour.applyjet.beat.v1", "app": self.version(), "take": take, "nextRunAt": iso(self.due) if self.due > time.time() else None,
             "problem": p and {"code": p["code"], "text": p.get("text") or None, "until": iso(p["until"]) if p.get("until") else None}, **({"forms": forms} if forms else {})})
         self.told, self.works, self.newest = time.monotonic(), said.get("works") or "auto", (said.get("app") or {}).get("version")
+        self.fill(said.get("fill"))
         return said
+
+    def fill(self, newest):
+        """A role was approved whose form is filled in by itself: the window opens and does it (window.js). newest: when that role came. Whoever closes the window
+        is left alone until another role is approved."""
+        if not newest or newest <= (self.state.get("filled") or "") or not self.shows:
+            return
+        self.note(filled=newest)
+        with contextlib.suppress(Exception):                     # the forms are extra: the work here goes on
+            desk = window()
+            if desk.find_chrome() and not desk.is_open(self.home):
+                launch("window")
+                self.log("the window opens: a form can be filled in")
 
     def wrong(self, code=None, text="", until=None):
         self.problem = {"code": code, "text": text, "until": until} if code else None
@@ -740,6 +754,7 @@ class Computer:
                 return 0
             self.log(f"on, version {self.version()}")
             self.note(pid=os.getpid())
+            self.shows = True
             self.leftovers()
             icon(True)
             pause = 60

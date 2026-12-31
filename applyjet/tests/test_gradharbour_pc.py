@@ -204,6 +204,38 @@ class Alone(unittest.TestCase):
         time.sleep(4.5)
         self.assertFalse(late.exists())
 
+    def test_opens_the_window(self):
+        """A role was approved whose form is filled in by itself: the window opens once for it, and not again for whoever closed it"""
+        desk = pc.window()
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, {"GRADHARBOUR_HOME": folder}), unittest.mock.patch.object(pc, "launch") as opened, \
+                unittest.mock.patch.object(desk, "find_chrome", lambda: "chrome"):
+            box, said = pc.Computer(), {}
+            box.note(url="http://127.0.0.1:9", name="desk")
+            box.ask = lambda method, path, body=None, **k: {"at": "x", "orders": [], **said}
+            first, second = "2026-12-31T09:00:00.000Z", "2026-12-31T09:30:00.000Z"
+            said["fill"] = first
+            box.beat()
+            opened.assert_not_called()                           # a command that only calls once opens nothing
+            box.shows = True
+            for _ in range(3):
+                box.beat()
+            opened.assert_called_once_with("window")
+            self.assertTrue(pc.Computer().state["filled"] == first, "and it is known after a new start")
+            said["fill"] = second
+            with pc.lock(box.home / "window.lock") as mine:
+                self.assertTrue(mine)
+                box.beat()                                       # it is open: it looks for itself
+            self.assertEqual(opened.call_count, 1)
+            said["fill"] = "2026-12-31T10:00:00.000Z"
+            box.beat()
+            self.assertEqual(opened.call_count, 2)
+            del said["fill"]
+            box.beat()
+            with unittest.mock.patch.object(desk, "find_chrome", lambda: None):
+                said["fill"] = "2026-12-31T11:00:00.000Z"
+                box.beat()                                       # no Chrome: no window, and the work goes on
+            self.assertEqual(opened.call_count, 2)
+
     def test_update_later(self):
         """an update that broke off is tried again the same day. Only a program that does not start waits for the next one"""
         box = self.box

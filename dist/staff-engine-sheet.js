@@ -9,7 +9,7 @@ import { customerChanged, dublinDay, openCustomer } from '/staff-crm-kit.js';
 import { writeAgain } from '/staff-cv-again.js';
 import { settingBox, stored, typed, valueText } from '/staff-setting-box.js';
 import { keepFocus, shortWhen } from '/staff-desk.js';
-import { act, chip, el, longDay, note, person, plural } from '/staff-customer-kit.js';
+import { act, chip, el, longDay, note, person, plural, sureForms } from '/staff-customer-kit.js';
 
 export { settingBox, valueText };
 
@@ -128,8 +128,8 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   // May the ApplyJet window on the team's computers fill in the real forms of this customer? An owner says so, for one customer at a time.
   function realForms({ on, mayChange }) {
     const change = () => {
-      if (!on && !window.confirm('Fill in real forms for ' + model.customer.name + ' in the ApplyJet window? A person presses Submit on every form.')) return;
-      save({}, on ? 'Switched off. An open form stops within seconds.' : 'Switched on. Roles that are ready show in the ApplyJet window.',
+      if (!on && !sureForms(model.customer.name)) return;
+      save({}, on ? 'Switched off. An open form stops within seconds.' : 'Switched on. After Approve the form is filled in by itself, up to Submit.',
         () => api('/api/staff/applydesk/window', { method: 'PUT', data: { customer: id, on: !on } }).then(() => ({ ...model, realForms: { on: !on, mayChange } })));
     };
     return el('p', { class: 'es-line' }, el('span', { text: 'Real forms in the ApplyJet window: ' + (on ? 'on' : 'off') + (mayChange ? '' : '. Only an owner can switch them ' + (on ? 'off.' : 'on.')) }), mayChange ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'window', text: on ? 'Switch off' : 'Switch on', onclick: change }) : null);

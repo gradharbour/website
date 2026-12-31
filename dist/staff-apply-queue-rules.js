@@ -57,8 +57,13 @@ export function canTick(item, { email, owner }) {
   const mine = item.takenBy === email;
   return item.state === 'ready-to-decide' && (!item.takenBy || mine) && (!item.blocked || canCloseBlocked(item, mine || owner));
 }
-// "Approve and take" in one step: its CV is there, its posting was seen open in the last 24 hours, and nobody else has it.
-export const takesAtOnce = (item, email) => Boolean(item.state === 'ready-to-decide' && !item.blocked && item.cvId && item.postingOpen && !item.advertClosedAt && (!item.takenBy || item.takenBy === email));
+// "Approve and take" in one step: its CV is there, its posting was seen open in the last 24 hours, and nobody else has it. Not for a form that a computer of the team
+// fills in by itself (fills): whoever took it would keep it from that computer.
+export const takesAtOnce = (item, email) => Boolean(item.state === 'ready-to-decide' && !item.blocked && item.cvId && !item.fills && item.postingOpen && !item.advertClosedAt && (!item.takenBy || item.takenBy === email));
+
+// What happens with the form of a role that begins by itself: after Approve, and in Ready to apply.
+export const FILLS = { on: ['Approved. A computer of the team fills in the form now. Then you read it and press Submit.', 'A computer of the team fills in this form by itself.'],
+  off: ['Approved. The form is filled in as soon as a computer of the team is on.', 'No computer of the team is on. The form is filled in as soon as one is.'] };
 
 // What a person who is using a role reads when somebody else changed it meanwhile; '' when nothing they would care about changed. now: the role
 // as it is, or null when it left the queue.

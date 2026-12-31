@@ -251,6 +251,7 @@ async function applydeskCloudStart(env, user, matchId) {
   if (found.state !== 'ready-to-apply') fail(409, 'Only a role in Ready to apply can start a cloud session.');
   await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireEligible(db, user, found.candidate_id);
+  await applydeskRequireScore(db, matchId);
   if (!await applydeskPostingChecked(db, matchId)) fail(409, BLOCK_NOT_CHECKED);
   if (applydeskCloudMinutes(env) - await applydeskCloudMinutesUsed(db) < CLOUD_START_MINUTES) fail(409, CLOUD_MINUTES_UP);
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();

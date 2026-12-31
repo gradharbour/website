@@ -341,11 +341,18 @@ try {
       assert.equal(sql.prepare("SELECT count(*) AS n FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run'").get().n, 1);
       await page.sees(W + ' .cb-today', 'Asked for, it starts when the computer is on'); await page.gone(W + ' .cb-press button', 'Run now');
       await page.click(W + ' .cb-press button', 'Pause applying'); await page.sees(W + ' .cb-press .cd-said', 'Paused.'); await page.sees(W + ' .cb-today', 'Not started');
+      put('applydesk_runs', { id: 'run-ben', candidate_id: 'ben', agent: 'anna-pc', started_at: now, finished_at: now, found: 9, built: 0, errors_json: JSON.stringify(['Three adverts need words that nobody confirmed.']) });
       await page.click(W + ' .cb-press button', 'Start applying');
       // The window of Start: who, who steps in, which computer, how many, and what is missing. The work is asked for at once.
       const S = '.st-dialog'; sql.exec("DELETE FROM engine_orders"); await page.sees(S + ' .ck-list', 'Service, CV and answers are complete');
-      for (const words of ['Facts from the CV are read first', 'No computer is on', 'Inbox is not connected', 'Sending to employers is switched off for everybody']) await page.sees(S + ' .ck-list', words);
+      for (const words of ['Facts from the CV are read first', 'No computer is on', 'Inbox is not connected', 'After Approve, a person fills in the form', 'The last run made no CV', 'Three adverts need words that nobody confirmed.']) await page.sees(S + ' .ck-list', words);
+      // An owner lets the computers fill in the forms of this customer, from here too. The question names the customer.
+      const asked = page.dialogs.length;
+      await page.click(S + ' .ck button', 'Switch on'); await page.sees(S + ' .ck-list', 'After Approve, the form fills itself in'); await page.sees(S + ' .cd-said', 'Switched on.');
+      assert.equal(page.dialogs.length, asked + 1);
+      assert.equal(sql.prepare("SELECT json_extract(value, '$.windowFor[0]') AS who FROM crm_settings WHERE key = 'applydesk'").get().who, 'ben');
       await page.run(`document.querySelector('${S} [name=cap]').value = '5'`);
+      sql.exec("DELETE FROM applydesk_runs WHERE id = 'run-ben'");
       await page.click(S + ' button', 'Start applying'); await page.gone(S); await page.sees(W + ' .cb-press .cd-said', 'Started.');
       assert.deepEqual({ ...sql.prepare("SELECT daily_cap AS cap, computer, (SELECT count(*) FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run' AND state = 'waiting') AS orders FROM applydesk_autopilot WHERE candidate_id = 'ben'").get() }, { cap: 5, computer: null, orders: 1 });
       await page.sees(W + ' .cb-live', 'Asked for.');

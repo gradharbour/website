@@ -160,19 +160,19 @@ for (const [id, person] of Object.entries(CUSTOMERS)) {
   for (const name of ROLES[id]) addRole(id, name);
 }
 // What the computers hand in for a role: the CV and the letter, each with its own bytes.
-function addRole(id, name) {
+function addRole(id, name, { score = null, state = 'ready-to-apply' } = {}) {
     const person = CUSTOMERS[id], match = id + '-' + name, version = 'v-' + match, bytes = (kind) => Buffer.from(kind + ' of ' + match + ', ' + person.details.name + '\u0000\u00ff'.repeat(50));
     put('matches', { id: match, candidate_id: id, company: name[0].toUpperCase() + name.slice(1).replace('-', ' '), role: 'Analyst', location: 'Dublin', url: pageOf(name), notes: '', created_at: at });
     const word = person.only !== 'pdf', pdf = Buffer.concat([bytes('PDF CV'), Buffer.alloc(match === 'sunita-dunmarrow' ? 1.5e6 : 0, 7)]), docx = bytes('Word CV'), letter = bytes('letter');
-    put('application_cv_versions', { id: version, candidate_id: id, match_id: match, filename: word ? 'cv.pdf' : person.cv, bytes: pdf.length, sha256: sha(pdf), created_at: at, cover_letter_text: 'Dear team,\n\nI would like to work with you.\n\n' + person.details.name.trim(),
+    put('application_cv_versions', { id: version, candidate_id: id, match_id: match, filename: word ? 'cv.pdf' : person.cv, bytes: pdf.length, sha256: sha(pdf), created_at: at, ats_score: score, ats_kind: score && 'ats-hound', cover_letter_text: 'Dear team,\n\nI would like to work with you.\n\n' + person.details.name.trim(),
       ...(word ? { docx_key: 'candidate-cv-docx/' + version, docx_filename: person.cv, docx_sha256: sha(docx), docx_bytes: docx.length } : {}) });
     store.set('candidate-cvs/' + version, pdf); if (word) store.set('candidate-cv-docx/' + version, docx);
     papers[match] = { cv: { name: person.cv, sha: sha(word ? docx : pdf) }, letter: { name: 'Letter ' + person.first + '.' + (person.pdf ? 'pdf' : 'docx'), sha: sha(letter) } };
     const kind = person.pdf ? 'pdf' : 'docx';
     put('cv_papers', { version_id: version, candidate_id: id, [`letter_${kind}_name`]: 'Letter ' + person.first + '.' + kind, [`letter_${kind}_bytes`]: letter.length, [`letter_${kind}_sha256`]: sha(letter), updated_at: at });
     store.set('candidate-letters/' + version + '.' + kind, letter);
-    sql.prepare("UPDATE matches SET review_cv_id = ?, decision = 'approved' WHERE id = ?").run(version, match);
-    put('applydesk_queue', { match_id: match, candidate_id: id, state: 'ready-to-apply', route: 'company-portal', assignee_email: 'olga@example.com', state_at: at, updated_at: at });
+    sql.prepare('UPDATE matches SET review_cv_id = ?, decision = ? WHERE id = ?').run(version, state === 'ready-to-decide' ? 'pending' : 'approved', match);
+    put('applydesk_queue', { match_id: match, candidate_id: id, state, route: 'company-portal', assignee_email: 'olga@example.com', state_at: at, updated_at: at });
     put('automation_state', { key: 'applydesk-open:' + match, value: 'olga@example.com', updated_at: at });
 }
 const hidden = store.get('candidate-cv-docx/v-' + LOST); store.delete('candidate-cv-docx/v-' + LOST);
@@ -189,11 +189,12 @@ await mkdir(home); await mkdir(join(folder, 'keys'));
 await writeFile(join(home, 'state.json'), JSON.stringify({ url, name: joined.name }));
 await writeFile(join(folder, 'keys', joined.name + '.env'), `GRADHARBOUR_URL=${url}\nGRADHARBOUR_AGENT_KEY=${key}\n`);
 // The AI is played: it says what it is told to say here, and the program's own check decides whether a confirmed fact proves it. What it was given to read is written down.
-await writeFile(join(folder, 'start.py'), `import json, pathlib, sys
+await writeFile(join(folder, 'start.py'), `import json, os, pathlib, sys
 sys.path[:0] = [sys.argv[1]]
 import desk
 SAYS = {"Have you used Python at work?": ("Yes", "Python"), "Which email marketing tools have you used?": ("Mailchimp", "Mailchimp"), "How many years have you worked in finance?": ("6", "Six years")}
 desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
+desk.SOON = float(os.environ.get("SOON", desk.SOON))
 def proven(self, d):
     with open(sys.argv[3], "a", encoding="utf-8") as f:
         f.write(json.dumps(d) + "\\n")
@@ -207,8 +208,8 @@ desk.Here.proven = proven
 desk.webbrowser.open = lambda url: bool(pathlib.Path(sys.argv[4]).write_text(url, encoding="utf-8"))
 sys.exit(desk.main(False, False))
 `);
-const open = () => spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys'), told, went], { stdio: ['pipe', 'pipe', 'inherit'],
-  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' } });
+const open = (more = {}) => spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys'), told, went], { stdio: ['pipe', 'pipe', 'inherit'],
+  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', ...more } });
 let child = open(), over = new Promise((resolve) => { child.on('exit', resolve); });
 
 try {
@@ -393,7 +394,7 @@ try {
   for (const one of REFUSED) assert.ok(quiet().some((text) => text.endsWith(one)), 'refused by GradHarbour: ' + one);
   child.stdin.end(); await Promise.race([over, wait(30000)]);
   addRole('maria', 'calder-finch');
-  child = open(); over = new Promise((resolve) => { child.on('exit', resolve); });
+  child = open({ SOON: '1' }); over = new Promise((resolve) => { child.on('exit', resolve); });
   await there.ask('Page.navigate', { url: JSON.parse((await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()).value).url });
   await there.sees('.person', 'Seán');
   there.problems.length = 0; // the old page lost its program: that is no fault
@@ -404,6 +405,21 @@ try {
   assert.deepEqual(await inForm(await job('maria-calder-finch'), 'window.filled()'), { right: 'Yes', without: 'No', python: 'No', adult: 'Yes', move: 'No' }, 'what was answered yesterday is known');
   assert.deepEqual(await inForm(await job('sean-isleworth'), 'window.filled()'), filled['sean-isleworth']);
   step('opened again');
+
+  // ---------- Somebody approves a role in Operations: its form begins by itself, and nobody touches this computer ----------
+  addRole('sean', 'calder-finch', { score: 92, state: 'ready-to-decide' }); addRole('sean', 'harrowgate', { score: 84, state: 'ready-to-decide' });
+  const decide = (role, status) => call('anna', `/api/staff/apply-queue/${role}/decide`, { decision: 'approve' }, 'POST', status);
+  assert.equal((await decide('sean-harrowgate', 409)).error, 'This CV scores 84 on ATS Hound. Nothing goes to an employer under 85. Ask for a better CV first.');
+  await wait(2500);
+  assert.equal(await job('sean-calder-finch'), undefined, 'not before it is approved');
+  assert.equal((await decide('sean-calder-finch', 200)).item.fills, 'on');
+  await until(async () => 'the form that begins by itself ' + JSON.stringify(await job('sean-calder-finch')), async () => (await job('sean-calder-finch'))?.state === 'ready');
+  assert.equal((await job('sean-calder-finch')).steps[0], 'Begins by itself, because the role was approved');
+  assert.deepEqual(await inForm(await job('sean-calder-finch'), 'window.filled()'), { right: 'Yes', without: 'Yes', python: 'Yes', adult: 'Yes', move: 'Yes' });
+  assert.equal(await job('sean-harrowgate'), undefined);
+  await until('Operations sees it', () => one("SELECT state FROM window_forms WHERE match_id = 'sean-calder-finch'")?.state === 'ready');
+  await there.click('.person', 'Seán'); await picture(there, 'by-itself'); await there.run(`document.getElementById('back').click()`);
+  step('by itself');
   assert.equal(got.length, sent.length + 1, 'and nothing went out by itself');
   assert.deepEqual(strangers, [], 'nothing went to anybody else');
   quiet();

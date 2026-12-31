@@ -270,4 +270,6 @@ export function dayGoalPick(row, name, choices, { say, done }) {
   });
   return pick;
 }
+// Before the ApplyJet window may fill in the real forms of a customer (staff-start.js and staff-engine-sheet.js ask the same): an owner says yes, for one customer at a time.
+export const sureForms = (name) => window.confirm('Fill in real forms for ' + name + ' on the computers of the team? A form begins by itself when its role is approved. A person presses Submit on every form.');
 export const engineSave = async (id, version, data) => (await api(person(id, 'autopilot'), { method: 'PUT', data: { ...data, version } })).autopilot;

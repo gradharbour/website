@@ -65,6 +65,7 @@ const YOU = {
 const FIELDS = { 'first-name': 'First name', 'last-name': 'Last name', 'full-name': 'Name', email: 'Email', phone: 'Phone', linkedin: 'LinkedIn', portfolio: 'Website', city: 'City', 'current-employer': 'Employer now', 'current-title': 'Job title now',
   'notice-period': 'Notice period', 'expected-pay': 'Expected pay', cv: 'CV', 'cover-letter': 'Cover letter' };
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const MOST_OPEN = 5; // so many forms of one customer stand open and wait. The next one begins by itself when one of them is sent
 const STOPPED = 'stopped by a person', FILE_MOST = 2.8e6; // a file goes to the browser as text, a third longer, and desk.py takes 4 MB in one piece
 
 export function office({ changed, box, slots = () => 3 }) {
@@ -131,9 +132,17 @@ export function office({ changed, box, slots = () => 3 }) {
 
   async function form(job) {
     const filler = browser(job), stop = () => { if (job.stopped) throw new Error(STOPPED); };
+    let paper;
+    // First of all it is this computer's, or somebody else has it already. Of one that began by itself nobody has to hear that.
+    try { paper = await ask('role?' + new URLSearchParams({ person: job.person, role: job.role })); } catch (error) {
+      if (!job.itself || job.stopped) throw error;
+      job.go = false;
+      return set(job, 'new', error.message);
+    }
+    stop();
+    const { bank, fields } = paper.fields ? paper : fieldsOf(paper);
     set(job, 'work', 'Opens the page');
     await ask('work', { person: job.person, box: box(job.person) });
-    const paper = await ask('role?' + new URLSearchParams({ person: job.person, role: job.role })), { bank, fields } = paper.fields ? paper : fieldsOf(paper);
     // What somebody of the team answered for this customer before.
     for (const [key, answer] of paper.given?.own || []) if (!job.own.has(key)) job.own.set(key, answer);
     const before = new Map(paper.given?.kept || []);
@@ -202,7 +211,7 @@ export function office({ changed, box, slots = () => 3 }) {
       if (job.state === 'queue' && !hands.has(job.person)) begin(job);
     }
   }
-  const queue = (job) => { set(job, 'queue', 'Waits for its turn'); next(); };
+  const queue = (job, itself = false) => { job.itself = itself; set(job, 'queue', 'Waits for its turn'); next(); };
 
   // Somebody pressed Submit in the window of the customer: the page says thank you, and the form counts as sent.
   async function watch() {
@@ -224,17 +233,30 @@ export function office({ changed, box, slots = () => 3 }) {
     roles(people) {
       for (const person of people) for (const role of person.roles) {
         const id = person.id + '/' + role.id;
-        if (!jobs.has(id)) jobs.set(id, { id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', note: '', help: '', asks: [], steps: [], fresh: [],
+        if (jobs.get(id)?.state === 'new') jobs.get(id).go = Boolean(role.go);
+        if (!jobs.has(id)) jobs.set(id, { go: Boolean(role.go), itself: false, id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', note: '', help: '', asks: [], steps: [], fresh: [],
           typed: new Map(), own: new Map(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), session: null, tab: null });
       }
-      for (const [id, job] of jobs) if (!people.some((one) => one.id === job.person) && !hands.has(job.person)) jobs.delete(id);
+      for (const [id, job] of jobs) {
+        const person = people.find((one) => one.id === job.person);
+        // Not begun, and not on the list any more: a colleague has it, or its approval was taken back.
+        if (person ? job.state === 'new' && !person.roles.some((role) => role.id === job.role) : !hands.has(job.person)) jobs.delete(id);
+      }
+    },
+    // After Approve a form begins by itself (go: server/window-link.mjs). Not while somebody has the customer's browser open by hand, and never one that a person stopped.
+    itself(people) {
+      for (const { id, open } of people) {
+        if (open === 'hand') continue;
+        const all = mine(id), room = MOST_OPEN - all.filter((job) => ['queue', 'work', 'ask', 'you', 'ready'].includes(job.state)).length;
+        for (const job of all.filter((one) => one.go && one.state === 'new' && !one.board).slice(0, Math.max(0, room))) { did(job, 'Begins by itself, because the role was approved'); queue(job, true); }
+      }
     },
     start(list) { for (const job of list) if (['new', 'paused', 'stop', 'you'].includes(job.state) && !job.board && hands.get(job.person) !== job) queue(job); },
     // Stops at once, in the middle of a form too. What stands in the form stays, and Go on fills in the rest.
     pause(list) {
       for (const job of list) {
-        if (job.state === 'queue') set(job, 'paused', 'Stopped before it began');
-        else if (hands.get(job.person) === job) { job.stopped = true; job.lines.forEach((one) => one.close()); }
+        if (hands.get(job.person) === job) { job.stopped = true; job.lines.forEach((one) => one.close()); }
+        else if (job.state === 'queue') set(job, 'paused', 'Stopped before it began');
       }
     },
     // A form that waits for somebody is not wanted any more. If they send it all the same, in the page that still stands there, that is noticed (watch).
