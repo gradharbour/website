@@ -156,7 +156,7 @@ export function openAlerts() {
     } else device = line('This device', 'This browser cannot get alerts. Use Chrome, Edge, Firefox or Safari.');
     box.replaceChildren(note('When a form waits for a person, an alert opens it live, after your log-in. A tap there is a click on the computer.'), aboutBox(about),
       el('ul', { class: 'cd-cv-list ph-ways' }, way('device', device), home ? el('li', {}, home) : null, way('telegram', telegramLine(telegram, owner)),
-        way('mail', line('Email', mail ? 'On. One every ten minutes at most.' : 'Off', mail ? act('Send a test', test('mail', 'The email was not accepted. Try again in a few minutes.')) : null,
+        way('mail', line('Email', mail ? 'On, at most every ten minutes' : 'Off', mail ? act('Send a test', test('mail', 'The email was not accepted. Try again in a few minutes.')) : null,
           act(mail ? 'Turn off' : 'Turn on', press(() => api(PATH + '/mail', { method: 'PUT', data: { on: !mail } }), mail ? 'Emails are off.' : 'Emails are on.'), { 'aria-label': (mail ? 'Turn off' : 'Turn on') + ' emails' }))),
         owner ? way('whatsapp', whatsappLine(whatsapp)) : null),
       ...(owner ? [botBox(telegram), whatsapp && !whatsapp.to ? numberBox() : '', relayBox(relay)] : []),

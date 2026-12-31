@@ -32,6 +32,9 @@ if (pictures) await mkdir(pictures, { recursive: true });
 const MADE_UP = `let kept = null; PushManager.prototype.getSubscription = async () => kept;
   PushManager.prototype.subscribe = async (options) => { globalThis.pushKey = options.applicationServerKey.length; return kept = { endpoint: 'https://fcm.googleapis.com/fcm/send/' + innerWidth, unsubscribe: async () => { kept = null; return true; } }; };`;
 const RELAY = "globalThis.RTCPeerConnection = class extends EventTarget { createDataChannel() {} createOffer() {} close() {} async setLocalDescription() { this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { type: 'relay' } })); } }; 1";
+// Letters are wider on some computers, on GitHub's among them: the window has to hold with those too.
+const letters = (wide) => `document.adoptedStyleSheets = [new CSSStyleSheet()]; document.adoptedStyleSheets[0].replaceSync('${wide ? '* { font-family: Verdana, "DejaVu Sans" !important; }' : ''}'); 1`;
+const UNDER = "[...document.querySelectorAll('.ph-ways > li')].filter((one) => one.querySelector('.cd-cv-side')?.getBoundingClientRect().top >= one.querySelector('.cd-cv-main').getBoundingClientRect().bottom).map((one) => one.textContent)";
 const alerts = (email) => row('SELECT * FROM staff_alerts WHERE email = ?', email) || {};
 
 async function open(who, width, height) {
@@ -76,7 +79,11 @@ const ways = async (one) => {
 for (const [width, height] of [[1536, 639], [390, 844]]) {
   const one = { who: 'owner', ...await open('owner', width, height) }, { page, at, says, press, show, hide, connect, picture } = one;
   await picture('alerts');
-  if (width > 1000) assert.deepEqual(await page.run("[...document.querySelectorAll('.ph-ways > li')].filter((one) => one.offsetHeight > 66).map((one) => one.textContent)"), [], 'on a laptop the buttons stand beside their words');
+  for (const wide of [true, false]) {
+    await page.run(letters(wide)); await page.quiet();
+    assert.deepEqual(await page.run(UNDER), [], `${width}${wide ? ', wide letters' : ''}: the buttons stand beside their words`);
+    assert.deepEqual(await page.run(faultsOf('.ph')), [], `${width}${wide ? ', wide letters' : ''}`);
+  }
   await ways(one);
   // What this person hears of: one press each, kept at once.
   const choose = async (words, kept, said) => { await page.click('.ph-about label', words); await says('about', said); const { hear_check: you, hear_question: ask, hear_ready: ready } = alerts('owner@example.com'); assert.equal([you, ask, ready].join(''), kept, words); };
@@ -124,10 +131,10 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
   delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID;
   // How it looks with every box open, on every size people have, light and dark.
   await page.run("for (const one of document.querySelectorAll('.ph details')) one.open = true; 1");
-  if (width < 1000) for (const [wide, high] of [[320, 640], [390, 844], [844, 390], [820, 1180], [1366, 768]]) for (const scheme of ['light', 'dark']) {
-    await page.ask('Emulation.setDeviceMetricsOverride', { width: wide, height: high, deviceScaleFactor: 1, mobile: true });
+  if (width < 1000) for (const [across, high] of [[320, 640], [390, 844], [844, 390], [820, 1180], [1366, 768]]) for (const [scheme, wide] of [['light', true], ['light', false], ['dark', false]]) {
+    await page.ask('Emulation.setDeviceMetricsOverride', { width: across, height: high, deviceScaleFactor: 1, mobile: true });
     await page.ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: scheme }] });
-    await page.quiet(); assert.deepEqual(await page.run(faultsOf('.ph')), [], `${wide}, ${scheme}`);
+    await page.run(letters(wide)); await page.quiet(); assert.deepEqual(await page.run(faultsOf('.ph')), [], `${across}, ${scheme}${wide ? ', wide letters' : ''}`);
   }
   assert.deepEqual(page.problems.filter((one) => !/status of 422/.test(one)), [], 'no problem on the page: only the wrong token and the wrong number were refused'); assert.deepEqual(strangers, [], 'nothing went anywhere else');
   await page.close();
