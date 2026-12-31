@@ -248,6 +248,7 @@ function paintSettings() {
   const form = byId('wa-settings-form');
   byId('wa-settings').hidden = !canSettings;
   byId('wa-settings-locked').hidden = canSettings;
+  byId('wa-connect').hidden = !canSettings || (connected.webhook && connected.send);
   if (!canSettings) return;
   // The form is only filled again when what is saved changed: an owner may be typing in it while the chats are read again.
   const stored = JSON.stringify([number, settings, team, connected.ai]);

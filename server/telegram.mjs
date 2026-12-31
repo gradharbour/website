@@ -6,6 +6,7 @@
 //   POST   /api/staff/push/telegram      { url }    the link that connects the chat of this person
 //   DELETE /api/staff/push/telegram                 disconnects it
 //   PUT    /api/staff/push/telegram/bot  { token }  owners: the bot. DELETE takes it away
+//   PUT    /api/staff/push/whatsapp      { number } owners: the number that alerts on WhatsApp go to, '' for none (waOwnerTell)
 //   POST   /api/telegram/webhook                    what people write to the bot, from Telegram: /start with a code, /stop
 // Tables: staff_alerts (0076). The token is kept sealed (automation_state, 'telegram-bot').
 const TG_KEY = 'telegram-bot', TG_API = 'https://api.telegram.org/bot', TG_TOKEN = /^\d{5,15}:[A-Za-z0-9_-]{30,60}$/, TG_CODE_MS = 15 * 60000;
@@ -76,8 +77,9 @@ async function tgTo(env, letters) {
 
 // How this person hears of forms, for the window "Your alerts".
 async function alertWays(env, user) {
-  const [row, bot, relay] = await Promise.all([stmt(env.DB, `SELECT mail, telegram_chat AS chat, telegram_name AS name, telegram_since AS since, ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, user.email).first(), tgBot(env), user.isOwner ? windowRelay(env) : null]);
-  return { mail: row?.mail !== 0, about: alertAbout(row), telegram: { bot: bot?.name ?? null, ...(bot && row?.chat ? { name: row.name || 'Your chat', since: row.since } : {}) }, ...(user.isOwner ? { owner: true, whatsapp: waConnected(env), relay: relay ? (relay.fixed ? 'settings' : 'here') : null } : {}) };
+  const [row, bot, relay, settings] = await Promise.all([stmt(env.DB, `SELECT mail, telegram_chat AS chat, telegram_name AS name, telegram_since AS since, ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, user.email).first(), tgBot(env), user.isOwner ? windowRelay(env) : null,
+    user.isOwner && waConnected(env) ? applydeskSettings(env.DB) : null]);
+  return { mail: row?.mail !== 0, about: alertAbout(row), telegram: { bot: bot?.name ?? null, ...(bot && row?.chat ? { name: row.name || 'Your chat', since: row.since } : {}) }, ...(user.isOwner ? { owner: true, whatsapp: settings && { to: settings.ownerWhatsapp && waShow(settings.ownerWhatsapp) }, relay: relay ? (relay.fixed ? 'settings' : 'here') : null } : {}) };
 }
 
 async function staffAlertWaysRoute(request, env, url, user) {
@@ -105,6 +107,15 @@ async function staffAlertWaysRoute(request, env, url, user) {
   if (path === '/telegram' && method === 'DELETE') {
     await batch(db, [stmt(db, 'UPDATE staff_alerts SET telegram_chat = NULL, telegram_name = NULL, telegram_since = NULL, telegram_code = NULL, telegram_code_at = NULL WHERE email = ?', user.email), auditStaff(db, user, 'Turned alerts on Telegram off', null, at, true)]);
     return json({ removed: true });
+  }
+  if (path === '/whatsapp' && method === 'PUT') {
+    if (!user.isOwner) fail(403, 'Only an owner can change this number.');
+    const { number } = await readJson(request, 200), own = number === '' ? null : waClean(number);
+    if (number !== '' && !own) fail(422, 'Put the number in with its country code, such as +353 85 123 4567.');
+    await batch(db, [stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', json_object('ownerWhatsapp', ?1), ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = json_set(crm_settings.value, '$.ownerWhatsapp', ?1), updated_by = excluded.updated_by, updated_at = excluded.updated_at`, own, user.email, at),
+    auditStaff(db, user, 'Turned alerts on WhatsApp ' + (own ? 'on' : 'off'), null, at, true)]);
+    return json({ to: own && waShow(own) });
   }
   if (path !== '/telegram/bot' || !['PUT', 'DELETE'].includes(method)) return null;
   if (!user.isOwner) fail(403, 'Only an owner can change the Telegram bot.');

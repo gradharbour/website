@@ -15,7 +15,7 @@ import { packComputers } from './pack-computers.mjs';
 
 // The whole way from a form on a computer of the team to a phone and back: the packed program with a real Chrome for a made-up customer, the website, and
 // Operations on a "phone" in another Chrome. A question is answered on the phone and the form goes on. A human check is done by hand in the live view, and so is
-// Submit. An alert opens the right form, live and after a log-in, and the window "Your alerts" sets every way up. Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
+// Submit. An alert opens the right form, live and after a log-in (every button of the window "Your alerts": check-your-alerts.mjs). Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
 const python = [process.env.PYTHON, ...(process.platform === 'win32' ? [join(process.env.USERPROFILE || '', '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'), 'python'] : ['python3', 'python'])].find((path) => {
   try { return path && execFileSync(path, ['-c', 'import sys; print(sys.version_info >= (3, 9))'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'True'; } catch { return false; }
 });
@@ -256,38 +256,18 @@ try {
   await page.click('.ph button', 'Turn on here');
   await page.sees('.ph', 'Alerts are on');
   assert.equal(await page.run('pushKey'), 65);
-  await page.click('.ph button', 'Send a test');
-  await page.sees('.ph', 'Sent. It comes in a moment.');
-  assert.deepEqual(pushes, ['https://fcm.googleapis.com/fcm/send/made-up']);
-  // What she hears of: one press each, kept at once.
-  assert.deepEqual(await page.run("[...document.querySelectorAll('.ph-about input')].map((one) => [one.value, one.checked])"), [['you', true], ['ask', true], ['ready', true]]);
-  await page.click('.ph-about label', 'Ready to submit'); await page.sees('.ph', 'Saved.');
-  await until('the choice', () => sql.prepare('SELECT hear_ready AS on_ FROM staff_alerts').get()?.on_ === 0);
-  await page.click('.ph-about label', 'Ready to submit'); await until('the choice taken back', () => sql.prepare('SELECT hear_ready AS on_ FROM staff_alerts').get().on_ === 1);
-  // The bot, once for everybody, and then her own Telegram. What the bot says to the server is done by hand here.
-  await page.sees('.ph', 'Needs a bot first');
-  await page.click('.ph summary', 'Set up Telegram'); await picture(page, 'alerts-set-up-phone');
-  await page.type('#ph-token', '123456789:' + 'Ab_-'.repeat(9)); await page.click('.ph-bot button', 'Save');
+  // The bot, once for everybody, and then her own Telegram. What the bot says to the server is done by hand here. Every button of this window: check-your-alerts.mjs.
+  await page.click('.ph button', 'Set it up'); await page.type('#ph-token', '123456789:' + 'Ab_-'.repeat(9)); await page.click('.ph-bot button', 'Save');
   await page.sees('.ph', 'The bot @made_up_bot is ready');
   await page.click('.ph button', 'Connect Telegram'); await page.sees('.ph', 'press Start there');
   const linked = new URL(await page.run("document.querySelector('.ph a').href")).searchParams.get('start'), secret = telegram.find(([method]) => method === 'setWebhook')[1].secret_token;
   await page.run(`fetch('/api/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': '${secret}' }, body: JSON.stringify({ message: { chat: { id: 5, type: 'private', first_name: 'Olga' }, text: '/start ${linked}' } }) }).then((one) => one.json())`);
   await page.sees('.ph', 'Telegram is connected'); await page.sees('.ph', 'To Olga, since');
-  await page.click('.ph summary', 'The bot for everybody');
-  // Mobile data: this site has a key in its settings. Without one an owner puts it in here. No relay answers in this check, so the test on the device says so; a stand-in finds one.
-  await page.sees('.ph summary', 'Live view on mobile data');
-  delete env.GRADHARBOUR_TURN_KEY_ID; await page.press('Escape'); await page.gone('.ph'); await page.click('.fw-head button', 'Your alerts');
-  await page.click('.ph summary', 'Live view on mobile data'); await page.type('#ph-relay-id', 'ab12'.repeat(8)); await page.type('#ph-relay', 'k1' + 'Zz9_'.repeat(12));
-  assert.deepEqual(await page.run(faultsOf('.ph')), [], 'the two boxes of the relay'); await picture(page, 'alerts-relay-phone');
-  await page.click('.ph-bot:has(#ph-relay) button', 'Save'); await page.sees('.ph', 'The relay is set up');
-  await page.click('.ph summary', 'Live view on mobile data'); await page.click('.ph button', 'Test it on this device'); await page.sees('.ph', 'This device does not reach the relay');
-  await page.run("globalThis.realPeer = RTCPeerConnection; globalThis.RTCPeerConnection = class extends EventTarget { createDataChannel() {} createOffer() {} close() {} async setLocalDescription() { this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { type: 'relay' } })); } }; 1");
-  await page.click('.ph button', 'Test it on this device'); await page.sees('.ph', 'This device reaches the relay'); await page.run('globalThis.RTCPeerConnection = realPeer; 1');
-  await page.click('.ph summary', 'Live view on mobile data'); await page.click('.ph summary', 'The bot for everybody');
+  await page.click('.ph summary', 'The bot for everybody'); await page.click('.ph summary', 'Live view on mobile data');
   const wide = `(() => { const out = [], wide = innerWidth; if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
     for (const x of document.querySelectorAll('.fw *, .ph *')) if (x.checkVisibility() && !x.closest('svg') && x.getClientRects().length) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.left) + ' ' + Math.round(r.right)); }
     for (const x of document.querySelectorAll('.fw button, .ph button')) if (x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) out.push('button ' + x.textContent);
-    if (/undefined|null|NaN|object Object/.test(document.querySelector('.fw').innerText)) out.push('a word that no person writes');
+    if (/undefined|null|NaN|object Object/.test([...document.querySelectorAll('.fw, .ph')].map((x) => x.innerText).join())) out.push('a word that no person writes');
     return out.slice(0, 5); })()`;
   for (const [name, size] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) {
     await resize(size, scheme);

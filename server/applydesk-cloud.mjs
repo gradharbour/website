@@ -86,18 +86,19 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null
   } catch (error) { console.error('ApplyJet cloud Telegram failed:', error?.name || 'Error'); }
 }
 
-// WhatsApp to the owner's own number (Control > Defaults), once the company number is connected at Meta. Never throws.
+// WhatsApp to the owner's own number (the bell > Your alerts), once the company number is connected at Meta. True when Meta took it. Never throws.
 async function waOwnerTell(env, text) {
-  if (!waConnected(env)) return;
+  if (!waConnected(env)) return false;
   try {
     const number = (await applydeskSettings(env.DB)).ownerWhatsapp;
-    if (!number) return;
+    if (!number) return false;
     const response = await fetch(WA_GRAPH + env.WHATSAPP_PHONE_NUMBER_ID + '/messages', { method: 'POST', signal: AbortSignal.timeout(10000),
       headers: { authorization: 'Bearer ' + env.WHATSAPP_TOKEN, 'content-type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: number.slice(1), type: 'text',
         text: { preview_url: false, body: text } }) });
     if (!response.ok) console.error('ApplyJet cloud WhatsApp refused:', response.status);
-  } catch (error) { console.error('ApplyJet cloud WhatsApp failed:', error?.name || 'Error'); }
+    return response.ok;
+  } catch (error) { console.error('ApplyJet cloud WhatsApp failed:', error?.name || 'Error'); return false; }
 }
 
 // The session found a human check: pause it, put the role in Needs a person with the reason, alert. note: what the person must do

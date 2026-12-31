@@ -58,6 +58,11 @@ assert.deepEqual(found, [], 'every page looks right');
   assert.match(await after('html body.staff-page #control .portal-panel, html body.staff-page #control .portal-panel * { padding-left: 0 !important; margin-left: 0 !important; }'), /touches the edge of its box/, 'words at the edge of their box');
   assert.match(await after('html body.staff-page #control .portal-panel { width: 42px !important; }'), /is squeezed to 42 points/, 'a panel without room');
   assert.match(await after('html body.staff-page #control .portal-panel { padding-bottom: 300px !important; }'), /ends with \d+ points of nothing/, 'an empty place at the end of a panel');
+  assert.match(await after('html body.staff-page #control .portal-panel :is(h2, h3) { position: relative !important; left: 3000px !important; }'), /runs over the edge of its box/, 'words beyond their panel');
+  for (const words of ['[object Object]', 'since undefined', 'NaN %', 'To null']) {
+    assert.match(await view.run(`(() => { const one = document.createElement('p'); one.id = 'made-up'; one.textContent = ${JSON.stringify(words)}; document.querySelector('#control .portal-panel').append(one); return 1; })()`).then(() => after('')), /"[^"]+" is no word that a person writes/, words);
+    await view.run("document.getElementById('made-up').remove()");
+  }
   await view.close();
 }
 await browser.close();

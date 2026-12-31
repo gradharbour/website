@@ -335,6 +335,14 @@
   <p id="wa-status" class="wa-status"></p>
   <p id="wa-handoff-list" class="crm-counts"></p>
   <p id="wa-settings-locked" class="crm-counts" hidden>Only owners can change the number and the assistant.</p>
+  <details class="s-fold" id="wa-connect" hidden><summary>Connect the number at Meta</summary>
+    <ol class="ph-steps" id="wa-meta">
+      <li>In Meta Business Suite, make a WhatsApp Business app and add the company number. A number that is used in WhatsApp on a phone has to leave it first: save its chats before.</li>
+      <li>In Cloudflare, open Workers &amp; Pages, www, Settings, Variables and Secrets. Add four secrets: WHATSAPP_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN and WHATSAPP_PHONE_NUMBER_ID.</li>
+      <li>In Meta, open WhatsApp, then Configuration. Put in the address https://gradharbour.com/api/whatsapp/webhook and the same verify token, and choose the field “messages”.</li>
+      <li>Load this page again: Receiving and Sending are on. Then press the bell, Your alerts, to have alerts on your own WhatsApp.</li>
+    </ol>
+  </details>
   <details class="s-fold wa-settings" id="wa-settings" hidden><summary>Change the number or the assistant</summary>
     <form class="portal-form" id="wa-settings-form" novalidate>
       <label>WhatsApp number<input name="number" type="tel" autocomplete="off" inputmode="tel"></label>

@@ -138,10 +138,11 @@ question opens where it is answered. For a practice form only the person of that
 | --- | --- | --- |
 | Email | On from the start. One for all forms every ten minutes at most, and 15 a day for each person: log-in codes go by the same free service (100 a day). It names the customer | Nothing |
 | This device | A phone, tablet or computer says it at once, at most once a minute | **Turn on here**, on each device. On an iPhone or iPad see below |
-| Telegram | The same, as a message with a button for each form | Once for everybody by an owner, then **Connect Telegram** by each person |
-| WhatsApp | To the owner's number in Control > Defaults | Waits for the company number at Meta ([WHATSAPP.md](WHATSAPP.md)). Meta lets a company write freely only for 24 hours after the person wrote to it |
+| Telegram | The same, as a message with a button for each form | **Set it up**, once for everybody by an owner, then **Connect Telegram** by each person |
+| WhatsApp | To one number of an owner | Waits for the company number at Meta: **See how** opens the steps ([WHATSAPP.md](WHATSAPP.md)). Then **Set it up** takes the owner's number. Meta lets a company write freely only for 24 hours after the person wrote to it |
 
-**What you hear of** goes for all ways: human checks and other steps that only a person does, questions, forms that are ready to submit. **Send a test** at each way sends a real one.
+**What you hear of** goes for all ways: human checks and other steps that only a person does, questions, forms that are ready to submit. **Send a test** at each way sends a real one. What a button did is said where
+it stands.
 
 **On an iPhone or iPad:**
 
@@ -154,7 +155,7 @@ question opens where it is answered. For a practice form only the person of that
 
 1. In Telegram, open **@BotFather** and send `/newbot`. Give it a name, such as GradHarbour alerts.
 2. BotFather sends a token. Copy it.
-3. In Operations: the bell > **Your alerts** > **Set up Telegram**. Put the token in and press **Save**.
+3. In Operations: the bell > **Your alerts** > **Set it up** at Telegram. Put the token in and press **Save**.
 
 Then everybody presses **Connect Telegram** and **Start**. The link for that is good once, for 15 minutes. `/stop` in the chat ends it. Telegram opens links in a browser of its own, where Google's log-in may refuse;
 the bot says at the start how to use your own browser: Android, Settings > Chat Settings > In-App Browser off; iPhone, Settings > Data and Storage > Open Links In > Safari.
@@ -227,7 +228,8 @@ Checks, each of them with made-up people and without the internet:
 | Check | What it tries |
 | --- | --- |
 | `node server/check-apply-window.mjs` | The packed program with real browsers: 33 forms for three customers, accounts that stay, another AI, every size upright and sideways |
-| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form after a log-in, every way of alerts set up, a computer that is off |
+| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form after a log-in, a computer that is off |
+| `node server/check-your-alerts.mjs` | The window **Your alerts**: every button pressed, on a laptop and a phone, for an owner and an admin, and the words it says |
 | `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 15 forms, every box and file compared, Submit by a person, what is stored, a missing CV, one switched off, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
 | `python applyjet/tests/test_gradharbour_desk.py` and `test_gradharbour_minds.py` | The program behind the window, and the AIs |

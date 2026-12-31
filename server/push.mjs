@@ -4,7 +4,7 @@
 //   GET    /api/staff/push        { key, devices: [{ id, label, addedAt }], mail, about, telegram }, the devices of this person and their other ways (alertWays)
 //   POST   /api/staff/push        { endpoint, label } turns this device on
 //   DELETE /api/staff/push/:id    turns one off
-//   POST   /api/staff/push/test   { way } to their Telegram ('telegram'), by email ('mail'), else to all their devices -> { sent }
+//   POST   /api/staff/push/test   { way } to their Telegram ('telegram'), by email ('mail'), to the owner's WhatsApp ('whatsapp'), else to all their devices -> { sent }
 // Table: push_devices (0069). The key pair is made here the first time and kept sealed (automation_state, 'push-key').
 const PUSH_KEY = 'push-key', PUSH_MOST = 10;
 const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com|(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com)$/;
@@ -108,6 +108,7 @@ async function staffPushRoute(request, env, url, user) {
   if (url.pathname === '/api/staff/push/test' && method === 'POST') {
     const { way } = await readJson(request, 200), queue = automationOrigin(env) + '/staff#apply-queue', at = now();
     if (way === 'telegram') return json({ sent: await tgTo(env, [[[user.email], 'A test from GradHarbour. Alerts arrive here.', [['Open Operations', queue]]]]) });
+    if (way === 'whatsapp') return json({ sent: user.isOwner && await waOwnerTell(env, 'A test from GradHarbour. Alerts arrive here.\n' + queue) ? 1 : 0 });
     if (way !== 'mail') return json({ sent: await pushTo(env, [user.email]) });
     const [may] = await alertMailTo(env, [user.email], at);
     if (!may) fail(409, 'You had ' + ALERT_MAILS + ' of these emails today. That is the most for one day.');
