@@ -14,6 +14,12 @@ const APP_PERSON_MAY = [
   'GET app/pulse',
   'GET app/list',
   'GET PUT app/rooms',
+  // "What runs by itself", and how often the job pages of all employers are read. The Gmail accounts, and the page of Google to connect one.
+  'GET app/auto',
+  'POST scrapes',
+  'DELETE scrapes/:id',
+  'GET app/gmail',
+  'POST candidates/:id/connect-here',
   // Applying: what the tool does for whom, and what a customer is applied for with.
   'GET engine',
   'POST engine/orders',

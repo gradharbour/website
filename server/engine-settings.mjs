@@ -40,7 +40,7 @@ const ENGINE_SECTIONS = [engineSection('summary', 'Summary', ['Professional Summ
 const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + word + '-{company}-{role}', 'Company-Role'], ['-' + word + '-{company}-{date}', 'Company-Date'], ['-' + word + '-{company}-{role}-{date}', 'Company-Role-Date']]
   .map(([pattern, words]) => ({ value: '{name}' + pattern, label: 'Name-' + word + '-' + words }));
 
-const ENGINE_DAY_GOALS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
+const ENGINE_DAY_GOALS = [...Array.from({ length: 20 }, (_, index) => index + 1), 25, 30, 40, 50];
 const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'look', label: 'Look' }, { id: 'sections', label: 'Sections' },
   { id: 'letter', label: 'Letter' }, { id: 'more', label: 'Files' }, { id: 'team', label: 'Defaults' }];
 const ENGINE_CATALOGUE = [

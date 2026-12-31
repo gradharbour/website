@@ -448,7 +448,7 @@ class Window(unittest.TestCase):
     def test_screen(self):
         """without a screen, or on another system, no window is moved or hidden, and nothing goes wrong. Out of sight is far to the left of every screen"""
         with unittest.mock.patch.object(screen, "HIDDEN", False), unittest.mock.patch.object(screen, "user32", side_effect=AssertionError("asked for a window")):
-            self.assertEqual((screen.aside(), screen.beside(1), screen.front(1), screen.quiet(1), screen.whole(1)), (None, None, False, None, None))
+            self.assertEqual((screen.aside(), screen.beside(1), screen.front(1), screen.quiet(1), screen.whole(1), screen.tells()), (None, None, False, None, None, False))
             self.assertIsNone(self.desk().state()["aside"])
         with unittest.mock.patch.object(screen, "HIDDEN", True), unittest.mock.patch.object(screen, "edge", lambda: -1920):
             x, _, width, _ = screen.aside()
@@ -461,6 +461,90 @@ class Window(unittest.TestCase):
                 self.assertIsNone(screen.free())                 # a Mac: nobody knows
         asked = subprocess.run([sys.executable, "-X", "utf8", "-c", "import screen; print(screen.HIDDEN)"], cwd=pathlib.Path(desk.__file__).parent, env={**os.environ, "GRADHARBOUR_HEADLESS": "1"}, capture_output=True, text=True, timeout=60)
         self.assertEqual(asked.stdout.strip(), "False", asked.stderr)
+
+    def mailbox(self):
+        """A desk that looks at Gmail only when the test says so."""
+        with unittest.mock.patch.object(desk.mails.Mails, "run", lambda _: None):
+            window = self.desk()
+        window.state()                                           # the list of customers
+        return window, window.mails
+
+    def test_who_is_signed_in(self):
+        """the title of its window says who is signed in to Gmail: the customer, somebody else, or after a while nobody. Another page says nothing"""
+        window, gmail = self.mailbox()
+        said = lambda title: unittest.mock.patch.object(screen, "titles", lambda pid: ["Something else - Google Chrome", title])  # noqa: E731
+        for title, answer in (("Inbox (3) - nora.jobs@example.com - Gmail - Google Chrome", ("in", "")), ("Inbox \u2013 Nora.Jobs@Example.com \u2013 Gmail", ("in", "")), ("Interview on Monday - omar@example.com - Gmail - Google Chrome", ("other", "omar@example.com")),
+                              ("Gmail", (None, "")), ("Sign in - Google Accounts", (None, "")), ("nora.jobs@example.com - LinkedIn", (None, ""))):
+            with said(title):
+                self.assertEqual(gmail.read("c-nora", 7), answer, title)
+        gmail.asked["c-nora"] = time.monotonic() - desk.mails.LATE - 1
+        for title, answer in (("Gmail: Private and secure email - Google Chrome", ("out", "")), ("Sign in - Google Accounts", ("out", "")), ("Inbox - nora.jobs@example.com - Gmail", ("in", "")), ("Jobs at Aldermoor", (None, ""))):
+            with said(title):
+                self.assertEqual(gmail.read("c-nora", 7), answer, title)
+        plain = desk.mails.plain
+        self.assertEqual(plain("Eva.Jobs+x@googlemail.com"), plain("evajobs@gmail.com"))
+        self.assertNotEqual(plain("eva.jobs@example.com"), plain("evajobs@example.com"))           # only Google reads both as one
+
+    def test_gmail_is_kept(self):
+        """kept is yes, another one or no, and when. The address of somebody else is shown and never written down"""
+        window, gmail = self.mailbox()
+        state = lambda: (lambda one: ((one["mail"] or {}).get("is"), (one["mail"] or {}).get("address"), list(one["sites"])))(window.state()["people"][0])  # noqa: E731
+        self.assertEqual(state(), (None, None, []))
+        for said, after in ((("in",), ("in", "", ["job-email"])), ((None,), ("in", "", ["job-email"])), (("other", "omar@example.com"), ("other", "omar@example.com", [])), (("out",), ("out", "", [])), (("in",), ("in", "", ["job-email"]))):
+            gmail.keep("c-nora", *said)
+            self.assertEqual(state(), after, said)
+            text = (self.home / "desk.json").read_text()
+            for word in ("nora", "omar", "example"):
+                self.assertNotIn(word, text)
+        self.assertIsNone(window.state()["people"][1]["mail"])                                       # nobody else's is touched
+        window.do("signed", {"person": "c-nora", "site": "job-email", "yes": False})                 # "Not any more", pressed by a person
+        self.assertEqual(state(), (None, None, []))
+
+    def test_gmail_is_looked_at(self):
+        """once a day, out of sight, and closed as a person closes it. Never while somebody has that browser open, and never when the memory is short"""
+        window, gmail = self.mailbox()
+        gmail.keep("c-nora", "in")
+        with unittest.mock.patch.object(screen, "free", lambda: 2000):
+            self.assertEqual(gmail.due(), [])                    # seen just now
+            window.shelf.change(desk.short("c-nora"), mail={"is": "in", "at": int(time.time()) - desk.mails.DAY - 60})
+            self.assertEqual(gmail.due(), ["c-nora"])            # the other customer was never signed in here
+        for free, due in ((500, []), (None, ["c-nora"])):
+            with unittest.mock.patch.object(screen, "free", lambda free=free: free):
+                self.assertEqual(gmail.due(), due)
+        gmail.all()
+        self.assertEqual(gmail.line, ["c-nora"])
+        did, started, title = [], threading.Event(), ["Inbox - nora.jobs@example.com - Gmail"]
+
+        def hand(chrome, url, box, alone=False):
+            did.append(("open", url, box and box[0], alone))
+            chrome.child, chrome.mode = unittest.mock.Mock(pid=31, poll=lambda: None), "hand"
+            started.set()
+
+        def shut(chrome, hard=False):
+            did.append(("shut", hard))
+            chrome.child = None
+            return True
+        with unittest.mock.patch.multiple(desk.Chrome, hand=hand, shut=shut, stayed=lambda _: None), unittest.mock.patch.multiple(screen, titles=lambda pid: title, quiet=lambda pid: None, aside=lambda: [-3200, 40, 1180, 860], close=lambda pid: did.append(("close", pid))):
+            gmail.visit("c-nora")
+            self.assertEqual(did, [("open", "https://mail.google.com/", -3200, True), ("close", 31), ("shut", True)])
+            self.assertLess(time.time() - window.shelf.read()[desk.short("c-nora")]["mail"]["at"], 60)
+            # A person has it open: nothing is opened a second time, and nothing of theirs is closed.
+            window.do("hand", {"person": "c-nora", "site": "job-email"})
+            did.clear()
+            gmail.visit("c-nora")
+            self.assertEqual(did, [])
+            # A person wants it while the program looks: that look ends first, and then their page opens where they see it.
+            window.browser("c-nora", "hand").child = None
+            title.clear()
+            started.clear()
+            look = threading.Thread(target=gmail.visit, args=("c-nora",))
+            look.start()
+            self.assertTrue(started.wait(10))
+            window.do("hand", {"person": "c-nora", "site": "job-email", "box": [413, 0, 1100, 860]})
+            look.join(10)
+            self.assertEqual([one[0] for one in did], ["open", "close", "shut", "open"])
+            self.assertEqual(did[-1], ("open", "https://mail.google.com/", 413, True))
+        self.assertEqual(window.shelf.read()[desk.short("c-nora")]["mail"]["is"], "in")              # it never said anything else
 
     def test_awake(self):
         """the computer stays awake while the window says that a form is under way, and no longer than that"""

@@ -145,10 +145,12 @@ body.staff-page .cd-ws-side { display: flex; flex-wrap: wrap; align-items: cente
 body.staff-page .cd-ws-tabs { display: flex; gap: 2px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
 html body.customer-page.dash.staff-page .cd-ws-tabs button { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--d-ink-2); font: 600 14px/1 var(--font); cursor: pointer; transform: none; }
 html body.customer-page.dash.staff-page .cd-ws-tabs button[aria-selected="true"] { border-bottom-color: var(--d-accent); color: var(--ink); }
-body.staff-page .cd-ws-status { margin: 0; padding: 8px 20px; border-top: 1px solid var(--d-line); color: var(--d-good); font-size: 14px; font-weight: 600; }
+/* What was saved, and what is new: it floats over the foot of the window, as glass (glass.css), and nothing moves for it. */
+body.staff-page .cd-ws-status { z-index: 3; align-self: end; justify-self: center; box-sizing: border-box; max-width: calc(100% - 28px); margin: 0 0 calc(16px + env(safe-area-inset-bottom)); padding: 11px 18px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 body.staff-page .cd-ws-status:empty { display: none; }
-body.staff-page .cd-ws-status[data-error] { color: var(--d-bad); }
+html body.customer-page.dash.staff-page .cd-ws-status[data-error] { box-shadow: inset 4px 0 0 var(--d-bad), var(--g-float); }
 body.staff-page .cd-ws-body { display: grid; align-content: start; gap: 12px; min-width: 0; min-height: 0; padding: calc(var(--top, 122px) + 14px) 20px 24px; scroll-padding-top: calc(var(--top, 122px) + 14px); overflow-y: auto; overscroll-behavior: contain; }
+body.staff-page .cd-ws-body[data-room] { padding-bottom: 84px; }
 body.staff-page .cd-ws-body:focus { outline: none; }
 
 /* What a tab is made of: cards, two beside each other, lines and small forms. */
@@ -322,8 +324,8 @@ body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-seg
   body.staff-page .cd-ws-side { order: 1; flex: 1 0 100%; }
   body.staff-page .cd-ws .button { padding-inline: 14px; }
   body.staff-page .cd-ws-tabs { padding: 0 4px; }
-  body.staff-page .cd-ws-status { padding: 8px 14px; }
   body.staff-page .cd-ws-body { padding: calc(var(--top, 191px) + 10px) 10px 20px; scroll-padding-top: calc(var(--top, 191px) + 10px); }
+  body.staff-page .cd-ws-body[data-room] { padding-bottom: 84px; }
   body.staff-page .cd-facts > div { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .cd-languages > div { grid-template-columns: minmax(0, 1fr) 92px; }
 }

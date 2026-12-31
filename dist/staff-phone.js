@@ -34,14 +34,16 @@ async function turnOn(key) {
 }
 
 export function openAlerts() {
-  const box = el('div', { class: 'ph' }, note('Loading…')), said = el('p', { class: 'cd-said', role: 'status', hidden: true });
+  const box = el('div', { class: 'ph' }, note('Loading…')), said = el('span', { class: 'cd-said', role: 'status', hidden: true });
   let where = ''; // the line or box of the last press
   const opened = new Set(); // the boxes that somebody opened stay open when the window is drawn again
   const find = (name) => box.querySelector(`[data-way="${name}"]`), way = (name, part) => { part.dataset.way = name; return part; };
   const tell = (text, bad = false) => {
     said.textContent = text; said.hidden = !text; said.toggleAttribute('data-error', bad);
-    (find(where) || box).append(said);
-    if (text) said.scrollIntoView({ block: 'nearest' });
+    // Good news stands beside the title of the three boxes, or in the place of the small words of its row: nothing below moves while somebody goes on pressing.
+    const row = find(where);
+    ((!bad && row?.querySelector('legend, .cd-cv-main')) || row || box).append(said); // the row of the press can be gone: then at the end of the window
+    if (text && !said.closest('legend')) said.scrollIntoView({ block: 'nearest' }); // the tick in the box says it too: nothing scrolls under the pointer for that
   };
   // Does the work of a press, draws the window again and says what is different now. The words come from work itself where it has some; what the server answered is not for people.
   const run = async (button, work, done = '') => {
@@ -136,7 +138,7 @@ export function openAlerts() {
   const aboutBox = (about) => el('fieldset', { class: 'ph-about', 'data-way': 'about' }, el('legend', { text: 'What you hear of' }), el('div', { class: 'fq-options' }, ABOUT.map(([state, words]) => el('label', {},
     el('input', { type: 'checkbox', name: 'about', value: state, checked: about[state], onchange: async ({ currentTarget: box }) => {
       where = 'about'; tell('');
-      try { await api(PATH + '/about', { method: 'PUT', data: { about: state, on: box.checked } }); tell(box.closest('fieldset').querySelector(':checked') ? 'Saved.' : 'Saved. With all three off no alert comes.'); } catch (error) { box.checked = !box.checked; tell(error.message, true); }
+      try { await api(PATH + '/about', { method: 'PUT', data: { about: state, on: box.checked } }); tell(box.closest('fieldset').querySelector(':checked') ? 'Saved.' : 'Saved. No alert comes now.'); } catch (error) { box.checked = !box.checked; tell(error.message, true); }
     } }), el('span', { text: words })))));
   async function draw() {
     const [{ key, devices, mail, about, telegram, owner, whatsapp, relay }, here] = await Promise.all([api(PATH), mine().catch(() => null)]);

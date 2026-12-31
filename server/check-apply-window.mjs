@@ -64,13 +64,14 @@ const model = createServer(async (request, response) => {
 await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
 // Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py. What the program would open on this computer is written down and
 // not opened. A file with one of these names changes what it finds: "hold", the AI thinks and thinks; "beside", a screen where a form can stand beside the app; "newer", a new version.
-await writeFile(file('start.py'), `import json, pathlib, sys, time
+await writeFile(file('start.py'), `import json, pathlib, sys, threading, time, urllib.request
 sys.path[:0] = [sys.argv[1]]
 import desk
 here = pathlib.Path(sys.argv[2])
 wants = lambda name: (here / name).exists()
+one = threading.Lock()  # two forms that arrive in the same moment: on Windows the second line would take the place of the first
 def told(name, what):
-    with open(here / (name + ".txt"), "a", encoding="utf-8") as f:
+    with one, open(here / (name + ".txt"), "a", encoding="utf-8") as f:
         f.write(json.dumps(what) + "\\n")
     return True
 SAYS = {"Have you used Python at work?": ("Yes", "Python"), "Which email marketing tools have you used?": ("Mailchimp", "Mailchimp"), "How many years have you worked in finance?": ("9", "Excel")}
@@ -88,7 +89,19 @@ desk.Here.proven = lambda self, d: proven(self, d) if (self.trying or self.choic
 desk.minds.MINDS["local"]["ports"] = (int(sys.argv[3]),)
 desk.webbrowser.open = lambda url: told("opened", url)
 desk.pc.launch = lambda *words: told("launched", words)
-desk.Chrome.flags = lambda self, box=None: [*flags(self, box), *(["--remote-debugging-port=0"] if box else [])]     # by hand: this check signs in there as a person does
+desk.Chrome.flags = lambda self, box=None, alone=False: [*flags(self, box, alone), *(["--remote-debugging-port=0"] if box else [])]     # by hand: this check signs in there as a person does
+# Here a Chrome has no window whose title could be read (mails.py). Its pages say the same title.
+folders, hand = {}, desk.Chrome.hand
+def by_hand(self, url, box, alone=False):
+    hand(self, url, box, alone)
+    if self.child:
+        folders[self.child.pid] = self.folder
+def titles(pid):
+    port = (folders[pid] / "DevToolsActivePort").read_text().split()[0]
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as r:
+        return [x["title"] for x in json.loads(r.read()) if x["type"] == "page"]
+desk.Chrome.hand, desk.mails.LATE = by_hand, 3
+desk.screen.tells, desk.screen.titles, desk.screen.quiet, desk.screen.close = (lambda: True), titles, (lambda pid: None), (lambda pid: told("visited", folders[pid].name))
 desk.screen.aside = lambda: [-3200, 40, 1180, 860] if wants("beside") else None
 desk.Desk.place = lambda self, who, how: told("placed", [who, how]) and ({"box": [413, 0, 1100, 860] if wants("beside") else None} if how == "beside" else place(self, who, how))
 desk.Desk.newer = lambda self: wants("newer")
@@ -160,9 +173,12 @@ async function answer({ id, company, asks }) {
     if (kind === 'label.pick') for (const word of words) {
       const index = await page.run(`[...document.querySelectorAll(${q(at + ' label.pick')})].findIndex((x) => x.textContent.trim() === ${q(word)})`);
       assert.notEqual(index, -1, question + ' offers ' + word); await page.click(`${at} label.pick:nth-of-type(${index + 1})`);
+      await page.until(`document.querySelectorAll(${q(at + ' label.pick')})[${index}].querySelector('input').checked`, question + ' takes ' + word);
     } else if (kind === 'select') await page.pick(at + ' select', words[0]); else await page.type(`${at} :is(input, textarea)`, words.join(' '));
   }
   await press('Fill it in');
+  const last = 'You said: ' + asks.at(-1).question;
+  await until(async () => `the answers of ${id} arrive. The app says: ${await page.text('.toast')}`, async () => (await job(id)).steps.some((step) => step.startsWith(last)));
 }
 // Every form holds the details of its own customer, and no word of another.
 const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town: 'Dublin, County Dublin, Ireland', python: 'Yes', notice: ['month', '1 month', '1 month'], pay: '42000', move: 'Yes', visa: 'Stamp 1G', school: 'Fictional University', year: '2022', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', title: 'Data Assistant' },
@@ -540,16 +556,33 @@ try {
       });
     } finally { wire.close(); }
   }
-  const { sites } = await state(), [network, board] = sites, sheetOf = async (person) => { await page.click('.views button', 'Customers'); await page.click('.who button.open' + named('Open ' + PEOPLE[person])); await page.click('#person ' + named('The browser of ' + PEOPLE[person])); await page.sees('dialog[open] h2', 'The browser of ' + first(person)); };
+  const { sites } = await state(), [network, board, post_] = sites, sheetOf = async (person) => { await page.click('.views button', 'Customers'); await page.click('.who button.open' + named('Open ' + PEOPLE[person])); await page.click('#person ' + named('The browser of ' + PEOPLE[person])); await page.sees('dialog[open] h2', 'The browser of ' + first(person)); };
   const opens = async (person, site) => { await sheetOf(person); await page.click('dialog[open] ' + named('Open ' + site.label)); await page.gone('dialog[open]'); };
+  const mailIs = async (person) => (await state()).people.find((one) => one.id === person).mail?.is || null, signsIn = (person, site, address) => sits(person, site, `document.querySelector('input[name=email]').value = '${address}'; document.querySelector('form').submit();`).catch(no);
   for (const person of everybody) for (const site of sites) {
     await opens(person, site); await page.sees('header.top ' + named('Give the app the whole screen'));
     if (site !== network) await byHand(person, 'new?' + encodeURIComponent(site.url), 'PUT'); // a Chrome with a window takes a second page from a second start. One without a window refuses that, so the person opens it here
     await until('the sign-in of ' + site.label, () => sits(person, site, `document.readyState === 'complete' && Boolean(document.querySelector('input[name=email]'))`).catch(no));
-    await sits(person, site, `document.querySelector('input[name=email]').value = '${mailOf(person)}'; document.querySelector('form').submit();`).catch(no);
+    // Beside the Gmail stands what the person has to do, with the address and the password to copy.
+    if (site === post_) { await page.sees('.notes', 'Sign in to Gmail as ' + mailOf(person) + ', once.'); await page.click('.notes ' + named('Copy the Gmail address')); await toasted('Email copied'); await page.click('.notes ' + named('Copy the Gmail password')); await toasted('Password copied'); }
+    await signsIn(person, site, mailOf(person));
     assert.equal(await until('signed in', () => sits(person, site, `document.getElementById('who')?.textContent`).catch(no)), mailOf(person));
   }
   const signed = Date.now();
+  // Nobody has to say that the Gmail is signed in: the title of its window does. The next step stands there at once.
+  for (const person of everybody) await until('the Gmail of ' + first(person), async () => await mailIs(person) === 'in');
+  await page.sees('.notes', 'Let GradHarbour read the answers and codes of Priya by itself, day and night?'); await page.click('.notes ' + named('Connect the Gmail')); await toasted('Practice: it is connected.'); await page.gone('.notes [aria-label="Connect the Gmail"]');
+  const gmails = async () => { await page.click('header.top ' + named('More')); await page.click('dialog[open] ' + named('Open Gmail accounts')); await page.sees('dialog[open] h2', 'Gmail accounts'); }, gmail = (person, part) => `dialog[open] .gmail[data-customer="${person}"] [data-part=${part}]`;
+  await gmails(); await page.sees('#gmail-said', '2 of 3 read by themselves, day and night. 3 of 3 signed in on this computer.'); await looks('gmail', ['laptop', 'ipad', 'beside', 'phone-sideways', 'small']);
+  await page.click('dialog[open] ' + named('Connect the Gmail of Liam Sample')); await page.sees('#gmail-said', '3 of 3 read by themselves'); await shutSheet();
+  // Somebody else's account in Liam's browser, and then nobody's: both are seen, and said above every page.
+  await sits(LIAM, post_, `document.querySelector('form').submit();`).catch(no); await until('the sign-in of the mail', () => sits(LIAM, post_, `Boolean(document.querySelector('input[type=password]'))`).catch(no)); await until('signed out', async () => await mailIs(LIAM) === 'out', 15000);
+  await page.sees('.notes', 'Gmail wants a new sign-in: Liam.'); await signsIn(LIAM, post_, 'priya@example.com'); await until('another account', async () => await mailIs(LIAM) === 'other');
+  await page.click('.notes ' + named('Show the Gmail accounts')); await page.sees(gmail(LIAM, 'here'), 'Another account'); await page.sees(gmail(LIAM, 'here'), 'priya@example.com'); assert.equal(await page.run(`document.querySelector('dialog[open] .gmail[data-customer]').dataset.customer`), LIAM, 'what needs a person stands first'); await shutSheet();
+  await sits(LIAM, post_, `document.querySelector('form').submit();`).catch(no); await until('the sign-in of the mail', () => sits(LIAM, post_, `Boolean(document.querySelector('input[type=password]'))`).catch(no)); await signsIn(LIAM, post_, mailOf(LIAM));
+  await until('Liam again', async () => await mailIs(LIAM) === 'in'); await page.gone('.notes [aria-label="Show the Gmail accounts"]');
+  assert.doesNotMatch(await readFile(join(home, 'practice', 'desk.json'), 'utf8'), /@|example/, 'no address is written down');
+  step('three Gmail accounts');
   for (const person of everybody) { await sheetOf(person); await page.click('dialog[open] ' + named('I am signed in: Practice network')); await page.sees('dialog[open] .line', 'Signed in since'); await shutSheet(); }
   await sheetOf(EVA); await looks('browser', ['laptop', 'ipad', 'beside', 'phone-sideways', 'small']);
   await page.click('dialog[open] ' + named('I am signed in: Practice job board')); await page.click('dialog[open] ' + named('Not signed in any more: Practice job board')); await page.sees('dialog[open] ' + named('I am signed in: Practice job board')); await shutSheet();
@@ -561,7 +594,7 @@ try {
   const own = await inLine(EVA, `return (await cdp.send('Target.createTarget', { url: ${q(network.url)} })).targetId;`);
   await until('a sign-in page', () => inChrome(EVA, own, `document.readyState === 'complete' && Boolean(document.querySelector('input[name=email]'))`).catch(no));
   assert.equal((await post('shut', { person: EVA, use: 'work' })).status, 200); assert.deepEqual(await opened(), { [EVA]: 'hand', [LIAM]: 'hand', [PRIYA]: 'hand' });
-  step('six sign-ins');
+  step('nine sign-ins');
 
   // ---------- More ----------
   const more = async (title) => { await page.click('header.top ' + named('More')); await page.click('dialog[open] ' + named('Open ' + title)); };
@@ -590,6 +623,12 @@ try {
   await wait(Math.max(0, signed + 32000 - Date.now())); // Chrome writes a sign-in down within half a minute. Here it is ended at once, because it has no window that could be closed
   for (const person of everybody) { await sheetOf(person); await page.click('dialog[open] ' + named('Close the browser')); await page.sees('dialog[open] .line', 'It is closed.'); await shutSheet(); }
   assert.deepEqual(await opened(), { [EVA]: '', [LIAM]: '', [PRIYA]: '' });
+  // "Check all": every Gmail is looked at out of sight, one after the other, and is signed in still.
+  const kept = () => readFile(join(home, 'practice', 'desk.json'), 'utf8').then(JSON.parse), before = await kept(); await gmails(); await page.click('dialog[open] ' + named('Check all sign-ins on this computer'));
+  await until('all three are looked at', async () => (await told('visited')).length === 3 && !(await state()).mailing, 60000); await shutSheet();
+  const after = await kept(); assert.deepEqual((await told('visited')).sort(), everybody.map(short).sort()); for (const person of everybody) { assert.equal(after[short(person)].mail.is, 'in', first(person)); assert.ok(after[short(person)].mail.at >= before[short(person)].mail.at); }
+  assert.deepEqual(await opened(), { [EVA]: '', [LIAM]: '', [PRIYA]: '' }, 'and closed again');
+  step('looked at out of sight');
   await desk.end(); await page.sees('.notes .said', 'The program behind this window has ended. Close it and open ApplyJet again.');
   step('ended');
   await rm(file('seen.txt')); desk = await startDesk(); await show(desk.first);
@@ -604,7 +643,7 @@ try {
   // Sign out everywhere: both browsers of this customer go, the others stay.
   await sheetOf(PRIYA); await page.click('dialog[open] ' + named('Delete the browser')); await page.click('dialog.small-sheet button', 'Delete'); await toasted('Deleted.');
   assert.deepEqual((await readdir(people)).sort(), [EVA, LIAM].flatMap((person) => [short(person), short(person) + '-work']).sort());
-  assert.deepEqual((await state()).people.map((each) => [Object.keys(each.sites).length, each.kept]), [[1, true], [1, true], [0, false]]); await shutSheet();
+  assert.deepEqual((await state()).people.map((each) => [Object.keys(each.sites).length, each.kept]), [[2, true], [2, true], [0, false]]); await shutSheet();
   step('found again');
 
   // ---------- One window at a time, and a new version ----------
@@ -616,7 +655,7 @@ try {
   await put('newer'); await refresh(); await page.sees('.notes .said', 'A new version is here. It starts by itself when no form is under way.'); assert.deepEqual(await told('renewed'), []);
   await page.click('.notes button', 'Start it now'); await until('it starts again', async () => (await told('renewed')).length); assert.deepEqual(await told('launched'), []);
   await desk.end(); assert.deepEqual(await told('launched'), [['window', '--practice']], 'the new one opens when this one has ended');
-  passed = 'six accounts stay signed in side by side, nobody else can open the window or give an order, and two forms at most stand open on a small computer.';
+  passed = 'nine accounts stay signed in side by side, each Gmail says itself who is signed in, nobody else can open the window or give an order, and two forms at most stand open on a small computer.';
   }
   assert.deepEqual(faults, [], 'how it looks');
   assert.deepEqual(page.problems.filter((one) => !/\b409\b|ERR_CONNECTION|ERR_INCOMPLETE|ERR_EMPTY_RESPONSE|ERR_CONTENT_LENGTH/.test(one)), [], 'no error on the page'); // what a page says of a program that has ended

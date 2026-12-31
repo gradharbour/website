@@ -38,6 +38,7 @@ def user32():
     for name in ("SetForegroundWindow", "BringWindowToTop", "IsWindowVisible", "IsIconic"):
         getattr(u, name).argtypes = [w.HWND]
     u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+    u.PostMessageW.argtypes = [w.HWND, ctypes.c_uint, w.WPARAM, w.LPARAM]
     return ctypes, w, u
 
 
@@ -55,6 +56,34 @@ def windows(pid):
         return True
     u.EnumWindows(ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)(each), 0)
     return out
+
+
+def tells():
+    """Whether this system says what stands on a window."""
+    return HIDDEN
+
+
+def titles(pid):
+    """What stands on the windows of one Chrome, as anybody can read it: "Inbox (3) - name@gmail.com - Gmail - Google Chrome"."""
+    ctypes, w, u = user32()
+    out, whose = [], w.DWORD()
+
+    def each(h, _):
+        u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(whose))
+        if whose.value == pid and u.IsWindowVisible(h) and (size := u.GetWindowTextLengthW(w.HWND(h))):
+            text = ctypes.create_unicode_buffer(size + 1)
+            u.GetWindowTextW(w.HWND(h), text, size + 1)
+            out.append(text.value)
+        return True
+    u.EnumWindows(ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)(each), 0)
+    return out
+
+
+def close(pid):
+    """Closes the windows of one Chrome as the cross in their corner does, also those out of sight, which "taskkill" does not find. With the last one Chrome ends and writes down who is signed in."""
+    _, _, u = user32()
+    for h, *_ in windows(pid):
+        u.PostMessageW(h, 0x10, 0, 0)
 
 
 def edge():

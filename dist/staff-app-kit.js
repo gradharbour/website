@@ -67,7 +67,9 @@ export function tabs(label, list, chosen, choose) {
   return box;
 }
 // A choice: { value: text }.
-export const select = (choices, chosen, change, more = {}) => el('select', { onchange: (event) => Promise.resolve(change(event.currentTarget.value)).catch((error) => toast(error.message, 'stop')), ...more }, Object.entries(choices).map(([value, text]) => el('option', { value, text, selected: value === String(chosen ?? '') })));
+// data-chosen: the choice is made and its list is shut, so what stands around it may be drawn again (place). Until then a new picture would shut the list under a hand.
+const opens = ({ currentTarget }) => { delete currentTarget.dataset.chosen; };
+export const select = (choices, chosen, change, more = {}) => el('select', { onpointerdown: opens, onkeydown: opens, onchange: (event) => { event.currentTarget.dataset.chosen = ''; return Promise.resolve(change(event.currentTarget.value)).catch((error) => toast(error.message, 'stop')); }, ...more }, Object.entries(choices).map(([value, text]) => el('option', { value, text, selected: value === String(chosen ?? '') })));
 
 // ---------- Words ----------
 export const many = (count, one, several = one + 's') => count + ' ' + (count === 1 ? one : several);
@@ -132,7 +134,7 @@ export function place(box, key, build) {
   wishes.set(box, wish);
   if (placed.get(box) === word) return false;
   if (held) { waits.add(later); return false; }
-  const at = document.activeElement, mine = at && box.contains(at) && at !== box, typing = mine && at.matches('input:not([type=checkbox], [type=radio]), textarea, select');
+  const at = document.activeElement, mine = at && box.contains(at) && at !== box, typing = mine && at.matches('input:not([type=checkbox], [type=radio]), textarea, select:not([data-chosen])');
   if (typing) { at.addEventListener('blur', () => setTimeout(later, 80), { once: true }); return false; }
   const mark = mine ? markOf(at) : null, open = [...box.querySelectorAll('details[open]')].map((one) => one.dataset.keep), rolls = [...box.querySelectorAll('[data-rolls]')].map((one) => [one.dataset.rolls, one.scrollTop, one.scrollLeft]), high = box.scrollTop;
   placed.set(box, word);
@@ -140,7 +142,24 @@ export function place(box, key, build) {
   for (const one of box.querySelectorAll('details')) if (open.includes(one.dataset.keep)) one.open = true;
   for (const [name, top, left] of rolls) { const one = box.querySelector(`[data-rolls="${name}"]`); if (one) { one.scrollTop = top; one.scrollLeft = left; } }
   box.scrollTop = high;
-  if (mark) [...box.querySelectorAll('button, summary, a')].find((one) => markOf(one) === mark)?.focus({ preventScroll: true });
+  const same = mark && [...box.querySelectorAll('button, summary, a, select')].find((one) => markOf(one) === mark);
+  if (same) { if (same.matches('select')) same.dataset.chosen = ''; same.focus({ preventScroll: true }); }
   return true;
 }
 export const forget = (box) => placed.delete(box);
+
+// An open window that goes on looking: work() again after gap() milliseconds, as long as the window is there, and at once when the page is seen again. A page that nobody sees asks nothing.
+// keep(…).again(): something was changed just now, so the time until the next look counts anew.
+export function keep(box, work, gap) {
+  let timer = 0, busy = false;
+  const look = async () => {
+    clearTimeout(timer);
+    if (!box.isConnected) return document.removeEventListener('visibilitychange', look);
+    if (!document.hidden && !busy) { busy = true; await work().catch(() => {}); busy = false; }
+    look.again();
+  };
+  look.again = () => { clearTimeout(timer); timer = setTimeout(look, gap()); };
+  document.addEventListener('visibilitychange', look);
+  look.again();
+  return look;
+}

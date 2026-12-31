@@ -71,6 +71,11 @@ const ASK = [
   ['GET app', 'app'],
   ['GET app/pulse', 'app/pulse?since=1', undefined, 200],
   ['GET app/list', 'app/list?what=decide'],
+  ['GET app/auto', 'app/auto', undefined, 200],
+  ['POST scrapes', 'scrapes', { kind: 'project', repeat: 'morning' }, 201],
+  ['DELETE scrapes/:id', (last) => 'scrapes/' + last.ask.id, undefined, 200],
+  ['GET app/gmail', 'app/gmail', undefined, 200],
+  ['POST candidates/:id/connect-here', 'candidates/ada/connect-here', {}, 503], // no Google here
   ['GET app/rooms', 'app/rooms'],
   ['PUT app/rooms', 'app/rooms', {}],
   ['GET engine', 'engine', undefined, 200],

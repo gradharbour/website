@@ -2,6 +2,7 @@
 // accounts by itself, and whether it accepts the terms. Under it the saved log-ins. Operations shows the same out of the same store (staff-customer-account.js), so a press here is seen there.
 // A password is asked for when somebody presses Copy or Show, one at a time and on record, and it stands on this page for 15 seconds at most.
 import { button, chip, copy, el, empty, field, firstName, icon, line, note, place, plainText, round, select, sheet, sure, toast, toggle, when } from '/staff-app-kit.js';
+import { connectGmail } from '/staff-app-gmail.js';
 import { ACCOUNT_TROUBLE, VAULT_LONG, VAULT_RULE, VAULT_WAYS, vaultWords } from '/staff-lists.js';
 
 const SHOWN_MS = 15000, FRESH_MS = 15000, MOST = 8;
@@ -111,7 +112,7 @@ export async function draw(app, one, box) {
     const said = await app.api('GET', path + 'connect-email'), can = said.ready && !said.left;
     const window = sheet('Connect the Gmail of ' + first, el('p', { text: `${first} gets an email with one button. It connects ${said.address || 'the job email'}, and from then on codes and answers of employers are read there.` }), said.connect ? el('p', { class: 'small', text: said.connect.word + ', ' + when(said.connect.at) + '.' }) : null,
       can ? null : note(said.ready ? said.left : 'The connection with Google is not set up yet. Emails can be forwarded instead, in Operations.', 'warn'),
-      el('div', { class: 'acts' }, can ? button(said.connect ? 'Send it again' : 'Send the email', 'main', async () => { const { connect: now } = await app.api('POST', path + 'connect-email', {}); window.close(); toast(now?.state === 'sent' ? 'The email went to ' + first + '.' : 'The email goes out in a few minutes.'); app.changed(); })
+      el('div', { class: 'acts' }, can ? button('Connect it here', 'main', () => { window.close(); return connectGmail(app, one.id); }) : null, can ? button(said.connect ? 'Send it again' : 'Send the email', 'soft', async () => { const { connect: now } = await app.api('POST', path + 'connect-email', {}); window.close(); toast(now?.state === 'sent' ? 'The email went to ' + first + '.' : 'The email goes out in a few minutes.'); app.changed(); })
         : button('Open Operations', 'main', () => { window.close(); app.operations('account', one.id); }), button('Cancel', 'soft', () => window.close())));
     window.classList.add('small-sheet');
   }

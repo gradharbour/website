@@ -1037,6 +1037,9 @@ try {
   await goes('maria', 'María'); assert.deepEqual([(await looksOf(app)).switches, (await looksOf(app)).form], [['false,true', 'false,false'], true]); await app.sees('#keys-new', 'First choose the password.'); await app.sees('#keys-saved', 'No account saved yet');
   assert.equal(await app.run("document.querySelectorAll('[aria-label=\"Leave it as it was\"]').length"), 0, 'there is nothing to go back to');
   await app.type(BOX, FIVE); await app.click('#keys-new button', 'Save'); await app.says('Saved. New accounts get this password.'); await app.until("document.querySelector('[aria-label^=\"Sign in and make\"]').disabled === false", 'the switch to open');
+  // Here and now, without an email: the page of Google, by a press of its own. The email can still go afterwards.
+  await app.button('Connect the Gmail of María José García-Márquez de la Cruz'); await app.click(inSheet + ' button', 'Connect it here'); await app.sees(inSheet + ' h2', 'Connect the Gmail'); await app.click(inSheet + ' button', 'Open Google’s page'); await app.gone(inSheet);
+  const google = await app.taken('opened'); assert.deepEqual([google.length, /\/connect-email\/[\w-]{43}$/.test(google[0])], [1, true], String(google));
   const before = site.mails.length; await app.button('Connect the Gmail of María José García-Márquez de la Cruz'); await app.sees(inSheet, mails.maria); await app.keep('app connect'); await app.click(inSheet + ' button', 'Send the email'); await app.says('The email went to María.'); await app.gone(inSheet);
   const letter = site.mails.slice(before); assert.deepEqual([letter.length, JSON.stringify(letter).includes(mails.maria), /\/connect-email\/[\w-]{43}/.test(JSON.stringify(letter))], [1, true, true]);
   await app.button('Connect the Gmail of María José García-Márquez de la Cruz'); await app.sees(inSheet, 'An email went out in the last 10 minutes.'); await app.click(inSheet + ' button', 'Open Operations'); await app.gone(inSheet);

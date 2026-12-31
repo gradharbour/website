@@ -78,17 +78,17 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
     return { new: () => [again('Start')], queue: () => [job.held ? again() : halt], work: () => [halt, show], ready: () => [show], sent: () => [], paused: () => [again(), show], stop: () => [again(), show],
       you: () => (job.reason === 'board' ? [button('Open it by hand', 'main', () => byHand(job.person, { url: job.url }))] : ['by-hand', 'look', 'gone'].includes(job.reason) ? [again(), show] : [show, halt]) }[job.state]?.() || [];
   }
-  const NEAR = { ready: 'The page stands beside this window. Submit is yours.', you: 'The page stands beside this window.', ask: 'The page stands beside this window.' };
+  // Where the page is stands there from the start and always takes its line, so nothing moves under a hand that answers already.
   function draw() {
     if (!job) return;
     // Its page has just opened, or opened again: it comes beside the app as soon as it is there.
     if (job.tab && job.tab !== page) stand();
-    const who = person(job.person), [word, tone] = FORM[job.state], rest = waits(), paper = papers.get(job.id), typed = [...job.typed.values()], closed = !practice() && !['sent', 'work'].includes(job.state);
+    const where = job.tab ? (near ? 'The page stands beside this window.' : 'A picture of the page stands below.') + (job.state === 'ready' ? ' Submit is yours.' : '') : '', who = person(job.person), [word, tone] = FORM[job.state], rest = waits(), paper = papers.get(job.id), typed = [...job.typed.values()], closed = !practice() && !['sent', 'work'].includes(job.state);
     place(head, [rest.length, rest[0]?.id], () => [round('back', 'Back to all customers', () => close()), el('h2', { class: 'grow', text: 'The form' }), rest.length ? button('Next, ' + rest.length + (rest.length === 1 ? ' waits' : ' wait'), 'soft', () => open(rest[0]), { sign: 'next', 'aria-label': 'The next form' }) : null]);
     place(body, [job.id, job.state, job.note, job.help, job.reason, job.asks.map((one) => one.key), typed.length, job.steps.length, near, Boolean(job.tab), who, paper?.score], () => [
       el('div', { class: 'card form-card', 'data-state': job.state }, el('div', { class: 'form-who' }, face(who.name), el('div', { class: 'grow' }, el('b', { text: who.name }), el('span', { class: 'small', text: who.email })), chip(word, tone)),
         el('div', { class: 'form-what' }, el('div', { class: 'grow' }, el('h1', { text: job.company }), el('span', { class: 'small', text: job.title })), paper?.score ? score(paper.score) : null),
-        el('div', { class: 'form-say ' + tone }, el('b', { text: job.state === 'sent' ? 'Sent' : job.note || 'It is filled in while you watch. You press Submit.' }), job.help || (near && NEAR[job.state]) ? el('span', { class: 'small', text: [job.help, near && NEAR[job.state]].filter(Boolean).join(' ') }) : null),
+        el('div', { class: 'form-say ' + tone }, el('b', { text: job.state === 'sent' ? 'Sent' : job.note || 'It is filled in while you watch. You press Submit.' }), job.help || (where && ['ready', 'you', 'ask'].includes(job.state)) ? el('span', { class: 'small', text: [job.help, ['ready', 'you', 'ask'].includes(job.state) && where].filter(Boolean).join(' ') }) : null),
         job.state === 'ask' ? el('form', { class: 'form-asks', on: answer }, job.asks.map(question), el('div', { class: 'acts' }, el('button', { type: 'submit', class: 'btn main large', text: 'Fill it in' }))) : null,
         el('div', { class: 'acts' }, acts(), paper?.cv ? button('Read the CV', 'link', () => turn().read({ ...paper, id: paper.id, kind: 'decide' })) : null, closed ? button('Job is closed', 'link', async () => { const mine = job; await turn().gone({ kind: 'person', id: mine.role, customer: mine.person }); desk.pause([mine]); const [next] = waits(); if (next) open(next); else close(); }) : null)),
       shot,
