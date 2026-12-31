@@ -1597,6 +1597,27 @@
         "worked_at": "When an alert last went through. Written, but no page shows it."
       }
     },
+    "staff_alerts": {
+      "group": "team",
+      "about": "How an owner or admin hears that a form waits for a person, and of what: by email, and on Telegram. Who has no row hears of everything by email. Their phones are in push_devices.",
+      "row": "one teammate",
+      "personal": "some",
+      "kept": "For good. Only owners and admins of that moment get an alert, whatever stands here.",
+      "columns": {
+        "email": "The teammate.",
+        "mail": { "about": "Do they want emails?", "values": { "0": "No.", "1": "Yes." } },
+        "mail_day": "The day of the last email (UTC).",
+        "mails": "How many emails went on that day. There is a most for each day.",
+        "hear_check": { "about": "Do they want to hear of a step that only a person does, such as a human check?", "values": { "0": "No.", "1": "Yes." } },
+        "hear_question": { "about": "Do they want to hear of a form that asks a question?", "values": { "0": "No.", "1": "Yes." } },
+        "hear_ready": { "about": "Do they want to hear of a form that is ready to submit?", "values": { "0": "No.", "1": "Yes." } },
+        "telegram_chat": "The number of their chat with our bot on Telegram. Empty: not connected.",
+        "telegram_name": "What Telegram calls them, so that they see which chat it is.",
+        "telegram_since": "Since when Telegram is connected.",
+        "telegram_code": "The fingerprint of the code in the link that connects Telegram. Good once, for a quarter of an hour.",
+        "telegram_code_at": "When that link was made."
+      }
+    },
     "booking_access": {
       "group": "team",
       "about": "Who may open Operations, and how much of it. The owners are not here: they stand in the site’s settings at Cloudflare (GRADHARBOUR_OWNER_EMAIL).",
@@ -2083,8 +2104,9 @@
         "asks_json": { "about": "The questions it has.", "json": "A list of key, question, kind, options and keep (true: the answer may be used again)." },
         "answers_json": { "about": "The answers of a practice form on their way to the computer. Those of a real role are in form_questions.", "json": "A list of key, answer and keep." },
         "state_at": "Since when it stands where it stands.",
-        "told_at": "When somebody was alerted about it. Empty: not yet.",
-        "seen_at": "When the window last told of it."
+        "told_at": "When somebody was alerted about it on a phone or on Telegram. Empty: not yet.",
+        "seen_at": "When the window last told of it.",
+        "mailed_at": "When the team got an email about it. Empty: not yet."
       }
     },
     "window_looks": {
@@ -2629,6 +2651,7 @@
       "ops-health-first-seen": "When somebody outside first asked how the site is, before it had looked at itself once.",
       "support-ai:<mail>": "asked: AI was asked for a draft to this mail. person: a person answers it. Goes after 7 days.",
       "push-key": "The pair of keys that signs alerts on phones. The private half is encrypted.",
+      "telegram-bot": "The name of our bot on Telegram and its token, which is encrypted.",
       "work-day:<day>:<teammate>": "The morning email to this teammate: how often it was tried, then sent. Earlier days are removed.",
       "computer-mail:<computer or teammate>": "When the email about this computer went out, or the first steps to this teammate.",
       "computer-mail-try:<computer>": "How often that email failed.",

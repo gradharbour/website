@@ -219,6 +219,7 @@ Details, in the order the code runs them:
 3. `/api/*` goes to `api()`. First `securityRateLimit`. Then, in this order, routes that need no user session:
    - CSP report path.
    - `/api/whatsapp/webhook`: checked with Meta's signature (`WHATSAPP_APP_SECRET`). It sends no Origin.
+   - `/api/telegram/webhook`: what the team writes to the bot for alerts, checked with the word that Telegram sends along (`telegram.mjs`).
    - `checkOrigin` for every method except GET and HEAD.
    - `/api/site-info`, `/api/version`.
    - `/api/booking-mail/*` (key `GRADHARBOUR_BOOKING_MAIL_KEY`).
@@ -455,6 +456,7 @@ Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the
 | Google sign-in | Outside | Worker redirects and verifies the ID token |
 | Customer job mailbox | Customer's Gmail through Google OAuth | `job-mailbox.mjs` stores a sealed refresh token; the mail tick reads replies and codes |
 | Meta WhatsApp Cloud API | Outside | Signed webhook `/api/whatsapp/webhook`; Worker sends replies |
+| Telegram | Outside, once an owner gave the token of a bot | Webhook `/api/telegram/webhook`; Worker sends alerts to the team: the employer and fixed words, no customer |
 | ApplyJet | Team computer, or a Claude Code cloud routine every hour (`applyjet/gradharbour/rules/RUN.md`) | `/api/agent/*` with a `gha_` key |
 | Cloudflare Browser Run | Outside | Through the `BROWSER` binding |
 | Employers' public job lists and websites | Outside | `studio-net.mjs`, only from the object behind `STUDIO`, only when the team asked |

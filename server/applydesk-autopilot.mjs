@@ -1139,14 +1139,14 @@ async function applydeskAskCustomer(db, env, row, user, note) {
 
 // An email to a team member through Resend, like the automation email action. 'sent', 'off' (no Resend key: nothing to retry)
 // or 'failed' (tried again on the next tick). Never throws.
-async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
+async function applydeskTeamMail(env, to, subject, text, idempotencyKey, html = null) {
   const key = typeof env.GRADHARBOUR_RESEND_KEY === 'string' && ACCOUNT_EMAIL_RESEND_KEY.test(env.GRADHARBOUR_RESEND_KEY) ? env.GRADHARBOUR_RESEND_KEY : null;
   if (!key || !to) return 'off';
   try {
     const host = new URL(automationOrigin(env)).hostname.replace(/^www\./, '');
     const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
       headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json', 'user-agent': 'gradharbour-site', 'idempotency-key': idempotencyKey },
-      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], subject: subject.slice(0, 140), text }) });
+      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], subject: subject.slice(0, 140), text, ...(html ? { html } : {}) }) });
     return response.ok ? 'sent' : 'failed';
   } catch (error) {
     console.error('ApplyJet team email failed:', error?.name || 'Error');

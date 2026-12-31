@@ -9,12 +9,13 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { openBrowser } from '../scripts/browser-probe.mjs';
+import { faultsOf } from '../scripts/page-faults.mjs';
 import worker from '../dist/server/index.js';
 import { packComputers } from './pack-computers.mjs';
 
 // The whole way from a form on a computer of the team to a phone and back: the packed program with a real Chrome for a made-up customer, the website, and
 // Operations on a "phone" in another Chrome. A question is answered on the phone and the form goes on. A human check is done by hand in the live view, and so is
-// Submit. An alert opens the right form. Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
+// Submit. An alert opens the right form, live and after a log-in, and the window "Your alerts" sets every way up. Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
 const python = [process.env.PYTHON, ...(process.platform === 'win32' ? [join(process.env.USERPROFILE || '', '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'), 'python'] : ['python3', 'python'])].find((path) => {
   try { return path && execFileSync(path, ['-c', 'import sys; print(sys.version_info >= (3, 9))'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'True'; } catch { return false; }
 });
@@ -45,8 +46,9 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   sql.exec('BEGIN');
   try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
-const pushes = [], strangers = [];
-globalThis.fetch = async (url) => { // nothing leaves the check
+const pushes = [], strangers = [], telegram = [];
+globalThis.fetch = async (url, options) => { // nothing leaves the check
+  if (String(url).startsWith('https://api.telegram.org/')) { telegram.push([String(url).split('/').pop(), JSON.parse(options.body)]); return Response.json({ ok: true, result: String(url).endsWith('getMe') ? { username: 'made_up_bot' } : true }); }
   if (String(url).includes('/v1/turn/keys/')) return Response.json({ iceServers: [{ urls: ['stun:127.0.0.1:9'] }] });
   (String(url).startsWith('https://fcm.googleapis.com/') ? pushes : strangers).push(String(url));
   return new Response(null, { status: 201 });
@@ -131,8 +133,11 @@ try {
   await page.sees(kestrel + ' summary', 'Needs a person');
   if (!await page.run(`document.querySelector('${kestrel}').open`)) await page.click(kestrel + ' summary');
   await picture(page, 'human-check-phone');
-  await page.click(kestrel + ' button', 'See it live');
+  // By the link of an alert. login.js keeps the place while the person logs in (check-email-login.mjs), and then the form is there, live.
+  await page.run(`sessionStorage.setItem('gh-place-staff', '#apply-queue?live=${await cardOf('Kestrel Bay')}')`);
+  await page.goto('/staff');
   await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the live picture', LINE);
+  assert.equal(await page.run('location.hash'), '#apply-queue', 'the link did its work: loading the page again does not open the form a second time');
   assert.deepEqual((await job('kestrel-bay')).watch, ['olga'], 'the computer says who looks');
   await there.sees('.seen', 'olga looks at the form of Kestrel Bay live');
   step('live');
@@ -196,8 +201,14 @@ try {
   // ---------- The person at the computer ends a look. A job site is never shown. ----------
   await page.click(juniper + ' summary').catch(() => {});
   if (!await page.run(`document.querySelector('${juniper}').open`)) await page.click(juniper + ' summary');
+  // The first try does not work: it says why, and the second begins from the start.
+  await page.run("(() => { const real = window.fetch; window.fetch = (path, more) => (String(path).includes('/looks/') ? (window.fetch = real, Promise.resolve(Response.json({ no: 'This form has no page open just now.' }))) : real(path, more)); })()");
   await page.click(juniper + ' button', 'See it live');
-  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the second live picture', LINE);
+  await page.sees('.ll-over', 'no page open just now');
+  await picture(page, 'live-again-phone');
+  assert.deepEqual(await page.run(fits), [], 'live view with Try again');
+  await page.click('.ll-news button', 'Try again');
+  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden && !document.querySelector('.ll-news button').checkVisibility()`, 'the second live picture', LINE);
   await there.click('.seen button', 'End it');
   await page.until("/has ended/.test(document.querySelector('.ll-over').textContent)", 'the end, on the phone');
   await page.click('.ll-top button', 'Close');
@@ -241,13 +252,28 @@ try {
     PushManager.prototype.subscribe = async (options) => { globalThis.pushKey = options.applicationServerKey.length; return kept = { endpoint: 'https://fcm.googleapis.com/fcm/send/made-up', unsubscribe: async () => { kept = null; return true; } }; };` });
   await page.reload();
   const brindle = await until('the third form on the phone', () => cardOf('Brindlewick'));
-  await page.click('.fw-head button', 'Alerts on this device');
+  await page.click('.fw-head button', 'Your alerts');
   await page.click('.ph button', 'Turn on here');
   await page.sees('.ph', 'Alerts are on');
   assert.equal(await page.run('pushKey'), 65);
   await page.click('.ph button', 'Send a test');
   await page.sees('.ph', 'Sent. It comes in a moment.');
   assert.deepEqual(pushes, ['https://fcm.googleapis.com/fcm/send/made-up']);
+  // What she hears of: one press each, kept at once.
+  assert.deepEqual(await page.run("[...document.querySelectorAll('.ph-about input')].map((one) => [one.value, one.checked])"), [['you', true], ['ask', true], ['ready', true]]);
+  await page.click('.ph-about label', 'Ready to submit'); await page.sees('.ph', 'Saved.');
+  await until('the choice', () => sql.prepare('SELECT hear_ready AS on_ FROM staff_alerts').get()?.on_ === 0);
+  await page.click('.ph-about label', 'Ready to submit'); await until('the choice taken back', () => sql.prepare('SELECT hear_ready AS on_ FROM staff_alerts').get().on_ === 1);
+  // The bot, once for everybody, and then her own Telegram. What the bot says to the server is done by hand here.
+  await page.sees('.ph', 'Needs a bot first');
+  await page.click('.ph summary', 'Set up Telegram'); await picture(page, 'alerts-set-up-phone');
+  await page.type('#ph-token', '123456789:' + 'Ab_-'.repeat(9)); await page.click('.ph-bot button', 'Save');
+  await page.sees('.ph', 'The bot @made_up_bot is ready');
+  await page.click('.ph button', 'Connect Telegram'); await page.sees('.ph', 'press Start there');
+  const linked = new URL(await page.run("document.querySelector('.ph a').href")).searchParams.get('start'), secret = telegram.find(([method]) => method === 'setWebhook')[1].secret_token;
+  await page.run(`fetch('/api/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': '${secret}' }, body: JSON.stringify({ message: { chat: { id: 5, type: 'private', first_name: 'Olga' }, text: '/start ${linked}' } }) }).then((one) => one.json())`);
+  await page.sees('.ph', 'Telegram is connected'); await page.sees('.ph', 'To Olga, since');
+  await page.click('.ph summary', 'The bot for everybody');
   const wide = `(() => { const out = [], wide = innerWidth; if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
     for (const x of document.querySelectorAll('.fw *, .ph *')) if (x.checkVisibility() && !x.closest('svg') && x.getClientRects().length) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.left) + ' ' + Math.round(r.right)); }
     for (const x of document.querySelectorAll('.fw button, .ph button')) if (x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) out.push('button ' + x.textContent);
@@ -255,7 +281,7 @@ try {
     return out.slice(0, 5); })()`;
   for (const [name, size] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) {
     await resize(size, scheme);
-    assert.deepEqual(await page.run(wide), [], 'alerts, ' + name + ', ' + scheme);
+    assert.deepEqual([...await page.run(wide), ...await page.run(faultsOf('.ph'))], [], 'alerts, ' + name + ', ' + scheme);
     if (scheme === 'light') await picture(page, 'alerts-' + name);
   }
   await resize(SIZES.phone);
@@ -279,17 +305,30 @@ try {
   assert.match(alert.title, /^(\d forms wait for a person|Brindlewick asks something)$/);
   assert.match(alert.body, /Brindlewick|Open it and answer/);
   assert.doesNotMatch(JSON.stringify(alert), /Eva/);
-  assert.equal(alert.url, '/staff#apply-queue?form=' + brindle);
+  assert.equal(alert.url, '/staff#apply-queue?live=' + brindle);
+  const message = await until('the message on Telegram', () => telegram.find(([method]) => method === 'sendMessage')?.[1]);
+  assert.deepEqual([message.chat_id, message.text, message.reply_markup.inline_keyboard[0][0].url.split('/staff')[1]], ['5', 'Brindlewick: the form has a question.', '#apply-queue?live=' + brindle]);
   await page.goto('/staff'); await page.goto(alert.url);
   await page.until(`document.querySelector('${CARD}[data-form="${brindle}"]')?.open && [...document.querySelectorAll('${CARD}')].filter((one) => one.open).length === 1`, 'the form of the alert, open');
   await page.until(`!document.querySelector('.is-coming') && (({ top }) => top >= 0 && top < innerHeight / 2)(document.querySelector('${CARD}[data-form="${brindle}"]').getBoundingClientRect())`, 'and in sight');
+  assert.equal(await page.run("document.querySelector('.ll') === null"), true, 'a question is answered here, without the live view');
   await picture(page, 'from-the-alert');
   step('alert');
+
+  // ---------- The computer is off when somebody comes by a link ----------
+  child.stdin.end(); await Promise.race([over, wait(40000)]);
+  sql.exec("UPDATE window_forms SET seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 minutes')");
+  await page.goto('/staff'); await page.goto('/staff#apply-queue?live=' + brindle);
+  await page.sees('#apply-queue', 'The ApplyJet window is closed on Desk');
+  sql.exec('DELETE FROM window_looks; DELETE FROM window_forms');
+  await page.goto('/staff'); await page.goto('/staff#apply-queue?live=' + brindle);
+  await page.sees('#apply-queue', 'This form does not wait any more');
+  step('nobody there');
 
   assert.deepEqual(strangers, [], 'nothing went to anybody else');
   assert.deepEqual(page.problems, []);
   assert.deepEqual(there.problems.filter((one) => !/robots|ERR_INCOMPLETE|ERR_CONNECTION/.test(one)), []);
-  console.log('Live view passed: a question answered on the phone, a human check and Submit by hand in the live view, an alert that opens its form; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+  console.log('Live view passed: a question answered on the phone, a human check and Submit by hand in the live view, an alert that opens its form after a log-in, every way of alerts set up; ' + Object.keys(SIZES).length + ' screens, light and dark.');
 } finally {
   child.stdin.end();
   const late = setTimeout(() => child.kill(), 40000);

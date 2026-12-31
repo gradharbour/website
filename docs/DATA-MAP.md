@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 126 tables with 1,370 columns, after the migration `0075_email_marketing`.
+State: 127 tables with 1,383 columns, after the migration `0076_person_alerts`.
 
 ## How to read this page
 
@@ -23,7 +23,7 @@ State: 126 tables with 1,370 columns, after the migration `0075_email_marketing`
 - **Emails** (14). What the site sends, and the mailboxes customers connected. [mail_drafts](#mail_drafts), [mailings](#mailings), [mailing_sends](#mailing_sends), [service_mail](#service_mail), [booking_mail](#booking_mail), [outreach_mails](#outreach_mails), [outreach_rounds](#outreach_rounds), [crm_jobs](#crm_jobs), [mail_held_counts](#mail_held_counts), [job_mailboxes](#job_mailboxes), [job_mailbox_states](#job_mailbox_states), [job_inboxes](#job_inboxes), [job_inbox_ids](#job_inbox_ids), [connect_links](#connect_links)
 - **Jobs** (14). Jobs that were found, the roles chosen for a customer, and what became of every application. [matches](#matches), [match_decision_events](#match_decision_events), [applications](#applications), [application_status_events](#application_status_events), [application_updates](#application_updates), [role_adverts](#role_adverts), [role_notes](#role_notes), [interview_pages](#interview_pages), [form_questions](#form_questions), [job_finds](#job_finds), [job_fits](#job_fits), [job_searches](#job_searches), [scrape_requests](#scrape_requests), [scrape_sources](#scrape_sources)
 - **Files** (6). The CVs and letters. The files themselves stand in the file store, here is what is known about them. [candidate_cvs](#candidate_cvs), [application_cv_versions](#application_cv_versions), [cv_papers](#cv_papers), [cv_templates](#cv_templates), [cv_cleanup](#cv_cleanup), [service_file_deletions](#service_file_deletions)
-- **Team** (8). Who works here, their tasks and notices, and the log of everything that was done. [staff_tasks](#staff_tasks), [staff_task_comments](#staff_task_comments), [staff_projects](#staff_projects), [staff_activity](#staff_activity), [staff_people](#staff_people), [staff_notices](#staff_notices), [push_devices](#push_devices), [booking_access](#booking_access)
+- **Team** (9). Who works here, their tasks and notices, and the log of everything that was done. [staff_tasks](#staff_tasks), [staff_task_comments](#staff_task_comments), [staff_projects](#staff_projects), [staff_activity](#staff_activity), [staff_people](#staff_people), [staff_notices](#staff_notices), [push_devices](#push_devices), [staff_alerts](#staff_alerts), [booking_access](#booking_access)
 - **Log-in** (5). Who is logged in, and the passwords. [account_sessions](#account_sessions), [account_login_attempts](#account_login_attempts), [account_email_codes](#account_email_codes), [account_passwords](#account_passwords), [account_password_failures](#account_password_failures)
 - **Services** (2). What a customer bought, and what we owe them for it. [customer_services](#customer_services), [service_deliverables](#service_deliverables)
 - **ApplyJet** (22). The work of applying: the queue of the team, the computers and agents that help, and the rules they follow. [applydesk_queue](#applydesk_queue), [applydesk_autopilot](#applydesk_autopilot), [applydesk_cloud_sessions](#applydesk_cloud_sessions), [applydesk_form_entries](#applydesk_form_entries), [applydesk_portal_accounts](#applydesk_portal_accounts), [applydesk_collect_links](#applydesk_collect_links), [applydesk_runs](#applydesk_runs), [agent_keys](#agent_keys), [agent_invites](#agent_invites), [agent_leases](#agent_leases), [agent_records](#agent_records), [agent_records_extra](#agent_records_extra), [engine_settings](#engine_settings), [engine_orders](#engine_orders), [engine_order_papers](#engine_order_papers), [engine_runs](#engine_runs), [window_forms](#window_forms), [window_looks](#window_looks), [writer_rules](#writer_rules), [writer_rules_versions](#writer_rules_versions), [writer_texts](#writer_texts), [writer_texts_versions](#writer_texts_versions)
@@ -1832,6 +1832,30 @@ Phones and computers of owners and admins that get an alert. The alert itself ho
 | `added_at` | text | yes | When it was turned on. |
 | `worked_at` | text | no | When an alert last went through. Written, but no page shows it. |
 
+### staff_alerts
+
+How an owner or admin hears that a form waits for a person, and of what: by email, and on Telegram. Who has no row hears of everything by email. Their phones are in push_devices.
+
+- One row: one teammate.
+- Personal data: some: only numbers or team addresses that lead to a person.
+- Kept: For good. Only owners and admins of that moment get an alert, whatever stands here.
+- On the Database page: not shown.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `email` | text, key | yes | The teammate. |
+| `mail` | integer | yes, else `1` | Do they want emails? <br>`0`: No.<br>`1`: Yes. |
+| `mail_day` | text | no | The day of the last email (UTC). |
+| `mails` | integer | yes, else `0` | How many emails went on that day. There is a most for each day. |
+| `hear_check` | integer | yes, else `1` | Do they want to hear of a step that only a person does, such as a human check? <br>`0`: No.<br>`1`: Yes. |
+| `hear_question` | integer | yes, else `1` | Do they want to hear of a form that asks a question? <br>`0`: No.<br>`1`: Yes. |
+| `hear_ready` | integer | yes, else `1` | Do they want to hear of a form that is ready to submit? <br>`0`: No.<br>`1`: Yes. |
+| `telegram_chat` | text | no | The number of their chat with our bot on Telegram. Empty: not connected. |
+| `telegram_name` | text | no | What Telegram calls them, so that they see which chat it is. |
+| `telegram_since` | text | no | Since when Telegram is connected. |
+| `telegram_code` | text | no | The fingerprint of the code in the link that connects Telegram. Good once, for a quarter of an hour. |
+| `telegram_code_at` | text | no | When that link was made. |
+
 ### booking_access
 
 Who may open Operations, and how much of it. The owners are not here: they stand in the site’s settings at Cloudflare (GRADHARBOUR_OWNER_EMAIL).
@@ -2400,8 +2424,9 @@ The forms that are open in the ApplyJet window on a computer of the team, so tha
 | `asks_json` | text | yes, else `[]` | The questions it has. Holds: A list of key, question, kind, options and keep (true: the answer may be used again). |
 | `answers_json` | text | no | The answers of a practice form on their way to the computer. Those of a real role are in form_questions. Holds: A list of key, answer and keep. |
 | `state_at` | text | yes | Since when it stands where it stands. |
-| `told_at` | text | no | When somebody was alerted about it. Empty: not yet. |
+| `told_at` | text | no | When somebody was alerted about it on a phone or on Telegram. Empty: not yet. |
 | `seen_at` | text | yes | When the window last told of it. |
+| `mailed_at` | text | no | When the team got an email about it. Empty: not yet. |
 
 ### window_looks
 
@@ -3057,6 +3082,7 @@ Some places hold many small things, each under a name. `<...>` stands for what t
 | `ops-health-first-seen` | When somebody outside first asked how the site is, before it had looked at itself once. |
 | `support-ai:<mail>` | asked: AI was asked for a draft to this mail. person: a person answers it. Goes after 7 days. |
 | `push-key` | The pair of keys that signs alerts on phones. The private half is encrypted. |
+| `telegram-bot` | The name of our bot on Telegram and its token, which is encrypted. |
 | `work-day:<day>:<teammate>` | The morning email to this teammate: how often it was tried, then sent. Earlier days are removed. |
 | `computer-mail:<computer or teammate>` | When the email about this computer went out, or the first steps to this teammate. |
 | `computer-mail-try:<computer>` | How often that email failed. |

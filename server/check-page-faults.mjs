@@ -55,6 +55,7 @@ assert.deepEqual(found, [], 'every page looks right');
   assert.match(await after('html body.staff-page .ctl-strip button { overflow: hidden !important; width: 40px !important; min-width: 0 !important; }'), /to decide" is cut off: \d+ in 40/, 'words longer than their button');
   assert.match(await after('html body.staff-page .ctl-strip button + button { margin-left: -60px !important; }'), /lie on each other/, 'two buttons on each other');
   assert.match(await after('html body.staff-page .ctl-strip { transform: translateX(3000px) !important; }'), /stands beyond the edge/, 'a button beyond the edge');
+  assert.match(await after('html body.staff-page #control .portal-panel, html body.staff-page #control .portal-panel * { padding-left: 0 !important; margin-left: 0 !important; }'), /touches the edge of its box/, 'words at the edge of their box');
   assert.match(await after('html body.staff-page #control .portal-panel { width: 42px !important; }'), /is squeezed to 42 points/, 'a panel without room');
   assert.match(await after('html body.staff-page #control .portal-panel { padding-bottom: 300px !important; }'), /ends with \d+ points of nothing/, 'an empty place at the end of a panel');
   await view.close();

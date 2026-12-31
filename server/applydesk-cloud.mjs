@@ -78,9 +78,20 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null
   try {
     await applydeskTeamMail(env, to, text.split(' Open:')[0], kind === 'ready' ? text + '\nCheck the filled page in the live view, then tap Approve and submit.\nOpen: ' + link : text + (detail ? '\n' + detail : ''), 'applydesk-cloud:' + row.id + ':' + kind + ':' + at);
   } catch (error) { console.error('ApplyJet cloud email failed:', error?.name || 'Error'); }
-  const number = (await applydeskSettings(db)).ownerWhatsapp;
-  if (!number || !waConnected(env)) return;
+  await waOwnerTell(env, text);
+  // On Telegram for every owner and admin who wants to hear of it, in fixed words and without the name of the customer (telegram.mjs).
   try {
+    const form = { id: row.id, state: kind === 'ready' ? 'ready' : 'you' }, said = who.company + ': ' + (kind === 'ready' ? 'the form is ready to submit' : APPLYDESK_REASON_TEXT[reason] || 'the form needs a person') + '.';
+    await tgTo(env, (await alertWants(env))(await opsPeople(env), [form]).map(([emails]) => [emails, said, [[who.company + ': open it', link]]]));
+  } catch (error) { console.error('ApplyJet cloud Telegram failed:', error?.name || 'Error'); }
+}
+
+// WhatsApp to the owner's own number (Control > Defaults), once the company number is connected at Meta. Never throws.
+async function waOwnerTell(env, text) {
+  if (!waConnected(env)) return;
+  try {
+    const number = (await applydeskSettings(env.DB)).ownerWhatsapp;
+    if (!number) return;
     const response = await fetch(WA_GRAPH + env.WHATSAPP_PHONE_NUMBER_ID + '/messages', { method: 'POST', signal: AbortSignal.timeout(10000),
       headers: { authorization: 'Bearer ' + env.WHATSAPP_TOKEN, 'content-type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: number.slice(1), type: 'text',

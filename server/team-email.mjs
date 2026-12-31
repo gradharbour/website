@@ -31,22 +31,26 @@ function teamMailInput(data) {
   return mail;
 }
 
-// The first picture stands under the first lines, the others under the points. Tables and inline styles: mail programs know nothing else.
+// The page of an email to the team. Tables and inline styles: mail programs know nothing else.
+const teamMailLines = (text) => outreachHtml(text).replace(/\r?\n/g, '<br>');
+const teamMailRow = (inside, space = '0 28px 20px') => '<tr><td style="padding:' + space + '">' + inside + '</td></tr>';
+const teamMailButton = (url, words) => '<a href="' + outreachHtml(url) + '" style="display:inline-block;background:#0066cc;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">' + outreachHtml(words) + '</a>';
+const teamMailPoint = ({ title, text }) => '<strong style="color:#111111">' + outreachHtml(title) + '</strong>' + (text ? '<br>' + teamMailLines(text) : '');
+const teamMailPage = (subject, title, rows) => '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + outreachHtml(subject) + '</title></head>'
+  + '<body style="margin:0;background:#f2f3f7"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">'
+  + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:20px;font:16px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:#444444">'
+  + teamMailRow('<p style="margin:0 0 6px;color:#0066cc;font-weight:700">GradHarbour</p>' + (title ? '<h1 style="margin:0;font-size:26px;line-height:1.2;color:#111111">' + outreachHtml(title) + '</h1>' : ''), title ? '28px 28px 12px' : '24px 28px 6px')
+  + rows.join('') + '</table></td></tr></table></body></html>';
+const teamMailFoot = (lines) => '<p style="margin:18px 0 0;font-size:13px;color:#6b6b70">' + lines.map(outreachHtml).join('<br>') + '</p>';
+// The first picture stands under the first lines, the others under the points.
 function teamMailHtml(mail, { site, by }) {
-  const safe = outreachHtml, lines = (text) => safe(text).replace(/\r?\n/g, '<br>'), row = (inside, space = '0 28px 20px') => '<tr><td style="padding:' + space + '">' + inside + '</td></tr>';
-  const shown = ({ cid, about }) => row('<img src="cid:' + cid + '" width="544" alt="' + safe(about) + '" style="display:block;width:100%;height:auto;border-radius:14px">');
+  const shown = ({ cid, about }) => teamMailRow('<img src="cid:' + cid + '" width="544" alt="' + outreachHtml(about) + '" style="display:block;width:100%;height:auto;border-radius:14px">');
   const [first, ...rest] = mail.pictures;
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + safe(mail.subject) + '</title></head>'
-    + '<body style="margin:0;background:#f2f3f7"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">'
-    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:20px;font:16px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:#444444">'
-    + row('<p style="margin:0 0 6px;color:#0066cc;font-weight:700">GradHarbour</p><h1 style="margin:0;font-size:26px;line-height:1.2;color:#111111">' + safe(mail.title) + '</h1>', '28px 28px 12px')
-    + (mail.intro ? row(lines(mail.intro)) : '') + (first ? shown(first) : '')
-    + mail.points.map(({ title, text }) => row('<strong style="color:#111111">' + safe(title) + '</strong>' + (text ? '<br>' + lines(text) : ''), '0 28px 14px')).join('')
-    + rest.map(shown).join('')
-    + row('<a href="' + safe(site) + '/staff" style="display:inline-block;background:#0066cc;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">Open Operations</a>'
-      + '<p style="margin:18px 0 0;font-size:13px;color:#6b6b70">Sent to the team by ' + safe(by) + '.</p>', '8px 28px 30px')
-    + '</table></td></tr></table></body></html>';
+  return teamMailPage(mail.subject, mail.title, [mail.intro ? teamMailRow(teamMailLines(mail.intro)) : '', first ? shown(first) : '', ...mail.points.map((point) => teamMailRow(teamMailPoint(point), '0 28px 14px')), ...rest.map(shown),
+    teamMailRow(teamMailButton(site + '/staff', 'Open Operations') + teamMailFoot(['Sent to the team by ' + by + '.']), '8px 28px 30px')]);
 }
+// An alert (alertMail in telegram.mjs): each item with its own button, so that on a phone one tap opens it.
+const teamAlertHtml = (subject, items, foot) => teamMailPage(subject, '', [...items.map((item) => teamMailRow(teamMailPoint(item) + '<div style="padding-top:12px">' + teamMailButton(item.url, item.words) + '</div>', '8px 28px 16px')), teamMailRow(teamMailFoot(foot), '0 28px 26px')]);
 const teamMailText = (mail, { site, by }) => [mail.title, mail.intro, ...mail.points.map(({ title, text }) => title + (text ? '\n' + text : '')), 'Open Operations: ' + site + '/staff', 'Sent to the team by ' + by + '.'].filter(Boolean).join('\n\n');
 
 async function teamMailSend(env, user, data) {

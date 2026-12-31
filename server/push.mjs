@@ -1,20 +1,20 @@
-// Alerts on the phone of a teammate (docs/APPLYJET-WINDOW.md, "Alerts on your phone"). Web Push without any words in it: Apple, Google, Microsoft or
+// Alerts on the phone of a teammate (docs/APPLYJET-WINDOW.md, "Alerts"; by email and on Telegram: telegram.mjs). Web Push without any words in it: Apple, Google, Microsoft or
 // Mozilla only learn that there is something. The page behind it (dist/staff-worker.js) asks this server what it is, with the teammate's own log-in.
 // Turned on by the person on their own phone, for owners and admins. On an iPhone or iPad Operations has to be on the Home Screen first: Apple wants that.
-//   GET    /api/staff/push        { key, devices: [{ id, label, addedAt }] }, the devices of this person
+//   GET    /api/staff/push        { key, devices: [{ id, label, addedAt }], mail, about, telegram }, the devices of this person and their other ways (alertWays)
 //   POST   /api/staff/push        { endpoint, label } turns this device on
 //   DELETE /api/staff/push/:id    turns one off
-//   POST   /api/staff/push/test   sends one to all devices of this person -> { sent }
+//   POST   /api/staff/push/test   { way } to their Telegram ('telegram'), by email ('mail'), else to all their devices -> { sent }
 // Table: push_devices (0069). The key pair is made here the first time and kept sealed (automation_state, 'push-key').
 const PUSH_KEY = 'push-key', PUSH_MOST = 10;
 const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com|(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com)$/;
 
-// The key that seals the private half: from the vault's key, else the site's own secret.
-async function pushSeal(env) {
+// The key that seals the private half: from the vault's key, else the site's own secret. For another purpose (what) another key.
+async function pushSeal(env, what = PUSH_KEY, use = 'AES-GCM') {
   const secret = vaultKeys(env)?.current.secret || (typeof env.GRADHARBOUR_CONTACT_KEY === 'string' && env.GRADHARBOUR_CONTACT_KEY.length >= 32 ? env.GRADHARBOUR_CONTACT_KEY : null);
   if (!secret) return null;
   const base = await crypto.subtle.importKey('raw', jobEncoder.encode(secret), 'HKDF', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: jobEncoder.encode('push-key') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: jobEncoder.encode(what) }, base, { name: use, length: 256, ...(use === 'HMAC' ? { hash: 'SHA-256' } : {}) }, false, use === 'HMAC' ? ['sign'] : ['encrypt', 'decrypt']);
 }
 // { open: the public half as browsers take it, sign: the private one }. Another secret on the server: a new pair, and every phone turns alerts on again.
 async function pushKeys(env) {
@@ -57,11 +57,11 @@ async function pushOne(env, keys, device) {
   } catch (error) { console.error('Push failed:', error?.name || 'Error'); }
   return false;
 }
-// To every device of these people. Who is no longer an owner or an admin gets none, whatever stands in the table.
+// The owners and admins of today: only they hear of forms. Who left the team or its admins gets no alert, whatever stands in a table.
+const opsPeople = async (env) => [...new Set((await crmTeam(env)).filter((one) => roleCan(one.role).includes('ops')).map((one) => one.email))];
+// To every device of these people of the team.
 async function pushTo(env, emails) {
-  const team = new Set((await crmTeam(env)).filter((one) => roleCan(one.role).includes('ops')).map((one) => one.email)), who = [...new Set(emails)].filter((one) => team.has(one));
-  if (!who.length) return 0;
-  const devices = await all(stmt(env.DB, 'SELECT id, endpoint FROM push_devices WHERE email IN (SELECT value FROM json_each(?)) LIMIT 40', JSON.stringify(who)));
+  const devices = emails.length ? await all(stmt(env.DB, 'SELECT id, endpoint FROM push_devices WHERE email IN (SELECT value FROM json_each(?)) LIMIT 25', JSON.stringify(emails))) : [];
   const keys = devices.length ? await pushKeys(env) : null;
   if (!keys) return 0;
   const good = (await Promise.all(devices.map(async (one) => (await pushOne(env, keys, one) ? one.id : null)))).filter(Boolean);
@@ -72,7 +72,8 @@ async function pushTo(env, emails) {
 async function staffPushRoute(request, env, url, user) {
   const db = env.DB, method = request.method, one = url.pathname.match(/^\/api\/staff\/push\/([0-9a-f-]{36})$/);
   if (url.pathname === '/api/staff/push' && method === 'GET') {
-    return json({ key: (await pushKeys(env))?.open ?? null, devices: await all(stmt(db, 'SELECT id, label, endpoint, added_at AS addedAt FROM push_devices WHERE email = ? ORDER BY added_at', user.email)) });
+    const [keys, devices, ways] = await Promise.all([pushKeys(env), all(stmt(db, 'SELECT id, label, endpoint, added_at AS addedAt FROM push_devices WHERE email = ? ORDER BY added_at', user.email)), alertWays(env, user)]);
+    return json({ key: keys?.open ?? null, devices, ...ways });
   }
   if (url.pathname === '/api/staff/push' && method === 'POST') {
     const data = await readJson(request, 3000), at = now();
@@ -92,6 +93,14 @@ async function staffPushRoute(request, env, url, user) {
     await batch(db, [stmt(db, 'DELETE FROM push_devices WHERE id = ? AND email = ? RETURNING id', one[1], user.email), auditStaff(db, user, 'Turned alerts off for a device', null, now(), true)]);
     return json({ removed: true });
   }
-  if (url.pathname === '/api/staff/push/test' && method === 'POST') return json({ sent: await pushTo(env, [user.email]) });
-  return null;
+  if (url.pathname === '/api/staff/push/test' && method === 'POST') {
+    const { way } = await readJson(request, 200), queue = automationOrigin(env) + '/staff#apply-queue', at = now();
+    if (way === 'telegram') return json({ sent: await tgTo(env, [[[user.email], 'A test from GradHarbour. Alerts arrive here.', [['Open Operations', queue]]]]) });
+    if (way !== 'mail') return json({ sent: await pushTo(env, [user.email]) });
+    const [may] = await alertMailTo(env, [user.email], at);
+    if (!may) fail(409, 'You had ' + ALERT_MAILS + ' of these emails today. That is the most for one day.');
+    const done = await alertMail(env, user.email, 'A test: alerts arrive here', [{ title: 'Alerts by email work.', text: 'When a form waits for a person, the button opens it live.', words: 'Open Operations', url: queue }], ['You asked for this test in Operations: the bell, then Your alerts.'], 'alert-test:' + user.email + ':' + at);
+    return json({ sent: done === 'sent' ? 1 : 0 });
+  }
+  return staffAlertWaysRoute(request, env, url, user);
 }

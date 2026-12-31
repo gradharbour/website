@@ -891,7 +891,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
       .filter(({value})=>words.some(word=>String(value??'').toLowerCase().includes(word))).map(()=>table+'.'+column));
   });
   // Whose column it is when it is not the customer's.
-  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','push_devices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','outreach_mails.email','availability_replies.address'];
+  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','staff_alerts.email','push_devices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','outreach_mails.email','availability_replies.address'];
   const holds=tables.flatMap(table=>columns[table].map(column=>table+'.'+column.name))
     .filter(place=>/\.(candidate_id|match_id|application_id|work_id|account_id|email|recipient|address|phone|wa_id|reply_email|to_email|from_address|contact_email|login_email)$/.test(place)&&!notTheirs.includes(place));
   put('service_deletion_requests',{candidate_id:gone.id});

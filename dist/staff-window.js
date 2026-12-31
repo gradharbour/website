@@ -18,7 +18,7 @@ const EVERY = 5000; // while the page is looked at and a form is under way
 export function windowBox() {
   const title = el('h3'), print = el('p', { class: 'cd-ws-sub' }), cards = el('div', { class: 'fq-cards' }), rest = el('div', { class: 'fw-rest' });
   const box = el('section', { class: 'fq fw', hidden: true, 'aria-label': 'Forms on the computers' },
-    el('div', { class: 'fw-head' }, el('div', {}, title, print), act('Alerts on this device', openAlerts)), cards, rest);
+    el('div', { class: 'fw-head' }, el('div', {}, title, print), act('Your alerts', openAlerts)), cards, rest);
   const opened = new Map();
   let known = [], drawn = '', later = false, timer = 0;
 
@@ -78,14 +78,18 @@ export function windowBox() {
   }
   box.addEventListener('focusout', () => setTimeout(() => { if (later) draw(); }));
   box.read = async () => { ({ forms: known } = await api(BASE)); draw(); plan(); return known; };
-  // From an alert: this form, open and in sight.
-  box.show = (id) => {
+  // From an alert: this form, open and in sight. live: its page as well, for the hand of the person who came (a question is answered here). What is said when it is over.
+  box.show = (id, live = false) => {
+    const form = known.find((one) => one.id === id);
+    if (!form || form.state === 'sent') return form ? form.company + ': the form was sent already.' : 'This form does not wait any more. It was sent or closed.';
+    if (live && form.on && form.state !== 'ask') import('/staff-live-look.js').then(({ liveLook }) => liveLook(form, () => box.read()));
+    const shut = live && !form.on ? 'The ApplyJet window is closed on ' + form.computer + ', so the form of ' + form.company + ' cannot be seen live. Open the window there, then press See it live.' : '';
     const card = [...cards.children].find((one) => one.getAttribute('data-form') === id);
-    if (!card) return false;
+    if (!card) return shut;
     for (const other of cards.children) other.open = other === card;
     whenShown(() => card.scrollIntoView({ block: 'start' }));
     card.querySelector('summary').focus({ preventScroll: true });
-    return true;
+    return shut;
   };
   return box;
 }

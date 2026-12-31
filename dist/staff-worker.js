@@ -15,7 +15,7 @@ async function tell() {
     : !now.count ? ['Alerts work on this device', 'No form waits just now.']
       : now.count > 1 ? [now.count + ' forms wait for a person', 'The first one: ' + now.company]
         : [now.company + ' ' + WORDS[now.state][0], WORDS[now.state][1]];
-  await self.registration.showNotification(title, { body, tag: 'forms', renotify: true, icon: '/favicon-192.png', data: { url: '/staff#apply-queue' + (now?.id ? '?form=' + now.id : '') } });
+  await self.registration.showNotification(title, { body, tag: 'forms', renotify: true, icon: '/favicon-192.png', data: { url: '/staff#apply-queue' + (now?.id ? '?live=' + now.id : '') } });
 }
 self.addEventListener('push', (event) => event.waitUntil(tell()));
 

@@ -5,7 +5,7 @@ import { api } from '/portal-shared.js';
 import { act, chip, el } from '/staff-customer-kit.js';
 import { FORM_STATE } from '/staff-apply-queue-rules.js';
 
-const BASE = '/api/staff/window', NOT_FOUND = 'This device and the computer do not find each other. Try the same Wi-Fi, or go to the computer.';
+const BASE = '/api/staff/window', NOT_FOUND = 'This device and the computer do not find each other. That happens on mobile data. Use the same Wi-Fi as the computer, or do it there.';
 const PASSWORD = 'Passwords are typed at the computer, never here.';
 // What to do about it from here. The window on the computer has its own words for whoever sits there.
 const HERE = { captcha: 'Do it here in the picture. The form goes on by itself.', code: 'Tap the box, type the code below and press Type it. The form goes on by itself.', account: PASSWORD, 'sign-in': PASSWORD,
@@ -23,9 +23,9 @@ export async function liveLook(form, closed = () => {}) {
   const stage = el('div', { class: 'll-stage', tabindex: '0', role: 'application', 'aria-label': 'Tap, scroll and type as on the computer' }, canvas, dot);
   const state = el('span', { class: 'll-state' }), help = el('p', { class: 'll-help', role: 'status' }), where = el('span', { class: 'cd-ws-sub' });
   const words = el('input', { type: 'text', id: 'll-words', class: 'll-words', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'send', maxlength: '4000' });
-  const go = act('Go on', () => send({ t: 'go' }), { hidden: true, class: 'button primary compact' });
+  const go = act('Go on', () => send({ t: 'go' }), { hidden: true, class: 'button primary compact' }), again = act('Try again', () => begin(), { hidden: true, class: 'button primary compact' });
   const page = el('dialog', { class: 'll', 'aria-label': 'Live: ' + form.company }, el('header', { class: 'll-top' }, el('div', {}, el('strong', { text: form.company }), where), state, act('Close', () => page.close())), help,
-    el('div', { class: 'll-middle' }, stage, over),
+    el('div', { class: 'll-middle' }, stage, el('div', { class: 'll-news' }, over, again)),
     el('form', { class: 'll-foot', onsubmit: (event) => { event.preventDefault(); if (words.value) { send({ t: 'text', text: words.value }); words.value = ''; } } }, el('label', { for: 'll-words', text: 'Text for the box you tapped' }), words, el('button', { type: 'submit', class: 'button secondary compact', text: 'Type it' }),
       act('Enter', () => send({ t: 'key', key: 'Enter' })), act('Delete', () => send({ t: 'key', key: 'Backspace' }), { 'aria-label': 'Delete the last letter' }),
       act('−', () => zoom(1 / 1.35), { 'aria-label': 'Smaller' }), act('+', () => zoom(1.35), { 'aria-label': 'Larger' }), go));
@@ -33,7 +33,7 @@ export async function liveLook(form, closed = () => {}) {
   const send = (message) => { if (channel?.readyState === 'open') channel.send(JSON.stringify(message)); };
   const say = (text) => { over.textContent = text; over.hidden = !text; };
   const paint = (now) => { state.replaceChildren(chip(...FORM_STATE[now])); go.hidden = !['paused', 'stop', 'you'].includes(now); };
-  paint(form.state); help.textContent = form.note || ''; help.hidden = !help.textContent; say('Looks for the computer…');
+  paint(form.state); help.textContent = form.note || ''; help.hidden = !help.textContent;
 
   // ---------- The size of the picture ----------
   // On a phone the picture is as high as the place for it and slides sideways: the letters stay readable. On a larger screen all of it fits.
@@ -61,7 +61,7 @@ export async function liveLook(form, closed = () => {}) {
   const fingers = new Map();
   let far = 0, rest = 0, last = null, apart = 0;
   const roll = () => { if (!rest || !last) return; send({ t: 'wheel', ...last, dy: Math.round(rest / scale) }); rest = 0; };
-  setInterval(() => { if (!ended) roll(); }, 80);
+  const rolls = setInterval(() => { if (!ended) roll(); }, 80);
   stage.addEventListener('pointerdown', (event) => { if (!size) return; stage.setPointerCapture(event.pointerId); fingers.set(event.pointerId, event); far = fingers.size > 1 ? 99 : 0; apart = 0; });
   stage.addEventListener('pointermove', (event) => {
     const before = fingers.get(event.pointerId);
@@ -102,18 +102,20 @@ export async function liveLook(form, closed = () => {}) {
     else if (message.t === 'busy') help.textContent = 'The form is being filled in just now. Wait until it asks for you.';
     else if (message.t === 'secret') { help.textContent = PASSWORD; help.hidden = false; }
     else if (message.t === 'hidden') say('This page is LinkedIn, Indeed or Glassdoor. Work on it at the computer itself.');
-    else if (message.t === 'over') { say(message.text); ended = true; }
+    else if (message.t === 'over') stop(message.text);
   }
+  // It is over, and says why. Another try begins from the start.
+  const stop = (text) => { say(text); ended = true; again.hidden = false; };
   async function connect() {
     const { line } = await api(BASE + '/line');
-    peer = new RTCPeerConnection({ iceServers: line }); channel = peer.createDataChannel('look'); channel.binaryType = 'arraybuffer';
+    const mine = peer = new RTCPeerConnection({ iceServers: line }); channel = peer.createDataChannel('look'); channel.binaryType = 'arraybuffer';
     let head = null, parts = [], got = 0;
     channel.addEventListener('message', ({ data }) => {
       if (typeof data === 'string') { const message = JSON.parse(data); if (message.t === 'frame') { head = message; parts = []; got = 0; } else hear(message); return; }
       parts.push(data); got += data.byteLength;
       if (head && got >= head.size) draw(parts, head).catch(() => send({ t: 'got' }));
     });
-    channel.addEventListener('close', () => { if (!ended) { ended = true; say('The live look has ended.'); } });
+    channel.addEventListener('close', () => { if (!ended && peer === mine) stop('The live look has ended.'); });
     await peer.setLocalDescription(await peer.createOffer());
     await gathered(peer);
     const { id } = await api(BASE + '/forms/' + form.id + '/look', { method: 'POST', data: { offer: peer.localDescription.sdp } });
@@ -125,9 +127,15 @@ export async function liveLook(form, closed = () => {}) {
     }
     for (const end = Date.now() + 20000; !ended && !size; await wait(300)) if (peer.connectionState === 'failed' || Date.now() > end) throw new Error(NOT_FOUND);
   }
+  async function begin() {
+    peer?.close();
+    [size, ended, again.hidden] = [null, false, true];
+    say('Looks for the computer…'); stage.focus({ preventScroll: true });
+    try { await connect(); } catch (error) { if (!ended) { stop(error.message); peer?.close(); } }
+  }
   document.body.append(page);
-  page.addEventListener('close', () => { ended = true; send({ t: 'end' }); removeEventListener('resize', turned); setTimeout(() => peer?.close(), 300); page.remove(); closed(); });
+  page.addEventListener('close', () => { ended = true; clearInterval(rolls); send({ t: 'end' }); removeEventListener('resize', turned); setTimeout(() => peer?.close(), 300); page.remove(); closed(); });
   addEventListener('resize', turned);
-  page.showModal(); stage.focus({ preventScroll: true });
-  try { await connect(); } catch (error) { if (!ended) { say(error.message); ended = true; peer?.close(); } }
+  page.showModal();
+  await begin();
 }

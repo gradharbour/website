@@ -1,7 +1,8 @@
 // What is wrong with a page of Operations to the eye, as a list of sentences; empty when nothing is. For the checks in a real Chrome (view.run(faultsOf('control'))) and for a look at the
-// live site (paste what faultsOf gives into the console). It measures what a person can press and read:
+// live site (paste what faultsOf gives into the console). A part of a page or a window over it goes by its class: faultsOf('.ph'). It measures what a person can press and read:
 //   pulled    something round that is far taller than a line: its row has pulled it out of shape
 //   cut       words that are longer than their button, tab or title and end without "…"
+//   edge      words that touch the edge of the coloured box they stand in
 //   covered   two things to press that lie on each other, or a button on the word that says how something stands
 //   outside   something to press that stands beyond the edge of the window, where nothing scrolls sideways
 //   squeezed  a panel so thin that nobody can read it, because its neighbours took the room
@@ -9,7 +10,7 @@
 const ROOM = 100, THIN = 150;
 export const faultsOf = (page) => `(() => {
   const ROOM = ${ROOM};
-  const root = document.getElementById(${JSON.stringify(page)}), said = [], name = (one) => '"' + (one.textContent.trim() || one.getAttribute('aria-label') || one.className || one.tagName).replace(/\\s+/g, ' ').slice(0, 40) + '"';
+  const root = document.querySelector(${JSON.stringify(/^\./.test(page) ? page : '#' + page)}), said = [], name = (one) => '"' + (one.textContent.trim() || one.getAttribute('aria-label') || one.className || one.tagName).replace(/\\s+/g, ' ').slice(0, 40) + '"';
   if (!root) return ['no page ' + ${JSON.stringify(page)}];
   const seen = (one) => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && one.offsetWidth > 1 && one.offsetHeight > 1;
   // What a box that scrolls or hides leaves of it, and whether it is out of reach: a box that slides sideways brings its parts into reach, so then its own place counts.
@@ -21,7 +22,19 @@ export const faultsOf = (page) => `(() => {
   const press = [...root.querySelectorAll('button, a.button, select, input:not([type=hidden]), summary, textarea')].filter(seen);
   for (const one of [...press, ...root.querySelectorAll('.d-chip, .badge')].filter(seen)) if (one.offsetHeight > 56 && one.tagName !== 'TEXTAREA' && parseFloat(getComputedStyle(one).borderTopLeftRadius) >= one.offsetHeight / 3) said.push(name(one) + ' is pulled out of shape: ' + one.offsetWidth + ' by ' + one.offsetHeight);
   const HOLDS = 'button, a.button, [role=tab], .d-chip, h2, h3, th', texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  // The box with a colour of its own and round corners that words stand in.
+  const filled = new Map(), fillOf = (one) => {
+    if (!root.contains(one)) return null;
+    if (!filled.has(one)) { const style = getComputedStyle(one); filled.set(one, one.offsetWidth >= 120 && parseFloat(style.borderTopLeftRadius) >= 8 && !/, 0\\)$|^transparent$/.test(style.backgroundColor) ? one : one.scrollLeft ? null : fillOf(one.parentElement)); }
+    return filled.get(one);
+  };
   for (let text; (text = texts.nextNode());) {
+    const fill = text.data.trim() && seen(text.parentElement) ? fillOf(text.parentElement) : null;
+    if (fill) {
+      const range = document.createRange(); range.selectNodeContents(text);
+      const words = range.getBoundingClientRect(), room = words.left - fill.getBoundingClientRect().left;
+      if (words.width >= 1 && room < 4 && room > -3) said.push('"' + text.data.trim().slice(0, 40) + '" touches the edge of its box');
+    }
     const one = text.parentElement.closest(HOLDS);
     if (!text.data.trim() || !one || !root.contains(one) || !seen(one) || !seen(text.parentElement)) continue;
     // The box these words have to stay in: the first one that hides what is too long, or else the button itself. With "…", or cut after some lines, it is meant so.

@@ -127,19 +127,41 @@ battery runs low, so it stays open and plugged in.
 **Switched off again.** Within a few seconds the window stops the real forms of this customer, and every live view of one closes. The forms of other customers go on. What stands in a form stays there, and its card says why it stopped. What a person
 sends all the same is still recorded, so that nobody sends it twice.
 
-## Alerts on your phone
+## Alerts
 
-A form that waits longer than 20 seconds sends an alert: "Aldermoor needs a person". Pressing it opens that form. At most one a minute, however many wait. The employer is named, the customer never.
-For a practice form only the person of that computer hears of it. For a real role all owners and admins who turned alerts on do, and the person of the computer also gets an email.
+A form that waits longer than 20 seconds sends an alert to every owner and admin. Its link asks for the log-in when there is none, then the form opens live: a human check is done right there, by hand. A
+question opens where it is answered. For a practice form only the person of that computer hears of it, and never by email.
 
-Turn it on, on each device: **Apply queue > Alerts on this device**, or the bell. On an iPhone or iPad first:
+**The bell > Your alerts** (also at the forms in the Apply queue) is where each person chooses:
+
+| Way | What it is like | To set up |
+| --- | --- | --- |
+| Email | On from the start. One for all forms every ten minutes at most, and 15 a day for each person: log-in codes go by the same free service (100 a day). It names the customer | Nothing |
+| This device | A phone, tablet or computer says it at once, at most once a minute | **Turn on here**, on each device. On an iPhone or iPad see below |
+| Telegram | The same, as a message with a button for each form | Once for everybody by an owner, then **Connect Telegram** by each person |
+| WhatsApp | To the owner's number in Control > Defaults | Waits for the company number at Meta ([WHATSAPP.md](WHATSAPP.md)). Meta lets a company write freely only for 24 hours after the person wrote to it |
+
+**What you hear of** goes for all ways: human checks and other steps that only a person does, questions, forms that are ready to submit. **Send a test** at each way sends a real one.
+
+**On an iPhone or iPad:**
 
 1. Open `gradharbour.com/staff` in Safari.
 2. Press **Share**, then **Add to Home Screen**.
 3. Open GradHarbour from the Home Screen and log in there.
-4. Press the bell, then **Alerts on this device**, then **Turn on here** and **Send a test**.
+4. Press the bell, then **Your alerts**, then **Turn on here** and **Send a test**.
 
-Apple, Google, Microsoft or Mozilla only learn that there is something, not what: the alert travels empty, and the device asks our server with the log-in of its owner.
+**Telegram, once for everybody** (an owner, two minutes, free):
+
+1. In Telegram, open **@BotFather** and send `/newbot`. Give it a name, such as GradHarbour alerts.
+2. BotFather sends a token. Copy it.
+3. In Operations: the bell > **Your alerts** > **Set up Telegram**. Put the token in and press **Save**.
+
+Then everybody presses **Connect Telegram** and **Start**. The link for that is good once, for 15 minutes. `/stop` in the chat ends it. Telegram opens links in a browser of its own, where Google's log-in may refuse;
+the bot says at the start how to use your own browser: Android, Settings > Chat Settings > In-App Browser off; iPhone, Settings > Data and Storage > Open Links In > Safari.
+
+**What leaves our server.** Apple, Google, Microsoft or Mozilla only learn that there is something: that alert travels empty, and the device asks our server with the log-in of its owner. Telegram and WhatsApp get the employer and
+fixed words such as "the page asks whether you are human", never the customer and never what a page says. The token of the bot is kept encrypted. Only Telegram can speak to `POST /api/telegram/webhook`: it sends a word along
+that is made from the token and our own key. Who is no owner or admin any more hears nothing, whatever they had set up.
 
 ## See a form live, from anywhere
 
@@ -152,7 +174,7 @@ way, by your own hand, and so is Submit. The software stops at a human check and
 - While the program fills in, nobody can type. **Go on** and the state are on the phone too.
 - Each look stands in the activity log.
 
-In some mobile networks the two cannot find each other. Then use the same Wi-Fi, or set up a relay: Cloudflare > Realtime > TURN makes a key, which goes into `GRADHARBOUR_TURN_KEY_ID` and
+In some mobile networks the two cannot find each other. The view says so and has **Try again**. Then use the same Wi-Fi, or set up a relay: Cloudflare > Realtime > TURN makes a key, which goes into `GRADHARBOUR_TURN_KEY_ID` and
 `GRADHARBOUR_TURN_TOKEN` ([HOSTING.md](HOSTING.md)).
 
 **The whole computer** on a phone is a ready-made tool's work, such as Chrome Remote Desktop: install it on that computer, with a PIN of its own. It also reaches Chrome's own windows and a computer
@@ -187,7 +209,9 @@ where the ApplyJet window is closed. We build nothing for it.
 | `applyjet/gradharbour/window/look.js` | The live view, the computer's half. The phone's half: `dist/staff-live-look.js` |
 | `applyjet/gradharbour/minds.py`, `window/mind.js` | The AIs, their test, the keys, the choice |
 | `server/window-link.mjs` | The server's half of the link. Tables `window_forms`, `window_looks`. `GET /api/agent/window/writing?person=` gives the card CV and prompts, read only and without drafts |
-| `server/push.mjs`, `dist/staff-worker.js`, `dist/staff-phone.js` | The alerts. Table `push_devices` |
+| `server/push.mjs`, `dist/staff-worker.js` | Alerts on phones, tablets and computers. Table `push_devices` |
+| `server/telegram.mjs` | Alerts on Telegram and by email, and what each person hears of. Table `staff_alerts` |
+| `dist/staff-phone.js` | The window **Your alerts** |
 | `dist/staff-window.js` | "On the computers" in the Apply queue |
 | `applyjet/gradharbour/window/window.js`, `.css`, `index.html` | What you see. The look is that of Operations ([LOOK.md](LOOK.md)) |
 | `applyjet/gradharbour/window/people.json` | The three made-up customers |
@@ -198,7 +222,7 @@ Checks, each of them with made-up people and without the internet:
 | Check | What it tries |
 | --- | --- |
 | `node server/check-apply-window.mjs` | The packed program with real browsers: 33 forms for three customers, accounts that stay, another AI, every size upright and sideways |
-| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form |
+| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form after a log-in, every way of alerts set up, a computer that is off |
 | `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 15 forms, every box and file compared, Submit by a person, what is stored, a missing CV, one switched off, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
 | `python applyjet/tests/test_gradharbour_desk.py` and `test_gradharbour_minds.py` | The program behind the window, and the AIs |

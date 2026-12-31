@@ -241,6 +241,7 @@ console.log('Passed the log-in page parts for customers and the team log-in.');
   const sessionStorage = { getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => { tab.set(key, value); }, removeItem: (key) => { tab.delete(key); } };
   const visit = (search, hash) => { tab.clear(); new Function('document', 'location', 'sessionStorage', script)({ querySelector: () => null }, { search, hash }, sessionStorage); return Object.fromEntries(tab); };
   assert.deepEqual(visit('?area=staff', '#apply-queue?match=role-1'), { 'gh-place-staff': '#apply-queue?match=role-1' });
+  assert.deepEqual(visit('?area=staff', '#apply-queue?live=0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f'), { 'gh-place-staff': '#apply-queue?live=0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f' }, 'an alert opens its form after the log-in');
   assert.deepEqual(visit('', '#services'), { 'gh-place': '#services' });
   assert.deepEqual(visit('', '#applications?company=Synthetic+Co&status=interview'), { 'gh-place': '#applications?company=Synthetic+Co&status=interview' });
   // The steps of the log-in page itself, and anything that is no place, are not kept.

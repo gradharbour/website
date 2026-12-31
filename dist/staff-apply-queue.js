@@ -768,20 +768,25 @@ async function readForms() {
   } catch { /* the rows say how many questions a form has, and Refresh queue asks again */ }
 }
 
-// The forms on the computers of the team (staff-window.js), for who may decide. An alert on a phone opens one of them: /staff#apply-queue?form=<id>.
+// The forms on the computers of the team (staff-window.js), for who may decide. An alert opens one of them: /staff#apply-queue?live=<id>, with its page live, and ?form=<id> without.
 const windowPlace = el('div', { class: 'aq-window' });
 let windows = null;
-const linkedForm = () => (location.hash.startsWith('#apply-queue') ? new URLSearchParams(location.hash.split('?')[1] || '').get('form') : null);
+function linkedForm() {
+  const asked = location.hash.startsWith('#apply-queue') ? new URLSearchParams(location.hash.split('?')[1] || '') : null, id = asked?.get('live') || asked?.get('form');
+  return id ? { id, live: Boolean(asked.get('live')) } : null;
+}
+// The link did its work: loading the page again does not open the form a second time.
+const doneWith = (show) => { if (show.live) history.replaceState(history.state, '', location.pathname + location.search + '#apply-queue'); };
 async function readWindows(show = null) {
   if (!me.decides) return;
   try {
     if (!windows) {
-      if (!(await api('/api/staff/window')).forms.length) return;
+      if (!(await api('/api/staff/window')).forms.length) { if (show) { tell('This form does not wait any more. It was sent or closed.'); doneWith(show); } return; }
       const { windowBox } = await import('/staff-window.js');
       windowPlace.replaceChildren(windows ??= windowBox());
     }
     await windows.read();
-    if (show) windows.show(show);
+    if (show) { const over = windows.show(show.id, show.live); if (over) tell(over); doneWith(show); }
   } catch { /* the queue itself says when the server is away */ }
 }
 

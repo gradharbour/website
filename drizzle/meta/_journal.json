@@ -512,6 +512,13 @@
       "when": 1802448000000,
       "tag": "0075_email_marketing",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1802534400000,
+      "tag": "0076_person_alerts",
+      "breakpoints": true
     }
   ]
 }
