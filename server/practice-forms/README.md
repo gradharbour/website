@@ -11,7 +11,7 @@ the computer, and the check fails when anything is sent. The way the browser fil
 | `03-calder-finch` | Yes and No as buttons; "without sponsorship" |
 | `04-dunmarrow` | Three steps; a number, a day, an amount |
 | `05-everleigh` | A code by email before the form |
-| `06-fennimore` | A code by email in the middle, in six boxes |
+| `06-fennimore` | A code by email in the middle, in six boxes; choices that the page draws itself; a list that takes no letters, where only a hidden box says that it is needed |
 | `07-glenhaven` | Lists behind buttons; a range of pay; country and postal code |
 | `08-harrowgate` | Questions about the person, answered with "prefer not to say"; several choices; consent |
 | `09-isleworth` | Another country: right to work, sponsorship and pay are asked, not guessed |

@@ -98,6 +98,10 @@ const pages = {
     <form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
     <label for="up">Upload CV*</label><p id="name">Drop your file</p><input id="up" type="file" onchange="window.__up=(window.__up||0)+1;document.getElementById('name').textContent=this.files[0].name;this.value=''">
     <button type="submit">Submit application</button></form>`,
+  // A list that takes no letters and stays empty: only the hidden box beside it says that an answer is needed.
+  '/closed-list': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
+    <div><span>*</span><span id="q">Which of our shops is next to you?</span><div><label><input role="combobox" aria-haspopup="listbox" aria-labelledby="q" placeholder="Select an option…" readonly></label>
+    <input name="shop" required aria-hidden="true" tabindex="-1" style="position:absolute;opacity:0;width:1px;height:1px"></div></div><button type="submit">Submit application</button></form>`,
   '/accept-outside': `<!doctype html><title>Apply</title><button type="button" onclick="window.__c='bad'">Accept</button>
     <form onsubmit="return false"><label>Email <input name="email" required></label><label>Phone <input name="phone" required></label>
     <button type="button" onclick="window.__c='bad'">Accept</button><button type="submit">Submit application</button></form>`,
@@ -263,6 +267,9 @@ try {
   assert.equal((await local.look(takes.sessionId)).atReview, true, 'the page shows the name of the CV: that box is not empty');
   await local.fill(takes.sessionId, input);
   assert.equal(await peek(takes.sessionId, 'window.__up'), 1, 'the CV went up once');
+  const closed = await local.open({ url: origin + '/closed-list' }), left = await local.fill(closed.sessionId, input);
+  assert.equal((await local.look(closed.sessionId)).atReview, false, 'a needed list without an answer: never "filled in"');
+  assert.deepEqual([...left.byHand, ...left.unanswered.map((one) => one.question)], ['Which of our shops is next to you?'], 'and a person hears of it');
   const outside = await local.open({ url: origin + '/accept-outside' });
   await local.look(outside.sessionId);
   await local.fill(outside.sessionId, input);

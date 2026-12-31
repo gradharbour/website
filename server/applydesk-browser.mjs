@@ -182,7 +182,15 @@ const BROWSER_HELPERS = `
     const boxes = (form) => [...form.querySelectorAll('input, select, textarea, button[aria-haspopup=listbox]')].filter((el) => fillable(el) || combo(el)).length;
     return finalButton()?.scope || [...document.forms].map((form) => [form, boxes(form)]).filter(([, count]) => count).sort((a, b) => b[1] - a[1])[0]?.[0] || document;
   };
-  const required = (el) => el.required || el.getAttribute('aria-required') === 'true' || /\\*|\\(required\\)/.test(describe(el));
+  // A list that the page draws itself often keeps its answer in a hidden box beside it, and only that one says that an answer is needed.
+  const beside = (el) => {
+    for (let box = el.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
+      if (box.querySelectorAll('[role=combobox], select, button[aria-haspopup=listbox]').length > 1) return false;
+      if ([...box.querySelectorAll('input, select')].some((one) => one !== el && one.required && !['radio', 'checkbox', 'file'].includes(one.type) && (one.getAttribute('aria-hidden') === 'true' || !shown(one)))) return true;
+    }
+    return false;
+  };
+  const required = (el) => el.required || el.getAttribute('aria-required') === 'true' || (combo(el) && beside(el)) || /\\*|\\(required\\)/.test(describe(el));
   // Many pages take a file the moment it is chosen, show its name and empty the box again: with the name on the page the file is there.
   const onPage = (name) => Boolean(name) && (document.body.innerText || '').includes(name);
   const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) && !onPage(el.dataset.ghPut) : combo(el) ? !picked(el) : !String(el.value || '').trim();

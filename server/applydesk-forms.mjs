@@ -52,7 +52,7 @@ const FORM_LEVELS = { native: ['Native', 'Mother tongue', 'First language', 'Nat
   B1: ['B1', 'Intermediate'], A2: ['A2', 'Elementary', 'Basic'], A1: ['A1', 'Beginner', 'Basic'] };
 const FORM_LANGUAGE = /\b(english|irish|french|german|spanish|italian|portuguese|dutch|polish|romanian|russian|ukrainian|arabic|hindi|urdu|punjabi|bengali|tamil|telugu|kannada|malayalam|marathi|gujarati|mandarin|chinese|japanese|korean|turkish|swedish|danish|norwegian|finnish|czech|hungarian|greek|croatian|lithuanian|latvian)\b/i;
 const FORM_DEGREES = ['Secondary school', 'Certificate or diploma', 'Bachelor\'s degree', 'Master\'s degree', 'PhD'];
-const formClean = (text) => String(text ?? '').replace(/\s+/g, ' ').replace(/\s*[*✱]\s*$/, '').replace(/\s*\(required\)\s*$/i, '').trim();
+const formClean = (text) => String(text ?? '').replace(/\s+/g, ' ').replace(/^\s*[*✱]\s*/, '').replace(/\s*[*✱]\s*$/, '').replace(/\s*\(required\)\s*$/i, '').trim();
 const formFold = (text) => formClean(text).toLowerCase().replace(/[’‘`´]/g, "'").replace(/[–—−]/g, '-');
 const formWordsOnly = (text) => formFold(text).replace(/'/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const formToday = () => new Date().toISOString().slice(0, 10);
@@ -210,7 +210,7 @@ function formOption(options, want) {
   const list = (options || []).map(formClean).filter((option) => option && !FORM_NOTHING.test(option));
   if (want.decline) return list.find((o) => FORM_DECLINE.test(o)) ?? null;
   if (want.heard) return list.find((o) => /company(?:'s)? (?:website|careers?)|careers? (?:page|site|website)|employer(?:'s)? website|corporate website/i.test(o))
-    ?? list.find((o) => /job board|job site|online (?:job|advert)|internet|website/i.test(o)) ?? null;
+    ?? list.find((o) => /job board|job site|online (?:job|advert)|internet|website/i.test(o)) ?? list.find((o) => /^(?:a |the |an )?(?:online )?(?:job|vacancy) (?:post(?:ing)?|ad(?:vert(?:isement)?)?|listing)\b/i.test(o)) ?? null;
   for (const word of [want.text, ...(FORM_SAME.get(want.text) || []), ...(want.any || [])]) {
     if (!word) continue;
     const say = formFold(word), whole = new RegExp('(?:^|[^a-z0-9])' + say.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:$|[^a-z0-9])');
@@ -375,8 +375,10 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     if (el.id) for (const l of document.querySelectorAll('label[for="' + CSS.escape(el.id) + '"]')) parts.push(l.innerText);
     // A label that wraps the control: its own words only, not a dropdown's option texts.
     const wrap = el.closest('label');
-    if (wrap) { const copy = wrap.cloneNode(true); for (const c of copy.querySelectorAll('select, input, textarea, option, button')) c.remove(); parts.push(copy.textContent); }
-    const by = el.getAttribute('aria-labelledby'); if (by) for (const id of by.split(/\\s+/)) if (id !== el.id) parts.push(document.getElementById(id)?.innerText);
+    if (wrap) { const copy = wrap.cloneNode(true); for (const c of copy.querySelectorAll('select, input, textarea, option, button, svg, style, script')) c.remove(); parts.push(copy.textContent); }
+    // A choice is often named by its question and by itself: the words of the question are left out.
+    const group = el.matches('[role=radio], [role=checkbox], input[type=radio], input[type=checkbox]') && el.closest('[role=radiogroup], [role=group]')?.getAttribute('aria-labelledby')?.split(/\\s+/) || [];
+    const by = el.getAttribute('aria-labelledby'); if (by) for (const id of by.split(/\\s+/)) if (id !== el.id && !group.includes(id)) parts.push(document.getElementById(id)?.innerText);
     parts.push(el.getAttribute('aria-label'));
     if (!parts.filter(Boolean).length && el.type !== 'radio' && el.type !== 'checkbox') parts.push(el.placeholder, el.name);
     return parts.map(tidy).filter(Boolean);
@@ -384,7 +386,7 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
   // The same words are often there twice (a label, and again for a screen reader): once is enough.
   const labelOf = (el) => {
     const seen = new Set();
-    return wordsOf(el).filter((part) => { const plain = part.toLowerCase().replace(/[\\s*✱:]+$/, ''); return !seen.has(plain) && seen.add(plain); }).join(' ');
+    return wordsOf(el).filter((part) => { const plain = part.toLowerCase().replace(/^[\\s*✱]+|[\\s*✱:]+$/g, ''); return !seen.has(plain) && seen.add(plain); }).join(' ');
   };
   // A group's question: its legend, its radiogroup label, else the text around the options that is not an option.
   const groupLabel = (inputs, optionText) => {
@@ -403,7 +405,7 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
     }
     return '';
   };
-  const needed = (el, label) => el.required || el.getAttribute('aria-required') === 'true' || /\\*|✱|\\(required\\)/i.test(label + ' ' + wordsOf(el).join(' '));
+  const needed = (el, label) => el.required || el.getAttribute('aria-required') === 'true' || (combo(el) && beside(el)) || /\\*|✱|\\(required\\)/i.test(label + ' ' + wordsOf(el).join(' '));
   // The marks of the last look go first: the boxes of an earlier step may still be on the page, out of sight.
   for (const old of document.querySelectorAll('[data-gh-q]')) { old.removeAttribute('data-gh-q'); old.removeAttribute('data-gh-o'); }
   const out = [];
@@ -472,11 +474,11 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
   }
   for (const el of scope.querySelectorAll('input, textarea')) {
     const type = (el.type || 'text').toLowerCase();
-    if (['hidden', 'submit', 'button', 'radio', 'checkbox', 'password', 'image', 'reset'].includes(type) || el.disabled || el.readOnly || taken.has(el) || el.getAttribute('aria-hidden') === 'true' || secret(el)) continue;
+    if (['hidden', 'submit', 'button', 'radio', 'checkbox', 'password', 'image', 'reset'].includes(type) || el.disabled || (el.readOnly && !combo(el)) || taken.has(el) || el.getAttribute('aria-hidden') === 'true' || secret(el)) continue;
     if (type === 'file') { const label = labelOf(el); out.push({ id: mark(el), kind: 'file', label, required: needed(el, label), options: [], answered: Boolean(el.files && el.files.length) }); continue; }
     if (!shown(el) || /search|newsletter|subscribe|coupon|promo/.test(combo(el) ? labelOf(el).toLowerCase() : describe(el))) continue;
     const label = labelOf(el);
-    if (combo(el)) { out.push({ id: mark(el), kind: 'combobox', typing: true, label, required: needed(el, label), options: [], answered: picked(el) !== '' }); continue; }
+    if (combo(el)) { out.push({ id: mark(el), kind: 'combobox', typing: !el.readOnly, label, required: needed(el, label), options: [], answered: picked(el) !== '' }); continue; }
     out.push({ id: mark(el), kind: ['date', 'number'].includes(type) ? type : ['month', 'week', 'time', 'datetime-local', 'range', 'color'].includes(type) ? 'odd' : 'text', label, required: needed(el, label), options: [],
       answered: String(el.value || '').trim() !== '', long: el.tagName === 'TEXTAREA', hint: el.placeholder || '' });
   }
@@ -500,13 +502,13 @@ const BROWSER_ANSWER = (answers) => `(() => {
       fire(el, ['input', 'change', 'focusout']);
       set++;
     } else if (a.kind === 'radio' || a.kind === 'checkboxes') {
-      const el = els.find((e) => (e.getAttribute('data-gh-o') || '').replace(/\\s+/g, ' ').trim().replace(/\\s*[*✱]\\s*$/, '') === a.option);
+      const el = els.find((e) => (e.getAttribute('data-gh-o') || '').replace(/\\s+/g, ' ').trim().replace(/^[*✱]\\s*|\\s*[*✱]$/g, '') === a.option);
       if (!el || el.checked) { if (el) set++; continue; }
       el.click();
       if (!el.checked) { el.checked = true; fire(el, ['input', 'change']); }
       set++;
     } else if (a.kind === 'buttons') {
-      const el = els.find((e) => (e.getAttribute('data-gh-o') || '').replace(/\\s+/g, ' ').trim().replace(/\\s*[*✱]\\s*$/, '') === a.option);
+      const el = els.find((e) => (e.getAttribute('data-gh-o') || '').replace(/\\s+/g, ' ').trim().replace(/^[*✱]\\s*|\\s*[*✱]$/g, '') === a.option);
       if (!el) continue;
       el.click();
       for (const other of els) other.removeAttribute('data-gh-picked');
