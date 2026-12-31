@@ -213,7 +213,7 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
 @media (min-width: 961px) {
   body.staff-page .lk-over.is-short { grid-template-rows: auto 1fr; }
   body.staff-page .lk-over.is-short > :nth-child(1) { grid-row: 1 / span 2; }
-  body.staff-page .lk-over.is-short > :nth-child(3) { grid-area: 2 / 2; }
+  body.staff-page .lk-over.is-short > :nth-child(3), body.staff-page .lk-over.is-short:has(.lk-folds details[open]) > :nth-child(3) { grid-area: 2 / 2; }
   body.staff-page .lk-over.is-short > .lk-folds { grid-column: 1 / -1; }
   body.staff-page .lk-over.is-bare:not(:has(.lk-folds details[open])) { grid-template-rows: auto auto 1fr; }
   body.staff-page .lk-over.is-bare:not(:has(.lk-folds details[open])) > :nth-child(1) { grid-row: 1 / span 3; }
