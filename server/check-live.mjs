@@ -14,12 +14,12 @@ const names = (await readdir(here)).filter((name) => name.endsWith('.mjs') && !/
 const sources = new Map(await Promise.all(names.map(async (name) => [name, await readFile(new URL(name, here), 'utf8')])));
 const probe = new URL('../dist/server/_live-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(',
-  'export const __probe = { LIVE_AREAS, liveArea, liveTable, CONNECTION_SITES, ACTIVITY_LABELS, ENQUIRY_STATES, LEAD_STATES, SERVICE_ACCESS, DELIVERABLES, DETAILS_STAFF_TICKS, DETAILS_CUSTOMER_TICKS, WORK_ACTIONS, DP_KINDS, DP_ACTS, dpDone, dpLogWords };\nexport default createWorker('));
+  'export const __probe = { LIVE_AREAS, liveArea, liveTable, CONNECTION_SITES, ACTIVITY_LABELS, ENQUIRY_STATES, LEAD_STATES, SERVICE_ACCESS, DELIVERABLES, DETAILS_STAFF_TICKS, DETAILS_CUSTOMER_TICKS, WORK_ACTIONS, DP_KINDS, DP_ACTS, dpDone, dpLogWords, LOGIN_SAID };\nexport default createWorker('));
 const { __probe: made, default: worker } = await import(probe.href).finally(() => unlink(probe));
 const { LIVE_AREAS, liveArea, liveTable } = made;
 
 // Which argument of each of these is the action.
-const WRITERS = { trackActivity: 3, auditStaff: 2, systemActivity: 2, applydeskLog: 1, vaultAudit: 2, connectionAudit: 2, trackAccountEvent: 3, trackLook: 3, workLog: 2, workLogMany: 2 };
+const WRITERS = { trackActivity: 3, auditStaff: 2, systemActivity: 2, applydeskLog: 1, vaultAudit: 2, connectionAudit: 2, trackAccountEvent: 3, trackLook: 3, workLog: 2, workLogMany: 2, loginLine: 3 };
 function calls(text, name) {
   const found = [];
   for (const match of text.matchAll(new RegExp('\\b' + name + '\\(', 'g'))) {
@@ -63,7 +63,9 @@ const VALUES = {
   'job-inbox.mjs action': [], // the log of mailboxStaffRoute: its calls are read below
   'staff.mjs ENQUIRY_STATES.get(status)': lines([...made.ENQUIRY_STATES.values()]),
   'funnel.mjs LEAD_STATES.get(status)': lines([...made.LEAD_STATES.values()]),
-  'applydesk-vault.mjs action': [], 'applydesk-connections.mjs action': [], // vaultAudit and connectionAudit themselves
+  'applydesk-connections.mjs action': [], 'window-login.mjs action': [], // connectionAudit and loginLine themselves
+  'applydesk-vault.mjs action': lines([...sources.get('applydesk-vault.mjs').matchAll(/'(Log-ins on career pages[^']*)'/g)].map(([, words]) => words)), // vaultAudit itself, and what vaultNewSave says of each change
+  "window-login.mjs LOGIN_SAID[how === 'in' && row.making ? 'made' : how]": lines(Object.values(made.LOGIN_SAID)),
   "applydesk-vault.mjs label + (data.needsAttention ? ' account marked needs attention' : ' account marked connected')": lines(sites.flatMap((site) => [site + ' account marked needs attention', site + ' account marked connected'])),
   "applydesk-vault.mjs site === 'other' ? 'Portal password viewed' : connectionSite(site).label + ' password viewed'": lines(sites.map((site) => site + ' password viewed')),
   "applydesk-connections.mjs connectionLabelOf(link) + ' login received from the customer'": lines(sites.map((site) => site + ' login received from the customer')),

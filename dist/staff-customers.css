@@ -277,6 +277,13 @@ body.staff-page .cd-languages > div { display: grid; grid-template-columns: minm
 body.staff-page .cd-secret { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--d-neutral-soft); }
 body.staff-page .cd-secret code { font: 600 13.5px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
 body.staff-page .cd-secret small { color: var(--d-ink-2); font-size: 12.5px; }
+/* A password that is typed stands hidden. Beside it the way for all new accounts, and under both the two switches of an owner. */
+body.staff-page .cd-veil { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; min-width: 0; }
+body.staff-page .cd-veiled { -webkit-text-security: disc; }
+@media (min-width: 620px) { body.staff-page .cd-new { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+body.staff-page .cd-new > .cd-secret { align-items: center; align-self: end; min-height: 44px; box-sizing: border-box; padding-block: 3px; }
+body.staff-page .cd-new .cd-secret code { flex: 1 1 110px; }
+body.staff-page .cd-owner small { display: block; }
 /* Account, Job mailbox: what somebody does step by step. */
 body.staff-page .cd-steps-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; min-width: 0; }
 body.staff-page .cd-steps-box > p { margin: 0; overflow-wrap: anywhere; }

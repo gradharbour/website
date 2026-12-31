@@ -110,7 +110,7 @@ const profileDir = await mkdtemp(join(tmpdir(), 'gh-practice-'));
 const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profileDir, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--window-size=1100,1000',
   '--host-resolver-rules=MAP * 127.0.0.1', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
 let socketUrl = null;
-for (let i = 0; i < 100 && !socketUrl; i++) {
+for (let i = 0; i < 400 && !socketUrl; i++) { // beside other checks a browser can need half a minute
   await new Promise((resolve) => setTimeout(resolve, 150));
   try { const [port, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); socketUrl = `ws://127.0.0.1:${port}${path}`; } catch { /* starting */ }
 }

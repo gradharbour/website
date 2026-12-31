@@ -250,8 +250,9 @@ try {
   // A real press in the page of a form, as a person's: the box that asks whether somebody is human counts no other.
   const pressIn = (item, css) => inTab(item, `const spot = await browserEval(cdp, sessionId, ${JSON.stringify(`(() => { const one = document.querySelector(${JSON.stringify(css)}); one.scrollIntoView({ block: 'center' }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`)});
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 }, sessionId);`);
-  // What the page complains about, without the refusals that belong here: the CV that is missing, somebody who was switched off, papers of somebody else, and an advert that nobody has read.
-  const REFUSED = ['role=' + LOST + '&kind=cv', '/role?person=sunita&role=sunita-harrowgate'];
+  // What the page complains about, without the refusals that belong here: the CV that is missing, somebody who was switched off, papers of somebody else, an advert that nobody has read,
+  // and the code from an email while nobody has switched on that the app signs in by itself: then a person types it.
+  const REFUSED = ['role=' + LOST + '&kind=cv', '/role?person=sunita&role=sunita-harrowgate', '/code'];
   const quiet = () => { assert.deepEqual(there.problems.filter((text) => !/robots/.test(text) && !(/ 40[49] \(/.test(text) && REFUSED.some((one) => text.endsWith(one))) && !/404 .*advert$/.test(text) && !/424 .*role=maria-everleigh$/.test(text)), []); return there.problems; };
   const picture = async (page, name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
   const toasted = (words) => there.sees('#app-toast', words), rooms = () => there.click('.views button', 'Rooms'), look = () => there.run("window.dispatchEvent(new Event('focus'))"), launched = async () => (existsSync(began) ? (await readFile(began, 'utf8')).split(/\r?\n/).filter(Boolean) : []);

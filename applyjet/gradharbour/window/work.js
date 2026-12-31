@@ -3,7 +3,9 @@
 //
 // Every form has a window of its own, out of sight until somebody wants it. For one customer one form is filled in at a time, several customers go side by side. While a form
 // waits for a person the next one begins, as many as this computer has memory for, and whoever has the fewest open comes first: one customer's trouble never stops the others.
+// Log-ins, new accounts and codes on career pages are in enter.js, and only where an owner switched them on for the customer.
 // What the program never does: solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor, press Submit.
+import { enter } from '/enter.js';
 import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydeskFormBank, applydeskIsBoard, applydeskSubmitConfirmed, browserEval, browserPage, cdpClient, formForAi } from '/engine.js';
 
 // ---------- The program behind the window ----------
@@ -122,6 +124,16 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
     await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
     if (box) await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: box[0], top: box[1], width: box[2], height: box[3] } });
   });
+  // One after the other: who opens a form and leaves it at once gets both, in this order.
+  let moves = Promise.resolve();
+  const inTurn = (work) => { const done = moves.then(work); moves = done.catch(() => {}); return done; };
+  async function away(job) {
+    if (shown === job) shown = null;
+    const box = aside();
+    if (!box || !job.tab) return;
+    await stand(job, box).catch(() => {});
+    await ask('place', { person: job.person, how: 'quiet' }).catch(() => {});
+  }
   async function shut(job) {
     const tab = job.tab;
     if (shown === job) shown = null;
@@ -173,16 +185,21 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
     stop();
     if (!job.session || !await there(job)) {
       forgetPage(job);
+      Object.assign(job, { began: new Date().toISOString(), entered: null });
       job.session = (await filler.open({ url: job.url })).sessionId;
       did(job, 'Opened the page of ' + job.company);
     }
+    // What enter.js needs to get into a form that stands behind a log-in. fields: the details that every form asks for. began: no code is older than that.
+    const tools = { stop, fields, began: job.began, look: () => filler.look(job.session), page: (work) => inTab(job, work), send: (what, data) => ask(what, { person: job.person, role: job.role, ...data }), say: (text) => { job.note = text; changed(); },
+      did: (text) => did(job, text), person: (reason, over, note) => person(job, filler, reason, { over, note }), again: () => filler.open({ url: job.url, sessionId: job.session }) };
     for (let round = 0; round < 12; round++) {
       stop();
       const page = await filler.look(job.session);
       if (applydeskIsBoard(null, page.url)) return set(job, 'you', YOU.board[0], { help: YOU.board[1], reason: 'board' });
       const reason = applydeskCloudCheck(page);
-      if (reason) { await person(job, filler, reason); continue; }
+      if (reason) { if (!await enter(job, reason, tools)) await person(job, filler, reason); continue; }
       if (page.gone) return set(job, 'you', "The employer's page says that this job is gone", { help: 'Look at the page. If it is gone, press "Job is closed".', reason: 'gone' });
+      if (!page.form && await enter(job, null, tools)) continue; // a choice of ways, or the email address first
       stop();
       job.note = 'Fills in the form'; changed();
       const kind = (name) => paper.files[name] && { kind: name, filename: paper.files[name].name, contentType: paper.files[name].type };
@@ -199,8 +216,9 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       if (done.unanswered.length) { if (await questions(job, done.unanswered)) continue; return; }
       if (done.byHand.length) return set(job, 'you', 'Only you can fill this in: ' + done.byHand.join('; '), { help: 'Do it on the page. Then press Go on.', reason: 'by-hand' });
       // Its own human check stands in the way to the next page. At the end it comes last, with Submit: a tick is good for about two minutes only.
-      if (!after.atReview && after.human) { await person(job, filler, 'captcha', true); continue; }
-      if (!after.atReview) return set(job, 'you', 'Have a look at the page', { help: 'Something on it is not as expected. Put it right there. Then press Go on.', reason: 'look' });
+      if (!after.atReview && after.human) { await person(job, filler, 'captcha', { own: true }); continue; }
+      if (!after.atReview && !after.form && await enter(job, null, tools)) continue;
+      if (!after.atReview) return set(job, 'you', 'Have a look at the page', { help: job.why ? job.why + ' Then press Go on.' : 'Something on it is not as expected. Put it right there. Then press Go on.', reason: 'look' });
       job.print = await inPage(job, BROWSER_PRINT);
       did(job, 'Everything is filled in');
       if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'The tick is good for about two minutes, so read first.', reason: 'captcha' });
@@ -209,19 +227,24 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
     set(job, 'you', 'Have a look at the page', { help: 'It asks the same thing again and again.', reason: 'look' });
   }
   // A step that is a person's. Nothing is typed or read out of a box meanwhile: only whether the page still asks for it. own: the form's own human check.
-  // Until it is done the customer's next form goes on.
-  async function person(job, filler, reason, own = false) {
-    set(job, 'you', YOU[reason][0], { help: YOU[reason][1], reason });
+  // Until it is done the customer's next form goes on. over and note, from enter.js: what else ends it, and what to do in this case.
+  async function person(job, filler, reason, { own = false, over = async () => !applydeskCloudCheck(await filler.look(job.session), own), note = '' } = {}) {
+    let calm = holds; // a form that somebody started by hand on a paused computer
+    set(job, 'you', YOU[reason][0], { help: note || job.why || YOU[reason][1], reason });
+    job.why = '';
     did(job, YOU[reason][0]);
     leave(job);
     for (let clear = 0; clear < 2;) {
       await wait(1500);
       if (job.stopped) throw new Error(STOPPED);
-      try { clear = applydeskCloudCheck(await filler.look(job.session), own) ? 0 : clear + 1; } catch (error) { if (job.stopped || !await there(job)) throw error; clear = 0; }
+      calm &&= holds;
+      if (holds && !calm) { clear = 0; continue; } // Pause: what a person does meanwhile counts after Start
+      try { clear = await over() ? clear + 1 : 0; } catch (error) { if (job.stopped || !await there(job)) throw error; clear = 0; }
     }
     did(job, 'Done, it goes on');
     // Before any other form begins: a tick is good for about two minutes only.
     back.add(job);
+    if (hands.has(job.person) || hands.size >= slots()) { Object.assign(job, { note: 'Done. ' + TURN, help: '' }); changed(); } // nobody does it twice meanwhile
     try { while (hands.has(job.person) || hands.size >= slots()) { await wait(300); if (job.stopped) throw new Error(STOPPED); } } finally { back.delete(job); }
     hands.set(job.person, job);
     set(job, 'work', 'Goes on');
@@ -320,11 +343,11 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       }
     },
     // Pause and Start of the whole computer. What is filled in just now stops, stays as it is and stands in the line until Start, also when the app was closed meanwhile. What waits for a
-    // person waits on, and a form that somebody starts by hand is filled in all the same.
+    // person waits on, also when they are done with it, and a form that somebody starts by hand is filled in all the same.
     hold(on) {
       if (on === holds) return;
       holds = on;
-      for (const job of all().filter((one) => (on ? ['queue', 'work'].includes(one.state) : one.held && !one.running))) {
+      for (const job of all().filter((one) => (on ? ['queue', 'work'].includes(one.state) || back.has(one) : one.held && !one.running))) {
         job.held = on;
         if (job.running) halt(job); else set(job, 'queue', on ? HELD : TURN);
       }
@@ -342,22 +365,16 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       queue(job);
     },
     // The window of a form beside the app, which goes to the left side of the screen. Before that whichever form stood there goes out of sight again.
-    async show(job) {
+    show: (job) => inTurn(async () => {
       if (!await there(job)) { forgetPage(job); throw new Error('The page of this form is closed. Press Go on: it opens again.'); }
       const last = shown, { box } = await ask('place', { how: 'beside' });
       shown = job;
       await stand(job, box);
       await ask('place', { person: job.person, how: 'front' });
-      if (last && last !== job) await this.hide(last);
+      if (last && last !== job) await away(last);
       return box;
-    },
-    async hide(job) {
-      if (shown === job) shown = null;
-      const box = aside();
-      if (!box || !job.tab) return;
-      await stand(job, box).catch(() => {});
-      await ask('place', { person: job.person, how: 'quiet' }).catch(() => {});
-    },
+    }),
+    hide: (job) => inTurn(() => away(job)),
     shown: () => shown,
     // What the page looks like now, as the address of a picture. null: there is no page.
     async picture(job) {

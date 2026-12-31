@@ -4,7 +4,7 @@
 import { button, copy, el, firstName, icon, place, sheet, timeWords, toast } from '/staff-app-kit.js';
 import { board, canWork, doing, factsWait, SERVICES } from '/staff-app-board.js';
 import { live } from '/staff-app-live.js';
-import { person } from '/staff-app-person.js';
+import { person, TABS } from '/staff-app-person.js';
 import { rooms } from '/staff-app-rooms.js';
 import { turn } from '/staff-app-turn.js';
 
@@ -61,7 +61,7 @@ export function startApp(host, born = () => {}) {
   const side = el('aside', { class: 'side' }, parts.turn.node, parts.live.node);
   const views = el('nav', { class: 'views', 'aria-label': 'Pages' }), halls = el('main', { class: 'halls' }, parts.customers.node, one.node, parts.rooms.node, side);
   document.body.append(el('header', { class: 'top' }, el('img', { src: host.logo, alt: '' }), el('strong', { text: 'ApplyJet' }), host.mark || null, views, word, el('span', { class: 'grow' }), tools), trouble, notes, halls, dock);
-  const where = () => { const [, id, tab, part] = ADDRESS.exec(location.hash) || []; return { id: id ? decodeURIComponent(id) : '', tab: Object.hasOwn(SERVICES, tab || '') ? tab : 'jobs', part: part || (id ? 'customers' : 'rooms') }; };
+  const where = () => { const [, id, tab, part] = ADDRESS.exec(location.hash) || []; return { id: id ? decodeURIComponent(id) : '', tab: TABS.includes(tab) ? tab : 'jobs', part: part || (id ? 'customers' : 'rooms') }; };
 
   // What the computers do, in one line, and the one large button for it.
   function stateOf(data) {

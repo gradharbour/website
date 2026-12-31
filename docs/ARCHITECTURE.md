@@ -44,7 +44,7 @@ Who uses it:
 Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
 
 - Real submissions to employers are off since 22 December 2026: `GRADHARBOUR_SUBMISSIONS_ENABLED` is `false` in `wrangler.jsonc` (it was on from 15 December). Turning it on needs a founder's written OK, and each send then still needs its own gate: the owner's cloud applying switch and, for a cloud session, a named person's **Approve and submit**.
-- Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply session on a LinkedIn or Indeed role pauses for sign-in and a person signs in inside the live view (see WORKFLOWS (e)).
+- Software never solves a CAPTCHA and never presses a final Submit unaided. A person does those steps. No AI and no agent gets or types a password. The ApplyJet window on a computer of the team signs in on career pages, makes accounts there and puts in the code that such a page sends by email, only for a customer for whom an owner switched it on ([PASSWORDS.md](PASSWORDS.md)); without that a person does it. On the job sites and at Google it is always a person. The cloud apply session on a LinkedIn or Indeed role pauses for sign-in and a person signs in inside the live view (see WORKFLOWS (e)).
 - Public wording never says applications are automated, and prices stay off the site.
 
 ## 2. System diagram
@@ -144,7 +144,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
 | Agent link | `agents.mjs`, `engine-link.mjs` (beats, orders, evaluations, facts), `engine-settings.mjs` (the one list of settings), `engine-staff.mjs` (Control, the team's side), `engine-papers.mjs` (orders that say more than a note, and their answers), `interview-pages.mjs` (the page to prepare an interview), `live.mjs`, `cv-panel.mjs`, `cv-papers.mjs` (what stands beside a CV: [AGENT-LINK.md](AGENT-LINK.md), The window of a CV), `cv-layout.mjs` (the window Layout: what may be chosen, the four downloads, the new version), `cv-files.mjs` (writes a CV as Word, HTML and LaTeX and prints the PDF with the site's browser), `job-fits.mjs` `team-work.mjs` and `apply-level.mjs` (small parts that later pages build on), `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (the list of jobs found, and the team's requests), `job-list.mjs` (the job search), and `studio-*.mjs` with `job-places.mjs` (Scrape Studio, which reads employers' own job lists: [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)) |
 | Job sites, and which of them are by hand | `job-boards.mjs`. With `applydesk-browser.mjs` and the rules of `applydesk-forms.mjs` it is also the form filler of the ApplyJet window on the team's computers ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)) |
-| ApplyJet autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
+| ApplyJet autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live; the log-ins of the customers) with `window-login.mjs` (what a computer of the team gets of them: [PASSWORDS.md](PASSWORDS.md)), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |
 
@@ -178,7 +178,7 @@ CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
 
 | Job | Does |
 | --- | --- |
-| `build` | First `sh scripts/check-code.sh .`, then `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. A new check needs no line anywhere |
+| `build` | First `sh scripts/check-code.sh .`, then `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. Three computers share the checks (`PART=1/3`). A new check needs no line anywhere |
 
 **CodeRabbit** reads a pull request like a second developer and writes on the line what is wrong. `.coderabbit.yaml` holds our rules for it. It needs its app on GitHub, which only the owner of the repository can install ([app.coderabbit.ai/login](https://app.coderabbit.ai/login), "Only select repositories": this one). It is free for a public repository, about one review an hour; there it starts when somebody writes `@coderabbitai review` in the pull request. For a private repository on a personal account it has a free monthly credit that covers the changes of one developer. What it says is advice: check it, repair what is true, and answer what is not.
 
@@ -277,7 +277,8 @@ Selected `staffNeed` mappings:
 | `/api/staff/apply-queue/*` | reading, take, release, move, open: `apply`; decide, decline, gone, results: `ops`. With `apply` and without `ops` the role must be in the person's scope (`applyGate`, `apply-level.mjs`) |
 | a tailored CV, the timeline, advert and notes of a role | `apply`, with the same scope |
 | `/api/staff/applydesk/*` | `ops`; settings change needs `settings`. The code, vault and cloud handlers decide further inside (see WORKFLOWS) |
-| `/api/staff/candidates/:id/connections`, `…/collect-links`, `…/portal-accounts/:id/attention` | `ops` (Connections, `applydesk-connections.mjs`) |
+| `/api/staff/candidates/:id/connections`, `…/collect-links`, `…/portal-accounts/:id/attention`, `…/vault` | `ops` (Connections, `applydesk-connections.mjs`; new accounts on career pages, `applydesk-vault.mjs`: the two switches only an owner) |
+| `/api/staff/candidates/:id/vault/reveal` | `tasks`, and the handler decides: an owner, an admin, or who holds a role of this customer ([PASSWORDS.md](PASSWORDS.md)) |
 | customer file and timeline | `audit` |
 | customer services (change) | `service-access` |
 | `/api/staff/workflow`, automations | `workflow` or `automations` |
@@ -379,7 +380,7 @@ Keys for scripts and services:
 | `GRADHARBOUR_SERVICE_GATEWAY`, `GRADHARBOUR_SERVICE_GATEWAY_KEY` | secret | Address and key of the outside application gateway (`docs/APPLICATION-SERVICE.md`) |
 | `AUTOMATION_SIGNING_SECRET` | secret | Signs webhook automations |
 | `GRADHARBOUR_JOB_MAILBOX_KEY` | secret | Optional. Seals the customers' mailbox refresh tokens; without it the key is derived from the vault key (label `job-mailbox`) |
-| `GRADHARBOUR_PORTAL_VAULT_KEY`, `GRADHARBOUR_PORTAL_VAULT_KEY_OLD`, `GRADHARBOUR_PORTAL_VAULT_KEY_VERSION` | secret | AES-GCM key for the portal password vault, the previous key during a rotation, and the version number. The HANDOFF lists "set the vault key" as an open step for the founder. |
+| `GRADHARBOUR_PORTAL_VAULT_KEY`, `GRADHARBOUR_PORTAL_VAULT_KEY_OLD`, `GRADHARBOUR_PORTAL_VAULT_KEY_VERSION` | secret | AES-GCM key for the password vault (the saved log-ins and the password for new accounts), the previous key during a rotation, and the version number ([PASSWORDS.md](PASSWORDS.md)). The HANDOFF lists "set the vault key" as an open step for the founder. |
 
 WhatsApp:
 
@@ -483,7 +484,7 @@ Migrations `0033` and `0034` are not applied to the live database. Files absent 
 
 Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
-Job-board rule (settled 15 December 2026; `applyjet/gradharbour/rules/PLAYBOOK.md` agrees): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes, never signs in and never auto-applies. No consent record is checked.
+Job-board rule (settled 15 December 2026; `applyjet/gradharbour/rules/PLAYBOOK.md` agrees): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes there, never signs in and never auto-applies. No consent record is checked. The career pages of employers are another matter since 31 December 2026: [PASSWORDS.md](PASSWORDS.md).
 
 ## 11. Known gaps in this document
 

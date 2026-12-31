@@ -32,13 +32,14 @@ export function zipOf(files) {
 
 // The engine of the ApplyJet window (applyjet/gradharbour/desk.py): the code that fills in a form is the website's own, so both do the same and it is
 // tested once. Of the forms only the part that reads and answers them, nothing that asks the database.
-const ENGINE = ['job-boards', 'applydesk-browser', 'applydesk-forms'];
-const ENGINE_GIVES = ['applydeskBrowserProvider', 'applydeskCloudCheck', 'applydeskFormBank', 'applydeskIsBoard', 'applydeskSubmitConfirmed', 'formForAi', 'browserEval', 'browserPage', 'cdpClient', 'BROWSER_AFTER', 'BROWSER_PRINT'];
+const ENGINE = ['job-boards', 'applydesk-browser', 'applydesk-forms', 'applydesk-gate'];
+const ENGINE_GIVES = ['applydeskBrowserProvider', 'applydeskCloudCheck', 'applydeskFormBank', 'applydeskIsBoard', 'applydeskSubmitConfirmed', 'formForAi', 'browserCode', 'browserEval', 'browserPage', 'cdpClient', 'BROWSER_AFTER', 'BROWSER_PRINT',
+  'gateLink', 'gateLook', 'gateNever', 'gatePress', 'gatePut', 'gateTick'];
 export function formEngine() {
   const parts = ENGINE.map((name) => readFileSync(join(ROOT, 'server', name + '.mjs'), 'utf8').replaceAll('\r\n', '\n').split('\n// ---------- Typed answers (audit trail) ----------')[0]);
   return '// Made by server/pack-computers.mjs from server/' + ENGINE.join('.mjs, server/') + '.mjs. Change it there.\n' + parts.join('\n') + '\nexport { ' + ENGINE_GIVES.join(', ') + ' };\n';
 }
-// The twelve made-up employers, so that anybody can try the window without a customer and without a real employer.
+// The fifteen made-up employers, so that anybody can try the window without a customer and without a real employer.
 const PRACTICE = join(ROOT, 'server', 'practice-forms');
 
 // The app itself is the website's (dist/staff-app.js): that file, and everything it names, file by file. What belongs to the website alone (staff-app-web.js) is not among them.

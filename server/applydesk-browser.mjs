@@ -115,11 +115,16 @@ const BROWSER_CHECKS = [
 ];
 // The words that Google and hCaptcha want on a page that hides their badge. They ask nobody anything.
 const BROWSER_PROTECTED = /[^.\n]*\bprotected by (?:google )?\w*captcha\b[^\n]*/gi;
+// A bar that names the steps of the form (Workday: "current step 2 of 6 My Information"). What it says of the other steps is not about this page:
+// "Create Account/Sign In" stands in it from the first page to the last.
+const BROWSER_STEP_NOW = /\bcurrent step \d+ of \d+\b/i;
+const BROWSER_STEP_OTHER = /(?<!\bcurrent )\bstep \d+ of \d+\b\s*(?:(?!\b(?:current |completed )?step \d+ of \d+\b)[^\n])*/gi;
 // last: at the end of a form, where its own human check is a person's too. Before that it does not stand in the way: the form is filled in first.
 function applydeskCloudCheck(page, last = false) {
   const flags = Array.isArray(page?.flags) ? page.flags : [];
   // Where the form itself is, the words of the page say nothing: an advert asks for a "security check", its footer offers to "create an account".
-  const text = page?.form === true || typeof page?.text !== 'string' ? '' : page.text.replace(BROWSER_PROTECTED, ' ');
+  const said = page?.form === true || typeof page?.text !== 'string' ? '' : page.text.replace(BROWSER_PROTECTED, ' ');
+  const text = BROWSER_STEP_NOW.test(said) ? said.replace(BROWSER_STEP_OTHER, ' ') : said;
   for (const [reason, flag, words] of BROWSER_CHECKS) if ((flag && flags.includes(flag)) || words.test(text)) return reason;
   return last && page?.human === true ? 'captcha' : null;
 }
@@ -200,7 +205,7 @@ const BROWSER_HELPERS = `
   const trap = (el) => {
     if (el.type === 'file') return false;
     const at = el.getBoundingClientRect();
-    return at.right + scrollX < 0 || at.bottom + scrollY < 0 || /leave (this|the) (field|box|input) (blank|empty)(?! if)|honey.?pot/.test(describe(el));
+    return at.right + scrollX < 0 || at.bottom + scrollY < 0 || /leave (this|the) (field|box|input) (blank|empty)(?! if)|honey.?pot|for (ro)?bots only/.test(describe(el));
   };
   const secret = (el) => {
     if (el.type === 'password' || el.getAttribute('autocomplete') === 'one-time-code') return true;
@@ -232,6 +237,8 @@ const BROWSER_HELPERS = `
   // A list to press alone is one of the site itself, for its languages or countries: while a page is loading it counts, beside an "Apply" it does not.
   const openBoxes = () => [...document.querySelectorAll('input, select, textarea')].filter((el) => open(el) && !/search|newsletter|subscribe|alert|without domain/.test(describe(el)));
   const formHere = (boxes = openBoxes()) => boxes.length > 1 || boxes.some((el) => el.type === 'file' || el.form);
+  // Behind "Apply" there can be a choice of ways instead of the form (Workday). Nothing more comes by waiting, and "Apply" is not pressed again.
+  const waysHere = () => [...document.querySelectorAll('a, button, [role=button]')].some((b) => /^apply manually$/i.test(buttonText(b)) && shown(b));
   const formFrame = () => [...document.querySelectorAll('iframe')].map((f) => f.src).find((src) => { try { return ${BROWSER_FORM_FRAMES}.test(new URL(src).hostname); } catch { return false; } }) || null;
   // The boxes of an emailed code: one box that asks for it, or four to eight boxes of one character each.
   const codeBoxes = () => {
@@ -276,12 +283,8 @@ const BROWSER_HELPERS = `
 
 const GONE_WORDS = /(?:could ?n[o'’]t|can ?no?['’]?t) find (?:this|that|the) (?:job|page|position|role|vacancy|posting|opening)|(?:job|position|role|vacancy|posting|opening|page)\b[^.!?\n]{0,40} (?:no longer (?:available|open|active|exists?|accepting)|(?:has been|is|was) (?:now )?(?:closed|filled|removed)|not found|does ?n[o'’]t exist)|no longer accepting applications|applications? (?:are|have|is|has)(?: now)? closed/i;
 
-// What a person must do on this page and whether the form is filled and on its last step. Runs inside the page.
-// flags: captcha (a human check in front of the form), password-field, code-field. form: the form of the application is here, with a place for a file or
-// its last button, and no password. human: that form has a human check of its own, and nobody has done it yet. atReview: a final submit button (above) shows
-// and its form has at least one required field and none left empty. The text is what applydeskCloudCheck reads.
-const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
-  const flags = [];
+// Whether a human check stands on the page that nobody has done yet: toDo. For BROWSER_LOOK, and for the page in front of a form (applydesk-gate.mjs).
+const BROWSER_HUMAN = `
   // Only a challenge a person can see counts. Google's invisible reCAPTCHA (corner badge, size=invisible frame, hidden challenge
   // frame) is not one: it scores the visitor in the background. Software never solves a CAPTCHA either way.
   const onScreen = (el) => {
@@ -305,6 +308,14 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   const checks = [...[...document.querySelectorAll('iframe')].filter(challengeFrame), ...[...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].filter((el) => !el.querySelector('input:not([type=hidden]), select, button')),
     ...[...document.querySelectorAll('[name="cf-turnstile-response"]')].map((one) => one.parentElement).filter(Boolean)];
   const toDo = checks.some((el) => !invisibleKind(el) && onScreen(el) && !answered(el));
+`;
+
+// What a person must do on this page and whether the form is filled and on its last step. Runs inside the page.
+// flags: captcha (a human check in front of the form), password-field, code-field. form: the form of the application is here, with a place for a file or
+// its last button, and no password. human: that form has a human check of its own, and nobody has done it yet. atReview: a final submit button (above) shows
+// and its form has at least one required field and none left empty. The text is what applydeskCloudCheck reads.
+const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}${BROWSER_HUMAN}
+  const flags = [];
   const inputs = [...document.querySelectorAll('input')].filter((el) => el.type !== 'hidden' && shown(el));
   const split = codeBoxes().length > 1;
   // A place for a file is often hidden behind a button of the page. In a step that is still hidden there are other boxes beside it: that one is not here yet.
@@ -415,7 +426,7 @@ const BROWSER_LETTER = (letter) => `(() => {${BROWSER_HELPERS}
 // button that belongs to a box, so nothing can be sent by it, and only a button with one of these exact labels.
 const BROWSER_APPLY = `(() => {${BROWSER_HELPERS}
   const boxes = openBoxes();
-  if (formHere(boxes)) return null;
+  if (formHere(boxes) || waysHere()) return null;
   const WORDS = /^(apply|apply now|apply here|apply online|apply today|start (your )?application|i'?m interested|apply (for|to) this (job|role|position|vacancy|opening))$/i;
   const found = [...document.querySelectorAll('a[href], button, [role=button]')].filter((b) => shown(b) && !b.disabled && WORDS.test(buttonText(b).replace(/[→›»>]+$/, '').trim())
     && !(b.matches('a') && !/^(https?|javascript):/.test(b.href)) && !boxes.some((box) => box.form && box.form.contains(b))); // a button in the form of a box would send it
@@ -427,7 +438,7 @@ const BROWSER_APPLY = `(() => {${BROWSER_HELPERS}
   return { press: true };
 })()`;
 // Whether there is a box to fill or anything to choose yet: some pages build their form after they have loaded.
-const BROWSER_HAS_FORM = `(() => {${BROWSER_HELPERS} return formHere() || formFrame() !== null || Boolean(document.querySelector('button[aria-haspopup=listbox], [role=radio]')); })()`;
+const BROWSER_HAS_FORM = `(() => {${BROWSER_HELPERS} return formHere() || formFrame() !== null || waysHere() || Boolean(document.querySelector('button[aria-haspopup=listbox], [role=radio]')); })()`;
 const BROWSER_FRAME = `(() => {${BROWSER_HELPERS} return formFrame(); })()`;
 
 // ---------- Lists that open on a click ----------
@@ -525,6 +536,22 @@ const BROWSER_CODE_SEND = `(() => {${BROWSER_HELPERS}
   button.click();
   return true;
 })()`;
+
+// Types a code and presses the button that sends it. false: the page has no place for this code.
+async function browserCode(cdp, sessionId, code) {
+  if (!/^[A-Za-z0-9]{4,10}$/.test(code || '')) return false;
+  const boxes = await browserEval(cdp, sessionId, BROWSER_CODE_BOX(0));
+  if (!boxes || (boxes.count > 1 && boxes.count !== code.length)) return false;
+  for (let i = 0; i < boxes.count; i++) {
+    if (i) await browserEval(cdp, sessionId, BROWSER_CODE_BOX(i));
+    await cdp.send('Input.insertText', { text: boxes.count > 1 ? code[i] : code }, sessionId);
+  }
+  await browserQuiet(cdp, sessionId, 1500);
+  // Some pages go on by themselves after the last character: then there is no box and nothing to press.
+  try { await browserEval(cdp, sessionId, BROWSER_CODE_SEND); } catch { /* the page went on */ }
+  await browserSettle(cdp, sessionId, 10000);
+  return true;
+}
 
 // Presses the same final submit button BROWSER_LOOK found. Only applydeskCloudApprove reaches this, after a person approved.
 const BROWSER_PRESS = `(() => {${BROWSER_HELPERS}
@@ -646,14 +673,15 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
   };
   const print = (cdp, page) => browserEval(cdp, page.sessionId, BROWSER_PRINT, 5000);
   const provider = {
-    async open({ url }) {
+    // sessionId: in the tab that is open already, as when a site has forgotten after a log-in which job it was about.
+    async open({ url, sessionId = null }) {
       let address;
       try { address = new URL(url); } catch { throw new Error('The job link is not a web address.'); }
       if (!['https:', 'http:'].includes(address.protocol)) throw new Error('The job link is not a web address.');
-      const browser = await transport.acquire(BROWSER_KEEP_ALIVE_MS);
+      const browser = sessionId ? split(sessionId).browser : await transport.acquire(BROWSER_KEEP_ALIVE_MS);
       let targetId;
       try {
-        await withPage(browser, async (cdp, page) => {
+        await withPage(sessionId || browser, async (cdp, page) => {
           targetId = page.targetId;
           await cdp.send('Page.enable', {}, page.sessionId);
           await navigate(cdp, page, address.href);
@@ -686,7 +714,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           }
         });
       } catch (error) {
-        try { await provider.close(browser); } catch { /* the keep-alive timeout ends it */ }
+        if (!sessionId) try { await provider.close(browser); } catch { /* the keep-alive timeout ends it */ }
         throw error;
       }
       return { sessionId: browser + '|' + targetId };
@@ -773,18 +801,9 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
     code(sessionId, code) {
       if (!/^[A-Za-z0-9]{4,10}$/.test(code || '')) return Promise.resolve(false);
       return withPage(sessionId, async (cdp, page) => {
-        const boxes = await browserEval(cdp, page.sessionId, BROWSER_CODE_BOX(0));
-        if (!boxes || (boxes.count > 1 && boxes.count !== code.length)) return false;
-        for (let i = 0; i < boxes.count; i++) {
-          if (i) await browserEval(cdp, page.sessionId, BROWSER_CODE_BOX(i));
-          await cdp.send('Input.insertText', { text: boxes.count > 1 ? code[i] : code }, page.sessionId);
-        }
-        await browserQuiet(cdp, page.sessionId, 1500);
-        // Some pages go on by themselves after the last character: then there is no box and nothing to press.
-        try { await browserEval(cdp, page.sessionId, BROWSER_CODE_SEND); } catch { /* the page went on */ }
-        await browserSettle(cdp, page.sessionId, 10000);
-        await dismiss(cdp, page);
-        return true;
+        const typed = await browserCode(cdp, page.sessionId, code);
+        if (typed) await dismiss(cdp, page);
+        return typed;
       });
     },
     liveView(sessionId) {

@@ -6,13 +6,16 @@ They need GradHarbour's REAL code (GRADHARBOUR_CODE and Node, see tests/test_gra
 settings of its own, so without the real code every test here is skipped, and the table at the end says so. No network, no real key,
 made-up customers, and every folder and database is a temporary one.
 """
+import concurrent.futures
 import contextlib
 import datetime as dt
 import io
 import json
 import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import unittest.mock
@@ -24,9 +27,15 @@ from test_gradharbour import FORM, PEOPLE, REAL, TODAY, World, batch, db, gh, ws
 import config  # noqa: E402
 
 sys.path.append(str(base.ROOT / "gradharbour"))
+import few  # noqa: E402
 import progress  # noqa: E402
 import linkedin_profile  # noqa: E402
+import minds  # noqa: E402
+import pc  # noqa: E402
 import run  # noqa: E402
+
+# No test asks the real Claude or the real ChatGPT of whoever runs it.
+minds.find_codex = pc.find_claude = lambda: None
 
 REPORT = """# Acme Foods, Digital Marketing Executive
 
@@ -362,7 +371,7 @@ class Agent(Engine):
             yield from self.board
         self.lists, self.days, self.elsewhere, self.asks = [], [], [], []      # what was asked of the employers' own lists, and what employers on no list have
         for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.days.append(days) or self.lists.append(list(sites)) or []),
-                                  (run, "large_employers", lambda store: []), (run.open_list, "scan", lambda asks: self.asks.append(list(asks)) or iter(self.elsewhere))):
+                                  (run, "large_employers", lambda need: []), (run.open_list, "scan", lambda asks: self.asks.append(list(asks)) or iter(self.elsewhere))):
             patch = unittest.mock.patch.object(where, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
@@ -456,6 +465,65 @@ class Agent(Engine):
         progress.keep(gh, self.store, at=0)
 
 
+class Shared(unittest.TestCase):
+    """What the lines of one computer of the team have only once (gradharbour/few.py): the lists of the job boards, and LibreOffice."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        patch = unittest.mock.patch.dict(os.environ, {"GRADHARBOUR_SHARED": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_boards_once(self):
+        """two lines at the same time: the boards are read once, for both of them. A country that a third one needs besides is read with those of the last day"""
+        read, at_once = [], [0, 0]
+
+        def boards():
+            at_once[:] = at_once[0] + 1, max(at_once[1], at_once[0] + 1)
+            time.sleep(0.4)
+            at_once[0] -= 1
+            yield {"company": "Acme Foods", "title": "Analyst", "location": "Cork, Ireland", "url": "https://job-boards.greenhouse.io/acme/jobs/1", "posted": TODAY, "source": "Greenhouse", "text": ""}
+        with unittest.mock.patch.multiple(run, needs=set, every_employer=lambda need: [], boards=boards, employers=lambda need: [], large_employers=lambda need: read.append(need) or []):
+            with concurrent.futures.ThreadPoolExecutor() as both:
+                one, two = both.map(run.pool, (("greenhouse", "in IE"), ("greenhouse", "in IE")))
+            self.assertEqual((one, len(one), read, at_once), (two, 1, [{"greenhouse", "in IE"}], [0, 1]))
+            run.pool(("greenhouse", "in DE"))
+            run.pool(("greenhouse", "in IE"))
+            self.assertEqual(read[1:], [{"greenhouse", "in IE", "in DE"}])
+            with unittest.mock.patch.object(run.time, "time", lambda now=time.time(): now + 25 * run.HOUR):
+                run.pool(("greenhouse", "in DE"))
+            self.assertEqual(read[2:], [{"greenhouse", "in DE"}], "who was not here for a day is not read for")
+
+    def test_office_one_by_one(self):
+        """LibreOffice works for one line at a time, for the checks too. Who waited long enough goes on all the same, and a computer of our own waits for nobody"""
+        order, seen = [], {}
+
+        def use(n):
+            with few.one_by_one("office", 20):
+                order.append(n)
+                time.sleep(0.1)
+                order.append(n)
+        with concurrent.futures.ThreadPoolExecutor() as lines:
+            list(lines.map(use, range(3)))
+        self.assertEqual(order[::2], order[1::2])
+
+        def child(words, **_):
+            with pc.lock(self.folder / "office.lock") as free:
+                seen[words[4]] = free
+            return subprocess.CompletedProcess(words, 0, "", "")
+        with unittest.mock.patch.object(run.subprocess, "run", child):
+            for word in ("gates", "build"):
+                run.tool("nora-byrne", "applyjet.py", word)
+        self.assertEqual(seen, {"gates": False, "build": True})
+        with few.one_by_one("office", 0) as mine, few.one_by_one("office", 0.2) as late:
+            self.assertEqual((mine, late), (True, False))
+        del os.environ["GRADHARBOUR_SHARED"]
+        with few.one_by_one("office", 0), few.one_by_one("office", 60):
+            pass
+
+
 class Large(Engine):
     def test_large_employers(self):
         """the career pages of big employers are read as a rule, Workday only with its switch, and a question names countries and never a customer"""
@@ -469,14 +537,14 @@ class Large(Engine):
             return iter([{"company": "Amazon"}])
         own = sorted(s for s in board_readers.READERS if s not in run.sources_ie.LISTS)
         with unittest.mock.patch.object(ats_boards, "scan", scan):
-            self.assertEqual([j["company"] for j in run.large_employers(store)], ["Amazon"])
+            self.assertEqual([j["company"] for j in run.large_employers(run.needs(store))], ["Amazon"])
             self.op("settings", id="p-omar", settings={"sources.sites.workday.on": True})
             self.tool("pull", "--all")
-            list(run.large_employers(store))
+            list(run.large_employers(run.needs(store)))
             for id in ("p-nora", "p-omar"):
                 self.op("settings", id=id, settings={"sources.sites.boards.on": False, "sources.sites.workday.on": False})
             self.tool("pull", "--all")
-            self.assertEqual(list(run.large_employers(store)), [])
+            self.assertEqual(list(run.large_employers(run.needs(store))), [])
         self.assertEqual([only for only, _ in asked], [own, sorted([*own, "workday"])])
         for _, me in asked:
             self.assertIn("Ireland", me)
@@ -676,7 +744,7 @@ class Hour(Agent):
                  self.advert("Wonka", location="Cork, Ireland", url="https://apply.workable.com/j/AB12CD34", source="Workable")]
         with unittest.mock.patch.object(run.sources_ie, "scan", lambda days, sites: self.lists.append(list(sites)) or found):
             with contextlib.closing(db.Store()) as store:
-                list(run.employers(store))
+                list(run.employers(run.needs(store)))
             self.assertEqual(self.lists.pop(), ["workable", "personio"])
             self.op("settings", id="p-omar", settings={"sources.sites.workday.on": True, "schedule.max_per_run": 2})
             self.go("start")
@@ -699,7 +767,7 @@ class Hour(Agent):
             self.op("settings", id="p-omar", settings=off)
             self.tool("pull", "omar-haddad")
             with contextlib.closing(db.Store()) as store:
-                list(run.employers(store))
+                list(run.employers(run.needs(store)))
         self.assertEqual(has, {"nora-byrne": {"Vandelay"}, "omar-haddad": {"Wonka", "Umbra", "Vandelay"}})
         self.assertEqual(self.lists, [["workable", "personio"], []])
 

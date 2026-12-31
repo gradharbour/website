@@ -809,6 +809,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('applydesk_queue',{match_id:m,candidate_id:c,state:'reply'});
     put('applydesk_runs',{id:'report-'+tag,candidate_id:c,found:3,built:2,avg_ats:72});
     put('applydesk_portal_accounts',{id:'login-'+tag,candidate_id:c,login_email:email});
+    put('customer_vaults',{candidate_id:c,signs_in:1,new_password:'own',updated_by:'owner@example.com',updated_at:at});
     put('applydesk_collect_links',{id:'link-'+tag,candidate_id:c,site:'other',account_id:'login-'+tag,token_hash:'hash-'+tag});
     put('applydesk_cloud_sessions',{id:session,match_id:m,candidate_id:c,context_id:'context-'+tag,state:'closed'});
     put('applydesk_form_entries',{id:'entry-'+tag,session_id:session,match_id:m,candidate_id:c,kind:'text'});

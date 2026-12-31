@@ -16,7 +16,7 @@ Owners and admins open it: the button at the top of Operations, or `/staff/app`.
 | --- | --- | --- |
 | Rooms, the first page | `#rooms` | The way of every job, from found to sent, all customers side by side, and the goal of the day ("Rooms", below) |
 | Customers | `#customers` | Today in six numbers (press one: the roles behind it), one row for each customer with the five services, two weeks of applications, the computers |
-| One customer | `#c/<id>/<tab>` | The tabs Jobs, CVs, LinkedIn, HR emails, Outreach |
+| One customer | `#c/<id>/<tab>` | The tabs Jobs, CVs, LinkedIn, HR emails, Outreach, and Passwords ([PASSWORDS.md](PASSWORDS.md)) |
 | Your turn | `#turn` | Everything that waits for a person, one thing at a time: forms, facts, answers from HR, CVs, LinkedIn. On a wide screen it stands at the right of every page |
 | Live | `#live` | The forms on the computers |
 | One form | `#form/<id>` | The link of an alert. It opens that form at once, after the log-in if need be, and is used up by that |

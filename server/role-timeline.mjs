@@ -18,7 +18,7 @@ const TIMELINE_LOG = Object.fromEntries(Object.entries({
   jobs: ['ApplyJet recorded that a job is closed', 'ApplyJet dropped a role', 'Jobs found', 'Role put back on the list', 'Roles evaluated', 'ApplyJet checked a posting'],
   cvs: ['CV uploaded', 'CV deleted', 'Tailored Word CV added', 'Cover letter added', 'Facts '],
   applications: ['Application updated', 'Applications from before', 'ApplyJet moved a role', 'ApplyJet took a role', 'ApplyJet released a role', 'ApplyJet recorded an application', 'ApplyJet started a cloud', 'ApplyJet continued a cloud', 'ApplyJet closed a',
-    'ApplyJet submit', 'Portal ', 'Login collect link', 'Roles given'],
+    'ApplyJet submit', 'Portal ', 'Login collect link', 'Log-ins on career pages', 'ApplyJet signed in', 'ApplyJet made an account', 'ApplyJet was given', 'ApplyJet used an emailed', 'ApplyJet: a career page', 'Roles given'],
   employer: ['Employer update', 'Employer email', 'Outreach', 'ApplyJet found the portal'],
   messages: ['Support mail', 'Email ', 'Asked the customer', 'WhatsApp', 'Replied on WhatsApp', 'Weekly report', 'Monthly report', 'Service email', 'Application service email', 'Customer message given'],
   runs: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed the engine settings', 'CV template', 'Took an order back'],

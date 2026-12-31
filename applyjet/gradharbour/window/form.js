@@ -27,7 +27,7 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
   async function stand(loud = false) {
     const mine = job;
     page = mine.tab;
-    try { const box = await desk.show(mine); if (mine !== job) return; near = Boolean(box); beside(near); } catch (error) { if (loud) toast(error.message, 'stop'); }
+    try { const box = await desk.show(mine); if (mine !== job) { if (box && !job) await whole(); return; } near = Boolean(box); beside(near); } catch (error) { if (loud) toast(error.message, 'stop'); }
     draw(); shoot();
   }
   async function open(next, paper) {

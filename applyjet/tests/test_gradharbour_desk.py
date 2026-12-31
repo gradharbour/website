@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_gradharbour_day as day  # noqa: E402,F401  first: with it comes the guard that no test reaches the network
@@ -204,6 +206,95 @@ class Window(unittest.TestCase):
         self.box.note(name=None)
         many = len(self.told)
         self.assertEqual((self.desk(True).do("link", {"forms": []}), len(self.told)), ({"on": None, "why": ""}, many))
+
+    def test_door(self):
+        """the account of a career page, what became of it and the emailed code: asked at GradHarbour for the role in hand, handed on to the window, and kept nowhere"""
+        role = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}
+        account = {"host": "jobs.example.com", "email": "nora.jobs@example.com", "password": "Made-up-word-1", "isNew": False, "terms": False}
+        self.site.update({"": (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}]}), "/roles/m-1/login": (200, account), "/roles/m-1/login/said": (200, {"again": True}), "/roles/m-1/code": (200, {"code": "482913"})})
+        window, page = self.desk(), {"person": "c-nora", "role": "m-1", "url": "https://jobs.example.com/sign-in"}
+        window.state()
+        # Each question goes to its own address, with the page and one word more, whatever else the window says.
+        for what, word, path, said in (("login", {"want": "in"}, "/roles/m-1/login", account), ("said", {"how": "refused"}, "/roles/m-1/login/said", {"again": True}), ("code", {"since": "2026-12-31T12:00:00.000Z"}, "/roles/m-1/code", {"code": "482913"})):
+            self.assertEqual(window.do(what, {**page, **word, "password": "x", "more": 1}), said)
+            self.assertEqual(self.told[-1], (path, {"url": page["url"], **word}))
+        many = len(self.told)
+        for wrong in ({"person": "c-omar"}, {"role": "m-2"}, {"role": "../m-1"}):                                  # a role of somebody else, or of nobody
+            with self.assertRaisesRegex(desk.Busy, "not on the list"):
+                window.do("login", {**page, **wrong, "want": "in"})
+        self.assertEqual(len(self.told), many)
+        # Where GradHarbour says no, the person at the window reads its own words.
+        self.site["/roles/m-1/login"] = (409, {"error": "No owner has switched on the passwords of this customer."})
+        with self.assertRaisesRegex(desk.Busy, "^No owner has switched on the passwords of this customer.$"):
+            window.do("login", {**page, "want": "new"})
+        # Where it does not answer: a password is asked for once more, a code as long as the window waits for it, and what became of a password is told once, for a refusal counts.
+        away, rests = pc.Away("GradHarbour answered 502"), []
+        for what, word, answers, asked in (("login", {"want": "in"}, [away, account], 2), ("login", {"want": "in"}, [away, away, account], 2), ("said", {"how": "refused"}, [away, {"again": True}], 1), ("code", {"since": "now"}, [away], 1)):
+            with unittest.mock.patch.object(desk.Here, "call", side_effect=answers) as call, unittest.mock.patch.object(desk.time, "sleep", rests.append):
+                if answers[-1] is account and len(answers) == 2:
+                    self.assertEqual(window.do(what, {**page, **word}), account)
+                elif what == "code":
+                    self.assertEqual(window.do(what, {**page, **word}), {"none": True, "why": "GradHarbour answered 502"})
+                else:
+                    with self.assertRaisesRegex(desk.Busy, "^GradHarbour answered 502$"):
+                        window.do(what, {**page, **word})
+                self.assertEqual(call.call_count, asked, what)
+        self.assertEqual(rests, [3, 3])
+        self.assertNotIn("Made-up-word-1", json.dumps(window.state()))
+        for file in self.home.rglob("*"):
+            self.assertNotIn(b"Made-up-word-1", file.read_bytes() if file.is_file() else b"", file)
+
+    def test_practice_accounts(self):
+        """in practice this program answers as GradHarbour does: one saved account, one with an old password, one that nobody has saved, a password of its own for each new one"""
+        pages = self.home / "pages"
+        (pages / "practice").mkdir(parents=True)                 # the pages of the made-up employers are in the packed program only
+        shutil.copy(desk.PAGE / "people.json", pages)
+        with unittest.mock.patch.object(desk, "PAGE", pages):
+            made = desk.Practice(self.told.append)
+        self.addCleanup(made.server.server_close)
+        self.addCleanup(made.server.shutdown)
+        window, now = self.desk(made), lambda after=0: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + after))
+        mail = {p["id"]: p["email"] for p in made.people}
+
+        def ask(what, who, site, **word):
+            return window.do(what, {"person": "practice-" + who, "role": site, "url": made.at(site, "/job"), **word})
+
+        def employer(site, path, **said):
+            asked = urllib.request.Request(f"http://127.0.0.1:{made.port}{path}", json.dumps(said).encode(), {"Host": f"{site}.localhost:{made.port}"})
+            try:
+                return urllib.request.urlopen(asked, timeout=10).status
+            except urllib.error.HTTPError as e:
+                return e.code
+        # The right one opens the account, the old one does not, and after two refusals there is none any more.
+        for who, opens in (("eva", 204), ("priya", 401)):
+            one = ask("login", who, "northolme", want="in")
+            self.assertEqual((one["host"], one["email"], one["isNew"], one["terms"]), ("northolme.localhost", mail["practice-" + who], False, True))
+            self.assertEqual(employer("northolme", "/sign-in", email=one["email"], password=one["password"]), opens)
+        self.assertEqual([ask("said", "priya", "northolme", how="refused") for _ in range(2)], [{"again": True}, {"again": False}])
+        with self.assertRaisesRegex(desk.Busy, "refused the saved password twice"):
+            ask("login", "priya", "northolme", want="in")
+        self.assertEqual(ask("login", "eva", "northolme", want="new")["isNew"], False)                              # there is one: no second account
+        # Nobody saved the third: the employer says so when a new one is made, and then nothing is left of it here.
+        self.assertEqual(ask("login", "liam", "northolme", want="in"), {"host": "northolme.localhost", "email": mail["practice-liam"], "terms": True, "none": True})
+        one = ask("login", "liam", "northolme", want="new")
+        self.assertEqual((one["isNew"], employer("northolme", "/account", email=one["email"], password=one["password"])), (True, 409))
+        self.assertEqual(ask("said", "liam", "northolme", how="exists"), {"again": False})
+        self.assertTrue(ask("login", "liam", "northolme", want="in")["none"])
+        # A new account: the same password until the employer has said yes, another one for each customer, and a weak one is not taken.
+        first, again, other = ask("login", "eva", "merrowdale", want="new"), ask("login", "eva", "merrowdale", want="new"), ask("login", "liam", "merrowdale", want="new")
+        self.assertEqual((first["isNew"], first["password"] == again["password"], first["password"] == other["password"], len(first["password"])), (True, True, False, 16))
+        self.assertTrue(ask("login", "eva", "merrowdale", want="in")["none"])
+        self.assertEqual([employer("merrowdale", "/account", email=first["email"], password=word) for word in ("short", first["password"], first["password"])], [422, 201, 409])
+        ask("said", "eva", "merrowdale", how="made")
+        one = ask("login", "eva", "merrowdale", want="in")
+        self.assertEqual((one["isNew"], one["password"], employer("merrowdale", "/sign-in", email=one["email"], password=one["password"])), (False, first["password"], 204))
+        # A code is there only after the employer has sent it, and none from before the page asked.
+        asked = now(-1)
+        self.assertEqual(ask("code", "eva", "osprey-quay", since=asked), {"none": True})
+        self.assertEqual(employer("osprey-quay", "/send"), 204)
+        self.assertEqual(ask("code", "eva", "osprey-quay", since=asked), {"code": desk.CODES["osprey-quay"]})
+        self.assertEqual(ask("code", "eva", "osprey-quay", since=now(60)), {"none": True})
+        self.assertNotIn(first["password"], json.dumps([self.told, window.state()["people"]]))
 
     def test_writing(self):
         """what the AI writes by: from GradHarbour for a real customer, from this program without a connection. It is changed in the person's own browser, and only the pages of the list open"""
@@ -446,12 +537,14 @@ class Window(unittest.TestCase):
                                                "Page.navigate", "Runtime.evaluate", "Target.attachToTarget", "Target.closeTarget", "Target.createTarget", "Target.detachFromTarget", "Target.getTargets"])
         chrome.tell({"id": 7, "method": "Page.navigate", "params": {"url": "https://jobs.example.com/linkedin.com"}})
         self.assertEqual(json.loads(os.read(into, 9999)[:-1])["id"], 7)
+        chrome.tell({"id": 8, "method": "Target.closeTarget", "params": {"targetId": "x"}})                        # the tab in which the link of an email was opened
+        self.assertEqual(json.loads(os.read(into, 9999)[:-1])["method"], "Target.closeTarget")
         chrome.mode = "hand"
         self.assertRaises(desk.Busy, chrome.tell, {"id": 8, "method": "Target.getTargets"})
         chrome.hang_up()
 
     def test_practice(self):
-        """the window of the real customers opens the one for practice, with made-up customers and twelve made-up employers"""
+        """the window of the real customers opens the one for practice, with made-up customers and fifteen made-up employers"""
         window = desk.Desk(self.box)
         self.addCleanup(window.server.server_close)
         self.addCleanup(window.server.shutdown)

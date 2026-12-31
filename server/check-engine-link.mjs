@@ -68,7 +68,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
     for (const id of read) assert(own.some((entry) => entry.key === 'sources.sites.' + id + '.on'), id + ' has its switch');
     for (const id of ['workable', 'personio', 'boards']) assert.deepEqual(own.filter((entry) => entry.key === 'sources.sites.' + id + '.on').map((entry) => [entry.standard, entry.group, entry.part]), [[true, 'search', 'Where to look']]);
     assert.match(run, /sources\.sites\.\{s\}\.on", s != "workday"/, 'the run takes a site it has no word for as on, except Workday');
-    assert.match(run, /wants\("boards", True\)[\s\S]*wants\("workday", False\)/, 'and so does the reading of the big employers');
+    assert.match(run, /\*sources_ie\.LISTS, "workday", "boards"\} if any[\s\S]*"boards" in need[\s\S]*"workday" in need/, 'and so does the reading of the big employers');
   }
   // Default, then everybody's value, then the own value. A value nobody chose and the look decides is left out.
   const nobody = list.engineShared(null);

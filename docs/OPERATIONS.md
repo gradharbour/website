@@ -260,7 +260,7 @@ On a row:
 
 ### Connections (customer job accounts)
 
-Open a customer and go to **Account**. **Add** a site's login (the password box is always empty; it is never shown back) and press **Show password** when you apply (logged). Under **More**: **Change**, **Something is wrong** with a reason when a log-in fails, and **Remove** when the customer closes the account. To get a login from the customer, press **Link for the customer**, copy the link at once (it is shown once) and send it to the customer yourself. It works once, for 48 hours. When they use it, the row shows "Received from the customer". Glassdoor roles, like LinkedIn and Indeed, are applied by hand only. Details: `docs/APPLYDESK-CLOUD.md`.
+Open a customer and go to **Account**. At the top of the job accounts stands what happens with new accounts on career pages: the password they get, and two switches of an owner ([PASSWORDS.md](PASSWORDS.md)). **Add** a site's login (the password box is always empty; it is never shown back) and press **Show password** when you apply (logged). Under **More**: **Change**, **Something is wrong** with a reason when a log-in fails, and **Remove** when the customer closes the account. To get a login from the customer, press **Link for the customer**, copy the link at once (it is shown once) and send it to the customer yourself. It works once, for 48 hours. When they use it, the row shows "Received from the customer". Glassdoor roles, like LinkedIn and Indeed, are applied by hand only. Details: `docs/APPLYDESK-CLOUD.md`.
 
 ### Notifications
 
@@ -288,7 +288,7 @@ A Claude Code cloud routine can start ApplyJet every hour (`docs/APPLYJET.md`, `
 ### Open for the founder
 
 - Cloud apply on the job-board route (LinkedIn, Indeed or Glassdoor) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
-- Settled 15 Dec 2026: the team signs in by hand to the customer's own job accounts with the audited vault reveal; software never types passwords or codes and never auto-applies. `applyjet/gradharbour/rules/PLAYBOOK.md` says the same.
+- Settled 15 Dec 2026: the team signs in by hand to the customer's own accounts on job sites with the audited vault reveal; software never types passwords or codes there and never auto-applies. On the career pages of employers the ApplyJet window signs in since 31 Dec 2026, where an owner switched it on ([PASSWORDS.md](PASSWORDS.md)). `applyjet/gradharbour/rules/PLAYBOOK.md` says the same.
 
 ## Mail to support@gradharbour.com
 
@@ -409,7 +409,7 @@ Cloudflare D1 Time Travel also keeps 7 days of database history (`npx wrangler d
 | `GRADHARBOUR_LOGIN_MAIL_KEY` | Signs calls to the Gmail code sender (`docs/login-mail.gs`) |
 | `GRADHARBOUR_RESEND_KEY` | Sends email through Resend (codes, team and alert email) |
 | `GRADHARBOUR_BRIDGE_KEY` | Signs the company Gmail bridge (`docs/crm-bridge.gs`) |
-| `GRADHARBOUR_PORTAL_VAULT_KEY` (`_OLD`, `_VERSION`) | Seals job-site logins in the vault |
+| `GRADHARBOUR_PORTAL_VAULT_KEY` (`_OLD`, `_VERSION`) | Seals the log-ins of the customers and the password for new accounts in the vault. How to change it: [PASSWORDS.md](PASSWORDS.md) |
 | `GRADHARBOUR_GOOGLE_CLIENT_ID`, `GRADHARBOUR_GOOGLE_CLIENT_SECRET` | The connection of a customer's Gmail (`docs/JOB-MAILBOX.md`) |
 | `GRADHARBOUR_JOB_MAILBOX_KEY` | Not needed any more: without it the key comes out of the key of the vault. A value that is set still counts first |
 | `GRADHARBOUR_FEED_KEY` | Signs the Contacts scraper feed |

@@ -109,6 +109,18 @@ const ASK = [
   ['PUT applydesk/gpt', 'applydesk/gpt', { customer: 'ada', on: true }, 200],
   ['GET applydesk/settings', 'applydesk/settings', undefined, 200],
   ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) => [method + ' linkedin/*', method === 'GET' ? 'linkedin/ada' : 'linkedin/people/one', method === 'GET' ? undefined : {}]),
+  ['GET candidates/:id/vault', 'candidates/ada/vault', undefined, 200],
+  ['PUT candidates/:id/vault', 'candidates/ada/vault', (last) => ({ version: last.version, password: 'Quay-2-Harbour' }), 200],
+  ['PUT candidates/:id/vault', 'candidates/ada/vault', (last) => ({ version: last.version - 1, way: 'own' }), 409],
+  ['POST candidates/:id/vault/reveal', 'candidates/ada/vault/reveal', {}, 200],
+  ['PUT candidates/:id/portal-accounts', 'candidates/ada/portal-accounts', { site: 'linkedin', loginEmail: 'ada.own@example.com', password: 'Made-up-7-words' }, 200],
+  ['POST candidates/:id/portal-accounts/:id/attention', (last) => `candidates/ada/portal-accounts/${last.account.id}/attention`, { needsAttention: true, reason: 'Password changed' }, 200],
+  ['POST candidates/:id/portal-accounts/:id/reveal', (last) => `candidates/ada/portal-accounts/${last.account.id}/reveal`, {}, 200],
+  ['GET candidates/:id/connections', 'candidates/ada/connections', undefined, 200],
+  ['GET candidates/:id/portal-accounts', 'candidates/ada/portal-accounts', undefined, 200],
+  ['DELETE candidates/:id/portal-accounts/:id', (last) => 'candidates/ada/portal-accounts/' + last.accounts[0].id, undefined, 200],
+  ['GET candidates/:id/connect-email', 'candidates/ada/connect-email', undefined, 200],
+  ['POST candidates/:id/connect-email', 'candidates/ada/connect-email', {}, 503], // no Google here
   ...['', '/numbers', '/people', '/answers'].map((part) => ['GET outreach' + part, 'outreach' + part, undefined, 200]),
   ['GET outreach/mails', 'outreach/mails?show=sent', undefined, 200],
   ['GET outreach/rounds/:id', 'outreach/rounds/round-1', undefined, 200],
@@ -182,7 +194,8 @@ const app = await world(), office = await world();
 {
   const { from } = app, before = app.row('SELECT MAX(id) AS id FROM staff_activity').id;
   for (const line of ['GET access', 'PUT access', 'POST team-email', 'GET agents', 'POST agents', 'GET computers', 'POST computers/invites', 'GET activity', 'GET alerts', 'GET candidates', 'POST candidates', 'GET candidates/ada', 'DELETE candidates/ada', 'GET candidates/ada/services',
-    'POST candidates/ada/services', 'GET candidates/ada/portal-accounts', 'POST candidates/ada/portal-accounts/x/reveal', 'GET candidates/ada/file', 'POST candidates/ada/autopilot', 'DELETE candidates/ada/facts', 'GET candidates/ada/view/session', 'POST application-service/deletion', 'GET application-service', 'GET data/kinds',
+    'POST candidates/ada/services', 'POST candidates/ada/portal-accounts', 'GET candidates/ada/portal-accounts/x', 'PUT candidates/ada/portal-accounts/x', 'DELETE candidates/ada/portal-accounts/x/reveal', 'GET candidates/ada/vault/reveal', 'POST candidates/ada/vault',
+    'DELETE candidates/ada/vault', 'POST candidates/ada/connections', 'POST candidates/ada/collect-links', 'DELETE candidates/ada/collect-links/x', 'DELETE candidates/ada/connect-email', 'POST connect-emails', 'GET candidates/ada/mailbox', 'GET candidates/ada/file', 'POST candidates/ada/autopilot', 'DELETE candidates/ada/facts', 'GET candidates/ada/view/session', 'POST application-service/deletion', 'GET application-service', 'GET data/kinds',
     'POST data/delete', 'GET apply-queue/results', 'POST apply-queue/yes/take', 'POST apply-queue/yes/release', 'POST apply-queue/yes/move', 'POST apply-queue/yes/code', 'GET apply-queue/yes/pack', 'POST apply-queue/yes/cloud/start', 'GET apply-queue/yes/decide', 'GET engine/defaults', 'PUT engine/defaults', 'POST engine/rewrite',
     'PUT applydesk/settings', 'GET applydesk/window', 'GET window', 'PUT window/relay', 'POST cvs/cv-yes/edit', 'POST cvs/cv-yes/layout', 'POST cvs/cv-yes/files/tex', 'GET cvs/cv-yes/files/pdf', 'PATCH computers/owner-pc', 'GET outreach/never', 'POST outreach/never', 'DELETE outreach/never', 'POST outreach/allow', 'PUT outreach/settings', 'POST outreach/test',
     'POST outreach/uploads', 'POST outreach/uploads/undo', 'PATCH outreach/people', 'GET linkedin', 'POST app', 'GET session', 'GET crm/settings', 'POST writer-rules/cv/publish', 'GET knowledge', 'HEAD engine', 'GET ', 'GET engine/', 'GET app/x', 'POST app/list', 'POST app/rooms', 'DELETE app/rooms', 'GET app/rooms/ada', 'PUT job-fits', 'DELETE job-fits', 'GET job-fits/1',

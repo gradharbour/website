@@ -1,4 +1,4 @@
-// Practice in the ApplyJet app: three made-up customers and twelve made-up employers (people.json, server/practice-forms). The app shows them in the same rooms as real ones. What GradHarbour
+// Practice in the ApplyJet app: three made-up customers and fifteen made-up employers (people.json, server/practice-forms). The app shows them in the same rooms as real ones. What GradHarbour
 // answers for a real customer is answered here, from the forms on this computer: a job is found, its CV waits for Approve, the form is filled in, a person presses Submit. Nothing leaves this computer.
 const NEEDS = ['ask', 'you', 'ready', 'stop'], LINE = ['queue', 'work', 'paused'], GOALS = Array.from({ length: 20 }, (_, index) => index + 1), WITH_CV = 4; // so many jobs of each customer have their CV at the start
 const today = (back = 0) => new Date(Date.now() - back * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
@@ -23,7 +23,7 @@ export function rehearsal(desk, people, changed, rests = () => false) {
   const sent = (id) => jobs(id).filter((one) => one.state === 'sent').length, computers = () => [{ name: 'practice', label: 'This computer', holder: '', works: 'auto', seen: new Date().toISOString(), next: null, on: true }];
   function board() {
     const list = people();
-    return { at: new Date().toISOString(), day: today(), news: 1, me: { email: '', name: 'Practice', owner: true }, real: list.map((one) => one.id), floor: 85, sending: true, computers: computers(),
+    return { at: new Date().toISOString(), day: today(), news: 1, me: { email: '', name: 'Practice', owner: true }, real: list.map((one) => one.id), gpt: [], floor: 85, sending: true, computers: computers(),
       customers: list.map(({ id, name, email }) => { const own = jobs(id), count = (test) => own.filter(test).length; return { id, name, email, version: 1, any: true, linkedin: { has: false }, hr: { has: false }, people: { has: false }, cv: { facts: 'confirmed', today: 0, good: count((one) => at(one) !== 'found'), week: 0, score: 90 },
         jobs: { has: true, on: !off.has(id), paused: null, real: true, cap: ruleOf(id).goal, goal: ruleOf(id).goal, sent: sent(id), week: sent(id), found: own.length, judged: own.length, decide: count((one) => at(one) === 'cv'), write: 0, fill: count(lines), person: count((one) => is(NEEDS, one)), now: null, asked: false, last: null } }; }),
       turn: all().filter((one) => is(NEEDS, one) || at(one) === 'cv').map((one) => ({ kind: at(one) === 'cv' ? 'decide' : one.state === 'ready' ? 'submit' : 'person', id: one.id, customer: one.person, company: one.company, role: one.title, cv: one.id, score: scoreOf(one), reason: one.reason, note: one.note, form: one.state === 'new' ? null : { id: one.id, state: one.state, form: one.id } })),

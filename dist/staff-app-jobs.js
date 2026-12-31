@@ -54,17 +54,21 @@ export async function draw(app, one, box) {
 
   // ---------- Real forms, and what is missing ----------
   function setting() {
-    const { service } = mine, real = app.data.real.includes(one.id), missing = service.missing || [];
-    place(more, [real, missing, service.forms, service.mailbox, app.data.me.owner], () => [el('h3', { text: 'How it applies for ' + first }),
+    const { service } = mine, real = app.data.real.includes(one.id), gpt = app.data.gpt.includes(one.id), missing = service.missing || [];
+    place(more, [real, gpt, missing, service.forms, service.mailbox, app.data.me.owner], () => [el('h3', { text: 'How it applies for ' + first }),
       line('Fill in real forms', real ? 'On. The form of an approved job opens by itself on the computer. You read it and press Submit.' : 'Off. Approved jobs wait. Nothing opens at an employer.', toggle('Fill in real forms for ' + one.name, real, (on) => switchReal(on), { disabled: !app.data.me.owner })),
+      line('ChatGPT may write too', gpt ? 'On. Where Claude can not write, ChatGPT does. It gets the confirmed facts and the job adverts.' : 'Off. Only Claude writes for ' + first + '.', toggle('ChatGPT may write for ' + one.name, gpt, (on) => switchGpt(on), { disabled: !app.data.me.owner })),
       missing.length ? el('div', { class: 'line' }, el('div', { class: 'grow' }, el('b', { text: 'Still missing' }), missing.map((text) => el('span', { class: 'small', text }))), button('Fill it in', 'soft', () => app.operations('details', one.id))) : null,
       line('Job mailbox', service.mailbox ? 'Connected. Answers of employers come in by themselves.' : 'Not connected. Answers of employers are not seen.', service.mailbox ? chip('Connected', 'good') : button('Connect it', 'soft', () => app.operations('account', one.id))),
-      app.data.me.owner ? null : note('An owner switches real forms on.')]);
+      app.data.me.owner ? null : note('Only an owner moves these two switches.')]);
   }
-  const switchReal = (on) => new Promise((resolve, reject) => {
-    const send = async () => { await app.api('PUT', 'applydesk/window', { customer: one.id, on }); forget(more); mine.key = ''; app.changed(); };
+  const switchReal = (on) => ownerSwitch(on, 'applydesk/window', 'Real forms for ' + first, 'From now on the form of every approved job opens by itself on a computer of the team and is filled in with the saved details of ' + first + '. It stops at Submit: a person reads it and presses it.');
+  // OpenAI does not stand on the privacy page yet, so the person who switches it on reads that first.
+  const switchGpt = (on) => ownerSwitch(on, 'applydesk/gpt', 'ChatGPT for ' + first, 'From now on the confirmed facts of ' + first + ' and the job adverts may also go to OpenAI, the maker of ChatGPT. The privacy page does not name OpenAI yet: until it does, switch this on only for somebody who said yes to it.');
+  const ownerSwitch = (on, address, title, text) => new Promise((resolve, reject) => {
+    const send = async () => { await app.api('PUT', address, { customer: one.id, on }); forget(more); mine.key = ''; app.changed(); };
     if (!on) return void send().then(resolve, reject);
-    const box = sheet('Real forms for ' + first, el('p', { text: 'From now on the form of every approved job opens by itself on a computer of the team and is filled in with the saved details of ' + first + '. It stops at Submit: a person reads it and presses it.' }),
+    const box = sheet(title, el('p', { text }),
       el('div', { class: 'acts' }, button('Switch it on', 'main', async () => { await send(); box.close(); }), button('Cancel', 'soft', () => box.close())));
     box.classList.add('small-sheet'); box.addEventListener('close', resolve);
   });

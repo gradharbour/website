@@ -72,9 +72,11 @@ OPEN_BOARDS = ("greenhouse", "ashby", "lever")           # one short answer each
 def tool(cid, *words, timeout=300):
     """One of our tools for this customer, in a process of its own. Returns (exit code, what it printed)."""
     hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    office = few.one_by_one("office", 600) if words[1] == "gates" else contextlib.nullcontext()       # the checks count the pages with LibreOffice
     try:
-        p = subprocess.run([sys.executable, "-X", "utf8", os.path.join(ROOT, "tools", words[0]), *words[1:]], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=timeout, env=ws.env(cid), cwd=ROOT, **hidden)
+        with office:
+            p = subprocess.run([sys.executable, "-X", "utf8", os.path.join(ROOT, "tools", words[0]), *words[1:]], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=timeout, env=ws.env(cid), cwd=ROOT, **hidden)
     except subprocess.TimeoutExpired:
         return None, f"stopped after {timeout} seconds"
     return p.returncode, p.stdout if p.returncode == 0 or p.stdout.strip() else p.stderr
@@ -87,28 +89,30 @@ def boards():
     yield from ats_boards.scan(POOL_DAYS, all_roles=True, me=world.person({"places": ["Ireland"]}), only=OPEN_BOARDS)
 
 
-def employers(store):
-    """The jobs in Ireland that employers list themselves (sources_ie.py). A site that no customer has switched on is not read. Without
-    a word from GradHarbour, Workday is off and the two others are on, as in its list of settings."""
-    team = [gh.engine(cid) for cid in gh.linked(store)]
-    yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team)])
+def needs(store):
+    """What the pool has to hold for our customers: the sites that the team left on for one of them, and their countries ("in IE"). It names nobody. Without
+    a word from GradHarbour, Workday is off and the others are on, as in its list of settings."""
+    import board_readers
+    team = {cid: gh.engine(cid) for cid in gh.linked(store)}
+    sites = {s for s in {*sources_ie.LISTS, "workday", "boards"} if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team.values())}
+    return sites | {f"in {cc}" for cid in team for cc in board_readers.Near(world.me(cid)).lands}
 
 
-def large_employers(store):
+def employers(need):
+    """The jobs in Ireland that employers list themselves (sources_ie.py). A site that no customer has switched on is not read. need: needs()."""
+    yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if s in need])
+
+
+def large_employers(need):
     """The jobs of the big employers that list them on Workday or on a career page of their own (tools/board_readers.py). Their lists are long, so only
     adverts in Ireland and in the countries of our customers are opened: the question names countries, never a customer. Off and on as in employers()."""
     import ats_boards
     import board_readers
-    team = {cid: gh.engine(cid) for cid in gh.linked(store)}
-    wants = lambda site, usual: any(x.get(f"sources.sites.{site}.on", usual) for x in team.values())
-    systems = [s for s in board_readers.READERS if s not in sources_ie.LISTS] if wants("boards", True) else []
-    systems += ["workday"] if wants("workday", False) else []
+    systems = [s for s in board_readers.READERS if s not in sources_ie.LISTS] if "boards" in need else []
+    systems += ["workday"] if "workday" in need else []
     if not systems:
         return
-    lands = set()
-    for cid in team:
-        lands |= board_readers.Near(world.me(cid)).lands
-    places = sorted({"Ireland", *(world.label_of(world.place_of(world.LANDS[cc]["n"])[0]) for cc in lands if cc in world.LANDS)})
+    places = sorted({"Ireland", *(world.label_of(world.place_of(world.LANDS[cc]["n"])[0]) for cc in (x[3:] for x in need if x.startswith("in ")) if cc in world.LANDS)})
     yield from ats_boards.scan(POOL_DAYS, all_roles=True, me=world.person({"places": places}), only=systems)
 
 
@@ -154,16 +158,20 @@ def once(jobs):
 
 def pool(store):
     """Every job of the boards on our lists, read once in about two hours for everybody, and the jobs of every other employer (open_list.py keeps those
-    itself, so that a new customer has theirs in the same hour). The files are beside the database and hold nothing about a customer.
+    itself, so that a new customer has theirs in the same hour). The files are beside the database and hold nothing about a customer. The lines of a computer of the
+    team share them (few.py): one line reads at a time, and for whoever was here in the last day, so the next one finds theirs.
     What Scrape Studio found is not read here: GradHarbour compares it with each customer and puts it on their list itself (server/job-fits.mjs)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
-    kept = ws.read_json(path) or {}
-    rows = kept.get("jobs") if 0 <= time.time() - kept.get("at", 0) < POOL_TIME else None
-    if rows is None:
-        rows = once(itertools.chain(boards(), employers(store), large_employers(store)))
-        if rows:
-            ws.save_json(path, {"at": time.time(), "jobs": rows})
-    return once(itertools.chain(rows, every_employer(store)))
+    path, need = open_list._path("gradharbour-jobs.json"), needs(store)
+    with few.one_by_one("boards", 1200):
+        kept = ws.read_json(path) or {}
+        there = kept.get("for") or {}
+        rows = kept.get("jobs") if 0 <= time.time() - kept.get("at", 0) < POOL_TIME and need <= set(there) else None
+        if rows is None:
+            there = open_list.still(there, need, 24 * HOUR)
+            rows = once(itertools.chain(boards(), employers(set(there)), large_employers(set(there))))
+            if rows:
+                ws.save_json(path, {"at": time.time(), "for": there, "jobs": rows})
+        return once(itertools.chain(rows, every_employer(store)))
 
 
 def level_off(store, cid):
@@ -218,7 +226,7 @@ def search(store, cid, rows, most):
 
 # ------------------------------------------------------------------ what is there to do --
 def steps(store, cid, run):
-    """The roles that need an agent, in the order of the work: [{id, company, role, link, step, do, asked, note}]. What the team asked for is first."""
+    """The roles that need an agent, in the order of the work: [{id, match, company, role, link, step, do, asked, note}]. What the team asked for is first."""
     asked, apps, own = {o["job"]: o for o in run.get("orders") or [] if o.get("job")}, clients.rows(cid, store), clients.schedule(cid, store) or {}
     out = []
     with ws.acting(cid):
@@ -252,7 +260,8 @@ def steps(store, cid, run):
         new = not (apps[x["id"]].get("external") or {}).get(gh.CONN)
         turn[x["rank"], new] += 1
         x["rank"] = (*x["rank"], turn[x["rank"], new], new)
-    return sorted(out, key=lambda x: x.pop("rank"))[:MOST_ROLES]
+    out = sorted(out, key=lambda x: x.pop("rank"))[:MOST_ROLES]
+    return [{**x, "match": (store.remote(cid, gh.CONN, "applications", x["id"]) or {}).get("remote_id")} for x in out]     # None: GradHarbour does not have it yet
 
 
 def plan_of(store, cid):
@@ -447,15 +456,14 @@ def start(a):
         raise gh.LinkError(f"This run works for {ws.client()} only, and start is about everybody.")
     link, store, problems, left = gh.Link(*gh.settings(a.agent)), db.Store(), [], []
     with contextlib.closing(store), gh.claimed(store, ws.ME) as alive:
-        data, answer = gh.on_roster(link), None
-        if few.most() is not None:                               # a computer of the team reads only whom it is going to work for
-            answer, _ = progress.beat(link, store, take=1, force=True)
-            data["people"] = few.picked(gh, store, data, answer.get("orders") or [])
+        data = gh.on_roster(link)
+        if few.only():                                           # a line of a computer of the team: it reads only its own customer
+            data["people"] = [p for p in data["people"] if p["candidateId"] == few.only()]
         for r in gh.roster(link, store, True, data):
             if r["state"] in ("delete", "unsure"):
                 problems.append(f"{r['client'] or r['name']}: {r['why']}")
         progress.keep(gh, store, next=progress.clock(HOUR))
-        answer = answer or progress.beat(link, store, force=True)[0]
+        answer, _ = progress.beat(link, store, force=True)
         people = {p["candidateId"]: p for p in data["people"]}
         here = {cid: people[g["id"]] for cid, g in gh.linked(store).items() if g["id"] in people}
         for cid in here:                                         # what broke off, and what waited for the network
@@ -473,7 +481,7 @@ def start(a):
             cid = next((c for c, p in here.items() if p["candidateId"] == o["candidateId"]), None)
             if cid:
                 orders.setdefault(cid, []).append(o)
-            else:
+            elif few.only() in (None, o["candidateId"]):         # another line has the others
                 progress.end_order(gh, store, o["id"], "failed", "This customer is not on the list of the tool.")
         for cid, mine in list(orders.items()):                   # what the program answers by itself: nobody has to be free for it
             for o in [o for o in mine if o["kind"] in alone.KINDS]:
@@ -494,11 +502,13 @@ def start(a):
             if cid in unsent:
                 x["why"] = "their last run is not at GradHarbour yet: the next start sends it"
         few.looked(rows, here)
+        for cid in [c for c in rows if a.gpt and here[c].get("gpt") is not True]:
+            rows[cid].update(hard=True, why="Claude can't work on this computer now, and ChatGPT is not switched on for them")
         busy = [cid for cid, x in rows.items() if x["worker"]]
         for cid in [c for c in orders if rows[c]["hard"] and c not in busy and c not in unsent]:
             for o in orders.pop(cid):
                 progress.end_order(gh, store, o["id"], "failed", f"No work for this customer now: {rows[cid]['why']}")
-        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or c not in few.late() and answer.get("works", "auto") == "auto" and {"find", "tailor"} & set(rows[c]["for"]))]
+        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or answer.get("works", "auto") == "auto" and {"find", "tailor"} & set(rows[c]["for"]))]
         due = [] if answer.get("works") == "paused" else due       # the team paused this computer (Operations > Team > Computers)
         due.sort(key=lambda c: c not in orders)                  # what the team asked for comes first, else the order of tools/batch.py
         free = min(batch.places(list(rows.values()), a.customers), data.get("parallel") or 8)
@@ -525,7 +535,8 @@ def start(a):
             left.append({"client": cid, "why": progress.halted(gh, store, cid)})
             problems += finish_one(link, store, cid)["problems"]
         left += [{"client": cid, "why": x["why"] or "nothing to do now"} for cid, x in rows.items() if cid not in due and cid not in busy]
-        out = {"ok": True, "plan": [plan_of(store, cid) for cid in ready], "at_work": busy, "not_now": left, "problems": problems, "runs_left_today": answer.get("runsLeftToday")}
+        plan = [{**plan_of(store, cid), "gpt": here[cid].get("gpt") is True} for cid in ready]
+        out = {"ok": True, "plan": plan, "at_work": busy, "not_now": left, "problems": problems, "runs_left_today": answer.get("runsLeftToday")}
     if a.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
@@ -1055,6 +1066,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("start", parents=[every], help="get everything ready and print the plan")
     p.add_argument("--customers", type=int, metavar="N", help="at most so many customers in this run")
+    p.add_argument("--gpt", action="store_true", help="only ChatGPT works on this computer now: only customers whom an owner switched it on for")
     p = sub.add_parser("next", parents=[every], help="the next page for this customer, or for whoever has work left")
     p.add_argument("name", nargs="?", metavar="client")
     for name, what in (("fit", "take the judgement about a role, then the next page"), ("check", "build and check what was written, then the next page")):

@@ -2,7 +2,8 @@
   "employers": [["aldermoor", "Aldermoor", "Junior Data Analyst"], ["brindlewick", "Brindlewick", "Customer Success Associate"], ["calder-finch", "Calder Finch", "Graduate Operations Analyst"],
     ["dunmarrow", "Dunmarrow", "Finance Assistant"], ["everleigh", "Everleigh Systems", "Support Engineer"], ["fennimore", "Fennimore Foods", "Supply Chain Planner"], ["glenhaven", "Glenhaven Group", "Reporting Analyst"],
     ["harrowgate", "Harrowgate Trust", "Programme Officer"], ["isleworth", "Isleworth & Hart", "Sales Coordinator, London"], ["juniper-lane", "Juniper Lane", "Marketing Executive"],
-    ["kestrel-bay", "Kestrel Bay", "Data Coordinator"], ["larkspur-mills", "Larkspur Mills", "Office Coordinator"]],
+    ["kestrel-bay", "Kestrel Bay", "Data Coordinator"], ["larkspur-mills", "Larkspur Mills", "Office Coordinator"], ["merrowdale", "Merrowdale Group", "Operations Analyst"], ["northolme", "Northolme Institute", "Research Assistant"],
+    ["osprey-quay", "Osprey Quay", "Logistics Coordinator"]],
   "people": [
     {
       "id": "practice-eva", "name": "Eva Example", "email": "eva@example.com",

@@ -938,7 +938,6 @@ async function applydeskPack(db, user, matchId) {
     .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // The address on the CV: the one they made for applications, else the one of their account.
   if (person?.email) answers.unshift({ key: 'email', group: 'Contact', value: person.email, label: 'Email' });
-  const jobHost = applydeskHostOf(match.url);
   let claims = [];
   try { const parsed = JSON.parse(version?.missing || '[]'); claims = Array.isArray(parsed) ? parsed.filter((term) => typeof term === 'string') : []; } catch { claims = []; }
   const holderNow = (await stmt(db, 'SELECT taken_by, taken_at FROM applydesk_queue WHERE match_id = ?', matchId).first()) || row;
@@ -950,7 +949,7 @@ async function applydeskPack(db, user, matchId) {
     // Terms the posting asks for that are not in the customer's confirmed facts: never claim them on the form.
     claims,
     // Only this customer's accounts, and only the one for this role's site (a Glassdoor role on glassdoor.ie gets the glassdoor.com account).
-    accounts: accounts.filter((account) => applySiteFits(jobHost, account.host)).map(vaultAccount),
+    accounts: accounts.filter((account) => applySiteFits(match, account.host)).map(vaultAccount),
     takenBy: holds(holderNow) ? holderNow.taken_by : null, takeExpiresAt: holds(holderNow) ? new Date(Date.parse(holderNow.taken_at) + TAKE_MS).toISOString() : null };
 }
 
@@ -1847,17 +1846,12 @@ function applydeskCodeSender(domain, portal) {
   return Boolean(portal && within(portal)) || APPLYDESK_CODE_HOSTS.some(within);
 }
 
-// The newest fresh code in the customer's job mailbox, or null. A handful of Gmail calls: one list (5 results) and the messages. For somebody who
-// looks again and again (applydeskCloudCode): the account they have already, and seen: the emails looked at before, which are not opened twice.
-async function applydeskCodeFromMail(env, candidateId, portal, { since = Date.now() - APPLYDESK_CODE_MAIL_MINUTES * 60000, account = null, seen = new Set() } = {}) {
-  account ||= await jobMailboxAccess(env, candidateId);
-  if (!account) return null;
-  const hosts = [...new Set([portal, ...APPLYDESK_CODE_HOSTS].filter(Boolean))];
-  const params = new URLSearchParams({ q: '-in:sent after:' + Math.floor(since / 1000) + ' subject:(code OR verification OR passcode OR "one-time") {' + hosts.map((host) => 'from:' + host).join(' ') + '}',
-    maxResults: String(APPLYDESK_CODE_MAIL_RESULTS) });
-  const found = await jobMailCall(env, candidateId, account, 'messages?' + params);
-  const messages = [];
-  for (const stub of (found.messages || []).slice(0, APPLYDESK_CODE_MAIL_RESULTS)) {
+// The fresh emails of senders that are proven (DMARC) and trusted, newest first: their headers and first words, and nothing else of them. One list and the
+// messages. seen: the emails looked at before, which are not opened twice.
+async function applydeskProvenMails(env, candidateId, account, { query, most, since, trusted, seen = new Set() }) {
+  const found = await jobMailCall(env, candidateId, account, 'messages?' + new URLSearchParams({ q: '-in:sent after:' + Math.floor(since / 1000) + query, maxResults: String(most) }));
+  const mails = [];
+  for (const stub of (found.messages || []).slice(0, most)) {
     if (!/^[\w-]{3,200}$/.test(stub.id || '') || seen.has(stub.id)) continue;
     const message = await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(stub.id) + '?' + jobMessageMetadata());
     seen.add(stub.id);
@@ -1867,12 +1861,23 @@ async function applydeskCodeFromMail(env, candidateId, portal, { since = Date.no
     const millis = Number(message.internalDate);
     if (!sender || !jobVerifiedSender(message, sender) || !Number.isSafeInteger(millis) || millis < since || millis > Date.now() + 60000) continue;
     const domain = sender.split('@')[1];
-    if (!applydeskCodeSender(domain, portal)) continue;
-    const code = applydeskExtractCode(jobHeader(message, 'Subject'), message.snippet || '');
-    if (code) messages.push({ code, from: domain, receivedAt: new Date(millis).toISOString(), millis });
+    if (trusted(domain)) mails.push({ message, domain, millis });
   }
-  const best = messages.sort((a, b) => b.millis - a.millis)[0];
-  return best ? { code: best.code, from: best.from, receivedAt: best.receivedAt } : null;
+  return mails.sort((a, b) => b.millis - a.millis);
+}
+// The newest fresh code in the customer's job mailbox, or null. A handful of Gmail calls: one list (5 results) and the messages. For somebody who
+// looks again and again (applydeskCloudCode): the account they have already, and seen.
+async function applydeskCodeFromMail(env, candidateId, portal, { since = Date.now() - APPLYDESK_CODE_MAIL_MINUTES * 60000, account = null, seen = new Set() } = {}) {
+  account ||= await jobMailboxAccess(env, candidateId);
+  if (!account) return null;
+  const hosts = [...new Set([portal, ...APPLYDESK_CODE_HOSTS].filter(Boolean))];
+  const mails = await applydeskProvenMails(env, candidateId, account, { query: ' subject:(code OR verification OR passcode OR "one-time") {' + hosts.map((host) => 'from:' + host).join(' ') + '}', most: APPLYDESK_CODE_MAIL_RESULTS, since, seen,
+    trusted: (domain) => applydeskCodeSender(domain, portal) });
+  for (const { message, domain, millis } of mails) {
+    const code = applydeskExtractCode(jobHeader(message, 'Subject'), message.snippet || '');
+    if (code) return { code, from: domain, receivedAt: new Date(millis).toISOString() };
+  }
+  return null;
 }
 
 // The states in which a log-in code can be read: also while the role waits on the customer for the details of a new account, because

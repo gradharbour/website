@@ -1,5 +1,6 @@
-"""Which AI answers the forms (gradharbour/minds.py): GPT, Grok, Gemini or a model on this computer, with a stand-in that speaks their language. No real
-key, no internet. The check of the answers is the real one (form_answers.py).
+"""Which AI answers the forms (gradharbour/minds.py): GPT, Grok, Gemini or a model on this computer, with a stand-in that speaks their language, and ChatGPT
+through a stand-in for OpenAI's program (tests/gradharbour/codex.py). No real key, no real log-in, no internet. The check of the answers is the real one
+(form_answers.py).
 
   python tests/test_gradharbour_minds.py [name of a test ...]
 """
@@ -11,6 +12,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 
@@ -23,6 +25,7 @@ import minds  # noqa: E402
 import pc  # noqa: E402
 
 KEY = "sk-made-up-0123456789"
+CODEX = base.HERE / "gradharbour" / "codex.py"
 GOOD = {"Have you used SQL at work?": ("Yes", "Cleaned customer lists with Python and SQL"), "Which of these tools have you used?": ("Excel\nPower BI", "Wrote the weekly sales report in Excel and Power BI"),
         "Which email marketing tool have you used?": ("Mailchimp", "Sent the monthly newsletter with Mailchimp"), "Do you hold a master's degree?": ("Yes", "MSc Business Analytics, Fictional University, 2022"),
         "Which programming language did you use to clean data?": ("Python", "Cleaned customer lists with Python and SQL"), "Have you used Python at work?": ("Yes", "Cleaned customer lists with Python and SQL")}
@@ -181,7 +184,7 @@ class Other(unittest.TestCase):
         here.practice = False
         here.choice.use("local", "llama3.3", 11434)
         self.assertIsInstance(here.talk(), minds.Mind)
-        self.assertEqual([k for k, v in minds.MINDS.items() if v["customers"]], ["claude", "local"])
+        self.assertEqual({k: v["customers"] for k, v in minds.MINDS.items() if v["customers"]}, {"claude": True, "chatgpt": "listed", "local": True})
 
     def test_trouble_is_said_in_plain_words_and_the_key_goes_nowhere_else(self):
         """trouble is said in plain words and the key goes nowhere else"""
@@ -194,6 +197,148 @@ class Other(unittest.TestCase):
             self.assertNotIn("Eva", str(e.exception))
         self.assertNotIn("/somewhere-else", [path for path, _, _ in self.heard])
         self.assertIsNone(w.computer.trying)
+
+    def test_chatgpt_passes_the_test_and_answers_for_whom_it_may(self):
+        """ChatGPT with the log-in of this computer: tested like the others, for made-up customers and for those whom an owner switched it on for"""
+        says = codex(self, answers="".join(f"[{n}]\nAnswer: {a}\nProof: {b}\n" for n, (a, b) in enumerate([GOOD.get(q[0], ("Unknown", "")) for q in minds.QUESTIONS], 1)))
+        full, w = says.last, self.window()
+        says(**{**full, "in": False})
+        with self.assertRaisesRegex(desk.Busy, "codex login"):
+            w.do("minds", {"what": "look", "kind": "chatgpt"})
+        minds.SEEN.clear()
+        says(**full)
+        said = w.do("minds", {"what": "look", "kind": "chatgpt"})
+        self.assertEqual((len(said["models"]), said["known"]), (1, True))
+        self.assertTrue(w.do("minds", {"what": "try", "kind": "chatgpt", "model": said["models"][0]})["passed"])
+        self.assertEqual((w.state()["mind"]["kind"], w.state()["mind"]["right"]), ("chatgpt", 8))
+        says("limit7200", **full)
+        with self.assertRaisesRegex(desk.Busy, "ChatGPT's limit is reached"):
+            w.do("minds", {"what": "try", "kind": "chatgpt", "model": said["models"][0]})       # nobody else sits the test for it
+        here = desk.Here()
+        here.claude = ["no-such-program"]
+        self.assertEqual(here.talk(gpt=True).who, "chatgpt")
+        with self.assertRaisesRegex(pc.Failed, "ChatGPT is not switched on for this customer"):
+            here.talk()
+        here.practice = True
+        self.assertEqual(here.talk().who, "chatgpt")
+
+
+def heard(path):
+    """What a stand-in was given, in the order of time. Each of its processes writes a file of its own (gradharbour/says.py): talk says which one it was."""
+    return sorted(({"talk": one.name, **json.loads(x)} for one in path.parent.glob(path.name + ".*") for x in one.read_text(encoding="utf-8").splitlines()), key=lambda x: x["at"])
+
+
+def codex(test, *how, **more):
+    """tests/gradharbour/codex.py instead of the real program. Returns the function that says how it answers from now on; its .heard() is what it was given."""
+    folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    test.addCleanup(folder.cleanup)
+    plan, given = pathlib.Path(folder.name, "codex.json"), pathlib.Path(folder.name, "heard.txt")
+
+    def says(*how, **more):
+        says.last = more
+        plan.write_text(json.dumps({"heard": str(given), "next": list(how), **more}), encoding="utf-8")
+    says.heard = lambda: heard(given)
+    says.folder = pathlib.Path(folder.name)
+    says(*how, **more)
+    minds.SEEN.clear()
+    test.addCleanup(minds.SEEN.clear)
+    for patch in (unittest.mock.patch.dict(os.environ, {"FAKE_CODEX": str(plan)}), unittest.mock.patch.object(minds, "find_codex", lambda: [sys.executable, str(CODEX)]), unittest.mock.patch.object(pc, "OVERLOAD", (0.01,))):
+        patch.start()
+        test.addCleanup(patch.stop)
+    return says
+
+
+class Codex(unittest.TestCase):
+    """ChatGPT with a person's own log-in, through OpenAI's program."""
+
+    def talk(self, stop=lambda: None):
+        return minds.ChatGPT(self.says.folder / "empty", stop)
+
+    def trouble(self, *how, **more):
+        self.says = codex(self, *how, **more)
+        with self.assertRaises(pc.Trouble) as got, self.talk() as talk:
+            talk.ask("PAGE part === CV ===")
+        return got.exception
+
+    def test_a_conversation(self):
+        """a conversation: no tool, no key of ours, nothing on this computer, and everything said before is given again"""
+        self.says = codex(self)
+        with unittest.mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-no", "CODEX_API_KEY": "sk-no", "GRADHARBOUR_AGENT_KEY": "gha_no", "CLAUDE_CODE_OAUTH_TOKEN": "no", "CODEX_HOME": "/there"}), self.talk() as talk:
+            self.assertEqual(talk.ask("Caf\u00e9 \u2019 PAGE ONE part === CV ==="), "=== CV ===\n# CV\n=== END ===", "the last thing it says is the answer")
+            self.assertIn("SCORE: 4.4/5", talk.ask("PAGE TWO part === EVALUATION ==="))
+        one, two = self.says.heard()
+        self.assertEqual(one["text"], "Caf\u00e9 \u2019 PAGE ONE part === CV ===")
+        self.assertRegex(two["text"], r"(?s)PAGE ONE.*# CV.*PAGE TWO")
+        self.assertEqual((one["folder"], one["env"]), ([], ["CODEX_HOME"]))
+        args = one["args"]
+        for name in ("shell_tool", "unified_exec", "code_mode_host", "multi_agent", "browser_use", "computer_use", "plugins", "apps", "hooks"):
+            self.assertIn(name, [b for a, b in zip(args, args[1:]) if a == "--disable"])
+        for word in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--strict-config", "read-only", "web_search=disabled"):
+            self.assertIn(word, args)
+        self.assertNotIn("PAGE", " ".join(args), "what stands in the command every program here can read")
+        self.assertEqual([p for p in self.says.folder.rglob("*") if p.is_file() and not p.name.startswith(("codex.json", "heard.txt"))], [])
+
+    def test_the_limit(self):
+        """the limit: until when, as it says it. Without a time: half an hour"""
+        for how, seconds in (("limit7200", 7200), (f"limit{20 * pc.DAY}", 20 * pc.DAY), ("limit", 1800)):
+            with self.subTest(how):
+                e = self.trouble(how)
+                self.assertIsInstance(e, pc.Rests)
+                self.assertEqual(e.code, "gpt-limit")
+                self.assertAlmostEqual(e.until, time.time() + seconds, delta=3700 if seconds > pc.DAY else 70)
+
+    def test_logged_out_or_too_busy(self):
+        """a log-in that ended, too many at once, a program that does not know our settings"""
+        e = self.trouble("out")
+        self.assertEqual((type(e), e.code), (pc.Rests, "gpt-signed-out"))
+        e = self.trouble("busy", "busy")
+        self.assertEqual((type(e), e.code, len(self.says.heard())), (pc.Rests, "other", 2))
+        self.assertIn("too busy", str(e))
+        e = self.trouble("old")
+        self.assertIsInstance(e, pc.Rests)
+        self.assertIn("npm install -g @openai/codex", str(e))
+        self.says = codex(self, "busy")
+        with self.talk() as talk:
+            self.assertIn("# CV", talk.ask("PAGE part === CV ==="), "the second try is good")
+        self.says = codex(self, "off")
+        with self.talk() as talk, self.assertRaisesRegex(pc.Failed, "ChatGPT"):
+            talk.ask("PAGE part === CV ===")
+
+    def test_a_tool_is_refused(self):
+        """an answer that came with a command or a helper is not used, and nobody goes on"""
+        for how in ("tool", "helper"):
+            with self.subTest(how):
+                e = self.trouble(how)
+                self.assertNotIsInstance(e, pc.Rests)
+                self.assertIn("must not have", str(e))
+
+    def test_it_stops_at_once(self):
+        """whoever stops this computer or closes the form does not wait for the answer, and the program ends with it"""
+        self.says = codex(self, "hang")
+        began = time.monotonic()
+
+        def stop():
+            if time.monotonic() - began > 1:
+                raise pc.Failed("stopped")
+        with self.talk(stop) as talk, self.assertRaisesRegex(pc.Failed, "stopped"):
+            talk.ask("PAGE part === CV ===")
+        time.sleep(3.5)
+        self.assertFalse((self.says.folder / "late.txt").exists())
+
+    def test_who_is_signed_in(self):
+        """who is signed in costs nothing, is kept for a minute and never fails"""
+        says = codex(self)
+        self.assertEqual(minds.signed(["no-such-program"]), {"claude": "missing", "chatgpt": "on"})
+        says(**{"in": False})
+        self.assertEqual(minds.signed(["no-such-program"])["chatgpt"], "on", "asked a moment ago")
+        for logged_in, said in ((False, "out"), ("key", "out"), (True, "on")):
+            minds.SEEN.clear()
+            says(**{"in": logged_in})
+            self.assertEqual(minds.signed(["no-such-program"])["chatgpt"], said, logged_in)
+        with unittest.mock.patch.object(minds, "find_codex", lambda: None):
+            self.assertEqual(minds.signed(["no-such-program"])["chatgpt"], "missing")
+        with unittest.mock.patch.object(minds, "find_codex", lambda: [sys.executable, "-c", "print('?')"]), unittest.mock.patch.object(pc, "find_claude", lambda: [sys.executable, "-c", "print('?')"]):
+            self.assertEqual(minds.signed(), {"claude": "on", "chatgpt": "on"}, "it ended well: the first question tells the rest")
 
 
 if __name__ == "__main__":

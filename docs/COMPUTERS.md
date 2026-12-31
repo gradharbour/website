@@ -1,6 +1,6 @@
 # Computers of the team
 
-A teammate adds their own computer once. While it is on, it finds roles and writes CVs for the customers by itself, with the Claude account of
+A teammate adds their own computer once. While it is on, it finds roles and writes CVs for the customers by itself, with the Claude or ChatGPT account of
 that person. Ten computers work beside each other: none takes a customer that another one works for. A person still decides on every role and
 presses Submit.
 
@@ -16,7 +16,7 @@ presses Submit.
 reason. A computer that stopped half-way also stands in the list, so nobody has to look at that screen. The steps are `COMPUTER_STEPS` in
 `server/computers.mjs`. They are kept with the line and go 90 days after it.
 
-Finding jobs and writing CVs is Claude's work today. What a form asks can be answered by any AI, also one on the computer itself: [APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#any-ai).
+Claude writes the CVs, or ChatGPT: [Which AI works](#which-ai-works). What a form asks can be answered by any AI, also one on the computer itself: [APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#any-ai).
 
 The line is always for the person who made it. An owner's computer begins at once. The computer of an admin waits until an owner presses **Allow** in the
 same panel, for 7 days at most; the owners also see it under the alerts. Only owners and admins have computers. Ten lines a day for each person.
@@ -25,13 +25,38 @@ same panel, for 7 days at most; the owners also see it under the alerts. Only ow
 With a personal plan, "Help improve Claude" has to be off at claude.ai/settings/data-privacy-controls: the program asks for that and does not go on
 without a yes.
 
+## Which AI works
+
+Whichever of the two is logged in on the computer, Claude first. When one reaches its limit or its log-in ends, the other one goes on with the same customer from the page where the first one stopped.
+
+| | Claude | ChatGPT |
+| --- | --- | --- |
+| How it comes on the computer | The line installs it | `npm install -g @openai/codex` (it needs Node.js). Tried with codex-cli 0.169.0 |
+| Log in | `claude auth login` | `codex login`, with your own ChatGPT account. No key: a log-in with one does not count |
+| For whom | Every customer | Only customers whom an owner switched on, one by one. That waits until the privacy notice names OpenAI and a founder says yes in writing |
+| Before the first customer | "Help improve Claude" off (above) | "Improve the model for everyone" off, in ChatGPT > Settings > Data controls. It counts for Codex too, and in a personal plan it is on from the start. The program can't see it |
+
+- **Neither can write:** the panel names both reasons, and the orders go back to the other computers. The work goes on by itself at the end of the first limit, or within two minutes after a log-in.
+- **Only ChatGPT can write:** customers without the switch wait for Claude, and the others go on. An order for one of them ends with that reason.
+- ChatGPT has no hands here either ([On the computer](#on-the-computer)): an answer that came with a tool is thrown away, and the work stops. Codex keeps nothing of a conversation on the computer.
+
+## Several customers at the same time
+
+One when less than 1.5 GB of memory is free, two below 4 GB, else three, and never more than **Control** allows at once. The computer looks when a customer begins. Each of them has a folder of its own, a
+conversation of its own with the AI, and programs that read only this one customer (`GRADHARBOUR_ONLY`). LibreOffice and the lists of the job boards work for one after the other.
+
+**Run now** begins beside the others with the next look, within two minutes, when a place is free. **Pause**, `stop` and a limit end all of them: what is ready is sent, and the customers go back. A fault with one customer lets only that one wait.
+
+`now.json` in the folder of the program says what is done at this moment, for the app on the same computer: a line for each customer, with their ID and never a name. The file `wake` beside it is **Start**: the
+computer looks at once.
+
 ## The email with the steps
 
 The person of a computer gets it by email, from noreply@, in three cases. It holds no line and no key: they sign in and make their own line.
 
 - **The first time:** when an owner gives somebody Admin access. **Email the steps** in the same panel sends it to anybody who may have a computer and has none.
 - **Not connected:** no sign for 24 hours, Saturday and Sunday left out. One email for each time it is lost, between 8 and 20 o'clock in Ireland. A paused computer sends none.
-- **Needs you:** something stops it for half an hour that only the person there can put right. Claude's limit is none of that: it ends by itself.
+- **Needs you:** something stops it for half an hour that only the person there can put right. A limit of Claude or ChatGPT is none of that: it ends by itself.
 
 `computerMails` in `server/computers.mjs`, run by the 5-minute job. **Email the steps** at a computer that is off sends it now.
 
@@ -42,7 +67,7 @@ The person of a computer gets it by email, from noreply@, in three cases. It hol
 | On | It waits for work, and says when it looks again |
 | At work | For which customer, and what it does |
 | Needs you | Something stops it, in one sentence |
-| Waits for Claude | The limit of that Claude account is reached. Nothing to do: the panel says when it goes on |
+| Waits for Claude, Waits for ChatGPT | The limit of that account is reached, and the other AI can't work there either. Nothing to do: the panel says when it goes on |
 | Off | No sign for 5 minutes. Its orders go back to the others after 15 minutes |
 | Paused | Somebody paused it here |
 
@@ -68,8 +93,8 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 | `open` | The ApplyJet window: a browser for each customer that stays signed in ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)). `open --practice` with made-up customers |
 | `start`, `stop` | Work, and with the computer from now on; no more work until `start` |
 | `status` | What it does, and what is wrong |
-| `pause`, `resume` | No new work, and on again |
-| `test` | Asks Claude about a made-up advert |
+| `pause`, `resume` | No more work, and on again |
+| `test` | Asks the AI about a made-up advert |
 | `update` | The newest program now. Otherwise it comes by itself |
 | `remove` | Sends what is ready, then takes everything of GradHarbour off the computer |
 
@@ -77,9 +102,9 @@ It starts when the person logs in (Windows: an entry in the start-up list; Mac: 
 still runs. The work of the day has no window; the ApplyJet window is opened by a person. The day's work begins only while the
 computer is awake, and keeps it awake for the customer it is working on. The window keeps it awake while a form is under way.
 
-**Claude has no hands here.** It gets text and answers with text. It starts without tools, connectors and skills, in an empty folder, and the program checks
-that before it sends anything about a customer. So an advert that tells it to do something can do nothing. The program itself writes the files, runs the
-checks (`run.py check`) and sends the CV.
+**The AI has no hands here.** It gets text and answers with text. Claude starts without tools, connectors and skills, in an empty folder, and the program checks
+that before it sends anything about a customer. ChatGPT starts the same way, in a sandbox that can only read (`OFF` and `SET` in `minds.py`). So an advert that tells it to do something can do nothing.
+The program itself writes the files, runs the checks (`run.py check`) and sends the CV.
 
 **Nothing of a customer stays, their browser aside.** When a person signed in for a customer in the ApplyJet window, that browser stays until the customer is off the list for 14 days, or until somebody deletes it there. Everything else goes: their folder is deleted when their work is sent, and always when the program starts. A paper that could not be sent waits
 24 hours at most. The log and `state.json` name no customer. The key stands beside the other keys in the home folder, readable by that person only.
@@ -106,6 +131,7 @@ activity log has the person's name, with the computer in the details.
 | CVs | `GET cvs/:id`, with `/words`, `/layout`, `/word`, `/letter.docx` and `/letter.pdf`, `POST cvs/:id/files/html`, `/pdf` and `/word` (a file in the layout that is sent), `GET candidates/:id/cv/:id` (the PDF) |
 | LinkedIn | `GET` and `PUT candidates/:id/linkedin`, and all below `linkedin/` |
 | Emails to HR | `GET outreach`, with `/numbers`, `/people`, `/mails` and `/answers`, `GET` and `DELETE outreach/rounds/:id`, `POST outreach/rounds`, `POST outreach/rounds/:id/plan`, `/start`, `/stop` and `/go`, `POST outreach/mails`, `PATCH outreach/mails/:id`, `POST outreach/answers/:id`, `GET` and `PUT outreach/customers/:id`, `POST outreach/customers/:id/go-on`, `POST outreach/stop-all` |
+| Passwords | `GET` and `PUT candidates/:id/vault`, `POST candidates/:id/vault/reveal`, `GET` and `PUT candidates/:id/portal-accounts`, `DELETE candidates/:id/portal-accounts/:id` and `POST` with `/reveal` and `/attention`, `GET candidates/:id/connections`, `GET` and `POST candidates/:id/connect-email` ([PASSWORDS.md](PASSWORDS.md)) |
 | Two switches of an owner | `GET applydesk/settings`, `PUT applydesk/window` (real forms), `PUT applydesk/gpt` (confirmed facts may also go to OpenAI), one customer at a time |
 
 Everything else is a 404 and stays in Operations with the person's own log-in: who is on the team and what they may do, computers and keys, what a customer has bought, deleting, the list of people
@@ -117,18 +143,18 @@ The list is `APP_PERSON_MAY` in `server/app-person.mjs`. `server/check-app-perso
 
 | The panel or the window says | Do this |
 | --- | --- |
-| Claude is not logged in | On that computer run `claude auth login` |
-| Claude's limit is reached | Nothing. The order went back to the others, and the computer goes on when the limit ends |
+| Claude or ChatGPT is not logged in | On that computer run `claude auth login`, or `codex login`. One of them is enough |
+| A limit is reached | Nothing. The order went back to the others, and the computer goes on when the limit ends, or as soon as the other AI is logged in |
 | Claude or LibreOffice is missing | Paste a new line, it installs what is missing |
 | The line was used or is too old | Make a new one. Half a setup goes on where it stopped |
 | The new version did not start | Nothing. The old one goes on, and the next version is tried |
-| An advert is marked as not readable | Claude gave no usable answer three times. A person reads the advert, the other roles went on |
+| An advert is marked as not readable | The AI gave no usable answer three times. A person reads the advert, the other roles went on |
 | Off, but the computer is on | `gradharbour status`, then `gradharbour start` |
 
 ## How it gets a new version
 
 `server/pack-computers.mjs` packs the files of `applyjet/` that Git knows into one zip with every build. Each beat answers with its version. A computer
-that has an older one finishes its customer, takes the zip with its key, checks the SHA-256, lets the new program send one
+that has an older one finishes the customers it works for, takes the zip with its key, checks the SHA-256, lets the new program send one
 real sign of life and only then uses it. One that did not arrive whole is loaded again after six hours. The old one stays
 beside it until then. So a release of the website is a release of the program.
 

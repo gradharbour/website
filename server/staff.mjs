@@ -94,6 +94,9 @@ function staffNeed(pathname, method) {
   // the handler decides (owner, admin, or a live take on the customer).
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'tasks';
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
+  // What is decided about new accounts on career pages, in the same file. Its two switches need an owner, which the handler asks; its reveal follows the rule of the accounts.
+  if (/^\/api\/staff\/candidates\/[^/]+\/vault\/reveal$/.test(pathname)) return 'tasks';
+  if (/^\/api\/staff\/candidates\/[^/]+\/vault$/.test(pathname)) return 'ops';
   // Connections panel, needs-attention marks and collect-login links (applydesk-connections.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/attention$/.test(pathname)) return 'ops';
   if (/^\/api\/staff\/candidates\/[^/]+\/(?:connections|collect-links(?:\/[^/]+)?)$/.test(pathname)) return 'ops';

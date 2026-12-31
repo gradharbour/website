@@ -12,6 +12,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The checks are shared out over three computers: together they take more than a quarter of an hour, so about seven minutes.
+    strategy:
+      fail-fast: false # each part says everything that is wrong in it
+      matrix:
+        part: ['1/3', '2/3', '3/3']
     steps:
       # Actions are pinned to exact commits, so a moved tag can not change what runs here. Dependabot proposes updates.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,6 +28,7 @@ jobs:
           node-version-file: .nvmrc
       # Finds a name that does not exist, a value nobody uses and the like in seconds, so a careless line is refused before the long part.
       - name: Read the code for mistakes
+        if: matrix.part == '1/3'
         run: sh scripts/check-code.sh .
       # The two checks of the ApplyJet window start its real program, which needs these packages (a team computer gets them when it installs).
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -33,6 +39,7 @@ jobs:
       # check runs without a line here. Two at a time, with the slowest browser check beside them: one at a time took ten minutes.
       - name: Build and verify the Worker
         env:
+          PART: ${{ matrix.part }}
           JOBS: 3
           TAIL: 200
         run: sh scripts/run-checks.sh .

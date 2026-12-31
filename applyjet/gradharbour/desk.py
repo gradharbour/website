@@ -1,7 +1,7 @@
 """desk.py: the ApplyJet app on a computer of the team. In plain words: APPLYJET-APP.md and APPLYJET-WINDOW.md in the docs of the website.
 
   gradharbour open               every customer of GradHarbour with all their services, and the forms that this computer fills in
-  gradharbour open --practice    the same with three made-up customers and twelve made-up employers. No real customer and no real employer.
+  gradharbour open --practice    the same with three made-up customers and fifteen made-up employers. No real customer and no real employer.
                                  On a computer that is connected, Operations shows these forms as practice (server/window-link.mjs)
 
 Every customer has two browsers of their own, each in a folder of its own, so any number of LinkedIn, Indeed or Gmail accounts stay signed in beside each other and
@@ -14,7 +14,8 @@ none can see another:
 
 The app is a page of this program (window/), served to this computer alone, and most of it is the website's own (dist/staff-app.js, packed by server/pack-computers.mjs).
 What it asks of GradHarbour goes through this program with the computer's key, in the name of the person of this computer (server/app-person.mjs). The code that fills
-in a form is the website's too (window/engine.js). It never solves a CAPTCHA and never presses Submit: a person does.
+in a form is the website's too (window/engine.js). It types a password only into the log-in of a career page, and only while an owner has that switched on for the customer (window/enter.js).
+It never solves a CAPTCHA and never presses Submit: a person does.
 desk.json never names a customer. Only the standard library is used.
 """
 import argparse
@@ -38,6 +39,7 @@ import webbrowser
 
 import minds
 import pc
+import practice_accounts
 import screen
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window"
@@ -50,7 +52,8 @@ BY_HAND = re.compile(r"(?:^|\.)(?:linkedin|indeed|glassdoor)\.[a-z.]{2,6}$")
 SITES = [{"key": "linkedin", "label": "LinkedIn", "url": "https://www.linkedin.com/jobs/", "board": True}, {"key": "indeed", "label": "Indeed", "url": "https://ie.indeed.com/", "board": True},
          {"key": "job-email", "label": "Gmail", "url": "https://mail.google.com/"}, {"key": "glassdoor", "label": "Glassdoor", "url": "https://www.glassdoor.ie/", "board": True},
          {"key": "irishjobs", "label": "IrishJobs", "url": "https://www.irishjobs.ie/"}, {"key": "jobs-ie", "label": "Jobs.ie", "url": "https://www.jobs.ie/"}]
-CODES = {"everleigh": "482913", "fennimore": "730164"}          # what the made-up employers email
+CODES = {"everleigh": "482913", "fennimore": "730164", "merrowdale": "615208", "osprey-quay": "094731"}          # what the made-up employers email
+DOORS = {"login": ("login", "want"), "said": ("login/said", "how"), "code": ("code", "since")}         # what the window asks about an account -> the address at GradHarbour, and the word that goes along
 PROMPTS = {"advert": "Reading an advert", "cv": "CV", "letter": "Letter", "words": "Human wording", "form": "Answers in forms"}
 USES = ("hand", "work")                                         # the two browsers of a customer
 # At work a browser starts without a window, and without what nobody needs there: half the memory. Its pages go on at full speed though nobody sees them.
@@ -113,9 +116,11 @@ class Here(pc.Computer):
         if time.monotonic() > self.end:                          # somebody sits at the form: better a question to them than a long wait
             raise pc.Failed("Claude is busy")
 
-    def talk(self):
-        """The AI that this computer uses for the forms (minds.py)."""
+    def talk(self, gpt=False):
+        """The AI that this computer uses for the forms (minds.py). Claude and ChatGPT stand in for each other. gpt: ChatGPT may read about this customer."""
         d = self.trying or self.choice.now()
+        if not self.trying and d["kind"] in pc.WHY:
+            return super().talk(gpt or self.practice, d["kind"])
         if not self.practice and not self.trying and not minds.MINDS[d["kind"]]["customers"]:
             raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} works with made-up customers only. Choose Claude, or a model on this computer")
         return minds.talk(self, self.choice, d) or super().talk()
@@ -417,6 +422,7 @@ class Practice:
         self.tell, self.sent, self.seen = tell, [], []
         data = json.loads((PAGE / "people.json").read_text(encoding="utf-8"))
         self.people, self.employers = data["people"], data["employers"]
+        self.accounts = practice_accounts.Accounts(self.people, CODES)
         self.files = {p.name: p.read_bytes() for p in (PAGE / "practice").iterdir()}
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.port = self.server.server_address[1]
@@ -457,7 +463,11 @@ class Practice:
                     said = urllib.parse.parse_qs(body.decode()).get("email", [""])[0][:80]
                     who = said if re.fullmatch(r"[\w.+-]+@example\.com", said) else ""
                     return self.give(303, b"", more={"Location": "/", "Set-Cookie": f"who={who}; Max-Age={30 * pc.DAY if who else 0}; HttpOnly; SameSite=Lax; Path=/"})
+                status = practice.accounts.site(name, path, body)
+                if status:
+                    return self.give(status, b"")
                 if path == "/send" and name in CODES:
+                    practice.accounts.mails[name] = time.time()
                     practice.tell({"t": "mail", "company": name.capitalize(), "code": CODES[name]})
                     return self.give(204, b"")
                 if path == "/code":
@@ -645,7 +655,7 @@ class Desk:
                 got = self.roster
                 said = self.roles()
                 ready, first = {p["id"]: p["roles"] for p in said["people"]}, {p["id"]: p for p in said.get("next") or []}
-                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], []), "next": first.get(p["candidateId"])} for p in got]
+                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], []), "next": first.get(p["candidateId"]), "gpt": p.get("gpt") is True} for p in got]
                 self.trouble = None
                 self.shelf.sweep({short(p["id"]) for p in self.people})
             except (pc.Away, pc.Gone) as e:                      # the browsers open all the same, for whoever was on the list a moment ago
@@ -818,9 +828,28 @@ class Desk:
             return self.minds(d)
         elif what == "link":
             return self.link(d)
+        elif what in DOORS:
+            return self.door(what, who, d)
         else:
             raise Busy("Nothing here has this name.")
         return {"ok": True}
+
+    def door(self, what, who, d):
+        """The way into a form behind a log-in (window/enter.js): the account of a career page, what became of it, and the code or link that the page emailed. GradHarbour
+        decides whether there is one, for this role and this page. The answer goes to the window and nowhere else: nothing of it is kept, written down or shown here."""
+        role, (path, word) = self.part(who, d.get("role"))["id"], DOORS[what]
+        ask = {"url": str(d.get("url") or "")[:500], word: str(d.get(word) or "")[:40]}
+        for rest in (3, 0):
+            try:
+                return self.practice.accounts.answer(what, who, ask) if self.practice else self.computer.call("POST", f"/api/agent/window/roles/{urllib.parse.quote(role, safe='')}/{path}", ask)
+            except practice_accounts.No as e:
+                raise Busy(str(e)) from None
+            except pc.Away as e:                                 # GradHarbour, or the mailbox behind it, does not answer just now
+                if what == "code":
+                    return {"none": True, "why": str(e)}         # the window asks again in a few seconds
+                if what == "said" or not rest:                   # told once only: the same refusal twice would be one too many
+                    raise Busy(str(e)) from None
+                time.sleep(rest)
 
     def role(self, who, role):
         """What goes into the form of one role: of a made-up customer from this program, of a real one from GradHarbour, which gives it only while an owner has it switched on."""
@@ -844,7 +873,7 @@ class Desk:
         """The open questions of a form, answered from the facts by the AI and checked (form_answers.py). What no fact proves is left for a person."""
         role = self.part(who, d.get("role"))
         page = self.papers.get((who, role["id"]), {}) if not self.practice else {"facts": next(x for x in self.practice.people if x["id"] == who)["facts"]}
-        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or [], "rules": page.get("rules")}
+        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or [], "rules": page.get("rules"), "gpt": self.person(who).get("gpt")}
         if not ask["facts"].strip():
             return {"answers": [], "why": "The facts of this customer are not confirmed yet."}
         with self.asking:

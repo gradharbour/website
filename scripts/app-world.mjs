@@ -28,6 +28,27 @@ export const PEOPLE = [
   { id: 'liam', name: 'Liam Sample', services: ['application-support'], running: 0, paused: 5, cap: 12, facts: 'none', decide: [], fill: 0, sent: [], bare: true },
 ];
 
+// What stands under "Passwords" (docs/PASSWORDS.md): await fillKeys(site) after fillApp. It goes in through the doors of the site, as a person does it, so each of these made-up passwords
+// can be shown and copied.
+export async function fillKeys({ call, add, put, env }) {
+  Object.assign(env, { GRADHARBOUR_GOOGLE_CLIENT_ID: 'made-up', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'made-up', GRADHARBOUR_JOB_MAILBOX_KEY: 'k'.repeat(40) });
+  const save = (id, rest, data) => call(`/api/staff/candidates/${id}/${rest}`, { method: 'PUT', data }), mail = (id) => id + '.jobs@example.net';
+  // One of them may have a job email and a connected mailbox already, for the emails of employers (fillApp).
+  const once = (table, record) => { put(`DELETE FROM ${table} WHERE candidate_id = ?`, record.candidate_id); add(table, record); };
+  for (const id of ['conor', 'sean', 'maria']) once('customer_addresses', { candidate_id: id, jobs_email: mail(id), jobs_at: iso(-30), jobs_by: 'customer' });
+  once('job_mailboxes', { candidate_id: 'conor', address: mail('conor'), encrypted_token: 'made-up', connected_at: iso(-29) });
+  await save('conor', 'vault', { version: 0, password: 'Lantern-47-boats', signsIn: true, acceptsTerms: true });
+  await save('sean', 'vault', { version: 0, way: 'own', signsIn: true });
+  // where, then how it is doing: made by the computer (days ago), used, refused with a reason
+  for (const [id, where, { made, used, wrong, loginEmail = mail(id) } = {}] of [
+    ['conor', { page: 'https://careers.aldermoor.example/login' }, { made: 6, used: 0.05 }], ['conor', { page: 'https://northlight.wd3.myworkdayjobs.com/en-US/careers/login' }, { made: 3, used: 1.2 }],
+    ['conor', { page: 'https://jobs.brindlewick.example/' }, { made: 9, wrong: 'The site refused this password two times' }], ['conor', { page: 'https://apply.dunmarrow.example/sign-in' }],
+    ['conor', { site: 'gmail' }], ['conor', { site: 'linkedin' }, { loginEmail: 'conor.own@example.org' }], ['sean', { page: 'https://careers.kestrelbay.example/' }, { made: 1, used: 0.4 }]]) {
+    const { account } = await save(id, 'portal-accounts', { ...where, loginEmail, password: 'Made-up-7-words' });
+    put('UPDATE applydesk_portal_accounts SET created_at = ?1, updated_at = ?1, made_at = ?2, used_at = ?3, status = ?4, attention_reason = ?5, attention_at = ?6 WHERE id = ?7', iso(-(made || 12)), made ? iso(-made) : null, used ? iso(-used) : null, wrong ? 'needs-attention' : 'connected', wrong || null, wrong ? iso(-1) : null, account.id);
+  }
+}
+
 // A CV as a file that a page can draw: one sheet, plain words.
 export function paper(lines) {
   const safe = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\x20-\x7e]/g, '-').replace(/[\\()]/g, '\\$&');

@@ -191,6 +191,11 @@ assert.deepEqual([(await row('owner-desk-pc')).problem.stops, (await row('owner-
 await beat(key1); // an older tool says nothing about problems, and nothing changes
 assert((await row('owner-desk-pc')).problem);
 await agent('beat', key1, { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', problem: { code: 'nonsense' } } }, 422);
+// ChatGPT writes too: its codes stop a computer like Claude's, and the computer's own sentence says which of the two can not go on.
+const both = 'Claude’s limit is reached, and nobody is logged in to ChatGPT (codex login)', stood = async (problem) => { await beat(key1, { problem }); const { code, text, stops } = (await row('owner-desk-pc')).problem; return [code, text, stops]; };
+assert.deepEqual(await stood({ code: 'gpt-limit', until: minutes(90) }), ['gpt-limit', 'ChatGPT’s limit is reached', true]);
+assert.deepEqual(await stood({ code: 'gpt-signed-out' }), ['gpt-signed-out', 'ChatGPT is not logged in on this computer: run codex login there', true]);
+assert.deepEqual(await stood({ ...limit, text: both }), ['claude-limit', both, true]);
 await beat(key1, { problem: null });
 assert.equal((await row('owner-desk-pc')).problem, null);
 await call(LIST + '/owner-desk-pc', { method: 'PATCH', headers: other, data: { works: 'paused' } }, 403);
@@ -299,8 +304,10 @@ assert.equal((await row('mate-macbook-von-mate', other)).may, false);
   assert.equal((await tick('2026-11-03T10:00:00.000Z')).length, 1);
   // Something there needs the person.
   put("DELETE FROM automation_state WHERE key LIKE 'computer-mail:%'");
-  stands(day, { code: 'claude-limit', at: before(2) });
-  assert.equal((await tick()).length, 0, 'a limit ends by itself');
+  for (const code of ['claude-limit', 'gpt-limit']) {
+    stands(day, { code, at: before(2) });
+    assert.equal((await tick()).length, 0, 'a limit ends by itself');
+  }
   stands(day, { code: 'claude-signed-out', at: before(0.2) });
   assert.equal((await tick()).length, 0, 'not at once');
   stands(day, { code: 'claude-signed-out', at: before(1) });

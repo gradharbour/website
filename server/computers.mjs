@@ -24,10 +24,13 @@ const COMPUTER_LINES_A_DAY = 10;
 const COMPUTER_ON_MINUTES = 5; // a computer calls every 1 to 2 minutes
 // The steps of adding a computer, in their order (dist/staff-computers.js has the words). opened: its line was started there. joined: its key counts, or waits for an owner.
 const COMPUTER_STEPS = ['opened', 'python', 'office', 'claude', 'program', 'joined', 'login', 'test'];
-// What can stop a computer, in the words the team reads. The tool sends the code, and a text of its own for "other" and "update".
+// What can stop a computer, in the words the team reads. The tool sends the code, and a text of its own where it knows more: which of the two that write
+// (Claude, ChatGPT) can not go on, and why.
 const COMPUTER_PROBLEMS = { 'claude-missing': 'Claude is not installed on this computer: add the computer once more, with the same steps', 'claude-signed-out': 'Claude is not logged in on this computer: open Claude there and log in',
-  'claude-limit': 'Claude’s limit is reached', 'office-missing': 'LibreOffice is missing on this computer: install it from libreoffice.org', update: 'The new version did not start, the old one goes on', other: 'Something is wrong on this computer' };
+  'claude-limit': 'Claude’s limit is reached', 'gpt-signed-out': 'ChatGPT is not logged in on this computer: run codex login there', 'gpt-limit': 'ChatGPT’s limit is reached',
+  'office-missing': 'LibreOffice is missing on this computer: install it from libreoffice.org', update: 'The new version did not start, the old one goes on', other: 'Something is wrong on this computer' };
 const COMPUTER_GOES_ON = ['update']; // these do not stop the work
+const COMPUTER_LIMITS = ['claude-limit', 'gpt-limit']; // these end by themselves: nobody gets an email
 const COMPUTER_SPENT = 'This line was used already or is older than half an hour. Make a new one in Operations, Team, Computers.';
 let computerFiles = null; // the files of the site, from createWorker (worker.mjs)
 
@@ -46,7 +49,7 @@ function computerProblem(value, at) {
 }
 const computerStopped = (problem, at) => Boolean(problem && !COMPUTER_GOES_ON.includes(problem.code) && !(problem.until && problem.until <= at));
 // One sentence for the page. Times are for the browser, which knows the clock of the person: they stay in until.
-const computerSentence = (problem) => (problem ? (['other', 'update'].includes(problem.code) && problem.text) || COMPUTER_PROBLEMS[problem.code] : null);
+const computerSentence = (problem) => (problem ? problem.text || COMPUTER_PROBLEMS[problem.code] : null);
 
 // Nothing stops the computer k just now. at: SQL for the time.
 const computerFree = (at) => `(k.problem_json IS NULL OR k.problem_json ->> 'code' IN (${COMPUTER_GOES_ON.map((code) => `'${code}'`).join()}) OR k.problem_json ->> 'until' <= ${at})`;
@@ -201,7 +204,7 @@ const computerSteps = (env, email) => `1. On the computer you want to connect, o
 The line is good once and for ${COMPUTER_LINE_MINUTES} minutes. Make it yourself, at that computer, and send it to nobody.` + (isOwnerEmail(env, email) ? '' : ' An owner allows a new computer, then it begins.');
 const computerFirstMail = (env, email) => ['Connect your computer to GradHarbour',
   'Connect your computer once. While it is on, it finds roles, writes CVs and answers forms for our customers by itself. You need a Windows computer or a Mac, and your own Claude account.\n\n' + computerSteps(env, email)];
-const computerWaits = (problem, at) => computerStopped(problem, at) && problem.code !== 'claude-limit'; // that one ends by itself
+const computerWaits = (problem, at) => computerStopped(problem, at) && !COMPUTER_LIMITS.includes(problem.code);
 // What stops it, or else that it is off. The computer's own words stay in Operations.
 function computerLostMail(env, row, at) {
   const problem = jsonOr(row.problem, null), seen = new Date(row.seen), last = `\n\nYou do not use it any more? Press Remove at Operations, Team, Computers: ${automationOrigin(env)}/staff#team`;
@@ -228,7 +231,7 @@ async function computerMails(env, at) {
   if (hour < 8 || hour >= 20) return 0;
   const off = weekday % 6 ? engineLater(at, weekday === 1 ? -4320 : -1440) : '';
   const rows = await all(stmt(env.DB, `SELECT * FROM (SELECT k.name, k.holder, k.label, k.problem_json AS problem, k.last_seen_at AS seenAt, COALESCE(k.last_seen_at, k.created_at) AS seen, a.enabled, a.role, a.access, s.value AS mailed,
-      CASE WHEN COALESCE(k.last_seen_at, k.created_at) < ?1 THEN COALESCE(k.last_seen_at, k.created_at) WHEN k.problem_json ->> 'at' < ?2 AND ${computerFree('?3')} IS NOT TRUE AND k.problem_json ->> 'code' <> 'claude-limit' THEN k.problem_json ->> 'at' END AS since
+      CASE WHEN COALESCE(k.last_seen_at, k.created_at) < ?1 THEN COALESCE(k.last_seen_at, k.created_at) WHEN k.problem_json ->> 'at' < ?2 AND ${computerFree('?3')} IS NOT TRUE AND k.problem_json ->> 'code' NOT IN (${COMPUTER_LIMITS.map((code) => `'${code}'`).join()}) THEN k.problem_json ->> 'at' END AS since
     FROM agent_keys k LEFT JOIN booking_access a ON a.email = k.holder LEFT JOIN automation_state s ON s.key = '${COMPUTER_MAIL}' || k.name
     WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL AND k.works <> 'paused') WHERE since IS NOT NULL AND (mailed IS NULL OR mailed < since) ORDER BY since`, off, engineLater(at, -COMPUTER_STUCK_MINUTES), at));
   const row = rows.find((one) => computerHolderMay(env, one.holder, one));

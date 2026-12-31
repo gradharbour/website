@@ -181,7 +181,8 @@ def beat(link, store, take=5, force=False):
     news = next(filter(None, map(gh.only_one_side, people)), None) if force else None     # a run begins or ends: often enough
     answer = link.call("POST", "/api/agent/beat", {
         **({"settings": news} if news else {}),
-        "schema": "gradharbour.applyjet.beat.v1", "app": version(), "nextRunAt": mark.get("next"), "since": mark.get("since"), "take": take, "orders": ends,
+        "schema": "gradharbour.applyjet.beat.v1", "app": version(), "nextRunAt": mark.get("next"), "since": mark.get("since"), "orders": ends,
+        "take": 0 if os.environ.get("GRADHARBOUR_ONLY") else take,      # in a line of pc.py: that program takes the orders, for all its lines
         "runs": [{"runId": run["id"], "candidateId": who["id"], "email": who["email"], "orderId": next((o["id"] for o in run.get("orders") or [] if o["kind"] in OF_RUN), None),
                   "settingsRev": run.get("rev"), "startedAt": run.get("started"), "step": run.get("step"), "done": len(run.get("ready") or []), "total": run.get("total"),
                   "note": run.get("note"), "steps": run.get("steps") or [], "waits": waits_of(gh, store, cid, run)} for cid, who, run in runs[:8]]}, waits=(), timeout=20)
