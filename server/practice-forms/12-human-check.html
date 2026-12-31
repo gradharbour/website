@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Human check</title>
+<style>
+  body { margin: 0; font: 15px system-ui, sans-serif; color: #1b2430; }
+  button { display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 304px; height: 78px; padding: 0 16px; font: inherit; color: inherit; background: #f9fafb; border: 1px solid #c6ccd5; border-radius: 4px; }
+  button::before { content: ''; box-sizing: border-box; width: 26px; height: 26px; font: 700 18px/24px system-ui, sans-serif; background: #fff; border: 2px solid #8d97a5; border-radius: 4px; }
+  button[aria-checked=true]::before { content: '✓'; color: #fff; background: #1d8a4b; border-color: #1d8a4b; }
+</style></head>
+<body><button type="button" role="checkbox" aria-checked="false" id="human">I am a person</button>
+<script>
+  // The human check of Larkspur Mills, on a site of its own as with the known makers. Only a real press counts: a click that a script makes does nothing.
+  // The page gets an answer that is good for two minutes. After that the box is empty again.
+  const box = document.getElementById('human'), say = (answer) => { box.setAttribute('aria-checked', String(Boolean(answer))); parent.postMessage(answer, '*'); };
+  box.addEventListener('click', (event) => {
+    if (!event.isTrusted || box.getAttribute('aria-checked') === 'true') return;
+    say('practice-' + Date.now()); setTimeout(say, 120000, '');
+  });
+</script></body>
+</html>

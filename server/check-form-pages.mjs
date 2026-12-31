@@ -74,6 +74,32 @@ Object.assign(pages, {
   '/gone': '<!doctype html><title>Careers</title><h1>We couldn’t find this job</h1><p>It may have been filled. Have a look at our other jobs.</p><input type="search" aria-label="Search jobs">',
   '/robots': '<!doctype html><title>Just a moment</title><h1>jobs.example</h1><p>Performing security verification</p><p>This page is displayed while the website verifies you are not a bot.</p>',
 });
+// Human checks as their makers build them (read from their own test boxes on 31 December 2026): a frame that a person sees, and a hidden field beside it that
+// takes the answer. The box stays on the page with its tick. The frame of Turnstile stands where no script of the page finds it.
+const answer = (name) => `<textarea name="${name}" style="display:none"></textarea>`;
+const googles = `<div style="width:304px;height:78px"><div><iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=x" width="304" height="78"></iframe></div>${answer('g-recaptcha-response')}</div>`;
+const CHECKS = {
+  recaptcha: `<div class="g-recaptcha" data-sitekey="x">${googles}</div>`,
+  'recaptcha drawn by a script of the page': `<div id="drawn">${googles}</div>`,
+  hcaptcha: `<div class="h-captcha" data-sitekey="x"><iframe title="Widget containing checkbox for hCaptcha security challenge" src="/captcha/v1/static/hcaptcha.html#frame=checkbox" width="302" height="76"></iframe>${answer('g-recaptcha-response') + answer('h-captcha-response')}</div>`,
+  'turnstile drawn by a script of the page': `<div id="t"><div style="height:69px"><div id="closed"></div><input type="hidden" name="cf-turnstile-response"></div></div>
+    <script>document.getElementById('closed').attachShadow({ mode: 'closed' }).innerHTML = '<iframe width="300" height="65"></iframe>'</script>`,
+};
+// Nothing that a person has to do: the badge of the invisible kind, a Turnstile without a box, a button that Google's own example gives the class, and the words that stand for a hidden badge.
+const UNSEEN = `<div class="grecaptcha-badge" style="position:fixed;right:0;bottom:0;width:256px;height:60px"><iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=x" width="256" height="60"></iframe>${answer('g-recaptcha-response')}</div>
+  <div class="cf-turnstile" data-sitekey="x"><div><div></div><input type="hidden" name="cf-turnstile-response"></div></div><p>This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.</p>`;
+const BOXES = `<label for="h1">First name *</label><input id="h1" name="first" required><label for="h2">Last name *</label><input id="h2" name="last" required><label for="h3">Email *</label><input id="h3" type="email" name="email" required>`;
+const RESUME = '<label for="h4">CV *</label><input id="h4" type="file" name="cv" required>';
+const checked = (inside) => `<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><p>You help our customers on the phone. Before your first day you pass a security check.</p><form method="post" action="/sent">${inside}</form>`;
+// The next step comes only with the answer of the check.
+const steps = (first, second) => checked(`<div id="one">${first}${CHECKS.recaptcha}<button type="button" onclick="if (document.querySelector('[name=g-recaptcha-response]').value) { one.hidden = true; two.hidden = false; }">Next</button></div><div id="two" hidden>${second}<button type="submit">Submit application</button></div>`);
+Object.entries(CHECKS).forEach(([, check], n) => { pages['/check/' + n] = checked(BOXES + RESUME + check + '<button type="submit">Submit application</button>'); });
+Object.assign(pages, {
+  '/check/unseen': checked(BOXES + RESUME + UNSEEN + '<button type="submit" class="g-recaptcha" data-sitekey="x" data-callback="go">Submit application</button>'),
+  '/check/before': steps(BOXES, RESUME + '<label for="h5">City *</label><input id="h5" name="city" required>'),
+  '/check/between': steps(BOXES + RESUME, '<label for="h5">City *</label><input id="h5" name="city" required><label for="h6">Phone *</label><input id="h6" name="phone" type="tel" required>'),
+  '/check/wall': `<!doctype html><title>One moment</title><h1>jobs.example</h1><p>One more step before you go on.</p>${CHECKS.recaptcha}<button type="button">Go on</button>`,
+});
 let sent = 0;
 const server = createServer((request, response) => {
   if (request.method !== 'GET') sent += 1;
@@ -177,6 +203,52 @@ try {
   await test('a page that looks for robots waits for a person', async () => {
     const { sessionId } = await seen('/robots');
     assert.equal(inside.check(await provider.look(sessionId)), 'captcha');
+  });
+  // The answer comes as from a person's tick: into the hidden field, and the box stays.
+  const tick = (sessionId) => peek(sessionId, `document.querySelectorAll('[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]').forEach((one) => { one.value = 'a-made-up-answer'; })`);
+  const stands = (sessionId) => peek(sessionId, "['h1', 'h2', 'h3', 'h4'].map((id) => { const one = document.getElementById(id); return one.type === 'file' ? one.files.length : one.value; })");
+  for (const [n, maker] of Object.keys(CHECKS).entries()) await test('a form with a human check is filled in first, the check is left for a person: ' + maker, async () => {
+    const { sessionId, asks } = await seen('/check/' + n);
+    assert.deepEqual(asks.toSorted(), ['file* CV', 'text* Email', 'text* First name', 'text* Last name'].toSorted(), 'the box of the check is no question');
+    assert.equal(inside.check(await provider.look(sessionId)), null, 'the form can be filled in');
+    const done = await provider.fill(sessionId, PERSON);
+    assert.deepEqual([done.unanswered, done.byHand, await stands(sessionId)], [[], [], ['Eva', 'Example', 'eva@example.com', 1]]);
+    const left = await provider.look(sessionId);
+    assert.deepEqual([left.atReview, left.human, inside.check(left), inside.check(left, true)], [true, true, null, 'captcha'], 'filled in, and the check is left');
+    await tick(sessionId);
+    const after = await provider.look(sessionId);
+    assert.deepEqual([after.atReview, after.human, inside.check(after, true)], [true, false, null], 'done, although the box is still there');
+  });
+  await test('what no person sees is no human check, nor are the words about one', async () => {
+    const { sessionId } = await seen('/check/unseen');
+    assert.equal(inside.check(await provider.look(sessionId)), null);
+    await provider.fill(sessionId, PERSON);
+    const page = await provider.look(sessionId);
+    assert.deepEqual([page.atReview, page.human, inside.check(page, true)], [true, false, null]);
+    for (const text of ['Before your first day you pass a security check.', 'Apply here\nThis site is protected by reCAPTCHA.\nPrivacy', 'This site is protected by hCaptcha and its Privacy Policy and Terms of Service apply.']) assert.equal(inside.check({ flags: [], text }), null, text);
+    for (const text of ['Please complete the security check to access jobs.example', 'Our systems have detected unusual traffic from your computer network.', 'Verify you are human by completing the action below.']) assert.equal(inside.check({ flags: [], text }), 'captcha', text);
+  });
+  await test('a step that needs the check before it goes on: a person first, then the rest', async () => {
+    for (const path of ['/check/before', '/check/between']) {
+      const { sessionId } = await seen(path);
+      if (path.endsWith('before')) assert.equal(inside.check(await provider.look(sessionId)), 'captcha', 'no form of an application yet: a person first');
+      else {
+        await provider.fill(sessionId, PERSON);
+        const stuck = await provider.look(sessionId);
+        assert.deepEqual([stuck.atReview, stuck.human, await stands(sessionId)], [false, true, ['Eva', 'Example', 'eva@example.com', 1]], 'this step is filled in, and it waits');
+      }
+      await tick(sessionId);
+      assert.equal(inside.check(await provider.look(sessionId), true), null);
+      const done = await provider.fill(sessionId, PERSON);
+      assert.deepEqual([done.unanswered, await peek(sessionId, "document.getElementById('h5').value")], [[], 'Dublin'], path);
+      assert.equal((await provider.look(sessionId)).atReview, true, path);
+    }
+  });
+  await test('a check in front of everything waits for a person, and is done with the tick', async () => {
+    const { sessionId } = await seen('/check/wall');
+    assert.equal(inside.check(await provider.look(sessionId)), 'captcha');
+    await tick(sessionId);
+    assert.equal(inside.check(await provider.look(sessionId)), null);
   });
   assert.equal(sent, 0, 'nothing is sent');
 } finally {

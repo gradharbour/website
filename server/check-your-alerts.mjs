@@ -156,4 +156,21 @@ const pressed = async (...windows) => {
 const FORM = 'https://gradharbour.example/staff#apply-queue?live=1';
 assert.deepEqual(await pressed('https://gradharbour.example/', 'https://gradharbour.example/staff#today'), ['closed', 'to the front', 'goes to ' + FORM]);
 assert.deepEqual(await pressed('https://gradharbour.example/services'), ['closed', 'opens ' + FORM]);
+// What the alert says, by what waits (GET /api/staff/window/next). A form with its own human check left names both things that a person does.
+const says = async (next) => {
+  const heard = {}, shown = [];
+  const self = { addEventListener: (type, hear) => { heard[type] = hear; }, registration: { showNotification: async (title, { body, data }) => { shown.push(title, body, data.url); } } };
+  runInNewContext(helper, { self, URL, fetch: async () => Response.json(next) });
+  let done;
+  heard.push({ waitUntil(work) { done = work; } });
+  await done;
+  return shown;
+};
+const LIVE = '/staff#apply-queue?live=1', waits = { count: 1, id: '1', company: 'Company A' };
+assert.deepEqual(await says({ ...waits, state: 'ready', reason: null }), ['Company A is filled in', 'Read it, then press Submit.', LIVE]);
+assert.deepEqual(await says({ ...waits, state: 'ready', reason: 'captcha' }), ['Company A is filled in', 'Read it, do the human check, then press Submit.', LIVE]);
+assert.deepEqual(await says({ ...waits, state: 'you', reason: 'captcha' }), ['Company A needs a person', 'Open it and see the form live.', LIVE]);
+assert.deepEqual(await says({ ...waits, state: 'ask', reason: null }), ['Company A asks something', 'Open it and answer.', LIVE]);
+assert.deepEqual(await says({ ...waits, count: 2, state: 'ask' }), ['2 forms wait for a person', 'The first one: Company A', LIVE]);
+assert.deepEqual(await says({ count: 0, id: null }), ['Alerts work on this device', 'No form waits just now.', '/staff#apply-queue']);
 console.log('PASS every button of the window Your alerts does its work and says so, on a laptop and a phone, for an owner and an admin.');

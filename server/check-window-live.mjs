@@ -15,7 +15,7 @@ import { packComputers } from './pack-computers.mjs';
 
 // The whole way from a form on a computer of the team to a phone and back: the packed program with a real Chrome for a made-up customer, the website, and
 // Operations on a "phone" in another Chrome. A question is answered on the phone and the form goes on. A human check is done by hand in the live view, and so is
-// Submit. An alert opens the right form, live and after a log-in (every button of the window "Your alerts": check-your-alerts.mjs). Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
+// Submit: in front of a form, and at the end of one, from the email to Submit. An alert opens the right form, live and after a log-in (every button of the window "Your alerts": check-your-alerts.mjs). Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
 const python = [process.env.PYTHON, ...(process.platform === 'win32' ? [join(process.env.USERPROFILE || '', '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'), 'python'] : ['python3', 'python'])].find((path) => {
   try { return path && execFileSync(path, ['-c', 'import sys; print(sys.version_info >= (3, 9))'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'True'; } catch { return false; }
 });
@@ -46,15 +46,16 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   sql.exec('BEGIN');
   try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
-const pushes = [], strangers = [], telegram = [];
+const pushes = [], strangers = [], telegram = [], mails = [];
 globalThis.fetch = async (url, options) => { // nothing leaves the check
   if (String(url).startsWith('https://api.telegram.org/')) { telegram.push([String(url).split('/').pop(), JSON.parse(options.body)]); return Response.json({ ok: true, result: String(url).endsWith('getMe') ? { username: 'made_up_bot' } : true }); }
+  if (String(url) === 'https://api.resend.com/emails') { mails.push(JSON.parse(options.body)); return Response.json({ id: 'e' }); }
   if (String(url).includes('/v1/turn/keys/')) return Response.json({ iceServers: [{ urls: ['stun:127.0.0.1:9'] }] });
   (String(url).startsWith('https://fcm.googleapis.com/') ? pushes : strangers).push(String(url));
   return new Response(null, { status: 201 });
 };
 const olga = { 'oai-authenticated-user-id': 'olga', 'oai-authenticated-user-email': 'olga@example.com' };
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't', BUCKET: { put() {}, get() { return null; }, delete() {} } };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_RESEND_KEY: 're_' + 'a'.repeat(30), GRADHARBOUR_MAIL_FROM: 'updates@example.com', GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't', BUCKET: { put() {}, get() { return null; }, delete() {} } };
 // Windows shows a notification itself and Chrome then waits for it, so a test on Windows takes the ones that Chrome draws.
 const phone = await openBrowser('live view', { worker, env, people: { olga, computer: {} }, flags: ['--disable-features=NativeNotifications,SystemNotifications'] });
 if (!phone) { console.log('Live view: skipped, there is no Chrome on this computer.'); process.exit(0); }
@@ -141,9 +142,16 @@ try {
   assert.deepEqual((await job('kestrel-bay')).watch, ['olga'], 'the computer says who looks');
   await there.sees('.seen', 'olga looks at the form of Kestrel Bay live');
   step('live');
-  // Where something of the page stands in the picture on the phone. The picture slides under a finger, as a person does it, until it is in sight.
+  // Where something of the page stands in the picture on the phone. The page there and the picture here slide under a finger, as a person does it, until it is in sight.
+  let tab = stuck.tab;
+  const stands = (css) => inForm(tab, `(({ left, top, width, height }) => ({ x: (left + width / 2) / innerWidth, y: (top + height / 2) / innerHeight }))(document.querySelector('${css}').getBoundingClientRect())`);
+  const finger = (type, y) => page.ask('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 195, y }] });
+  const slide = async (from, to) => { await finger('touchStart', from); for (let n = 1; n <= 8; n += 1) { await finger('touchMove', from + (to - from) * n / 8); await wait(30); } await finger('touchEnd'); await wait(600); };
   const spot = async (css) => {
-    const { x, y } = await inForm(stuck.tab, `(({ left, top, width, height }) => ({ x: (left + width / 2) / innerWidth, y: (top + height / 2) / innerHeight }))(document.querySelector('${css}').getBoundingClientRect())`);
+    let at = await stands(css);
+    for (let n = 0; n < 9 && (at.y < 0.04 || at.y > 0.96); n += 1) { await slide(...(at.y > 0.96 ? [620, 240] : [240, 620])); at = await stands(css); }
+    const { x, y } = at;
+    assert.ok(y > 0 && y < 1, css + ' does not come into the picture: ' + y);
     return page.run(`(() => { const stage = document.querySelector('.ll-stage'), canvas = stage.querySelector('canvas');
       stage.scrollLeft = ${x} * canvas.clientWidth - stage.clientWidth / 2; stage.scrollTop = ${y} * canvas.clientHeight - stage.clientHeight / 2;
       const box = canvas.getBoundingClientRect(); return { x: box.left + ${x} * box.width, y: box.top + ${y} * box.height }; })()`);
@@ -197,6 +205,35 @@ try {
   await until('the end of the look', async () => !(await job('kestrel-bay')).watch.length);
   assert.equal((await job('juniper-lane')).state, 'ready', 'the other form was not sent');
   step('sent');
+
+  // ---------- The whole way: the email, its button, the form live, the human check at its end, Submit ----------
+  await start('larkspur-mills');
+  ({ tab } = await shown('larkspur-mills', 'ready'));
+  const LONG = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute')", answer = "document.querySelector('[name=g-recaptcha-response]').value";
+  await until('the form at the website', () => sql.prepare("SELECT 1 FROM window_forms WHERE company = 'Larkspur Mills' AND state = 'ready'").get());
+  // It waits longer than a moment. The forms before it were written about long ago, however slow this computer is: they would stand in the same email else, and the day has its number of them.
+  sql.exec(`UPDATE window_forms SET state_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), mailed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-19 minutes');
+    UPDATE window_forms SET state_at = ${LONG}, mailed_at = NULL WHERE company = 'Larkspur Mills'; UPDATE staff_alerts SET mails = 0`);
+  const mail = await until('the email', () => mails.find(({ subject }) => /Larkspur/.test(subject)));
+  assert.deepEqual([mail.to, mail.subject], [['olga@example.com'], 'Practice, Larkspur Mills: the form is filled in, its human check is left']);
+  const button = new URL(mail.html.match(/href="([^"]+\?live=[^"]+)"/)[1]);
+  assert.deepEqual([button.pathname, button.hash.split('=')[0]], ['/staff', '#apply-queue?live']);
+  await page.run(`sessionStorage.setItem('gh-place-staff', ${JSON.stringify(button.hash)})`); // as login.js keeps it during the log-in
+  await page.goto('/staff');
+  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the form of the email, live', LINE);
+  assert.equal(await page.text('.ll-help'), 'Filled in. Read it, do the human check, then press Submit yourself. Both here in the picture. A tick is good for about two minutes.');
+  assert.deepEqual([await inForm(tab, 'window.filled().full'), await inForm(tab, answer)], ['Eva Example', ''], 'filled in, and the check is left to a person');
+  await tap('button[type=submit]');
+  await until('the words of the employer', () => inForm(tab, "!document.getElementById('first').hidden"));
+  assert.equal((await job('larkspur-mills')).state, 'ready', 'without the check nothing goes out');
+  await tap('gh-human iframe');
+  await until('the tick, in the frame of another site', () => inForm(tab, answer));
+  await wait(700); await picture(page, 'live-last-check-phone');
+  await tap('button[type=submit]');
+  await shown('larkspur-mills', 'sent');
+  await page.until("/Sent/.test(document.querySelector('.ll-help').textContent)", 'Sent, on the phone');
+  await page.click('.ll-top button', 'Close');
+  step('from the email to Submit');
 
   // ---------- The person at the computer ends a look. A job site is never shown. ----------
   await page.click(juniper + ' summary').catch(() => {});
@@ -306,6 +343,8 @@ try {
   step('alert');
 
   // ---------- The computer is off when somebody comes by a link ----------
+  // What the window says while its program ends is no fault: it still asks for a browser that is closed already.
+  assert.deepEqual(there.problems.filter((one) => !/robots|ERR_INCOMPLETE|ERR_CONNECTION/.test(one)), []);
   child.stdin.end(); await Promise.race([over, wait(40000)]);
   sql.exec("UPDATE window_forms SET seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 minutes')");
   await page.goto('/staff'); await page.goto('/staff#apply-queue?live=' + brindle);
@@ -317,8 +356,7 @@ try {
 
   assert.deepEqual(strangers, [], 'nothing went to anybody else');
   assert.deepEqual(page.problems, []);
-  assert.deepEqual(there.problems.filter((one) => !/robots|ERR_INCOMPLETE|ERR_CONNECTION/.test(one)), []);
-  console.log('Live view passed: a question answered on the phone, a human check and Submit by hand in the live view, an alert that opens its form after a log-in, every way of alerts set up; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+  console.log('Live view passed: a question answered on the phone, a human check and Submit by hand in the live view, the whole way from the email to Submit, an alert that opens its form after a log-in, every way of alerts set up; ' + Object.keys(SIZES).length + ' screens, light and dark.');
 } finally {
   child.stdin.end();
   const late = setTimeout(() => child.kill(), 40000);

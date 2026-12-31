@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Office Coordinator at Larkspur Mills</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Office Coordinator</h1>
+<p class="note">Larkspur Mills. This employer does not exist: a practice form of GradHarbour.</p>
+<p>You look after the front desk of our mill. Before your first day you complete the security check of the building.</p>
+<form method="post" action="/submitted" id="form">
+  <label class="field"><span class="name">Full name *</span><input name="full" required></label>
+  <label class="field"><span class="name">Email *</span><input name="email" type="email" required></label>
+  <label class="field"><span class="name">Phone *</span><input name="phone" type="tel" required></label>
+  <label class="field"><span class="name">CV *</span><input name="cv" type="file" required></label>
+  <gh-human class="field"></gh-human>
+  <p class="note" id="first" role="alert" hidden>Do the human check first.</p>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // Without the answer of the check nothing goes out, as on a real page.
+  document.getElementById('form').addEventListener('submit', (event) => {
+    const done = Boolean(document.querySelector('[name=g-recaptcha-response]').value);
+    document.getElementById('first').hidden = done;
+    if (!done) event.preventDefault();
+  });
+</script>
+</main></body>
+</html>

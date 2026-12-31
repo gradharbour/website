@@ -1,7 +1,7 @@
 """desk.py: the ApplyJet window on a computer of the team. In plain words: APPLYJET-WINDOW.md in the docs of the website.
 
   gradharbour open               the customers of GradHarbour, each with a browser of their own that stays signed in
-  gradharbour open --practice    the same with three made-up customers and eleven made-up employers. No real customer and no real employer.
+  gradharbour open --practice    the same with three made-up customers and twelve made-up employers. No real customer and no real employer.
                                  On a computer that is connected, Operations shows these forms as practice (server/window-link.mjs)
 
 Every customer has a Chrome of their own in a folder of its own, so any number of LinkedIn, Indeed or Gmail accounts stay signed in beside each other and
@@ -713,6 +713,8 @@ class Desk:
         elif what == "renew":
             if self.newer():
                 self.renewing = True
+        elif what == "practice":                                 # made-up customers and employers, in a window of its own. If that is open already, it shows itself
+            pc.launch("window", "--practice")
         elif what == "answers":
             return self.answers(who, d)
         elif what == "writing":

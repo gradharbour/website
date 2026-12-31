@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-// Eleven practice forms from the first page to the last (docs/AUTO-APPLY.md, step 3). The whole way as it is in use: the worker, a real Chrome on
+// Twelve practice forms from the first page to the last (docs/AUTO-APPLY.md, step 3). The whole way as it is in use: the worker, a real Chrome on
 // this computer, the forms of server/practice-forms, and a made-up job mailbox for the emailed codes. For one made-up customer every form is
-// filled, only what her saved details do not say is asked, an answer is asked once for all ten, and everything stops before Submit. Fictional
+// filled, only what her saved details do not say is asked, an answer is asked once for all of them, and everything stops before Submit. Fictional
 // people and employers only; nothing leaves the computer. PICTURES=<folder> keeps a picture of each filled form.
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => path && existsSync(path));
@@ -121,7 +121,7 @@ const connect = () => new Promise((resolve, reject) => {
   socket.addEventListener('error', () => reject(new Error('no connection')), { once: true });
 });
 const provider = __probe.provider({ acquire: async () => 'local', connect }, async (file) => new TextEncoder().encode('made-up file ' + file.filename));
-env.APPLYDESK_BROWSER = { ...provider, close: async () => {} }; // one browser for all ten; it is ended below
+env.APPLYDESK_BROWSER = { ...provider, close: async () => {} }; // one browser for all of them; it is ended below
 const inTab = async (matchId, method, params) => {
   const socket = await connect(), target = sql.prepare('SELECT provider_session_id AS id FROM applydesk_cloud_sessions WHERE match_id = ? ORDER BY rowid DESC').get(matchId).id.split('|')[1];
   let number = 0;
@@ -136,7 +136,7 @@ const inTab = async (matchId, method, params) => {
 };
 const peek = async (matchId, expression) => (await inTab(matchId, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
 
-// ---------- The eleven forms ----------
+// ---------- The twelve forms ----------
 // asks: what has to be asked, and what somebody of the team answers. filled: what must stand in the form in the end.
 const ME = { full: 'Eva Example', first: 'Eva', last: 'Example', email: 'eva@example.com', phone: '+353 85 000 0001', cv: 'Eva-Example-CV.pdf' };
 const only = (...names) => Object.fromEntries(names.map((name) => [name, ME[name]]));
@@ -156,10 +156,16 @@ const PRACTICE = [
   ['juniper-lane', [['Which email marketing tools have you used?', 'text', 'Mailchimp', true], ['Do you have your own car?', 'choice', 'No', true]],
     { ...only('full', 'email', 'cv'), again: ME.email, trap: '', promo: '', post: 'D02 X285', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', car: 'No' }],
   ['kestrel-bay', [], only('full', 'email', 'cv')],
+  ['larkspur-mills', [], only('full', 'email', 'phone', 'cv')],
 ];
 const QUEUE = '/api/staff/apply-queue/', times = [];
+// A press as a person makes it, also into a frame of another site.
+const press = async (id, css) => {
+  const { x, y } = await peek(id, `(() => { const one = document.querySelector(${JSON.stringify(css)}); one.scrollIntoView({ block: 'center' }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await inTab(id, 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+};
 try {
-  assert.equal(PRACTICE.length, 11);
+  assert.equal(PRACTICE.length, 12);
   for (const [name, asks, filled] of PRACTICE) {
     const began = Date.now(), id = 'role-' + name;
     sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, 'eva', ?, 'Analyst', 'Dublin', ?, '', ?)").run(id, name[0].toUpperCase() + name.slice(1), 'http://jobs.' + name + '.example:' + site.address().port + '/job', at);
@@ -181,8 +187,20 @@ try {
       assert.deepEqual([session.state, session.pauseReason], ['paused', 'captcha']);
       await post(QUEUE + id + '/cloud/continue', {}, 409);
       assert.equal(await peek(id, "document.getElementById('form').hidden"), true, 'software never gets past it');
-      const { x, y } = await peek(id, "(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.getElementById('human').getBoundingClientRect())");
-      for (const type of ['mousePressed', 'mouseReleased']) await inTab(id, 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await press(id, '#human');
+      ({ session } = await post(QUEUE + id + '/cloud/continue'));
+    }
+    if (name === 'larkspur-mills') {
+      // A human check at the end: the form is filled in first. The check, in a frame of another site, is a person's, and only then the form is ready.
+      assert.deepEqual([session.state, session.pauseReason], ['paused', 'captcha']);
+      const { full, cv } = await peek(id, 'window.filled()');
+      assert.deepEqual([full, cv], [ME.full, ME.cv], 'filled in before anybody does the check');
+      await post(QUEUE + id + '/cloud/continue', {}, 409);
+      const answer = "document.querySelector('[name=g-recaptcha-response]').value";
+      assert.equal(await peek(id, answer), '', 'software does not do it');
+      await press(id, 'gh-human iframe');
+      for (let i = 0; i < 40 && !await peek(id, answer); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.match(await peek(id, answer), /^practice-/, 'a real press does');
       ({ session } = await post(QUEUE + id + '/cloud/continue'));
     }
     const met = [];
@@ -218,7 +236,7 @@ try {
   for (const table of tables) assert.doesNotMatch(JSON.stringify(sql.prepare('SELECT * FROM "' + table + '"').all()), /482913|730164/, table);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet used an emailed code'").get().n, 2);
   assert.equal(sent, 0, 'nothing was sent to anybody');
-  console.log('Practice forms passed: eleven forms filled, ' + PRACTICE.reduce((sum, [, asks]) => sum + asks.length, 0) + ' details asked, two emailed codes, nothing sent. ' + times.join(', '));
+  console.log('Practice forms passed: twelve forms filled, ' + PRACTICE.reduce((sum, [, asks]) => sum + asks.length, 0) + ' details asked, two emailed codes, nothing sent. ' + times.join(', '));
 } finally {
   chrome.kill();
   site.close();

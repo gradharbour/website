@@ -72,7 +72,7 @@ export function office({ changed, box, slots = () => 3 }) {
   const jobs = new Map(), kept = new Map(), hands = new Map(); // hands: customer -> the form that has their browser just now
   const mine = (person) => [...jobs.values()].filter((job) => job.person === person);
   const keptOf = (person) => { if (!kept.has(person)) kept.set(person, new Map()); return kept.get(person); };
-  const set = (job, state, note = '', more = {}) => { Object.assign(job, { state, note, asks: [], help: '', ...more }); changed(); };
+  const set = (job, state, note = '', more = {}) => { Object.assign(job, { state, note, asks: [], help: '', reason: null, ...more }); changed(); };
   const did = (job, text) => { job.steps.push({ at: new Date(), text }); changed(); };
 
   function browser(job) {
@@ -171,21 +171,24 @@ export function office({ changed, box, slots = () => 3 }) {
       if (applydeskCloudCheck(after)) continue;
       if (done.unanswered.length) { if (await questions(job, done.unanswered)) continue; return; }
       if (done.byHand.length) return set(job, 'you', 'Only you can fill this in: ' + done.byHand.join('; '), { help: 'Do it in the window of the customer. Then press Go on.', reason: 'by-hand' });
+      // Its own human check stands in the way to the next page. At the end it comes last, with Submit: a tick is good for about two minutes only.
+      if (!after.atReview && after.human) { await person(job, filler, 'captcha', true); continue; }
       if (!after.atReview) return set(job, 'you', 'Have a look at the page', { help: 'Something on it is not as expected. Put it right in the window of the customer. Then press Go on.', reason: 'look' });
       job.print = await inTab(job, async (cdp, tab) => browserEval(cdp, (await browserPage(cdp, tab)).sessionId, BROWSER_PRINT));
       did(job, 'Everything is filled in');
+      if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'It is in the window of the customer. The tick is good for about two minutes, so read first.', reason: 'captcha' });
       return set(job, 'ready', 'Filled in. Read it, then press Submit yourself', { help: 'It is in the window of the customer.' });
     }
     set(job, 'you', 'Have a look at the page', { help: 'It asks the same thing again and again.', reason: 'look' });
   }
-  // A step that is a person's. Nothing is typed or read out of a box meanwhile: only whether the page still asks for it.
-  async function person(job, filler, reason) {
+  // A step that is a person's. Nothing is typed or read out of a box meanwhile: only whether the page still asks for it. own: the form's own human check.
+  async function person(job, filler, reason, own = false) {
     set(job, 'you', YOU[reason][0], { help: YOU[reason][1], reason });
     did(job, YOU[reason][0]);
     for (let clear = 0; clear < 2;) {
       await wait(1500);
       if (job.stopped) throw new Error(STOPPED);
-      try { clear = applydeskCloudCheck(await filler.look(job.session)) ? 0 : clear + 1; } catch (error) { if (job.stopped || !await there(job)) throw error; clear = 0; }
+      try { clear = applydeskCloudCheck(await filler.look(job.session), own) ? 0 : clear + 1; } catch (error) { if (job.stopped || !await there(job)) throw error; clear = 0; }
     }
     did(job, 'Done, it goes on');
     set(job, 'work', 'Goes on');

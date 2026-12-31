@@ -95,20 +95,22 @@ const log = [];
 let pageFlags = [];
 let pageText = 'Apply for Analyst. Name, phone, CV upload.';
 let atReview = true;
+let pageHuman = false; // the form has a human check of its own, and nobody has done it yet
+let filled = {}; // what the filler says of the form
 let submitFails = false;
 let noScreenshot = false;
 let unconfirmed = false; // audit item 43: the browser saw no confirmation after Submit
 const contexts = new Map();
 const browser = {
   async open({ contextId, url, idleMs }) { const id = 'ps-' + crypto.randomUUID().slice(0, 8); contexts.set(id, { contextId, cookies: contextId }); log.push({ op: 'open', contextId, url, idleMs, id }); return { sessionId: id }; },
-  async look(sessionId) { log.push({ op: 'look', sessionId }); return { text: pageText, flags: pageFlags, atReview }; },
-  async fill(sessionId, input) { log.push({ op: 'fill', sessionId, input }); return {}; },
+  async look(sessionId) { log.push({ op: 'look', sessionId }); return { text: pageText, flags: pageFlags, atReview, form: pageHuman, human: pageHuman }; },
+  async fill(sessionId, input) { log.push({ op: 'fill', sessionId, input }); return filled; },
   async liveView(sessionId) { log.push({ op: 'live', sessionId }); return 'https://live.browser.example/view/' + sessionId; },
   async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: noScreenshot ? null : new Uint8Array([137, 80, 78, 71]), confirmed: !unconfirmed }; },
   async close(sessionId) { log.push({ op: 'close', sessionId }); contexts.delete(sessionId); },
 };
 const ops = (name) => log.filter((entry) => entry.op === name);
-const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; noScreenshot = false; unconfirmed = false; };
+const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; pageHuman = false; filled = {}; submitFails = false; noScreenshot = false; unconfirmed = false; };
 
 customer('c-a', 'Riya Test');
 customer('c-b', 'Sam Other');
@@ -403,6 +405,25 @@ pageText = 'Somewhere else'; atReview = false;
 await approve('m51', owner, 409);
 assert.equal(ops('submit').length, 0, 'a page that is no longer the review page blocks the submit');
 assert.equal(session('m51').state, 'paused');
+// A form with a human check of its own is filled in first (31 December 2026: it never was). The check is a person's, and only after it the form is ready to submit.
+role('m-check', 'c-a', 'Iota', 'https://jobs.iota.example/apply');
+reset(); pageHuman = true; await start('m-check');
+const STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
+assert.deepEqual([session('m-check').state, session('m-check').pause_reason, ops('fill').length], ['paused', 'captcha', 1], 'filled in, and then it waits for a person');
+assert.equal(queue('m-check').note, 'The form is filled in. Only its human check is left: do it in the live view, then tap Done, continue.');
+assert.ok(emails.some((mail) => /Iota: the form is filled in, its human check is left\.$/.test(mail.subject)), JSON.stringify(emails.map((mail) => mail.subject)));
+assert.equal(msg(await proceed('m-check', owner, 409)), STILL, 'as long as nobody has done it');
+pageHuman = false; await proceed('m-check');
+assert.equal(session('m-check').state, 'review');
+pageHuman = true; // the tick of such a check is good for about two minutes
+assert.equal(msg(await approve('m-check', owner, 409)), STILL);
+assert.deepEqual([session('m-check').state, session('m-check').pause_reason, ops('submit').length], ['paused', 'captcha', 0], 'a tick that ran out is done once more, and nothing is sent without it');
+// Its questions come first: they are answered and filled in, whatever stands at the end of the form.
+role('m-check-asks', 'c-a', 'Kappa', 'https://jobs.kappa.example/apply');
+reset(); pageHuman = true; filled = { unanswered: [{ key: 'w:car', question: 'Do you have your own car?', kind: 'choice', options: ['Yes', 'No'] }] }; await start('m-check-asks');
+assert.deepEqual([session('m-check-asks').state, session('m-check-asks').pause_reason], ['paused', 'unreadable']);
+filled = {}; await proceed('m-check-asks');
+assert.deepEqual([session('m-check-asks').state, session('m-check-asks').pause_reason, ops('fill').length], ['paused', 'captcha', 2], 'the answers go in before anybody does the check');
 // The live-view page does not keep a session alive.
 role('m52', 'c-a', 'Theta', 'https://jobs.theta.example/apply');
 reset(); await start('m52');

@@ -2419,14 +2419,14 @@ The forms that are open in the ApplyJet window on a computer of the team, so tha
 | `company` | text | no | The company of a practice form. |
 | `role` | text | no | The job of a practice form. |
 | `state` | text | yes | How far it is. <br>`queue`: In the row, its turn comes.<br>`work`: It is being filled in.<br>`ask`: It has questions, asks_json says which.<br>`you`: A person has to do something at the computer.<br>`ready`: All filled in, a person presses Submit.<br>`paused`: Paused.<br>`stop`: Stopped.<br>`sent`: A person pressed Submit and the page said thank you. |
-| `reason` | text | no | Why a person is needed: captcha, sign-in, account or code. Empty: something else. |
+| `reason` | text | no | Why a person is needed: captcha, sign-in, account or code. In a form that is ready, captcha means that its own human check is left too. Empty: something else. |
 | `note` | text | yes, else empty | What it says about itself, in words. |
 | `asks_json` | text | yes, else `[]` | The questions it has. Holds: A list of key, question, kind, options and keep (true: the answer may be used again). |
 | `answers_json` | text | no | The answers of a practice form on their way to the computer. Those of a real role are in form_questions. Holds: A list of key, answer and keep. |
 | `state_at` | text | yes | Since when it stands where it stands. |
 | `told_at` | text | no | When somebody was alerted about it on a phone or on Telegram. Empty: not yet. |
 | `seen_at` | text | yes | When the window last told of it. |
-| `mailed_at` | text | no | When the team got an email about it. Empty: not yet. |
+| `mailed_at` | text | no | When the last email about it went out. It stays when the form goes on to its next step. Empty: none yet. |
 
 ### window_looks
 

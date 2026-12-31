@@ -105,6 +105,16 @@ customElements.define('gh-closed', class extends HTMLElement {
   }
 });
 
+// A human check as Google and others build it: a frame of another site, and a hidden field beside it that takes its answer. The box stays on the page with its tick.
+customElements.define('gh-human', class extends HTMLElement {
+  connectedCallback() {
+    const frame = make('iframe', '', { title: 'Human check', src: 'http://' + location.host.replace('larkspur-mills', 'human-check') + '/captcha', width: '304', height: '78', frameborder: '0' });
+    const answer = make('textarea', '', { name: 'g-recaptcha-response', hidden: '' });
+    addEventListener('message', (event) => { if (event.source === frame.contentWindow) answer.value = event.data; });
+    this.append(frame, answer);
+  }
+});
+
 // A file takes a moment to upload, as it does on a real site.
 document.addEventListener('change', (event) => {
   if (event.target.type !== 'file' || !event.target.files.length) return;
