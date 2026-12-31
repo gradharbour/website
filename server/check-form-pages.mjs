@@ -114,7 +114,7 @@ const profile = await mkdtemp(join(tmpdir(), 'gh-form-pages-'));
 const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP *.greenhouse.io 127.0.0.1:9',
   ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
 let socketUrl = null;
-for (let i = 0; i < 150 && !socketUrl; i += 1) {
+for (let i = 0; i < 400 && !socketUrl; i += 1) {
   await new Promise((resolve) => { setTimeout(resolve, 200); });
   try { const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); socketUrl = `ws://127.0.0.1:${port}${path}`; } catch { /* starting */ }
 }

@@ -156,7 +156,7 @@ const profile = await mkdtemp(join(tmpdir(), 'gh-browser-check-'));
 const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
   '--no-default-browser-check', '--disable-gpu', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
 let socketUrl = null;
-for (let i = 0; i < 100 && !socketUrl; i++) {
+for (let i = 0; i < 400 && !socketUrl; i++) {
   await new Promise((resolve) => setTimeout(resolve, 200));
   try { const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); socketUrl = `ws://127.0.0.1:${port}${path}`; } catch { /* starting */ }
 }

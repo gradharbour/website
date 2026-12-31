@@ -11,6 +11,7 @@
 //                                                   next: [{ id, on, facts, decide, cv, ready, low, board }] for every customer on the computer's list, what still has to happen before a form can begin
 //   POST /api/agent/window/roles/:matchId/open      takes the role and gives what goes into its form
 //   GET  /api/agent/window/roles/:matchId/cv|letter the file
+//   POST /api/agent/window/roles/:matchId/login, login/said, code   the log-in for the career page that asks for one, and the code it sends (window-login.mjs)
 //   GET  /api/agent/window/writing[?person=id]      { template: { name, mine, style }, prompts: [{ id, label, text, number }] }: what the AI writes by for this
 //                                                   customer, or for everybody. The window shows it. It is changed in Operations, never with a computer's key
 //   GET  /api/agent/window/day                      { day, customers: [{ id, judged, written, good, approved, declined, sent, goal, cap, running, facts }] }: today for everybody on the roster (windowDay)
@@ -340,7 +341,7 @@ async function windowAgentRoute(request, env, url, agent) {
   const role = pathname.match(/^\/api\/agent\/window\/roles\/([^/]+)\/(open|cv|letter)$/);
   if (role?.[2] === 'open' && method === 'POST') return windowOpen(env, agent, decodePath(role[1]));
   if (role && role[2] !== 'open' && method === 'GET') return windowFile(env, agent, decodePath(role[1]), role[2]);
-  return null;
+  return windowLoginRoute(request, env, url, agent); // log-ins and codes for career pages
 }
 
 // ---------- Operations ----------

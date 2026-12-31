@@ -263,6 +263,25 @@ class Words(unittest.TestCase):
         self.assertIn("salesforce, zendesk (3)", told[0])
         self.assertIn("python, tableau", told[1])
 
+    def test_what_lifts_the_score(self):
+        """the writer reads the true words that the CV says too seldom and, apart from them, the soft skills: these need no proof and do not push out the ones before"""
+        jd = "Zendesk. Zendesk. Zendesk. Proactive. Collaborative. Python."
+        self.assertEqual(truth.to_lift(truth.ats_room(TRUE, jd, self.rec)[1]),
+                         "True words that the advert says more often than the CV: zendesk (in the CV 2 of 3 times). Use them in more true lines, the first ones first. "
+                         "Soft skills of the advert that the CV lacks: collaborative, proactive. They need no proof: add them to Key Skills or to a line about work, next to the ones that are there")
+        self.assertEqual(truth.to_lift([]), "The CV already says every true word of the advert as often as the advert does")
+
+    def test_what_to_correct(self):
+        """every fault says what to do, also the gate that has only the words, and nothing else of the CV changes"""
+        rows = [{"gate": "facts", "status": "FAIL", "detail": "blog writing"}, {"gate": "ats_hound", "status": "PASS", "detail": "90%"}, {"gate": "length", "status": "FAIL", "detail": "3 pages"}]
+        page = one_role.to_fix("a", {"role": "Clerk", "company": "Sample"}, ME, rows, truth.TRIES - 2)
+        self.assertIn("\n- facts: the facts do not say this. Take it out, or say it in the words of the facts: blog writing\n- length: 3 pages\n"
+                      "Keep every other line and skill as it is. Only true facts. 2 more versions, then a person takes it.\n", page)
+        self.assertNotIn("ats_hound", page)
+        rows = [{"gate": "red_flags", "status": "FAIL", "detail": "Old-format heading 'BSc | Sample College | 2018 -': put the designation on its own line."}]
+        self.assertIn("on its own line. But a line of Education or Certifications is one line with a dash and three parts at most: - degree, grade | school | dates\n",
+                      one_role.to_fix("a", {"role": "Clerk", "company": "Sample"}, ME, rows, 1))
+
     def test_a_word_in_another_form(self):
         """the facts say "forecasts" and "advertisers", the advert "forecasting" and "advertising": the same work. Two words from two lines are no skill"""
         rec = truth.record(FACTS.replace("- Built weekly", "- Sales forecasts for 50 advertisers\n- Managed the product team\n- Cross-sell to old customers\n- Built weekly"))
@@ -381,8 +400,12 @@ class Words(unittest.TestCase):
         self.assertIn("3 skill groups, and 4 are set", truth.form(s, nora, groups=4))
         long = truth.sections_of(CV.replace("Runs email", "Works with people in shops, at events and in the office every week of the year to make good things happen. Runs email"))
         self.assertIn("at most 40 are set", " ".join(truth.form(long, nora)))
+        self.assertRegex(truth.form(long, nora, words=38)[0], r"^the summary has (\d+) words: cut \d+ of them or more, at most 38 are set$")
+        n, cut = map(int, re.findall(r"has (\d+) words: cut (\d+)", truth.form(long, nora, words=38)[0])[0])
+        self.assertEqual(n - cut, 33)       # with some room: a writer does not count to the word
         self.assertEqual(truth.form(long, nora, words=50), [])
-        self.assertIn("10 skills in one group", " ".join(truth.form(truth.sections_of(CV.replace("Canva,", "Canva, a, b, c,")), nora)))
+        self.assertRegex(" ".join(truth.form(truth.sections_of(CV.replace("Canva,", "Canva, a, b, c,")), nora)), "10 skills in one group.*at most 9: .*take out the others, and make no new group")
+        self.assertRegex(truth.form(s, nora, groups=2)[0], '^3 skill groups, and 2 are set: take out the whole line "Reporting and ways of working" .*at most 9 in each')     # which one: else ChatGPT gives the same groups again
         many = CV.replace("- Scheduled", "- One more.\n- Two more.\n- And three.\n- Scheduled")
         self.assertIn("6 bullets for Marketing Assistant, at most 5", truth.form(truth.sections_of(many), nora))
         self.assertEqual([m for *_, m in truth.bullets_allowed(s, nora, "short")], [5, 5, 2])
@@ -394,7 +417,7 @@ class Words(unittest.TestCase):
         self.assertEqual([truth.pages_allowed(r, x) for r, x in ((self.rec, "by-experience"), (old, "by-experience"), (self.rec, "2"), (old, "1"))], [1, 2, 2, 1])
         s = truth.sections_of(TRUE)
         self.assertEqual(truth.page_problems(["all"], s, self.rec), [])
-        self.assertIn("2 pages, and 1 is right", truth.page_problems(["one", "Served customers and cashed up the till. BEng"], s, self.rec)[0])
+        self.assertRegex(truth.page_problems(["one", "Served customers and cashed up the till. BEng"], s, self.rec)[0], "2 pages, and 1 is right.*: take out the bullets that say least for this advert")
         self.assertEqual(truth.page_problems(["one", "Served customers and cashed\nup the till. BEng"], s, old), [])
         self.assertIn("only education", truth.page_problems(["one", "Education BEng in Electronic Engineering"], s, old)[0])
 
@@ -421,13 +444,16 @@ class Words(unittest.TestCase):
         self.assertIn("lists of three in 2 lines", truth.wording(threes)[0])
         self.assertIn("Took calls", truth.wording(threes)[0])    # it names all of them, so one correction is enough
         self.assertIn("Planned, ran", truth.wording(threes)[0])
+        self.assertIn("so keep one of them and name two things in every other line", truth.wording(threes)[0])
+        late = ["Wrote five posts a week for the shop and its two sister shops on Instagram, LinkedIn and Facebook.", *threes]
+        self.assertIn("Instagram, LinkedIn and Facebook", truth.wording(late)[0])       # the list itself, wherever it stands in the line
         self.assertEqual(truth.wording([*threes[:1], "Modules: Databases, Applied Statistics, Data Analytics.", "Counted the stock, with Excel and a scanner."]), [])
         self.assertIn("begin with \"built\"", truth.wording(["Built a list.", "Built a much longer list of names for the team."])[0])
         work, papers = ["Built a list.", "Kept notes."], ["Kept a course book.", "Google Analytics | Google | 2024", "Google Ads | Google | 2023"]
         self.assertEqual(truth.wording([*work, *papers], jobs=[work]), [])      # only two bullets of one job are compared
         self.assertIn("begin with \"kept\"", truth.wording([*work, *papers], jobs=[[*work, "**Kept** the till."]])[0])
         self.assertIn("end with the result", " ".join(truth.wording([f"{a} the list of names, {b} it later." for a, b in (("Kept", "checking"), ("Took", "sorting"), ("Wrote", "reading"))])))
-        self.assertIn("as long as each other", " ".join(truth.wording([f"{w} the list of names for all teams." for w in ("Kept", "Took", "Wrote", "Read", "Sent", "Made")])))
+        self.assertIn("as long as each other: make some of them much shorter", " ".join(truth.wording([f"{w} the list of names for all teams." for w in ("Kept", "Took", "Wrote", "Read", "Sent", "Made")])))
 
     def test_banned_words(self):
         """the list is a file that people add to, and has every word that CV-RULES.md names"""
@@ -892,7 +918,7 @@ class Files(unittest.TestCase):
 
     @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
     def test_blocked(self):
-        """one invented fact: the CV has no points and does not pass. After five versions a person takes it, and then it counts anew"""
+        """one invented fact: the CV has no points and does not pass. After five versions a person takes it, and then it counts anew. The gate of the words says what to do"""
         for n, tool in enumerate(("Marketo", "Salesforce", "Zendesk", "Pardot", "Tableau"), 1):
             (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", f"Canva, {tool},"), encoding="utf-8")
             rows = self.gates(code=1)
@@ -906,8 +932,9 @@ class Files(unittest.TestCase):
             import tracker
             self.assertIsNone(tracker.stage_of(self.job(), JOB)[1])
         self.job(handoff=None)
-        (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", "Canva, Jira,"), encoding="utf-8")
-        self.gates(code=1)
+        (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", "Hospitality,"), encoding="utf-8")
+        self.assertEqual(self.gates(code=1)["words"]["detail"], "in the CV and not in the facts, so take them out: hospitality; "
+                         "the advert asks for them, the facts prove them and the CV does not say them, so write each one into a true line: canva")
         self.assertNotIn("handoff", self.job())
 
     def test_the_same_words_again(self):
@@ -938,13 +965,15 @@ class Files(unittest.TestCase):
     def test_every_look(self):
         """a true CV passes every gate in each look that the team can choose. The standard look of GradHarbour puts the dates beside the title, and for three days
         every CV of every customer was refused in it, because only the look of ApplyJet stood in these tests. With the job facts that real people have:
-        a company with its unit in brackets, a title with a bracket, a job without a town"""
+        a company with its unit in brackets, a title with a bracket, a job without a town, a degree with its grade"""
         home, change = self.home, (("Quillstone Media | Marketing Assistant |", "Quillstone Media (Harbour Ads) | Marketing Assistant (Social Media, B2B) |"),
                                    ("### Marketing Assistant | Quillstone Media, Cork |", "### Marketing Assistant (Social Media, B2B) | Quillstone Media (Harbour Ads), Cork |"))
         facts, text = (home / "profile" / "facts.md").read_text(encoding="utf-8"), facts_of(home, change)
         self.addCleanup((home / "profile" / "facts.md").write_text, facts, encoding="utf-8", newline="\n")
         (home / "profile" / "facts.md").write_text(text, encoding="utf-8", newline="\n")
-        cv = CV.replace("**Marketing Assistant**\nQuillstone Media | Cork, Ireland |", "**Marketing Assistant (Social Media, B2B)**\nQuillstone Media (Harbour Ads) |").replace("Brookfield Books | Cork, Ireland |", "Brookfield Books |")
+        cv = CV.replace("**Marketing Assistant**\nQuillstone Media | Cork, Ireland |", "**Marketing Assistant (Social Media, B2B)**\nQuillstone Media (Harbour Ads) |").replace("Brookfield Books | Cork, Ireland |", "Brookfield Books |") \
+            .replace("- BSc in Marketing |", "- BSc in Marketing, second class honours, grade one |")
+        self.assertIn("grade one |", cv)                         # where the page of the writer wants it (one_role.shape)
         self.assertEqual(cv.count("Cork, Ireland"), 1)
         (home / "resumes_md" / "Fernway.md").write_text(cv, encoding="utf-8", newline="\n")
         self.addCleanup(self.look, None)

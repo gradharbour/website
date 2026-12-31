@@ -2,11 +2,12 @@
 //   node server/build.mjs && node --no-warnings scripts/app-show.mjs [port]     then open http://localhost:8874/staff/app
 import { createServer } from 'node:http';
 import { as, makeWorld, worker } from './data-world.mjs';
-import { fillApp } from './app-world.mjs';
+import { fillApp, fillKeys } from './app-world.mjs';
 import { fillLinkedin } from './app-world-linkedin.mjs';
 
 const port = Number(process.argv[2]) || 8874, site = await makeWorld(['use']);
 await fillApp(site);
+await fillKeys(site);
 fillLinkedin(site);
 globalThis.fetch = async () => new Response(null, { status: 503 });
 const later = { waitUntil(work) { Promise.resolve(work).catch((error) => console.error('later: ' + error.message)); }, passThroughOnException() {} };

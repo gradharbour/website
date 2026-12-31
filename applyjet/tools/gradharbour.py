@@ -62,6 +62,7 @@ import pagecount  # noqa: E402
 import profile  # noqa: E402  tools/profile.py
 import resume_audit  # noqa: E402
 import run_schedule  # noqa: E402
+import few  # noqa: E402  gradharbour/few.py
 import own_words  # noqa: E402  gradharbour/own_words.py
 import same_words  # noqa: E402  gradharbour/same_words.py
 import truth  # noqa: E402  gradharbour/truth.py
@@ -1410,7 +1411,7 @@ class Job:
         """The PDF beside the Word file, made with LibreOffice when it is missing or older. Its details name nobody but the customer."""
         pdf = docx.with_suffix(".pdf")
         if not pdf.is_file() or pdf.stat().st_mtime < docx.stat().st_mtime:
-            with OFFICE, tempfile.TemporaryDirectory() as tmp:
+            with OFFICE, few.one_by_one("office", 600), tempfile.TemporaryDirectory() as tmp:
                 try:
                     subprocess.run([pagecount.soffice(), "-env:UserInstallation=" + pathlib.Path(pagecount.office_home(self.run.cid)).as_uri(),
                                     "--headless", "--convert-to", "pdf", "--outdir", tmp, str(docx)], check=True, capture_output=True, timeout=180)

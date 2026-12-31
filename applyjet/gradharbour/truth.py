@@ -523,6 +523,16 @@ def ats_room(cv, jd, rec, role=""):
     return min(100, round(most)), sorted(good, key=order), sorted(gaps, key=order)
 
 
+def to_lift(good):
+    """What lifts the score, for the writer: the true words of the advert that the CV says too seldom (the second part of ats_room). The soft skills stand apart:
+    ChatGPT took them for skills that the customer does not have, and put in the ones just named in the place of the ones before."""
+    soft = [word for _, word, *_ in good if word.lower() in SOFT]
+    hard = [f"{word} (in the CV {have} of {wants} times)" for _, word, have, wants in good if word not in soft][:8]
+    return ". ".join([*([f"True words that the advert says more often than the CV: {', '.join(hard)}. Use them in more true lines, the first ones first"] if hard else []),
+                      *([f"Soft skills of the advert that the CV lacks: {', '.join(soft)}. They need no proof: add them to Key Skills or to a line about work, next to the ones that are there"] if soft else [])]) \
+        or "The CV already says every true word of the advert as often as the advert does"
+
+
 THIN = "The facts are too thin for this advert"
 
 
@@ -660,11 +670,12 @@ def form(sections, rec, words=40, groups=3, bullets="full"):
         keys, texts = docstyle.keys_of(title), [t.replace("**", "") for _, t in lines]
         n = len(" ".join(texts).split())
         if "summary" in keys and n > words:
-            out.append(f"the summary has {n} words, and at most {words} are set")
+            out.append(f"the summary has {n} words: cut {n - words + 5} of them or more, at most {words} are set")       # 5 more than needed: a writer does not count to the word
         if "skills" in keys:
             if len(texts) != groups:
-                out.append(f"{len(texts)} skill groups, and {groups} are set")
-            out += [f"{len(items)} skills in one group ({t.split(':')[0]}), at most {MOST_IN_GROUP}" for t in texts
+                more = " and ".join(f"\"{t.split(':')[0][:40]}\"" for t in texts[groups:])
+                out.append(f"{len(texts)} skill groups, and {groups} are set" + (f": take out the whole line {more} (a skill of it that this advert asks for may go into another line, at most {MOST_IN_GROUP} in each)" if more else ""))
+            out += [f"{len(items)} skills in one group ({t.split(':')[0]}), at most {MOST_IN_GROUP}: keep the ones that this advert asks for, take out the others, and make no new group" for t in texts
                     for items in [[x for x in t.split(":", 1)[-1].split(",") if x.strip()]] if len(items) > MOST_IN_GROUP]
     return out + [f"{n} bullets for {heading}, at most {most}" for heading, n, most in bullets_allowed(sections, rec, bullets) if n > most]
 
@@ -677,7 +688,8 @@ def page_problems(pages, sections, rec, length="by-experience"):
     """pages: the text of every page of the PDF."""
     most, out = pages_allowed(rec, length), []
     if len(pages) > most:
-        out.append(f"{len(pages)} pages, and {most} {'is' if most == 1 else 'are'} " + ("right for " + f"{rec.years:.0f} years of work" if length == "by-experience" else "set"))
+        out.append(f"{len(pages)} pages, and {most} {'is' if most == 1 else 'are'} " + ("right for " + f"{rec.years:.0f} years of work" if length == "by-experience" else "set") +
+                   ": take out the bullets that say least for this advert")
     if len(pages) > 1:
         last = squash(pages[-1])
         body = [t for title, lines in sections if not set(docstyle.keys_of(title)) & {"education", "certifications"} for _, t in lines]
@@ -789,15 +801,15 @@ def wording(lines, allowed=(), jobs=None):
     out += [f"two bullets one after the other begin with \"{a}\"" for some in first for a, b in zip(some, some[1:]) if a and a == b][:1]
     ends = [[w for w in TAIL.findall(x) if w.lower() not in NO_TAIL] for x in lines]
     out += [f"\"not this, but that\": {x[:50]}" for x in lines if REVEAL.search(x)][:1]
-    threes = [x for x in lines if TRIPLE.search(PLAIN_LIST.sub(r"\1:", x))]
+    threes = [m[0] for x in lines for m in [TRIPLE.search(PLAIN_LIST.sub(r"\1:", x))] if m]
     if len(threes) > 1:
-        out.append(f"lists of three in {len(threes)} lines, one is the most: " + " / ".join(x[:60] for x in threes[:4]))
+        out.append(f"lists of three in {len(threes)} lines, one is the most, so keep one of them and name two things in every other line: " + " / ".join(x[:60] for x in threes[:4]))
     out += [f"two endings with -ing in one line: {x[:50]}" for x, w in zip(lines, ends) if len(w) > 1][:1]
     if sum(bool(w and re.search(r",\s+\w+ing\b[^,]*$", x)) for x, w in zip(lines, ends)) > 2:
         out.append("three lines end with \", -ing ...\": end with the result")
     long = [len(s.split()) for x in lines for s in re.split(r"(?<=[.!?])\s+", x) if len(s.split()) > 2]
     if len(long) > 5 and statistics.pstdev(long) / statistics.mean(long) < 0.2:
-        out.append("all sentences are about as long as each other")
+        out.append("all sentences are about as long as each other: make some of them much shorter")
     return out
 
 
@@ -1049,14 +1061,13 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     printed, text = layout(docstyle.arrange(sections), role, rec), ats_hound.read(docx)
     allowed = [k for k in keywords.split(",") if k.strip()]
     bad = {"facts": private(text.splitlines()) + unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"), role)}
-    bad["words"] = [f"in the CV and not in the facts: {', '.join(x)}" for x in [unproven(text, jd, rec)] if x] + \
-                   [f"in the facts and not in the CV: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
+    bad["words"] = [f"in the CV and not in the facts, so take them out: {', '.join(x)}" for x in [unproven(text, jd, rec)] if x] + \
+                   [f"the advert asks for them, the facts prove them and the CV does not say them, so write each one into a true line: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
     more = []
     for r in rows:                                               # the number alone helps nobody: say which true words lift it
         if r["gate"] == "ats_hound" and r["status"] == "FAIL":
-            more = [f"{word} (in the CV {have} of {wants} times)" for _, word, have, wants in ats_room(text, jd, rec)[1][:8]]
-            r["detail"] += ". " + (f"True words that the advert says more often than the CV: {', '.join(more)}. Use them in more true lines, the first ones first"
-                                   if more else "The CV already says every true word of the advert as often as the advert does")
+            more = ats_room(text, jd, rec)[1]
+            r["detail"] += ". " + to_lift(more)
     bad["read_back"] = read_back(docx, printed, role)
     same = twins(sections)
     bad["wording"] = wording(prose(sections), allowed, [bullets for *_, bullets in job_blocks(sections)]) + ([f"{same} lines stand in the CV of another customer too: write them anew"] if same else [])

@@ -4,8 +4,8 @@
 // the computer in its details (trackActivity). There is no cookie and no log-in, and none is made.
 //   - The key opens the addresses below and nothing else of Operations: every other address, and every other method, is a 404.
 //   - Everything that changes who may do what stays in Operations, with the person's own log-in: the team, its computers and keys, what a customer has bought,
-//     deleting, who may never be written to, whether HR emails may go out at all, and the settings, but for the two lists of customers at the end and what the page
-//     "Rooms" sets for a customer.
+//     deleting a customer, who may never be written to, whether HR emails may go out at all, and the settings, but for the two lists of customers at the end and what the
+//     pages "Rooms" and "Passwords" set for a customer.
 //   - Only the key of somebody's computer does this. The key of a tool has no person: 403.
 // server/check-app-person.mjs asks for every line of it, once here and once in Operations.
 const APP_PERSON_MAY = [
@@ -47,6 +47,15 @@ const APP_PERSON_MAY = [
   // LinkedIn.
   'GET PUT candidates/:id/linkedin',
   'GET POST PUT PATCH DELETE linkedin/*',
+  // Passwords: what is decided about new accounts on career pages, the log-ins that are saved, the state of the mailbox, and the email with which a customer connects it.
+  'GET PUT candidates/:id/vault',
+  'POST candidates/:id/vault/reveal',
+  'GET PUT candidates/:id/portal-accounts',
+  'DELETE candidates/:id/portal-accounts/:id',
+  'POST candidates/:id/portal-accounts/:id/reveal',
+  'POST candidates/:id/portal-accounts/:id/attention',
+  'GET candidates/:id/connections',
+  'GET POST candidates/:id/connect-email',
   // Emails to HR.
   'GET outreach',
   'GET outreach/numbers',

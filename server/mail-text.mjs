@@ -2,6 +2,7 @@
 // says what it means, employer-mail.mjs does what follows.
 //   mailOpen(message)              Gmail's message with format=full: { body, calendar, calendarFile }. body: the plain text, or the HTML turned to text as
 //                                  ApplyJet does it (words_of, tools/gmail_scan.py). calendar: the text of an invitation; calendarFile: the id of one to ask for.
+//                                  links: true, the address of a link stands behind its words; page: true, the words of the HTML stand behind the plain ones where these have no link
 //   mailCalendar(text, zone)       { start, end, noEnd, timeZone, location, link, cancelled } of the one meeting in a calendar file, or null
 //   mailMeeting(text, from, zone)  the same from the words of the mail, and only when they name one day and one time, or null
 //   mailLastDay(text, from)        the last day for a test or an answer ("by 12 January", "within 5 days"), or null
@@ -68,7 +69,7 @@ const mailWithLinks = (page) => page.split(/<a(?=\s)/i).map((part, index) => {
   const end = part.indexOf('>'), close = part.search(/<\/a\s*>/i), link = end > 0 && end < 5000 ? /\bhref\s*=\s*["']?(https?:\/\/[^"'\s>]{1,2000})/i.exec(part.slice(0, end))?.[1] : null;
   return '<a' + (link && close > end ? part.slice(0, close) + ' ' + link + ' ' + part.slice(close) : part);
 }).join('');
-function mailOpen(message, { links = false } = {}) {
+function mailOpen(message, { links = false, page: linked = false } = {}) {
   const parts = [], walk = (part, deep) => {
     if (!part || typeof part !== 'object' || parts.length >= MAIL_PARTS || deep > 12) return;
     parts.push(part);
@@ -81,7 +82,7 @@ function mailOpen(message, { links = false } = {}) {
   const isCalendar = (part) => type(part) === 'text/calendar' || type(part) === 'application/ics' || /\.ics$/i.test(part.filename || '');
   let body = plain ? mailDecoded(plain, 4 * MAIL_LETTERS) : '';
   // "Your mail program can not show this message" and nothing else stands in some text parts.
-  if (page && body.trim().length < 60) { const html = mailDecoded(page, MAIL_HTML), text = mailUntagged(links ? mailWithLinks(html) : html); if (text.trim().length > body.trim().length) body = text; }
+  if (page && (body.trim().length < 60 || (linked && !/https:\/\//i.test(body)))) { const html = mailDecoded(page, MAIL_HTML), text = mailUntagged(links ? mailWithLinks(html) : html); if (body.trim().length >= 60) body += '\n\n' + text; else if (text.trim().length > body.trim().length) body = text; }
   const calendar = parts.find((part) => isCalendar(part) && has(part));
   const file = !calendar && parts.find((part) => isCalendar(part) && /^[\w-]{3,2000}$/.test(part.body?.attachmentId || '') && Number(part.body.size) < 100000);
   // Long runs of spaces and empty lines, as the HTML of newsletters has them, say nothing and take the rules a hundred times as long.

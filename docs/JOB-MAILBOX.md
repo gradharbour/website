@@ -7,7 +7,7 @@ A customer can have two addresses, given on their dashboard or by the team (cust
 
 We read the mailbox of the first address in one of two ways:
 
-1. **Gmail by a button.** We send one email, the customer presses one button and says yes at Google. This is the first choice. It works for a Gmail and for up to 100 people.
+1. **Gmail by a button.** We send one email, the customer presses one button and says yes at Google. This is the first choice. It works for a Gmail and for up to 100 people. Only this way can the ApplyJet window put in the codes that career pages send ([PASSWORDS.md](PASSWORDS.md)).
 2. **Forwarding.** About five minutes of somebody with the mailbox open. For Outlook and others, and when the 100 are used.
 
 ## Gmail by a button

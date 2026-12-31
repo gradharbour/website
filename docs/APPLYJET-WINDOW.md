@@ -3,7 +3,7 @@
 The ApplyJet app in a window of its own on a computer of the team. It is the same app as on a phone, with the same rooms ([APPLYJET-APP.md](APPLYJET-APP.md)). Here stands what only a computer has:
 a browser of their own for each customer that stays signed in, the forms that fill themselves in while you watch, and Pause for this computer.
 
-**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and twelve made-up employers
+**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and fifteen made-up employers
 (`--practice`). For real customers it was tried on 31 December 2026 with two open forms of real employers (Teamtailor and Workable), up to Submit and never over it: 2 to 30 seconds each,
 and at most two questions for a person. The forms of eight more job sites were read the same day without typing anything ([what it can read](APPLYDESK-CLOUD.md)). It is off until an owner switches one customer on, with a founder's written OK
 ([the link to Operations](#the-link-to-operations)). The first OK: Akshay, 29 December 2026, for their own profile only. Nothing here sends anything by itself.
@@ -29,10 +29,10 @@ role is approved whose form begins here (`fill` in `pc.py`). Whoever closes it i
 | What | How |
 | --- | --- |
 | A browser for each customer | A real Chrome with a folder of its own. Ten customers are ten LinkedIn, ten Indeed and ten Gmail accounts, all signed in at the same time. None sees another |
-| Sign in once | **Open** beside LinkedIn, Indeed, Gmail and the others. The person signs in, and says yes when Chrome offers to save the password. The next time they are still signed in |
-| Who does it | Always a person, and in a Chrome that no program is connected to. The software types no password and solves no CAPTCHA |
+| Sign in once | **Open** beside LinkedIn, Indeed, Gmail and the others. The person signs in, with **Copy email** and **Copy password** under Passwords of the customer. The next time they are still signed in |
+| Who does it | On the job sites and at Google always a person, and in a Chrome that no program is connected to. On the career page of an employer the window signs in and makes accounts by itself, once an owner switched that on for the customer ([PASSWORDS.md](PASSWORDS.md)). It never solves a CAPTCHA |
 | **I am signed in** | A note for the team, with the day. It is what a person said, not something the program looked up |
-| **Sign out everywhere here** | Deletes the browser of this customer from this computer, with every account and saved password |
+| **Sign out everywhere here** | Deletes the browser of this customer from this computer, and everything it was signed in to. The log-ins under Passwords stay |
 
 LinkedIn, Indeed and Glassdoor may still ask for a check when an account is used on a new computer, and may limit an account that many people or too many clicks
 come from. So: one customer always on the same computer where possible, and the limits of [PLAYBOOK.md](../applyjet/gradharbour/rules/PLAYBOOK.md) stay (5 a day there, by hand).
@@ -69,10 +69,13 @@ A browser at work closes a minute after its last form. When something in it asks
 | --- | --- |
 | Filling in | **Stop** stops at once, what stands there stays |
 | Question | Nobody knows the answer: not the saved details, not an earlier answer, and the AI found no proof in the facts. Asked once for all forms of the customer, today and later |
-| Your turn | A code from an email, a human check (CAPTCHA) in front of the form, an account or a sign-in. Do it in the browser of the customer, and the form goes on by itself |
+| Your turn | A human check (CAPTCHA) in front of the form, or an account, a sign-in or an emailed code that the window may not or can not do by itself ([PASSWORDS.md](PASSWORDS.md)). Do it in the browser of the customer, and the form goes on by itself |
 | Submit it | Everything is filled in. Read it and press Submit yourself. The window sees the thank-you page and says **Sent**. When the form has a human check of its own, that is left for you too: read first, then do the check and press Submit, one right after the other. The tick is good for about two minutes |
 | Stopped | **Go on** fills in only what is still empty. What a person wrote is never changed |
 | Look here | Something went wrong, in one sentence |
+
+**Your turn: where, and what then.** **Open the form** brings the page beside the app. Do there what the card says, and the form goes on by itself. Meanwhile the next form of the customer is filled in, and the card says
+"Done. Waits for its turn" until that one is through. What the program does itself, and what stays a person's: [Log-ins and new accounts](#log-ins-and-new-accounts).
 
 **The CV did not arrive.** A form without its CV or letter stops and says so. Nothing else is ever handed over in its place. A file of more than 2.8 MB is refused too: many employers do not take it either.
 
@@ -85,6 +88,42 @@ carry the customer and the role they are for; with any other name nothing is fil
 
 **What it filled in** shows every answer and where it comes from: the saved details, you, or the AI with the line of the facts that proves it.
 
+## Log-ins and new accounts
+
+Some employers want an account before they show their form. An owner decides for each customer, under **Passwords**, whether the program signs in and makes accounts there, and with which password. It is off
+until then: the form waits, and a person signs in. Everything here is about career pages only: the employer's own site or a known application system. LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, Google,
+Microsoft, Apple, Facebook and GitHub are a person's, always.
+
+| What the page wants | What happens |
+| --- | --- |
+| Email and password | The account that is saved for this site is typed in. Refused: once more with what GradHarbour gives then, and never a third time. A person puts the right password into Passwords, and the form goes on by itself |
+| Nothing is saved | It takes the way to a new account and fills it in: name, email address, and the password that was decided. The page says that there is an account already: a person puts its password into Passwords or signs in. When GradHarbour made that account itself, and the computer went off before it heard so, the window signs in with it |
+| The terms of the site | Ticked only where an owner allowed it for this customer. Else all the rest is filled in, and a person reads and ticks them. "By creating an account you accept ..." counts as terms too: then a person presses that button |
+| News, job alerts, a talent community | Never ticked. A tick that the page has set itself is taken away |
+| A code or a link by email | From the customer's connected mailbox: only from the site's own address, and only younger than the moment the page asked. It waits a minute and a half, also while the mailbox does not answer, then a person looks |
+| "Apply manually", "Sign in with email", "Create account" | It takes these ways by itself, "Apply manually" first |
+| A human check | All the rest is filled in first. A person does the check, and it goes on at once |
+| Only "Sign in with Google", LinkedIn or Microsoft; a passkey; a code on a phone or in an app; an account that is locked; a box that nobody knows the answer to | A person: **Open the form**, do it on the page beside the app, and it goes on by itself. Two forms of a customer that wait at the same site: after the log-in in one of them, load the page of the other one again |
+
+**Where a password is.** It comes from GradHarbour for the one page that asks, for the role that is in hand and stands open on this computer, and goes from there into the box. Right before it is typed the page is asked again: the same host, https, and a box
+that shows only dots. It is in no step, no note, no error, no file and no log of the computer, and no AI reads it. The browser for the forms of this customer stays signed in, as after a person's log-in. A link from an email stands in the history
+of that browser, as after a click.
+
+**Pause and Stop** count at once: a password, a code or a link that comes only then is not typed and not opened, and what a person does on a page meanwhile is seen after **Start**. After **Start** or **Go on** GradHarbour hears a second later that the form is open again, so the window asks once more for
+up to eight seconds before it calls a person.
+
+**Never in circles.** Each thing is tried twice at the same site, and thirty steps are the most for one form (`TRIES`, `TURNS` in `enter.js`). While a person has to put a password right, the window asks GradHarbour every 20 seconds
+whether somebody has, after ten minutes every two.
+
+**What the card says meanwhile:** "Signs in at ...", "Makes an account at ...", "Waits for the email from ...", "Types the code from the email". What was done stands under the steps of the form, with the host and never with the
+password, the code or the link.
+
+**Try it** in **Practice**: **Merrowdale** wants a new account with a code (like Workday), **Northolme** the email address first and then the password (Eva's is saved, Priya's is an old one, and Liam has an account that nobody has saved),
+**Osprey Quay** the email address and a code in six boxes (like Oracle).
+
+**Not proven yet.** No real site has had a password from this program. On 31 December 2026 real pages were only looked at: the way into Workday up to its choice of Google, LinkedIn or email, and Oracle's email address with its
+terms. What Workday shows behind "Sign in with email" was not seen, because a human check stood before it. So a person sits beside the first real log-in at each application system.
+
 ## Any AI
 
 **AI for the forms**, under the three dots, chooses who answers what the saved details do not say. The choice and the keys belong to this computer.
@@ -92,6 +131,7 @@ carry the customer and the role they are for; with any other name nothing is fil
 | AI | How it is connected | Real customers |
 | --- | --- | --- |
 | Claude | The log-in of Claude on this computer | Yes |
+| ChatGPT | The log-in of ChatGPT on this computer: `npm install -g @openai/codex`, then `codex login`. No key ([Which AI works](COMPUTERS.md#which-ai-works)) | Only those whom an owner switched on |
 | A model on this computer | Ollama, LM Studio or llama.cpp. The window finds it by itself. Nothing leaves the computer | Yes |
 | GPT, Grok, Gemini | A key from the maker. A person puts it in; it is locked with the account of that person and goes to that maker only | Not yet. The maker's name has to stand on the privacy notice first, and a founder says yes in writing (`MINDS` in `minds.py`) |
 
@@ -99,7 +139,8 @@ carry the customer and the role they are for; with any other name nothing is fil
   claims something untrue, or leaves too much open, cannot be chosen.
 - **The same check for all.** Every answer needs a line of the confirmed facts that proves it (`form_answers.py`). Without one it is asked, whichever AI it was.
 - No AI gets a tool, a password, a browser or a customer's name. It gets text and gives text.
-- The search for jobs and the CVs stay with Claude for now: [AUTO-APPLY.md](AUTO-APPLY.md).
+- **At a limit.** Claude and ChatGPT stand in for each other: when the chosen one reaches its limit or nobody is logged in to it, the other one answers. ChatGPT does that only for customers whom an owner switched on.
+- The CVs are written by Claude or ChatGPT, not by the others ([COMPUTERS.md](COMPUTERS.md#which-ai-works)).
 
 ## CV and prompts
 
@@ -184,7 +225,7 @@ steers, even when a person taps. Then the only way is by hand: **Stop**, close t
 
 - The picture goes straight from that computer to your device, encrypted. Our server only brings the two together, and nothing is kept.
 - The window on the computer says who looks, at the top, whichever customer is open. **End it** ends it at once. After ten quiet minutes it ends by itself.
-- Passwords are typed at the computer, never on the phone. LinkedIn, Indeed and Glassdoor are never shown.
+- A person types a password at the computer, never on the phone. LinkedIn, Indeed and Glassdoor are never shown.
 - While the program fills in, nobody can type. **Go on** and the state are on the phone too.
 - Each look stands in the activity log.
 
@@ -215,7 +256,7 @@ where the ApplyJet window is closed. We build nothing for it.
 - What the app asks of GradHarbour goes through the program with the key of this computer, in the name of its person, and only to the places that the app needs ([COMPUTERS.md](COMPUTERS.md#what-the-app-may-do-for-its-person)).
 - The names of the folders and `desk.json` say nothing about who a customer is. Nothing is written into a log.
 - A customer who is off GradHarbour's list for 14 days: their browser is deleted, also when nobody opens the window. `gradharbour remove`, or a key that is gone, deletes all of them.
-- Saved passwords are Chrome's own, locked with the account of the person at this computer. So that computer needs a password of its own and its disk encrypted.
+- The passwords of the customers stand encrypted in our database. The window gets one at the moment a career page asks for it, types it, and writes it nowhere ([PASSWORDS.md](PASSWORDS.md)). What stays signed in is kept by Chrome, locked with the account of the person at this computer. So that computer needs a password of its own and its disk encrypted.
 
 - A phone reaches only the one form it opened, through a list of orders of its own (`look.js`): tap, scroll, type, go on, end.
 
@@ -225,6 +266,8 @@ where the ApplyJet window is closed. We build nothing for it.
 | --- | --- |
 | `applyjet/gradharbour/desk.py` | The program behind the window: the browsers, their folders, the orders that may go through, the made-up employers |
 | `applyjet/gradharbour/window/work.js` | One form from the first page to the last |
+| `applyjet/gradharbour/window/enter.js` | The way through a log-in, a new account, a code or a link by email. The reading and the typing: `server/applydesk-gate.mjs` |
+| `applyjet/gradharbour/practice_accounts.py` | What GradHarbour and the made-up employers know of accounts in **Practice** |
 | `applyjet/gradharbour/window/link.js` | Tells Operations how far each form is, and brings the answers |
 | `applyjet/gradharbour/window/look.js` | The live view, the computer's half. The phone's half: `dist/staff-live-look.js` |
 | `applyjet/gradharbour/window/form.js` | One form in the app: what it needs, what was filled in, its page beside the app or as a picture |
@@ -244,7 +287,8 @@ Checks, each of them with made-up people and without the internet:
 
 | Check | What it tries |
 | --- | --- |
-| `node server/check-apply-window.mjs` | The packed program with real browsers: 36 forms for three customers, accounts that stay, another AI, every size upright and sideways |
+| `node server/check-apply-window.mjs` | The packed program with real browsers: 45 forms for three customers, accounts that stay, another AI, every size upright and sideways |
+| `node server/check-window-login.mjs` | The packed program as a connected computer has it, at 24 employers that each want something else before their form, for three customers at once: every try, every question to GradHarbour and every letter that is typed is compared. Then every file the program leaves is searched for a password |
 | `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, the whole way from the email to Submit, an alert that opens its form after a log-in, a computer that is off |
 | `node server/check-your-alerts.mjs` | The window **Your alerts**: every button pressed, on a laptop and a phone, for an owner and an admin, and the words it says |
 | `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 16 forms, every box and file compared, Submit by a person, what is stored, a missing CV, somebody else's address, papers of somebody else, one switched off, a pause and an approval from elsewhere, the program opened again |
@@ -257,4 +301,4 @@ Pictures of all sizes: `PICTURES=<folder>` before the first two; the third keeps
 
 1. **Real applications in this window:** the first ones for Akshay's own profile, with Akshay beside it. Every further customer needs a founder's written OK.
 2. **The other services** from the same window: outreach by email, and LinkedIn messages, requests, posts and profiles, written here and sent by a person.
-3. **GPT, Grok and Gemini for real customers,** when their makers stand on the privacy notice, and for the CVs.
+3. **ChatGPT, GPT, Grok and Gemini for real customers,** when their makers stand on the privacy notice.

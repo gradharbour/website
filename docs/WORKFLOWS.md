@@ -170,7 +170,7 @@ Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). S
 | 5 | Notifications (task, email, dashboard) | Live |
 | 6 | Email tracking and follow-up | Live |
 | 17 | Eligibility gate | Live |
-| 13 | Portal vault (`applydesk-vault.mjs`, `/api/staff/candidates/:id/portal-accounts`) | Live. Needs `GRADHARBOUR_PORTAL_VAULT_KEY` set by the founder. |
+| 13 | Portal vault (`applydesk-vault.mjs`, `/api/staff/candidates/:id/portal-accounts` and `…/vault`), and what the ApplyJet window gets of it (`window-login.mjs`): [PASSWORDS.md](PASSWORDS.md) | Live. Needs `GRADHARBOUR_PORTAL_VAULT_KEY` set by the founder. |
 | 14 | Log-in codes from the customer's connected job mailbox (the dashboard code box was removed on 23 Dec 2026) | Live |
 | 15 | `support@` inbox (`support-inbox.mjs`, migration `0033`) | Branch, built and reviewed |
 | 16 | Application answers and details checklist | Branch, built and reviewed |
@@ -241,13 +241,15 @@ Human-handoff rules in one table (from `applyjet/gradharbour/rules/RUN.md`, `app
 | Situation | Who acts | What software does |
 | --- | --- | --- |
 | CAPTCHA or human check | A team member | Stops and flags `captcha` |
-| Sign-in needed on a company portal | A team member (vault entry may be revealed, audited) | Stops and flags `sign-in` |
+| Sign-in needed on a company portal | A team member (vault entry may be revealed, audited) | The cloud browser stops and flags `sign-in`. The window on a computer signs in by itself where an owner switched it on ([PASSWORDS.md](PASSWORDS.md)), else it waits for a person |
 | Sign-in on LinkedIn, Indeed or Glassdoor (cloud) | A person reveals the vault password (audited) and signs in in the live view | Pauses with `sign-in`; never types a password |
-| New account needed | A team member | Stops and flags `account` |
+| New account needed | A team member | The cloud browser stops and flags `account`. The window on a computer makes it where an owner switched it on, else it waits for a person |
 | One-time code | A team member reads it from the customer's connected job mailbox and enters it; the customer is never asked | Stops and flags `code`; never stores the code |
 | Page cannot be read | A team member | Flags `unreadable` |
 | LinkedIn Easy Apply, Indeed Apply or Glassdoor | A team member, by hand | Opens the page only |
 | Final Submit | The named holder or an owner ("Approve and submit") | Never presses it unaided |
+
+The ApplyJet window on a computer of the team goes one step further: on career pages it signs in, makes an account and types the emailed code by itself, for a customer for whom an owner switched that on ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#log-ins-and-new-accounts)). A CAPTCHA, the job boards and Submit are a person's there, too.
 
 ## (f) Account data export and deletion
 

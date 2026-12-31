@@ -96,8 +96,8 @@ async function retentionRun(env, at = now()) {
     ...linkedinNightly(db, at), // the people a customer writes to on LinkedIn, and the page of a profile (linkedin.mjs). Counted with the ones above
     stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
       AND COALESCE(closed_at, updated_at) < ? ORDER BY COALESCE(closed_at, updated_at) LIMIT ?`, before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN),
-    // Job-site logins of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).
-    stmt(db, `SELECT v.id, v.candidate_id AS candidateId, v.host FROM applydesk_portal_accounts v
+    // Job-site logins, and what is decided about new ones, of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).
+    stmt(db, `SELECT v.id, v.candidate_id AS candidateId, v.host FROM ${VAULT_ROWS} v
       WHERE NOT EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = v.candidate_id) AND v.updated_at < ?
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
@@ -114,9 +114,7 @@ async function retentionRun(env, at = now()) {
     }
   }
   // Each login's activity row follows its own delete in the batch, so it is written only when that delete removed the login.
-  const writes = [...removed, ...oldLogins.flatMap((row) => [stmt(db, 'DELETE FROM applydesk_portal_accounts WHERE id = ?', row.id),
-    trackActivity(db, 'system', applydeskSystem(), 'Portal password deleted (no paid service)', row.candidateId, at,
-      { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })])];
+  const writes = [...removed, ...oldLogins.flatMap((row) => vaultGone(db, row, 'no paid service', at))];
   if (writes.length) await batch(db, writes);
   const deleted = await dpNightly(db, at); // what somebody deleted on the Database page and nobody put back (data-page.mjs)
   // The jobs come last and alone: there are thousands of them, and a fault there stops nothing that has to go by law. Then this night counts as failed.

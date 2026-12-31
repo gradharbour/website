@@ -10,6 +10,7 @@ import { stepText } from '/staff-control-runs.js';
 
 const COMPUTERS = '/api/staff/computers';
 const SYSTEM = { windows: 'Windows', mac: 'Mac' };
+const LIMITS = { 'claude-limit': 'Waits for Claude', 'gpt-limit': 'Waits for ChatGPT' }; // these end by themselves
 const WORKS = [['auto', 'By itself'], ['asked', 'Only when asked'], ['paused', 'Paused']];
 // The steps of adding a computer, in the order of the server (COMPUTER_STEPS, server/computers.mjs).
 const STEPS = [['opened', 'The line was started there'], ['python', 'Python'], ['office', 'LibreOffice'], ['claude', 'Claude is installed'], ['program', 'The program of GradHarbour'], ['joined', 'The computer is on the team'],
@@ -23,7 +24,7 @@ let answer = null;
 
 // One sentence for what a computer does now. What stops it comes first, then its work.
 function stateOf(row) {
-  if (row.problem?.stops) return [row.problem.code === 'claude-limit' ? chip('Waits for Claude', 'warn') : chip('Needs you', 'bad'), row.problem.text.replace(/\.?$/, '.') + (row.problem.until ? ' It goes on by itself ' + clock(row.problem.until) + '.' : '')];
+  if (row.problem?.stops) return [LIMITS[row.problem.code] ? chip(LIMITS[row.problem.code], 'warn') : chip('Needs you', 'bad'), row.problem.text.replace(/\.?$/, '.') + (row.problem.until ? ' It goes on by itself ' + clock(row.problem.until) + '.' : '')];
   if (row.works === 'paused') return [chip('Paused', 'muted'), 'It takes no work until somebody changes that.'];
   if (row.now && row.on) return [chip('At work', 'info'), ['For ', el('button', { type: 'button', class: 'crm-link', text: row.now.name, onclick: () => openCustomer({ id: row.now.customer }) }), ': ' + stepText(row.now).replace(/^./, (first) => first.toLowerCase()) + '.']];
   if (!row.lastSeenAt) return [chip('Not seen yet', 'muted'), 'It shows here as soon as it looks for the first time.'];
@@ -80,7 +81,7 @@ function computerRow(row) {
   const [word, sentence] = stateOf(row), works = el('select', { 'data-id': 'works:' + row.name, 'aria-label': 'How ' + row.label + ' works' }, WORKS.map(([value, text]) => el('option', { value, text })));
   works.value = row.works;
   works.addEventListener('change', () => { works.disabled = true; change(row, { works: works.value }, row.label + ': ' + WORKS.find(([value]) => value === works.value)[1].toLowerCase() + '.'); });
-  const lost = row.problem?.stops ? row.problem.code !== 'claude-limit' : !row.on && row.works !== 'paused';
+  const lost = row.problem?.stops ? !LIMITS[row.problem.code] : !row.on && row.works !== 'paused';
   const old = answer.newest && row.version && !row.version.includes(answer.newest) ? 'gets the new version by itself' : '';
   // What is rarely needed stands behind the three dots; they have the keyboard again after it.
   const more = drop('…', () => [act('Rename', () => rename(row, dots), { 'aria-label': 'Rename ' + row.label }), lost ? mailButton({ name: row.name }, row.mine, row.name) : null, act('Remove', () => remove(row, dots), { 'aria-label': 'Remove ' + row.label })], { name: 'More for ' + row.label, quiet: true }), dots = more.children[0];

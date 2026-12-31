@@ -344,17 +344,11 @@ class Way(pcs.Computers):
     """A person of the team in Operations, GradHarbour's real server code, and computers with the made-up Claude."""
     locals().update({name: None for name in dir(pcs.Computers) if name.startswith("test")})      # its tools are used here, its tests are run there
 
-    def computer(self, *words):
-        box = super().computer(*words)
-        theirs = box.program
-
-        def program(name, *words, stdin=None, timeout=0):
-            if name != "linkedin_texts.py":
-                return theirs(name, *words, stdin=stdin, timeout=timeout)
-            box.calls = [*getattr(box, "calls", []), (words[0], 0, "")]
-            return 0, run(words[0], json.loads(stdin))
-        box.program = program
-        return box
+    def program(self, work, name, *words, stdin=None, timeout=0):
+        if name != "linkedin_texts.py":
+            return super().program(work, name, *words, stdin=stdin, timeout=timeout)
+        work.pc.calls.append((words[0], 0, ""))
+        return 0, run(words[0], json.loads(stdin))
 
     def linkedin(self, path, data=None, method=None):
         return self.op("linkedin", method=method or ("PUT" if data else "GET"), path=path, data=data)
@@ -376,7 +370,7 @@ class Way(pcs.Computers):
         pages = self.pasted()
         self.assertEqual(self.write()["writing"], "waits")
         self.says(pages, answer(NEW))
-        self.assertEqual(self.turn(a), 1)
+        self.turn(a)
         view = self.linkedin("p-nora")
         self.assertEqual((view["writing"], view["step"], view["why"], view["problems"], view["written"]["ai"]), (None, "put-in", None, [], "Claude"))
         self.assertEqual([x["id"] for x in view["texts"]], ["headline", "about", "role-1", "role-2", "role-3", "skills", "banner"])
@@ -442,12 +436,12 @@ class Way(pcs.Computers):
         words = lambda n, applied: good_notes(role, match["company"], applied, n)
         other = words(2, False).replace("I write newsletters for a food company in Cork", "I look after ads and newsletters in Cork")
         self.says(answer({"NOTES": words(1, True) + "\n" + other}), answer({"NOTES": words(1, False)}))
-        self.assertEqual(self.turn(a), 1)
+        self.turn(a)
         view = self.linkedin("p-nora")
         self.assertEqual([(x["state"], x["note"][:9]) for x in view["people"]], [("ready", "Hi Anna, "), ("ready", "Hi Brian,")], view["people"])
         self.assertNotIn("I applied", view["people"][0]["note"])
         self.assertIsNone(view["notes"])
-        heard = self.heard.read_text(encoding="utf-8")
+        heard = "\n".join(self.texts())
         for name in ("Anna", "Brian", "linkedin.com/in/"):
             self.assertNotIn(name, heard)
         self.assertIn("[P1] NOTE: says that the customer applied", heard)
@@ -465,7 +459,8 @@ class Way(pcs.Computers):
         pages = self.pasted()
         self.write()
         self.says("limit")
-        self.assertEqual((self.turn(a), a.problem["code"], self.linkedin("p-nora")["writing"]), (pc.BEAT, "claude-limit", "waits"))
+        self.turn(a)
+        self.assertEqual((a.problem["code"], self.linkedin("p-nora")["writing"]), ("claude-limit", "waits"))
         self.says(pages, answer(NEW))
         self.turn(b)
         self.assertEqual(self.linkedin("p-nora")["step"], "put-in")

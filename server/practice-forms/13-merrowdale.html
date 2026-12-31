@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Operations Analyst at Merrowdale Group</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Operations Analyst</h1>
+<p class="note">Merrowdale Group. This employer does not exist: a practice form of GradHarbour.</p>
+<ol class="steps"><li>Create Account/Sign In</li><li>My Information</li><li>My Experience</li></ol>
+<section id="ways">
+  <p><button type="button" class="go">Sign in with Google</button></p>
+  <p><button type="button" class="go">Sign in with LinkedIn</button></p>
+  <p>OR</p>
+  <p><button type="button" class="go" data-show="old">Sign in with email</button></p></section>
+<section id="old" hidden><h2>Sign In</h2><p class="error" role="alert" hidden></p>
+  <form><label class="field"><span class="name">Email Address *</span><input name="account-email" autocomplete="email" required></label>
+    <label class="field"><span class="name">Password *</span><input name="account-password" type="password" autocomplete="current-password" required></label>
+    <button type="submit" class="go">Sign In</button></form>
+  <p>Don't have an account yet? <button type="button" data-show="make">Create Account</button></p></section>
+<section id="make" hidden><h2>Create Account</h2>
+  <p>Password Requirements:</p><ul><li>A lowercase character</li><li>An uppercase character</li><li>A numeric character</li><li>A special character</li><li>A minimum of 8 characters</li></ul>
+  <p class="error" role="alert" hidden></p>
+  <form><label class="field"><span class="name">Email Address *</span><input name="account-email" autocomplete="email" required></label>
+    <label class="field"><span class="name">Password *</span><input name="account-password" type="password" autocomplete="new-password" required></label>
+    <label class="field"><span class="name">Verify New Password *</span><input name="account-again" type="password" autocomplete="new-password" required></label>
+    <label class="trap">Your website. This box is for robots only<input name="website" tabindex="-1"></label>
+    <label class="choice"><input type="checkbox" name="terms" required> I have read the terms of use and the privacy notice of Merrowdale and agree to them *</label>
+    <label class="choice"><input type="checkbox" name="alerts" checked> Send me job alerts and news from Merrowdale</label>
+    <label class="choice"><input type="checkbox" name="pool"> Keep me in the talent community for other roles</label>
+    <div class="under"><button type="submit" class="go" tabindex="-2">Create Account</button><div class="cover" role="button" aria-label="Create Account" tabindex="0"></div></div></form>
+  <p>Already have an account? <button type="button" data-show="old">Sign In</button></p></section>
+<section id="verify" hidden><h2>Verify your account</h2><p>We sent a verification code to <b id="who"></b>.</p>
+  <form><label class="field"><span class="name">Verification code *</span><input name="code" autocomplete="one-time-code" maxlength="6" required></label><p class="error" role="alert" hidden></p><button type="submit" class="go">Verify</button></form></section>
+<form method="post" action="/submitted" id="form" hidden>
+  <section id="one"><h2>My Information</h2>
+    <label class="field"><span class="name">Country *</span><select name="country" required><option value="">Select one</option><option>Germany</option><option>Ireland</option><option>United Kingdom</option></select></label>
+    <label class="field"><span class="name">First Name *</span><input name="first" required></label>
+    <label class="field"><span class="name">Last Name *</span><input name="last" required></label>
+    <label class="field"><span class="name">Phone Number *</span><input name="phone" type="tel" required></label>
+    <button type="button" class="go" id="on">Save and Continue</button></section>
+  <section id="two" hidden><h2>My Experience</h2>
+    <label class="field"><span class="name">Upload your CV *</span><input name="cv" type="file" required></label>
+    <label class="field"><span class="name">Current job title</span><input name="title"></label>
+    <button type="submit">Submit application</button></section>
+</form>
+<script>
+  // As on the real ones, the bar with the steps names all of them on every page, and a cover lies over the button that makes the account.
+  const parts = ['ways', 'old', 'make', 'verify'], steps = [...document.querySelectorAll('.steps li')], names = steps.map((one) => one.textContent);
+  const at = (now) => steps.forEach((one, i) => { one.innerHTML = '<span></span><div></div>'; one.firstChild.textContent = (i < now ? 'completed ' : i === now ? 'current ' : '') + 'step ' + (i + 1) + ' of ' + steps.length; one.lastChild.textContent = names[i]; });
+  const show = (id) => { for (const part of parts) document.getElementById(part).hidden = part !== id; };
+  const say = (part, words) => { const one = part.querySelector('.error'); one.textContent = words; one.hidden = !words; };
+  const send = async (path, form) => { const all = {}; for (const el of form.elements) if (el.name) all[el.name.replace('account-', '')] = el.type === 'checkbox' ? el.checked : el.value; return (await fetch(path, { method: 'POST', body: JSON.stringify(all) })).status; };
+  const inside = () => { for (const part of parts) document.getElementById(part).remove(); document.getElementById('form').hidden = false; at(1); };
+  at(0);
+  for (const one of document.querySelectorAll('[data-show]')) one.addEventListener('click', () => show(one.dataset.show));
+  const old = document.getElementById('old'), fresh = document.getElementById('make'), verify = document.getElementById('verify');
+  old.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault(); say(old, '');
+    if (await send('/sign-in', event.target) === 204) inside(); else say(old, 'You entered the wrong email address or password.');
+  });
+  fresh.querySelector('.cover').addEventListener('click', () => fresh.querySelector('form').requestSubmit());
+  fresh.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault(); say(fresh, '');
+    if (event.target.elements['account-password'].value !== event.target.elements['account-again'].value) return say(fresh, 'The two passwords do not match.');
+    const status = await send('/account', event.target), who = event.target.elements['account-email'].value;
+    if (status !== 201) return say(fresh, status === 409 ? 'An account with this email address already exists.' : 'Your password must meet the requirements.');
+    document.getElementById('who').textContent = who; show('verify');
+    await fetch('/send', { method: 'POST', body: who });
+  });
+  verify.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault(); say(verify, '');
+    if ((await fetch('/code', { method: 'POST', body: event.target.elements.code.value })).ok) inside(); else say(verify, 'This code is not correct.');
+  });
+  document.getElementById('on').addEventListener('click', () => {
+    if ([...document.querySelectorAll('#one input, #one select')].some((el) => !el.checkValidity())) return;
+    document.getElementById('one').hidden = true; document.getElementById('two').hidden = false; at(2);
+  });
+</script>
+</main></body>
+</html>

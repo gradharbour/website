@@ -34,6 +34,24 @@ export const SUBJECTS = ['Accounting', 'Artificial Intelligence', 'Biochemistry'
   'Public Health', 'Software Engineering', 'Statistics', 'Supply Chain Management'];
 // What can be wrong with a job account of a customer.
 export const ACCOUNT_TROUBLE = ['The password was changed', 'The password does not work', 'The account is locked', 'It asks for a code', 'The site wants an identity check', 'The customer must accept new terms', 'There is no account with this email'];
+// New accounts on career pages (docs/PASSWORDS.md), in the words of both pages that show them: the tab Passwords of the ApplyJet app (staff-app-keys.js) and a customer's window in
+// Operations (staff-customer-account.js). vault: the answer of GET /api/staff/candidates/:id/vault. first: how the customer is called.
+export const VAULT_WAYS = { same: 'One password for all', own: 'A strong one for each site' };
+export const VAULT_RULE = '8 characters or more: small and capital letters, a digit and a sign.', VAULT_LONG = 'Some career pages take 16 characters at most.';
+export function vaultWords(vault, first) {
+  const own = vault.way === 'own', lacks = vault.signsIn ? '' : !own && !vault.hasPassword ? 'First choose the password.' : vault.email ? '' : 'It needs a job email first.';
+  return { lacks, // why it can not be switched on yet
+    way: own ? 'Every new account gets its own, made here: 16 letters, digits and signs.' : 'Every new account gets this one, so use it nowhere else. A strong one for each site is safer: if a site loses its passwords, only that account is open.',
+    said: { own: 'Every new account gets its own password now.', same: 'Saved. New accounts get this password.' },
+    // Before "A strong one for each site" while there is a password for all.
+    forget: ['A strong password for each site?', 'Every new account gets its own from now on. The one for all is forgotten here. Accounts that are saved keep theirs.'],
+    signsIn: { title: 'Signs in and makes accounts by itself', small: lacks || 'On the career page of an approved job, with the job email' + (own ? '.' : ' and this password.'), on: 'On. The computer signs in for ' + first + ' now.', off: 'Off. A person signs in for ' + first + '.',
+      ask: ['Sign in by itself for ' + first + '?', `While the form of an approved job is open on a computer of the team, it signs in on that career page. Where ${first} has no account it makes one, with ${vault.email} and ${own ? 'a strong password of its own' : 'the password you chose'}. Every step is on record. The privacy page still promises that only a person signs in there: change that sentence first.`] }, // the last sentence goes once dist/privacy.html says it (docs/PASSWORDS.md)
+    acceptsTerms: { title: 'Accepts the terms of the career page', small: 'Only when it makes an account. Without this the form stops there and asks.', on: 'On. New accounts are made without a stop at the terms.', off: 'Off. The form stops at the terms and asks.',
+      ask: ['Accept the terms for ' + first + '?', `When the computer makes an account, it accepts the terms and the privacy notice of that career page for ${first}. Boxes for marketing, job alerts and talent pools stay empty.`] },
+    codes: vault.codes ? 'Read in the Gmail of ' + first + ' and typed in by itself.' : vault.mailbox === 'connected' ? 'The Gmail is connected, but reading it is switched off.' : 'No Gmail is connected, so a person types them in.',
+    person: (vault.mayChange ? '' : 'An owner moves the two switches. ') + 'Always a person: “I am human” checks, codes on a phone, “Sign in with Google”, and Submit.' };
+}
 // How fast the team answers. It ends the sentence "We aim to reply by email ...".
 export const REPLY_TIMES = ['within 4 hours', 'within one working day', 'within two working days'];
 

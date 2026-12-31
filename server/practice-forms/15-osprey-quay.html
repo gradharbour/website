@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Logistics Coordinator at Osprey Quay</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Logistics Coordinator</h1>
+<p class="note">Osprey Quay. This employer does not exist: a practice form of GradHarbour.</p>
+<section id="mail"><h2>Apply with your email address</h2><p>You don't need to have an account. We will send you a code.</p>
+  <form><label class="field"><span class="name">Email Address *</span><input name="mail" type="email" required></label>
+    <label class="trap">Honeypot<input name="more" tabindex="-1"></label>
+    <div class="field"><input type="checkbox" class="away" id="terms" name="terms" required><label class="choice drawn" for="terms"><i></i> I agree with the <a href="/terms" target="_blank">terms and conditions</a> *</label></div>
+    <button type="button" class="soft">CANCEL</button> <button type="submit" class="go">NEXT</button></form></section>
+<section id="code" hidden><h2>Confirm your identity</h2><p>We sent a one-time code to <b id="who"></b>. Enter the code.</p>
+  <form><div class="code"></div><p class="error" role="alert" hidden></p><button type="submit" class="go">VERIFY</button> <button type="button" class="soft">SEND NEW CODE</button></form></section>
+<form method="post" action="/submitted" id="form" hidden>
+  <label class="field"><span class="name">First Name *</span><input name="first" required></label>
+  <label class="field"><span class="name">Last Name *</span><input name="last" required></label>
+  <label class="field"><span class="name">Phone *</span><input name="phone" type="tel" required></label>
+  <label class="field"><span class="name">Resume *</span><input name="cv" type="file" required></label>
+  <label class="field"><span class="name">What is your notice period? *</span><select name="notice" required><option value="">Choose</option><option>None</option><option>Less than 1 month</option><option>1 month</option><option>3 months</option></select></label>
+  <button type="submit">SUBMIT</button>
+</form>
+<script>
+  const row = document.querySelector('.code'), show = (id) => { for (const part of ['mail', 'code', 'form']) document.getElementById(part).hidden = part !== id; };
+  for (let i = 0; i < 6; i++) { const box = Object.assign(document.createElement('input'), { maxLength: 1, inputMode: 'numeric', required: true }); box.setAttribute('aria-label', 'Digit ' + (i + 1)); row.append(box); }
+  row.addEventListener('input', (event) => { if (event.target.value) event.target.nextElementSibling?.focus(); });
+  document.querySelector('#mail form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const { mail, terms, more } = event.target.elements;
+    document.getElementById('who').textContent = mail.value; show('code');
+    await fetch('/send', { method: 'POST', body: JSON.stringify({ email: mail.value, terms: terms.checked, more: more.value }) });
+  });
+  document.querySelector('#code form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const words = document.querySelector('#code .error'), right = (await fetch('/code', { method: 'POST', body: [...row.children].map((box) => box.value).join('') })).ok;
+    words.hidden = right; words.textContent = right ? '' : 'The code is invalid.';
+    if (right) show('form');
+  });
+</script>
+</main></body>
+</html>

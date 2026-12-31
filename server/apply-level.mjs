@@ -42,13 +42,18 @@ async function applyGate(env, url, user) {
   if (!path.startsWith('apply-queue/')) await applydeskRequireEligible(env.DB, user, found.customer);
 }
 
-// Whether a job site belongs to the page of a role: the same site, or another address of the same portal.
-const applySiteFits = (jobHost, host) => jobHost === host || jobHost.endsWith('.' + host) || (connectionSiteOf(jobHost) !== 'other' && connectionSiteOf(jobHost) === connectionSiteOf(host));
+// Whether a saved log-in belongs to the page of a role ({ url, company }): the same site, another address of the same portal, or the employer's own part of an address that
+// many employers share (loginPlace, window-login.mjs). The one of the mailbox belongs to no role.
+function applySiteFits(role, host) {
+  const jobHost = applydeskHostOf(role.url), site = connectionSiteOf(host), bare = host.replace(/^www\./, '');
+  if (site !== 'other') return site !== 'gmail' && site === connectionSiteOf(jobHost);
+  return jobHost === bare || jobHost.endsWith('.' + bare) || loginFits(role, host);
+}
 // The log-in of a job site opens for this person only while they hold a role of this customer on that site.
 async function applyMayReveal(env, user, customer, host) {
   const [text, value] = applyScope(await workTeam(env), user.email);
-  const rows = await all(stmt(env.DB, `SELECT m.url FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = ?1 AND q.taken_by = ?2 AND q.taken_at > ?3 AND ${text.replaceAll('??', '?4')}`, customer, user.email, takeCutoff(), value));
-  return rows.some(({ url }) => applySiteFits(applydeskHostOf(url), host));
+  const rows = await all(stmt(env.DB, `SELECT m.url, m.company FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = ?1 AND q.taken_by = ?2 AND q.taken_at > ?3 AND ${text.replaceAll('??', '?4')}`, customer, user.email, takeCutoff(), value));
+  return rows.some((role) => applySiteFits(role, host));
 }
 
 // The panel of a CV without what belongs to the customer and not to the role: their own CV, the run behind it, the hiring contacts, changing its words, and asking for a new one.

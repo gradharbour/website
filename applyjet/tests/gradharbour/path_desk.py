@@ -63,7 +63,7 @@ def main():
         if what == "answers":
             return desk.says(answers=given["text"])
         if what == "heard":
-            return desk.texts() if desk.heard.exists() else []
+            return desk.texts()
         if what == "clean":
             return desk.clean(*boxes.values())
         raise ValueError(what)

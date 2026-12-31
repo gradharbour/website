@@ -27,6 +27,7 @@ For people and for any AI: ChatGPT and Codex, Grok, Claude, Gemini, Copilot. All
 | A table or column of the database | a new file in `drizzle/` that only adds, and its lines in `docs/data-map.json` | [DATA-MODEL.md](DATA-MODEL.md), section 2 |
 | What customers are told, such as reply times | Operations > Workflow > knowledge library | [KNOWLEDGE-CHANGES.md](KNOWLEDGE-CHANGES.md) |
 | How jobs are searched and applied for | `applyjet/gradharbour/rules/` | [APPLYJET.md](APPLYJET.md) |
+| The log-ins of a customer, and what a computer gets of them | `server/applydesk-vault.mjs`, `server/window-login.mjs` | [PASSWORDS.md](PASSWORDS.md) |
 
 ## How the data is connected
 
@@ -80,5 +81,5 @@ After a change, run the check of that line. It names every place that still says
 
 - **The system:** [ARCHITECTURE](ARCHITECTURE.md), [DATA-MAP](DATA-MAP.md) (what every table, column, stored file and setting holds), [DATA-MODEL](DATA-MODEL.md) (how the data hangs together, and how the database is changed), [DATA-STORAGE](DATA-STORAGE.md) (where data may live), [WORKFLOWS](WORKFLOWS.md), [SECURITY](SECURITY.md)
 - **Operations:** [OPERATIONS](OPERATIONS.md), [CRM](CRM.md), [LOOK](LOOK.md), [BOOKINGS](BOOKINGS.md), [FUNNEL](FUNNEL.md), [EMAIL-MARKETING](EMAIL-MARKETING.md), [WHATSAPP](WHATSAPP.md), [JOB-MAILBOX](JOB-MAILBOX.md), [CV-CHECKER](CV-CHECKER.md), [LINKEDIN](LINKEDIN.md)
-- **The job work:** [AUTO-APPLY](AUTO-APPLY.md) (the plan and where it stands), [APPLYJET](APPLYJET.md), [AGENT-LINK](AGENT-LINK.md), [COMPUTERS](COMPUTERS.md), [APPLYJET-APP](APPLYJET-APP.md) (the app of the team: rooms, customers, your turn), [APPLYJET-WINDOW](APPLYJET-WINDOW.md) (a signed-in browser for each customer), [SCRAPE-STUDIO](SCRAPE-STUDIO.md), [APPLICATION-SERVICE](APPLICATION-SERVICE.md), [APPLYDESK-CLOUD](APPLYDESK-CLOUD.md), [NEW-VERSIONS](NEW-VERSIONS.md)
+- **The job work:** [AUTO-APPLY](AUTO-APPLY.md) (the plan and where it stands), [APPLYJET](APPLYJET.md), [AGENT-LINK](AGENT-LINK.md), [COMPUTERS](COMPUTERS.md), [APPLYJET-APP](APPLYJET-APP.md) (the app of the team: rooms, customers, your turn), [APPLYJET-WINDOW](APPLYJET-WINDOW.md) (a signed-in browser for each customer), [PASSWORDS](PASSWORDS.md) (their log-ins, and accounts on career pages), [SCRAPE-STUDIO](SCRAPE-STUDIO.md), [APPLICATION-SERVICE](APPLICATION-SERVICE.md), [APPLYDESK-CLOUD](APPLYDESK-CLOUD.md), [NEW-VERSIONS](NEW-VERSIONS.md)
 - **Going live:** [RELEASE](RELEASE.md), [HOSTING](HOSTING.md), [STAGING-RUN](STAGING-RUN.md), [KNOWLEDGE-CHANGES](KNOWLEDGE-CHANGES.md)

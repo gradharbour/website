@@ -57,8 +57,15 @@ SITE = {s: s if s in ("greenhouse", "ashby", "lever", "workable", "personio") el
 
 
 def _path(name):
-    """Beside the database, also when there is none yet."""
-    return os.path.join(os.path.dirname(os.path.abspath(os.environ.get("APPLYJET_DB") or os.path.join(ws.CODE, "data", "applyjet.db"))), name)
+    """Beside the database, also when there is none yet. The lines of a computer of the team have a database each, and one folder for this (few.py)."""
+    return os.path.join(os.environ.get("GRADHARBOUR_SHARED") or os.path.dirname(os.path.abspath(os.environ.get("APPLYJET_DB") or os.path.join(ws.CODE, "data", "applyjet.db"))), name)
+
+
+def still(before, asked, keep):
+    """{what: when somebody asked for it last}: what is asked for now, and what others asked for in the last seconds (keep). A file that is made for one customer alone
+    is made again for the next one."""
+    now = time.time()
+    return {**{x: at for x, at in before.items() if now - at < keep}, **dict.fromkeys(asked, now)}
 
 
 def _flat(name):
@@ -158,17 +165,20 @@ def jobs(lands):
             have = json.load(f)
     except (OSError, ValueError, EOFError):
         pass
-    age, enough = time.time() - have.get("at", 0), lands <= set(have.get("lands") or [])
+    before = have.get("lands") or {}
+    before = before if isinstance(before, dict) else dict.fromkeys(before, have["at"])       # an older copy has only their codes
+    age, enough = time.time() - have.get("at", 0), lands <= set(before)
     if enough and 0 <= age < LIST_TIME:
         return have["jobs"]
+    before = still(before, lands, 4 * LIST_TIME)
     try:
-        rows = _fetch(lands)
+        rows = _fetch(set(before))
     except Exception as e:                                # a new form of the files, no network, a package that is missing: never the end of a run
         print(f"skip the open list of employers: {' '.join(str(e).split())[:120] or type(e).__name__}", file=sys.stderr)
         return have["jobs"] if enough and 0 <= age < LIST_OLD else []
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with gzip.open(path + ".tmp", "wt", encoding="utf-8", compresslevel=5) as f:
-        json.dump({"at": time.time(), "lands": sorted(lands), "jobs": rows}, f, ensure_ascii=False, separators=(",", ":"))
+        json.dump({"at": time.time(), "lands": before, "jobs": rows}, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(path + ".tmp", path)
     return rows
 
@@ -278,13 +288,15 @@ def scan(asks, most=MOST, seconds=SECONDS):
     rows = jobs(lands)
     who = ask_first(asks, rows, read_already())
     path, now = _path("gradharbour-boards.json"), time.time()
-    kept = {b: x for b, x in (ws.read_json(path) or {}).items() if 0 <= now - x["at"] < BOARD_TIME and b in who}
+    kept = {b: x for b, x in (ws.read_json(path) or {}).items() if 0 <= now - x["at"] < BOARD_TIME}      # what was read for somebody else too
     todo = [b for b, (_, keys) in who.items() if b not in kept or not keys <= set(kept[b]["for"])][:most]
     if todo:
         me = world.person({"places": sorted(world.label_of(world.place_of(world.LANDS[cc]["n"])[0]) for cc in lands if cc in world.LANDS)})
         near = R.Near(me, (run_schedule.today() - dt.timedelta(days=DAYS)).isoformat(), lambda title: any(a.title(title) for a in asks))
         keys = sorted(a.key for a in asks)
-        kept.update({b: {"at": now, "for": keys, "jobs": found} for b, found in read({b: who[b][0] for b in todo}, near, seconds).items()})
+        for b, found in read({b: who[b][0] for b in todo}, near, seconds).items():
+            had, there = kept.get(b, {"at": now, "for": [], "jobs": []}), {j["url"] for j in found}
+            kept[b] = {"at": had["at"], "for": sorted({*had["for"], *keys}), "jobs": [*found, *(j for j in had["jobs"] if j["url"] not in there)]}
         ws.save_json(path, kept)
     yield from _placed((j for b in who for j in kept.get(b, {}).get("jobs", [])), rows)
 

@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 129 tables with 1,429 columns, after the migration `0078_app_numbers`.
+State: 130 tables with 1,447 columns, after the migration `0079_customer_vaults`.
 
 ## How to read this page
 
@@ -26,7 +26,7 @@ State: 129 tables with 1,429 columns, after the migration `0078_app_numbers`.
 - **Team** (9). Who works here, their tasks and notices, and the log of everything that was done. [staff_tasks](#staff_tasks), [staff_task_comments](#staff_task_comments), [staff_projects](#staff_projects), [staff_activity](#staff_activity), [staff_people](#staff_people), [staff_notices](#staff_notices), [push_devices](#push_devices), [staff_alerts](#staff_alerts), [booking_access](#booking_access)
 - **Log-in** (5). Who is logged in, and the passwords. [account_sessions](#account_sessions), [account_login_attempts](#account_login_attempts), [account_email_codes](#account_email_codes), [account_passwords](#account_passwords), [account_password_failures](#account_password_failures)
 - **Services** (3). What a customer bought, and what we owe them for it. [customer_services](#customer_services), [service_deliverables](#service_deliverables), [linkedin_work](#linkedin_work)
-- **ApplyJet** (22). The work of applying: the queue of the team, the computers and agents that help, and the rules they follow. [applydesk_queue](#applydesk_queue), [applydesk_autopilot](#applydesk_autopilot), [applydesk_cloud_sessions](#applydesk_cloud_sessions), [applydesk_form_entries](#applydesk_form_entries), [applydesk_portal_accounts](#applydesk_portal_accounts), [applydesk_collect_links](#applydesk_collect_links), [applydesk_runs](#applydesk_runs), [agent_keys](#agent_keys), [agent_invites](#agent_invites), [agent_leases](#agent_leases), [agent_records](#agent_records), [agent_records_extra](#agent_records_extra), [engine_settings](#engine_settings), [engine_orders](#engine_orders), [engine_order_papers](#engine_order_papers), [engine_runs](#engine_runs), [window_forms](#window_forms), [window_looks](#window_looks), [writer_rules](#writer_rules), [writer_rules_versions](#writer_rules_versions), [writer_texts](#writer_texts), [writer_texts_versions](#writer_texts_versions)
+- **ApplyJet** (23). The work of applying: the queue of the team, the computers and agents that help, and the rules they follow. [applydesk_queue](#applydesk_queue), [applydesk_autopilot](#applydesk_autopilot), [applydesk_cloud_sessions](#applydesk_cloud_sessions), [applydesk_form_entries](#applydesk_form_entries), [applydesk_portal_accounts](#applydesk_portal_accounts), [customer_vaults](#customer_vaults), [applydesk_collect_links](#applydesk_collect_links), [applydesk_runs](#applydesk_runs), [agent_keys](#agent_keys), [agent_invites](#agent_invites), [agent_leases](#agent_leases), [agent_records](#agent_records), [agent_records_extra](#agent_records_extra), [engine_settings](#engine_settings), [engine_orders](#engine_orders), [engine_order_papers](#engine_order_papers), [engine_runs](#engine_runs), [window_forms](#window_forms), [window_looks](#window_looks), [writer_rules](#writer_rules), [writer_rules_versions](#writer_rules_versions), [writer_texts](#writer_texts), [writer_texts_versions](#writer_texts_versions)
 - **Settings** (8). What an owner can change without a programmer: settings, automations, and the library of answers. [crm_settings](#crm_settings), [automation_rules](#automation_rules), [automation_runs](#automation_runs), [automation_state](#automation_state), [automation_keys](#automation_keys), [kb_entries](#kb_entries), [kb_versions](#kb_versions), [kb_meta](#kb_meta)
 - **Running the site** (9). Alerts, backups, counts and the switches of the site itself. [ops_alerts](#ops_alerts), [ops_runs](#ops_runs), [ops_error_counts](#ops_error_counts), [ops_usage](#ops_usage), [ops_backup_files](#ops_backup_files), [service_control](#service_control), [funnel_events](#funnel_events), [crm_daily_counts](#crm_daily_counts), [signup_rate_limits](#signup_rate_limits)
 - **Older application service** (7). Tables of the first way of applying, from before ApplyJet. Some are still used, others only keep what happened then. [delegated_work](#delegated_work), [job_feedback](#job_feedback), [job_mail_events](#job_mail_events), [availability_replies](#availability_replies), [vacancy_send_claims](#vacancy_send_claims), [recruiter_message_claims](#recruiter_message_claims), [pilot_notice_deliveries](#pilot_notice_deliveries)
@@ -2198,7 +2198,7 @@ What the cloud browser put into a form, field by field, so that everybody can se
 
 ### applydesk_portal_accounts
 
-The vault: a customer’s log-ins for job sites and employers’ sites. The password is encrypted, and every look at it is in the log.
+The vault: a customer’s log-ins for job sites, employers’ sites and their Gmail. The password is encrypted, and every look at it is in the log.
 
 - One row: one website of one customer.
 - Personal data: yes.
@@ -2213,18 +2213,48 @@ The vault: a customer’s log-ins for job sites and employers’ sites. The pass
 | `login_email` | text | yes | The address they log in with. |
 | `secret_enc` | text | yes | The password, encrypted. |
 | `key_version` | integer | yes, else `1` | Which key sealed it. |
-| `created_by` | text | yes | Who saved it first. |
+| `created_by` | text | yes | Who saved it first. A computer, agent: and its name, when the ApplyJet window made the account. |
 | `created_at` | text | yes | When. |
 | `updated_by` | text | yes | Who changed it last. |
 | `updated_at` | text | yes | When it was last changed. |
 | `last_revealed_at` | text | no | When somebody last looked at the password. |
-| `site` | text | no | Which job site. Empty on older rows: the website says it. <br>`linkedin`: LinkedIn.<br>`indeed`: Indeed.<br>`glassdoor`: Glassdoor.<br>`irishjobs`: IrishJobs.<br>`jobs-ie`: Jobs.ie.<br>`other`: Another website. |
+| `site` | text | no | Which job site. Empty on older rows and for Gmail: the website says it. <br>`linkedin`: LinkedIn.<br>`indeed`: Indeed.<br>`glassdoor`: Glassdoor.<br>`irishjobs`: IrishJobs.<br>`jobs-ie`: Jobs.ie.<br>`other`: Another website. |
 | `status` | text | yes, else `connected` | Does it work? <br>`connected`: Yes.<br>`needs-attention`: Something is wrong with it, attention_reason says what. |
 | `attention_reason` | text | no | What is wrong, in words. |
 | `attention_at` | text | no | Since when. |
 | `attention_by` | text | no | Who said so. |
 | `last_revealed_by` | text | no | Who last looked at the password. |
-| `received_at` | text | no | When the customer sent it with a link. Empty: a teammate typed it in. |
+| `received_at` | text | no | When the customer sent it with a link. Empty: a teammate typed it in, or the ApplyJet window made the account. |
+| `made_at` | text | no | When the ApplyJet window made this account on the website. Empty: somebody saved it here. |
+| `used_at` | text | no | When the window last signed in with it. |
+| `refused` | integer | yes, else `0` | How often the website refused the password in a row. After two it needs attention, and nobody tries it again before a teammate has looked. |
+| `making` | integer | yes, else `0` | The password went out for a new account, and the website has not said yes. <br>`0`: Nothing is open.<br>`1`: It went out once.<br>`2`: It went out again. |
+| `page` | text | no | The page of the website where one signs in, without anything secret in it. Empty: not known. |
+
+### customer_vaults
+
+What is decided about accounts on career pages for one customer: whether the ApplyJet window signs in and makes accounts by itself, and with which password it makes them.
+
+- One row: one customer.
+- Personal data: yes.
+- Kept: 30 days after the last service has ended. Without a service, 30 days after it was last saved. When the account is deleted, this goes too.
+- On the Database page: not shown.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `candidate_id` | text, key | yes | The customer. Points to [candidates](#candidates).id. |
+| `version` | integer | yes, else `1` | Goes up by 1 at every save. |
+| `signs_in` | integer | yes, else `0` | Does the window sign in and make accounts on career pages by itself? <br>`0`: No, a person does it.<br>`1`: Yes. Only an owner switches it on. |
+| `signs_in_by` | text | no | The owner who switched it on or off last. |
+| `signs_in_at` | text | no | When. |
+| `accepts_terms` | integer | yes, else `0` | When the window makes an account, does it also accept the terms of that career page? <br>`0`: No, it stops there and a person looks.<br>`1`: Yes. Only an owner allows it. |
+| `accepts_terms_by` | text | no | The owner who allowed it or took it back last. |
+| `accepts_terms_at` | text | no | When. |
+| `new_password` | text | yes, else `same` | The password of a new account. <br>`same`: The same one on all career pages. It is in secret_enc.<br>`own`: A strong one for each site, which the site makes. |
+| `secret_enc` | text | no | The password for new accounts, encrypted. Empty: none is chosen, or each site gets its own. |
+| `key_version` | integer | no | Which key sealed it. |
+| `updated_by` | text | yes | Who saved it last. |
+| `updated_at` | text | yes | When. |
 
 ### applydesk_collect_links
 
@@ -2296,7 +2326,7 @@ The computers of the team and the agents that may work with the site. Each has a
 | `label` | text | no | The name of the computer on the page Team. |
 | `system` | text | no | What it runs on. Empty on older keys. <br>`windows`: Windows.<br>`mac`: A Mac. |
 | `works` | text | yes, else `auto` | When it takes work. <br>`auto`: By itself, whenever there is something to do.<br>`asked`: Only when the team asks for something.<br>`paused`: It takes nothing. |
-| `problem_json` | text | no | What stops it now. Empty: nothing. Holds: code (claude-missing, claude-signed-out, claude-limit, office-missing, update, other), text, until (when it goes on by itself) and at. |
+| `problem_json` | text | no | What stops it now. Empty: nothing. Holds: code (claude-missing, claude-signed-out, claude-limit, gpt-signed-out, gpt-limit, office-missing, update, other), text, until (when it goes on by itself) and at. |
 
 ### agent_invites
 

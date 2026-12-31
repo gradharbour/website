@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Operations Analyst at Merrowdale Group</title><link rel="stylesheet" href="/look.css"></head>
+<body><main>
+<h1>Operations Analyst</h1>
+<p class="note">Merrowdale Group. This employer does not exist: a practice form of GradHarbour.</p>
+<p>You keep the numbers of our warehouses in order and tell us when something does not add up.</p>
+<p><a class="go" href="#start" role="button" id="apply">Apply</a></p>
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="start" id="ways" hidden>
+  <h2 id="start">Start your application</h2>
+  <p><a class="go" role="button" href="/apply?way=resume">Autofill with Resume</a></p>
+  <p><a class="go" role="button" href="/apply">Apply Manually</a></p>
+  <p><a class="go" role="button" href="/apply?way=last">Use My Last Application</a></p>
+  <button type="button" id="shut">Close</button>
+</div>
+<script>
+  document.getElementById('apply').addEventListener('click', (event) => { event.preventDefault(); document.getElementById('ways').hidden = false; });
+  document.getElementById('shut').addEventListener('click', () => { document.getElementById('ways').hidden = true; });
+</script>
+</main></body>
+</html>

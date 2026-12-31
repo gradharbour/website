@@ -134,8 +134,8 @@ await connections('c-a', person('stranger'), 403);
 await connections('nobody', admin, 404);
 let list = await connections('c-a');
 assert.equal(list.vaultReady, true);
-assert.deepEqual(list.connections.map((row) => row.site), ['job-email', 'linkedin', 'indeed', 'glassdoor', 'irishjobs', 'jobs-ie']);
-assert.deepEqual(list.connections.map((row) => row.label), ['Job email (Gmail)', 'LinkedIn', 'Indeed', 'Glassdoor', 'IrishJobs', 'Jobs.ie']);
+assert.deepEqual(list.connections.map((row) => row.site), ['job-email', 'linkedin', 'indeed', 'glassdoor', 'irishjobs', 'jobs-ie', 'gmail']);
+assert.deepEqual(list.connections.map((row) => row.label), ['Job email (Gmail)', 'LinkedIn', 'Indeed', 'Glassdoor', 'IrishJobs', 'Jobs.ie', 'Gmail']);
 assert.deepEqual([rowOf(list, 'job-email').status, rowOf(list, 'job-email').loginEmail], ['connected', 'c-a.jobs@mail.example'], 'the job Gmail comes from job-mailbox');
 assert.ok(list.connections.slice(1).every((row) => row.status === 'not-set-up' && row.accountId === null));
 assert.equal(rowOf(await connections('c-nomail'), 'job-email').status, 'not-set-up');
@@ -156,14 +156,14 @@ await save('c-a', { host: 'www.glassdoor.ie', loginEmail: 'riya.own@mail.example
 await save('c-a', { site: 'other', host: 'careers.acme.example', loginEmail: 'someone@else.example', password: PW }, admin, 422);
 await save('c-a', { site: 'other', host: 'Careers.Acme.Example', loginEmail: 'c-a.jobs@mail.example', password: PW });
 list = await connections('c-a');
-assert.deepEqual(list.connections.map((row) => row.site), ['job-email', 'linkedin', 'indeed', 'glassdoor', 'irishjobs', 'jobs-ie', 'other']);
+assert.deepEqual(list.connections.map((row) => row.site), ['job-email', 'linkedin', 'indeed', 'glassdoor', 'irishjobs', 'jobs-ie', 'gmail', 'other']);
 assert.equal(list.connections.filter((row) => row.site === 'glassdoor').length, 1, 'glassdoor.ie and glassdoor.com are one account');
 assert.equal(rowOf(list, 'other').host, 'careers.acme.example');
 assert.equal(rowOf(list, 'other').label, 'careers.acme.example');
 for (const site of ['linkedin', 'glassdoor', 'irishjobs', 'jobs-ie', 'other']) assert.equal(rowOf(list, site).status, 'connected', site);
 assert.equal(rowOf(list, 'indeed').status, 'not-set-up');
-assert.deepEqual(Object.keys(rowOf(list, 'glassdoor')).sort(), ['accountId', 'attentionAt', 'attentionReason', 'host', 'label', 'lastRevealedAt', 'lastRevealedBy',
-  'lastUsedAt', 'loginEmail', 'receivedAt', 'site', 'status', 'updatedAt']);
+assert.deepEqual(Object.keys(rowOf(list, 'glassdoor')).sort(), ['accountId', 'attentionAt', 'attentionReason', 'byHand', 'host', 'label', 'lastRevealedAt', 'lastRevealedBy',
+  'lastUsedAt', 'loginEmail', 'madeAt', 'making', 'opens', 'receivedAt', 'site', 'state', 'status', 'updatedAt']);
 assert.ok(!JSON.stringify(list).includes(PW), 'no password in the list');
 assert.equal(sql.prepare("SELECT site FROM applydesk_portal_accounts WHERE host = 'glassdoor.com'").get().site, 'glassdoor');
 
@@ -245,6 +245,7 @@ await links('c-a', { site: 'linkedin' }, bookings, 403);
 await links('c-a', { site: 'job-email' }, admin, 422);
 await links('c-a', { site: 'monster' }, admin, 422);
 await links('c-a', { site: 'other', host: 'not a host' }, admin, 422);
+await links('c-a', { site: 'gmail' }, admin, 422); // the password of a mailbox never comes with a link: the customer connects it with Google
 await links('nobody', { site: 'linkedin' }, admin, 404);
 const made = await links('c-a', { site: 'indeed' });
 assert.match(made.url, /^https:\/\/gradharbour\.example\/collect-login#[A-Za-z0-9_-]{43}$/);
@@ -341,7 +342,7 @@ env.GRADHARBOUR_PORTAL_VAULT_KEY = KEY;
 
 // ---------- 5. Customer: no login on the dashboard, and the copy of their own data names the sites without a password ----------
 assert.deepEqual((await connections('c-a')).connections.map((row) => [row.site, row.status]), [['job-email', 'connected'], ['linkedin', 'connected'],
-  ['indeed', 'connected'], ['glassdoor', 'connected'], ['irishjobs', 'connected'], ['jobs-ie', 'not-set-up'], ['other', 'connected']]);
+  ['indeed', 'connected'], ['glassdoor', 'connected'], ['irishjobs', 'connected'], ['jobs-ie', 'not-set-up'], ['gmail', 'not-set-up'], ['other', 'connected']]);
 await attention('c-a', glassId, { needsAttention: true, reason: 'Account locked' });
 for (const path of ['/api/progress', '/api/me/details']) {
   const text = JSON.stringify(await call(path, { headers: person('c-a') }));
@@ -362,6 +363,7 @@ const agent = (id, email) => call('/api/agent/people/' + id + '/connections', { 
 const seen = await agent('c-a', 'c-a@example.com');
 assert.deepEqual(seen.connections.map((row) => row.site), ['job-email', 'linkedin', 'indeed', 'glassdoor', 'irishjobs', 'jobs-ie', 'other']);
 assert.ok(!JSON.stringify(seen).includes('ben.own') && !JSON.stringify(seen).includes(PW), 'only this customer, no password');
+assert.ok(!JSON.stringify(seen).includes('gmail"'), 'and nothing about a saved log-in for the mailbox: only a person uses it');
 await call('/api/agent/people/c-a/connections', { headers: { authorization: 'Bearer ' + key, 'x-candidate-email': 'c-b@example.com' } }, 404);
 await call('/api/agent/people/c-a/connections', { headers: { 'x-candidate-email': 'c-a@example.com' } }, 401);
 

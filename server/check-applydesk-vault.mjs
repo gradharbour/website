@@ -109,7 +109,8 @@ const saved = await save(a, { host: 'Careers.Acme.Example', loginEmail: 'C-A.job
 const list = await call(a, { headers: admin });
 assert.equal(list.accounts.length, 1);
 const acct = list.accounts[0];
-assert.deepEqual(Object.keys(acct).sort(), ['createdAt', 'host', 'id', 'lastRevealedAt', 'loginEmail', 'updatedAt']);
+assert.deepEqual(Object.keys(acct).sort(), ['byHand', 'createdAt', 'host', 'id', 'label', 'lastRevealedAt', 'loginEmail', 'madeAt', 'making', 'opens', 'reason', 'site', 'state', 'updatedAt', 'usedAt']);
+assert.deepEqual([acct.site, acct.label, acct.state, acct.reason, acct.byHand, acct.opens], ['other', 'careers.acme.example', 'new', null, false, 'https://careers.acme.example/']);
 assert.equal(acct.host, 'careers.acme.example');
 assert.equal(acct.lastRevealedAt, null);
 assert.ok(!JSON.stringify(list).includes(PW) && !JSON.stringify(saved).includes(PW));

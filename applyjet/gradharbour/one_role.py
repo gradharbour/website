@@ -154,7 +154,7 @@ def shape(rec, jd):
                 f"- <{'one line' if most == 1 else f'{most - 2 if most > 2 else 1} to {most} bullets'}>", ""]
     if re.search(r"^##+ .*project", facts(), re.I | re.M):
         out += ["## Projects", "<only a project that answers this advert: **name (kind, year):** what was made, with what, and what came of it. Else leave this part out>", ""]
-    out += ["## Education", "- <degree | school | dates, as in the facts>",
+    out += ["## Education", "- <degree, and its grade when that is good> | <school> | <dates, as in the facts>",       # a fourth part would push the dates into the middle
             *(["<Modules: only those that answer this advert, on a line of their own>"] if re.search(r"^\W*modules\W*:", facts(), re.I | re.M) else [])]
     if re.search(r"certificat|licen[cs]e", facts(), re.I) or truth.LICENCE.search(facts()):
         out += ["", "## Certifications", "- <name | issuer | year, as in the facts>"]
@@ -211,8 +211,10 @@ def not_in_facts(d):
 
 
 def to_fix(id, d, cid, rows, tries):
-    """What did not pass, and nothing else."""
-    bad = [r for r in rows if r["status"] == "FAIL"]
+    """What did not pass, and nothing else. The gate "facts" gives only the words, and "red_flags" takes a line of the education for a job: here stands what to do."""
+    says = lambda r: f"the facts do not say this. Take it out, or say it in the words of the facts: {r['detail']}" if r["gate"] == "facts" else \
+        r["detail"] + (" But a line of Education or Certifications is one line with a dash and three parts at most: - degree, grade | school | dates" if "Old-format heading" in r["detail"] else "")
+    bad = [{**r, "detail": says(r)} for r in rows if r["status"] == "FAIL"]
     left = truth.TRIES - tries
     return "\n".join([f"NOT READY YET: {head(d)} ({id}). Correct {ws.path(names(d)['cv'])}:", *(f"- {r['gate']}: {r['detail']}" for r in bad),
-                      f"Only true facts. {'One more version' if left == 1 else f'{left} more versions'}, then a person takes it.", f"Then: {RUN} check {cid} {id}"])
+                      f"Keep every other line and skill as it is. Only true facts. {'One more version' if left == 1 else f'{left} more versions'}, then a person takes it.", f"Then: {RUN} check {cid} {id}"])

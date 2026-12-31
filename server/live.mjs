@@ -28,7 +28,7 @@ const LIVE_AREAS = [
   { area: 'work', words: ['Roles given to a teammate', 'Responsible teammate changed', 'Customer message given to a teammate', 'Call given to a teammate'] },
   { area: 'other', words: ['Job mailbox: ', 'Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Team email sent', 'Team email test sent', 'Email closed unsent', 'Booking email closed unsent',
     'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent',
-    'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation rule', 'Automation test run',
+    'Log-ins on career pages', 'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation rule', 'Automation test run',
     'Added a person to Contacts', 'Added a company to Contacts', 'Changed a person in Contacts', 'Changed people in Contacts', 'Changed a company in Contacts', 'Merged two people in Contacts', 'Erased a person from Contacts',
     'Removed a timeline entry', 'Removed a company from Contacts', 'Removed a Contacts list', 'Saved a Contacts list', 'Imported people into Contacts',
     'Undid an import in Contacts', 'Contacts feed sent people', 'Changed CRM settings', 'Changed WhatsApp settings', 'Changed company details', 'Ticked a launch task', 'Unticked a launch task', 'Funnel email drafts', 'AI draft answers',
@@ -38,7 +38,7 @@ const LIVE_AREAS = [
       'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers', 'Said yes to tips and offers', 'Said no to tips and offers'] },
   { area: 'mailings', words: ['Marketing email'] },
   { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Cover letter downloaded',
-    'Base CV read', 'Employer email opened', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown', 'Turned alerts'] },
+    'Base CV read', 'Employer email opened', 'News for the team', 'Exported CRM data', 'Portal password viewed', 'Portal password limit reached', '* password viewed', 'Portal code viewed', 'LinkedIn code shown', 'Turned alerts'] },
 ];
 // Services and the team's work on them are named in their lines, and so is each kind of record on the Database page (data-kinds.mjs). Their lists stand in other
 // files, so the table is put together on first use.

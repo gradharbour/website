@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Research Assistant at Northolme Institute</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Research Assistant</h1>
+<p class="note">Northolme Institute. This employer does not exist: a practice form of GradHarbour.</p>
+<section id="job" hidden><h2>Sign in to apply</h2>
+  <form><label class="field"><span class="name">Your email address *</span><input name="email" type="email" autocomplete="username" required></label><button type="submit" class="go">Next</button></form></section>
+<section id="password" hidden><h2>Welcome back</h2><p>You sign in as <b class="who"></b>.</p><p class="error" role="alert" hidden></p>
+  <form><label class="field"><span class="name">Password *</span><input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="go">Log in</button></form>
+  <p>New here? <a href="/register">Create an account</a></p>
+  <p class="note">For practice: this employer knows all three customers. For one the right password is saved, for one an old one, and for one none. To go on by hand, type Practice-1234.</p></section>
+<section id="register" hidden><h2>Create an account</h2><p class="error" role="alert" hidden></p>
+  <form><label class="field"><span class="name">Your email address *</span><input name="email" type="email" required></label>
+    <label class="field"><span class="name">Choose a password *</span><input name="password" type="password" autocomplete="new-password" required></label><button type="submit" class="go">Register</button></form>
+  <p class="note">Passwords have at least 8 characters.</p>
+  <p><a href="/password">Already registered? Log in</a></p></section>
+<form method="post" action="/submitted" id="form" hidden>
+  <label class="field"><span class="name">Full name *</span><input name="full" required></label>
+  <label class="field"><span class="name">Email *</span><input name="email" type="email" required></label>
+  <label class="field"><span class="name">Phone *</span><input name="phone" type="tel" required></label>
+  <label class="field"><span class="name">CV *</span><input name="cv" type="file" required></label>
+  <label class="field"><span class="name">Do you have the right to work in Ireland? *</span><select name="right" required><option value="">Select</option><option>Yes</option><option>No</option></select></label>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // Every step is a page of its own. Who has signed in stays so in this tab, and /job opens the form at once.
+  const kept = sessionStorage, page = kept.in ? 'form' : ['password', 'register'].includes(location.pathname.slice(1)) ? location.pathname.slice(1) : 'job', part = document.getElementById(page);
+  part.hidden = false;
+  if (part.querySelector('.who')) part.querySelector('.who').textContent = kept.who || '';
+  const say = (words) => { const one = part.querySelector('.error'); one.textContent = words; one.hidden = !words; };
+  const send = async (path, data) => (await fetch(path, { method: 'POST', body: JSON.stringify(data) })).status, inside = () => { kept.in = 'yes'; location.href = '/apply'; };
+  if (page !== 'form') part.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const { email, password } = Object.fromEntries(new FormData(event.target));
+    if (page === 'job') { kept.who = email; location.href = '/password'; return; }
+    say('');
+    if (page === 'password') { if (await send('/sign-in', { email: kept.who, password }) === 204) inside(); else say('Incorrect password. Try again.'); return; }
+    const status = await send('/account', { email, password });
+    if (status === 201) inside(); else say(status === 409 ? 'There is already an account with this email address. Log in instead.' : 'This password is not strong enough.');
+  });
+</script>
+</main></body>
+</html>

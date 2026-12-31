@@ -156,6 +156,21 @@ class List(Web):
         with open(O._path("gradharbour-boards.json"), encoding="utf-8") as f:
             self.assertEqual({k for x in json.load(f).values() for k in x}, {"at", "for", "jobs"})            # who looks for what is not written down
 
+    def test_one_customer_at_a_time(self):
+        """a search for one customer keeps what the others asked for: nobody is asked again for them, and the next list has the countries of all of them"""
+        self.files(greenhouse=[("Chef", "Acme", IRELAND, self.board("acme")), ("Nurse", "Acme", IRELAND, self.board("acme", 2)), ("Chef", "Orbit", LONDON, self.board("orbit"))])
+        self.greenhouse("acme", ("Chef", "Dublin, Ireland"), ("Nurse", "Dublin, Ireland"))
+        self.greenhouse("orbit", ("Chef", "London, United Kingdom"))
+        people = {("Acme", "Chef"): self.ask("Chef"), ("Acme", "Nurse"): self.ask("Nurse"), ("Orbit", "Chef"): self.ask("Chef", places=("London, United Kingdom",))}
+        have = lambda: [job in self.scan(one) for job, one in people.items()]  # noqa: E731
+        self.assertEqual((have(), sorted(self.boards_asked())), ([True] * 3, ["acme", "acme", "orbit"]))
+        n = len(self.asked)
+        self.assertEqual((have(), len(self.asked)), ([True] * 3, n))
+        self.clock += O.LIST_TIME + 1
+        self.scan(people["Acme", "Chef"])
+        n = len(self.of_list())
+        self.assertEqual((have(), len(self.of_list())), ([True] * 3, n))
+
     def test_a_town_without_a_country(self):
         """a board that writes "Keswick, Cumbria": the list says that it is in England, so nobody who looks in Ireland gets it. What the list does not have yet waits"""
         self.files(greenhouse=[("Chef", "Acme", ("Keswick, Cumbria", "GB"), self.board("acme", 1)), ("Chef", "Acme", ("Longford", "IE"), self.board("acme", 2)), ("Chef", "Acme", ("Remote", "IE"), self.board("acme", 4))])

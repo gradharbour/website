@@ -3,13 +3,17 @@
   setup     what the line from Operations > Team > Computers starts: gets everything ready, adds this computer and starts the work
   start     work, and with the computer from now on          stop      no more work, until start
   status    what it does and what is wrong                   pause     no new work, until resume
-  test      ask Claude about a made-up advert                update    the newest program, now
+  test      ask the AI about a made-up advert                update    the newest program, now
   open      the ApplyJet window: a browser for each customer that stays signed in (desk.py). --practice: with made-up customers
   remove    send what is ready, then take everything of GradHarbour off this computer
   run       the work itself. The system starts it, without a window
 
-Claude has no hands here: no tools, no files, no commands. It gets a page of text and answers with text, with the log-in of the person whose computer it
-is. This program writes the answer into the files, runs the checks (run.py) and sends the result. After each customer their folder is deleted.
+Claude writes, or ChatGPT (minds.py) for the customers whom an owner switched it on for: when one can't go on, the other one does (Computer.goes_on). Neither
+has hands here: no tools, no files, no commands. It gets a page of text and answers with text, with the log-in of the person whose computer it is.
+This program writes the answer into the files, runs the checks (run.py) and sends the result.
+Several customers are worked on at the same time, as many as the memory allows (most), each in a line of their own (Line): one folder, one conversation and our
+programs for this one customer only. After each customer their folder is deleted. home/shared has the lists of the job boards, which name nobody.
+home/now.json tells the app on this computer what is done at this moment (show), and home/wake is its Start: no waiting until the next look (woken).
 What is written into log/ and state.json never names a customer. Only the standard library is used, so an update can change the packages.
 """
 import argparse
@@ -18,6 +22,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import http.client
+import importlib
 import json
 import os
 import pathlib
@@ -46,7 +51,8 @@ ANSWER = 600                   # seconds that one answer of Claude may take
 OVERLOAD = (300, 300, 300)     # waits when Claude is too busy
 TRIES = 3                      # answers in a wrong shape before a role is given up
 PAGES = 14                     # pages about one role before a person takes it: the advert, five versions of the CV and of the letter, and some to spare
-FORMS = 60                     # seconds between two looks for a form that waits, in the middle of a customer's work
+FORMS = 60                     # seconds between two looks while somebody is worked on: a form, or whoever the team asks for, does not wait for the end of that
+AGAIN = 1.5 * HOUR             # so long nobody is searched for again, whichever computer looked last
 AWAY = 3                       # exit code of "try" when GradHarbour can't be reached
 RENEW = 30 * DAY               # the key gets a new one when it ends sooner than this
 OLDEST_CLAUDE = (2, 1, 259)    # knows --safe-mode and --tools ""
@@ -56,6 +62,13 @@ PART = re.compile(r"^=== (EVALUATION|CV|LETTER|ANSWERS|END) ===[ \t]*$", re.M)
 SAY = {"claude-missing": "Claude is not installed. Paste a new line from Operations > Team > Computers, it installs it.",
        "claude-signed-out": "Nobody is logged in to Claude here. Run: claude auth login", "claude-limit": "Claude's limit is reached. The work goes on by itself.",
        "office-missing": "LibreOffice is missing. Install it from libreoffice.org, the work goes on by itself."}
+# Why one of the two that write can't work now, as a part of a sentence (Computer.who).
+WHY = {"claude": {"missing": "Claude is not installed", "out": "nobody is logged in to Claude (claude auth login)", "limit": "Claude's limit is reached"},
+       "chatgpt": {"missing": "ChatGPT is not installed (npm install -g @openai/codex)", "out": "nobody is logged in to ChatGPT (codex login)", "limit": "ChatGPT's limit is reached"}}
+STEPS = {"EVALUATION": "judge", "CV": "write", "LETTER": "letter"}
+IDLE = {"customer": None, "step": None, "company": "", "role": "", "ai": None}
+PAUSED = "Paused on this computer"
+SWITCHED = "The computer was switched off in between."           # GradHarbour knows this sentence (engine-link.mjs): what was asked for waits again, for any computer
 
 
 class Away(Exception):
@@ -74,8 +87,27 @@ class Trouble(Exception):
         self.code, self.text, self.until = code, text, until
 
 
+class Rests(Trouble):
+    """One of the two that write can't go on for a while: its limit, a log-in that ended, too many at once. The other one may."""
+
+    def __init__(self, code, text, until=None):
+        now = time.time()
+        super().__init__(code, text, until if isinstance(until, (int, float)) and now < until < now + 40 * DAY else now + HOUR / 2)
+
+
 class Failed(Exception):
-    """This customer's work can't go on. The others can."""
+    """This customer's work can't go on. The others can. until: from when on it can again, when that is known."""
+
+    def __init__(self, text="", until=None):
+        super().__init__(text)
+        self.until = until
+
+
+class Halted(Failed):
+    """Pause, or the end of this program: what is ready is sent, and the customer is given back."""
+
+    def __init__(self):
+        super().__init__(SWITCHED)
 
 
 class Broken(Failed):
@@ -90,6 +122,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 OPEN = urllib.request.build_opener(NoRedirect).open
+
+
+def fault(e):
+    """A fault for the log. One that nobody thought of says only what it is and where: its text could name a customer."""
+    return str(e) if isinstance(e, (Trouble, Failed, Away)) else f"{type(e).__name__} in line {traceback.extract_tb(e.__traceback__)[-1].lineno}"
 
 
 # ------------------------------------------------------------------ places, files -------
@@ -109,6 +146,14 @@ def iso(seconds):
     return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def ago(text):
+    """Seconds since a time of GradHarbour, a lot when there is none."""
+    try:
+        return time.time() - dt.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 1e12
+
+
 def write(path, text, secret=False):
     """Whole or not at all: a file that is half written after a power cut would stop everything."""
     path = pathlib.Path(path)
@@ -116,7 +161,13 @@ def write(path, text, secret=False):
     new = path.with_name(path.name + ".new")
     with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if secret else 0o644), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    os.replace(new, path)
+    for n in range(20):
+        try:
+            return os.replace(new, path)
+        except PermissionError:                                  # Windows: somebody reads it at this moment
+            if n == 19:
+                raise
+            time.sleep(0.05)
 
 
 def drop(path):
@@ -194,6 +245,26 @@ def awake():
             helper.kill()
 
 
+def memory():
+    """How many bytes of memory are free. 0: this computer does not say it."""
+    with contextlib.suppress(OSError, ValueError, TypeError, subprocess.SubprocessError):
+        if WINDOWS:
+            import ctypes
+            said = (ctypes.c_ulonglong * 8)(64)                  # MEMORYSTATUSEX: its own size, all memory, what is free of it, and what we do not need
+            return said[2] if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(said)) else 0
+        if MAC:
+            said = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10).stdout
+            return int(re.search(r"page size of (\d+)", said)[1]) * sum(map(int, re.findall(r"^Pages (?:free|inactive|speculative): +(\d+)", said, re.M)))
+        return 1024 * int(re.search(r"^MemAvailable: +(\d+)", pathlib.Path("/proc/meminfo").read_text(), re.M)[1])
+    return 0
+
+
+def most():
+    """How many customers this computer may work on at the same time, by the memory that is free now. GRADHARBOUR_LINES: so many, for a test."""
+    free = memory()
+    return int(os.environ.get("GRADHARBOUR_LINES") or (3 if free >= 4e9 else 2 if free >= 1.5e9 else 1))
+
+
 # ------------------------------------------------------------------ Claude -------
 def clean_env():
     """What Claude gets of our environment: no key of GradHarbour, and no key of an API that would be used instead of the person's own log-in."""
@@ -208,6 +279,7 @@ def find_claude():
 
 class Talk:
     """One conversation: one process for one customer. Nothing of it is kept by Claude Code."""
+    who, name = "claude", "Claude"
 
     def __init__(self, command, folder, stop=lambda: None, answer=None):
         self.folder, self.stop, self.limit, self.most = folder, stop, None, answer or ANSWER
@@ -245,7 +317,7 @@ class Talk:
             if said is not None:
                 return said
             if wait is None:
-                raise Trouble("other", "Claude is too busy. This computer tries again in half an hour", time.time() + HOUR / 2)
+                raise Rests("other", f"{self.name} is too busy")
             end = time.monotonic() + wait
             while time.monotonic() < end:
                 self.stop()
@@ -276,15 +348,10 @@ class Talk:
                 self.bare = all(m.get(k) == [] for k in ("tools", "mcp_servers", "skills", "slash_commands"))
             elif kind == "rate_limit_event" and (m.get("rate_limit_info") or {}).get("status") == "rejected":
                 self.limit = m["rate_limit_info"].get("resetsAt")
-                raise Trouble("claude-limit", until=self.over(self.limit))
+                raise Rests("claude-limit", WHY["claude"]["limit"], self.limit)
             elif kind == "result":
                 return self.result(m)
         raise Failed("Claude gave no answer in time")
-
-    @staticmethod
-    def over(at):
-        now = time.time()
-        return at if isinstance(at, (int, float)) and now < at < now + 8 * DAY else now + HOUR / 2
 
     def result(self, m):
         text = str(m.get("result") or "")
@@ -294,11 +361,11 @@ class Talk:
             return text
         said = text + " " + " ".join(map(str, m.get("errors") or [])) + f" {m.get('api_error_status') or ''}"
         if re.search(r"authenticat|log ?in|logged|oauth|\b401\b|\b403\b", said, re.I):
-            raise Trouble("claude-signed-out")
+            raise Rests("claude-signed-out", WHY["claude"]["out"])
         if re.search(r"\b529\b|\b50[0-4]\b|overload|timed? ?out|connection", said, re.I):
             return None
         if re.search(r"limit|\b429\b|quota|credit", said, re.I):
-            raise Trouble("claude-limit", until=self.over(self.limit))
+            raise Rests("claude-limit", WHY["claude"]["limit"], self.limit)
         raise Failed("Claude could not answer")
 
 
@@ -331,17 +398,342 @@ Why: one sentence, why this score
 """
 
 
+# ------------------------------------------------------------------ one line of work -------
+class Work:
+    """What the work for one customer needs: a folder of its own, our programs in it, and a conversation with whoever writes now. pc: the computer that it is on."""
+    only = None                                                  # the customer whom our programs may read in this folder
+
+    def __init__(self, pc, work):
+        self.pc, self.work, self.now = pc, work, {**IDLE, "match": None, "since": None}
+
+    def log(self, text):
+        self.pc.log(text)
+
+    def doing(self, **now):
+        """What it is at, for the app on this computer (Computer.show). A customer is a number there, never a name. since: when this step began."""
+        with self.pc.guard:
+            if any(self.now[k] != x for k, x in now.items()):
+                since = self.now["since"] if now.get("step", self.now["step"]) == self.now["step"] else iso(time.time())
+                self.now = {**self.now, **now, "since": since}
+                self.pc.show(True)
+
+    # ---- our own programs
+    def env(self):
+        tmp = str(self.work / "tmp")
+        return {**{k: v for k, v in os.environ.items() if not k.startswith(("APPLYJET_", "GRADHARBOUR_"))}, "GRADHARBOUR_AGENT": self.pc.state["name"],
+                "GRADHARBOUR_ONLY": self.only or "-", "GRADHARBOUR_SHARED": str(self.pc.home / "shared"), "APPLYJET_CLIENTS": str(self.work / "clients"), "APPLYJET_DB": str(self.work / "applyjet.db"),
+                "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def program(self, name, *words, stdin=None, timeout=1800):
+        """One command of ours in a process of its own. Returns (exit code, its answer)."""
+        (self.work / "tmp").mkdir(parents=True, exist_ok=True)
+        child = subprocess.Popen([sys.executable, "-X", "utf8", str(CODE / "gradharbour" / name), *words], cwd=CODE, env=self.env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", **(QUIET or {"start_new_session": True}))
+        out, asked = [], threading.Thread(target=lambda: out.append(child.communicate(stdin)[0]), daemon=True)
+        asked.start()
+        end = time.monotonic() + timeout
+        try:
+            while asked.is_alive() and time.monotonic() < end:
+                asked.join(1)
+                self.alive()
+        except BaseException:                                    # this computer was taken away: nothing of ours goes on writing
+            kill(child)
+            raise
+        if asked.is_alive():
+            kill(child)
+            raise Failed(f"{name} {words[0]} did not end")
+        try:
+            return child.returncode, json.loads(out[0])
+        except (ValueError, IndexError):
+            raise Failed(f"{name} {words[0]} ended with code {child.returncode} and no answer") from None
+
+    def alive(self):
+        """A sign of life while something takes long and nobody else gave one. Without network the work goes on."""
+        pc = self.pc
+        if pc.halt is Gone:
+            raise Gone()
+        pc.show()
+        if time.monotonic() - pc.told > BEAT:
+            pc.told = time.monotonic()
+            with contextlib.suppress(Away):
+                pc.beat()
+
+    def look(self):
+        """Between and during the answers of the AI: does this work go on?"""
+        self.alive()
+        if self.pc.halt:
+            raise self.pc.halt()
+        if self.pc.leave_now():
+            raise Halted()
+
+    # ---- whoever writes
+    def talk(self, gpt=False, first="claude"):
+        """A conversation with whoever writes now."""
+        who = self.pc.who(gpt, first)
+        self.doing(ai=who)
+        if who == "chatgpt":
+            return ours("minds").ChatGPT(self.work / "empty", self.look)
+        return Talk(self.pc.claude or find_claude() or ["claude"], self.work / "empty", self.look)
+
+    def goes_on(self, gpt, work):
+        """work(talk) with whoever writes now. When that one can't go on, the other one does the same work, in a conversation of its own."""
+        while True:
+            talk = self.talk(gpt)
+            try:
+                with talk:
+                    return work(talk)
+            except Rests as e:
+                if self.pc.trying:                               # nobody sits the exam for another one
+                    raise
+                with self.pc.guard:
+                    self.pc.out[talk.who] = e
+                self.log(str(e))
+
+    def proven(self, d):
+        """The answers to the questions of a form, each one held against the facts (form_answers.py): {"answers", "wrong", "left"}. The AI may correct them once.
+        gpt in d: ChatGPT may read about this customer."""
+        page = self.program("form_answers.py", "page", stdin=json.dumps(d), timeout=120)[1]["page"]
+
+        def work(talk):
+            message, said = page, {}
+            for _ in range(2):
+                text = parts(talk.ask(message)).get("ANSWERS", "")
+                new = self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
+                said = new if len(new["answers"]) >= len(said.get("answers") or []) else said
+                if not new["wrong"]:
+                    break
+                message = "NOT READY YET:\n" + "\n".join(f"- {x}" for x in new["wrong"])[:3000] + "\nCorrect only these. What the facts do not prove is Unknown. Give the whole part === ANSWERS === again, then the line === END ==="
+            return said
+        return self.goes_on(d.get("gpt"), work)
+
+    def tidy(self):
+        """Nothing of a customer stays: the folder goes, with the database, which keeps what was deleted from it. Only what GradHarbour does not have yet waits."""
+        left = {}
+        if self.pc.state.get("name") and (self.work / "applyjet.db").exists():
+            try:
+                left = self.program("few.py", "clear")[1]
+            except Failed:
+                left = {"left": 1}
+        drop(self.work / "tmp" if left.get("left") or left.get("ends") else self.work)
+
+
+class Line(Work):
+    """One customer from the start to the end, in a thread of its own beside the others: nothing of one customer is in the folder or in the conversation of another."""
+
+    def __init__(self, pc, id, work=None):
+        super().__init__(pc, work or pc.place(id))
+        self.only, self.did, self.error = id, None, None         # did: there was something to do. error: what ended it
+        self.now["customer"] = id
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def log(self, text):
+        self.pc.log(f"{self.work.name[:5]}: {text}")             # which line it was. Nobody can read from it who
+
+    def run(self):
+        try:
+            with awake():
+                self.look()
+                self.did = self.round()
+        except BaseException as e:
+            self.error = e
+            if isinstance(e, Trouble):
+                self.pc.stops(e, HOUR / 2)
+            self.log(fault(e))
+        finally:
+            self.doing(step=None)
+
+    def round(self):
+        """True when this customer was worked for."""
+        try:
+            self.doing(step="find")
+            alone = self.pc.who(True) == "chatgpt"               # Claude can't work now: only when ChatGPT may read about this customer
+            code, plan = self.program("run.py", "start", "--customers", "1", *(["--gpt"] if alone else []), "--json", timeout=HOUR)      # another line may read the boards first
+            if code == 3:
+                self.log(f"nothing to do, {len(plan.get('problems') or [])} problems")
+                return False
+            if code:
+                raise Failed("start: " + ("the plan was refused" if plan.get("error") else "a problem"), time.time() + HOUR)
+            one = plan["plan"][0]
+            cid = one["client"]
+            self.log("a customer")
+            try:
+                self.look()
+                self.customer(cid, one.get("gpt"))
+            except (Trouble, Failed) as e:
+                self.error = e
+                if isinstance(e, Trouble):                       # first the website hears it: what was asked for goes back at once. Then this run ends
+                    self.pc.stops(e, HOUR / 2)
+            self.doing(step="send", ai=None)
+            done = self.program("run.py", "finish", cid, "--cloud", *(["--failed", str(self.error)] if self.error else []), "--json")[1]
+            said = (done.get("clients") or [{}])[0]
+            self.log(f"finished: {len(said.get('sent') or [])} things sent" + (f". {self.error}" if self.error else "") + "".join(f". PROBLEM {str(x)[:600]}" for x in said.get("problems") or []))
+            return not self.error
+        finally:
+            self.tidy()
+
+    def whole(self, page, cid, role):
+        """The page for somebody who can open no file: complete in itself, and it says which part to answer with."""
+        old = re.search(r"There is a version already|It says the same as the CV in", page)
+        there = self.program("few.py", "old", cid, role)[1].get("cv") if old else ""
+        file = r"[^\n]*?(?:jobs|resumes_md)[\\/]\w+?_?{}\.md"
+        page = THEN.sub("", page)
+        for find, put in ((r"\bWrite [^\n]*?jobs[\\/]eval_\w+\.md", "Answer with the part === EVALUATION ==="),
+                          (r"\bWrite [^\n]*?resumes_md[\\/]\w+_v8\.md", "Answer with the part === CV ==="),
+                          (r"\bCorrect [^\n]*?resumes_md[\\/]\w+_v8\.md", "Answer with the whole corrected part === CV ==="),
+                          (r"\bCorrect [^\n]*?resumes_md[\\/]\w+_Letter\.md", "Answer with the whole corrected part === LETTER ==="),
+                          (r"A cover letter: [^\n]*?resumes_md[\\/]\w+_Letter\.md", "A cover letter, as the part === LETTER ==="),
+                          (r"There is a version already: [^\n]*?_v8\.md\.", "There is a version already, it stands at the end of this page."),
+                          (r"It says the same as the CV in " + file.format("v8"), "It says the same as the CV, which stands at the end of this page"),
+                          (r"\bBefore the command,", "Before you answer,")):
+            page = re.sub(find, put, page)
+        page = self.plain(page, cid)
+        if there:
+            page = page.rstrip() + "\n\n--- THE CV THAT IS THERE ---\n" + there.strip() + "\n--- end of the CV ---"
+        return page.rstrip() + "\n\nAfter the last part comes the line === END ==="
+
+    def plain(self, text, cid):
+        """No place on this computer and no name of a folder goes to the AI."""
+        for x in {str(self.pc.home), str(self.pc.home).replace("\\", "/"), str(CODE), str(CODE).replace("\\", "/")}:
+            text = re.sub(re.escape(x) + r"[^\s\"';,)]*", "the file", text)
+        return text.replace(cid, "the customer")
+
+    def customer(self, cid, gpt=False):
+        """From the first page to the last. True when no role is left. gpt: ChatGPT may read about them."""
+        asked = collections.Counter()
+        return self.goes_on(gpt, lambda talk: self.pages(talk, cid, asked))
+
+    def pages(self, talk, cid, asked):
+        """The same from the page that is open now: what was taken before stays, whoever wrote it."""
+        self.doing(step="read")
+        p, at = self.program("run.py", "next", cid, "--json")[1], None
+        while True:
+            then = THEN.search(p.get("page") or "")
+            if p.get("stop") or not then:
+                return True
+            what, role, page = then[1], then[3], p["page"]
+            if talk.who == "chatgpt" and at not in (None, role):         # it is given the whole conversation with every question, so each role has one of its own
+                talk.said, at = [], None
+                p = self.program("run.py", "next", cid, "--json")[1]     # and a page that is complete in itself
+                continue
+            at = role
+            self.look()
+            asked[role] += 1
+            if asked[role] > PAGES:                              # the tools count the versions. Whatever goes wrong there, nobody is asked for ever
+                self.program("few.py", "give", cid, role, "CV")
+                p = self.program("run.py", "next", cid, "--json")[1]
+                if asked[role] > PAGES + 1:
+                    return True
+                continue
+            job = next((x for x in p.get("roles") or [] if x["id"] == role), None)
+            if job:
+                self.doing(match=job.get("match"), company=job.get("company") or "", role=job.get("role") or "")
+            want = "EVALUATION" if what == "fit" else "LETTER" if "WRITE THE LETTER:" in page else "CV"
+            message = self.whole(page, cid, role)
+            p = self.answered(talk, cid, what, role, want, message)
+
+    def answered(self, talk, cid, what, role, want, message):
+        """Ask until the tool takes the answer. Returns its next page."""
+        for n in range(TRIES):
+            self.doing(step=STEPS[want])
+            got = {k: v for k, v in parts(talk.ask(message)).items() if (k == "EVALUATION") == (want == "EVALUATION")}
+            if want not in got:
+                message = f"That could not be read. Answer again with the whole part === {want} ===, then the line === END ==="
+                continue
+            self.doing(step="check" if what == "check" else "read")
+            self.program("few.py", "put", cid, role, stdin=json.dumps(got, ensure_ascii=False))
+            _, p = self.program("run.py", what, cid, role, "--json")
+            if any(g.get("status") == "SKIP" and g.get("required") for g in p.get("gates") or []):
+                raise Trouble("office-missing", "LibreOffice does not work on this computer: open it once, or install it again from libreoffice.org")
+            if p.get("ok") or p.get("page"):
+                return p
+            said = str(p.get("error") or "It did not pass")
+            if said.startswith("STOP"):
+                return {"page": "", "stop": "stopped"}
+            want = "LETTER" if re.search(r"letter", said, re.I) and "LETTER" in got else want
+            message = f"NOT READY YET: {self.plain(said, cid)[:1500]}\nAnswer with the whole corrected part === {want} ===, then the line === END ==="
+        self.program("few.py", "give", cid, role, want)          # a person takes this role. The others go on
+        return self.program("run.py", "next", cid, "--json")[1]
+
+
+class Forms(Line):
+    """The forms that wait for answers, one after the other: the page of each is open somewhere, so none of them waits for a customer's work."""
+
+    def __init__(self, pc, orders):
+        super().__init__(pc, None, pc.home / "lines" / "forms")
+        self.orders, self.now = orders, {**self.now, "form": True}
+
+    def round(self):
+        try:
+            for order in self.orders:
+                self.look()
+                self.pc.seen[order["id"]] = time.time()
+                self.form(order)
+        finally:
+            drop(self.work)
+        return True
+
+    def form(self, order):
+        """What an employer's form asks, answered from the facts (form_answers.py). What can't be proven stays open for a person. In a conversation of
+        its own, so nothing of one customer is beside another, and nothing of it is written on this computer."""
+        path, who, trouble, said = f"/api/agent/orders/{order['id']}", {"candidateId": order["candidateId"], "email": order["email"]}, None, {}
+        ends = {**who, "kind": "answers", "state": "done"}
+        try:
+            d = self.pc.ask("GET", f"{path}?candidateId={urllib.parse.quote(order['candidateId'], safe='')}", more={"X-Candidate-Email": order["email"]})["ask"]
+            self.doing(customer=order["candidateId"], match=order.get("matchId"), step="write", company=d.get("company") or "", role=d.get("role") or "")
+            said = self.proven({**d, "gpt": self.pc.listed(order["candidateId"])})
+            ends["answer"] = {"answers": said["answers"]}
+            self.log(f"a form: {len(said['answers'])} of {len(d['questions'])} questions answered")
+        except (Trouble, Failed) as e:
+            trouble = e if isinstance(e, Trouble) else None
+            ends.update(state="failed", message=str(e)[:300])
+            self.log(f"a form: {e}")
+        self.pc.ask("POST", path + "/answer", ends)
+        self.pc.ask("POST", path + "/go-on", who, timeout=150)   # the browser fills the rest of the form while we wait
+        if trouble:
+            raise trouble
+
+
+class Texts(Line):
+    """One text for LinkedIn (linkedin_work.py), beside the customers: it takes minutes, where a customer takes an hour."""
+
+    def __init__(self, pc):
+        super().__init__(pc, None, pc.home / "lines" / "linkedin")
+
+    def __getattr__(self, name):                                 # what there is only once: the key, what GradHarbour says, and who can write
+        return getattr(self.__dict__["pc"], name)
+
+    def wait(self, seconds):
+        time.sleep(seconds)
+
+    def round(self):
+        self.pc.late["linkedin"] = time.time() + BEAT            # when nothing comes of it, it is not asked for with every look
+        try:
+            if not ours("linkedin_work").take(self):
+                return False
+        finally:
+            self.pc.linkedin_late = vars(self).get("linkedin_late", {})      # who waits for an AI that can't write now
+            drop(self.work)
+        self.pc.late.pop("linkedin", None)
+        return True
+
+
 # ------------------------------------------------------------------ this computer -------
-class Computer:
+class Computer(Work):
+    """The lines, and what there is only once: the name and the key of this computer, what GradHarbour says, and what the app shows."""
     claude = None                                                # the command, for a test
-    shows = False                                                # may it open the window? Only the program that runs all day (run)
+    shows = False                                                # may it open the window, and tell the app what it does? Only the program that runs all day (run)
+    trying = None                                                # an AI that is examined in the window (desk.py)
 
     def __init__(self):
         self.home = home()
-        self.work, self.state_path = self.home / "work", self.home / "state.json"
+        super().__init__(self, self.home / "work")
+        self.guard, self.talks = threading.RLock(), threading.RLock()        # one line at a time: what this computer writes down, and what it says to GradHarbour
+        self.state_path = self.home / "state.json"
         self.state = self.load()
         self.due, self.seen, self.problem, self.told, self.quitting, self.restart = 0, {}, None, 0, False, False
-        self.works, self.newest, self.late, self.forms_seen = "auto", None, {}, 0
+        self.works, self.newest, self.late, self.paused, self.held, self.parallel = "auto", None, {}, False, 0, 8
+        self.out, self.word, self.written = {}, "", 0            # out: who of the two that write can't go on (Rests). word: who waits for that
+        self.lines, self.halt, self.ages = [], None, False       # halt: makes the reason why every line has to end. ages: the key has to be a new one
 
     # ---- what we remember
     def load(self):
@@ -350,18 +742,20 @@ class Computer:
         return {}
 
     def note(self, **change):
-        self.state = {k: v for k, v in {**self.load(), **change}.items() if v is not None}
-        write(self.state_path, json.dumps(self.state, indent=1))
+        with self.guard:
+            self.state = {k: v for k, v in {**self.load(), **change}.items() if v is not None}
+            write(self.state_path, json.dumps(self.state, indent=1))
 
     def log(self, text):
         path = self.home / "log" / "worker.log"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size > 1_000_000:
-            for n in (2, 1):
-                with contextlib.suppress(OSError):
-                    os.replace(path.with_suffix(f".{n}.log") if n > 1 else path, path.with_suffix(f".{n + 1}.log") if n > 1 else path.with_suffix(".2.log"))
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+        with self.guard:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.stat().st_size > 1_000_000:
+                for n in (2, 1):
+                    with contextlib.suppress(OSError):
+                        os.replace(path.with_suffix(f".{n}.log") if n > 1 else path, path.with_suffix(f".{n + 1}.log") if n > 1 else path.with_suffix(".2.log"))
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
 
     def key_file(self, name=None):
         return keys() / f"{name or self.state.get('name') or 'joining'}.env"
@@ -374,6 +768,10 @@ class Computer:
 
     def save_key(self, path, key):
         write(path, f"GRADHARBOUR_URL={self.state['url']}\nGRADHARBOUR_AGENT_KEY={key}\n", secret=True)
+
+    def place(self, id):
+        """Where the work for this customer lies. The name of the folder says nobody's, and it is short: LibreOffice writes far below it, and Windows ends at 260 signs."""
+        return self.home / "lines" / hashlib.sha256(f"gradharbour:{id}".encode()).hexdigest()[:12]
 
     # ---- the website
     def http(self, method, path, body=None, key=None, raw=False, timeout=30, more=None):
@@ -407,21 +805,30 @@ class Computer:
         return said
 
     def beat(self, take=0, forms=None):
-        """A sign of life, and what there is to do. forms: "too" also a form that waits for its answers, "only" nothing but that."""
-        p = self.problem
-        said = self.ask("POST", "/api/agent/beat", {
-            "schema": "gradharbour.applyjet.beat.v1", "app": self.version(), "take": take, "nextRunAt": iso(self.due) if self.due > time.time() else None,
-            "problem": p and {"code": p["code"], "text": p.get("text") or None, "until": iso(p["until"]) if p.get("until") else None}, **({"forms": forms} if forms else {})})
-        self.told, self.works, self.newest = time.monotonic(), said.get("works") or "auto", (said.get("app") or {}).get("version")
+        """A sign of life, and what there is to do. take: how many orders this computer may hold. forms: "too" also a form that waits for its answers, "only" nothing
+        but that."""
+        with self.talks:
+            p = self.problem
+            said = self.ask("POST", "/api/agent/beat", {
+                "schema": "gradharbour.applyjet.beat.v1", "app": self.version(), "take": take, "nextRunAt": iso(self.due) if self.due > time.time() else None,
+                "problem": p and {"code": p["code"], "text": p.get("text") or None, "until": iso(p["until"]) if p.get("until") else None}, **({"forms": forms} if forms else {})})
+            self.told, self.works, self.newest, self.held = time.monotonic(), said.get("works") or "auto", (said.get("app") or {}).get("version"), len(said.get("orders") or [])
+            if forms:                                            # what went back to GradHarbour is new when it comes again
+                self.seen = {o["id"]: self.seen[o["id"]] for o in said.get("orders") or [] if o["id"] in self.seen}
         self.fill(said.get("fill"))
         return said
+
+    def news(self, free):
+        """What there is to do, for so many free places. A form that waits for its answers needs none."""
+        return self.beat(min(5, self.held + free), "too") if free else self.beat(1, "only")
 
     def fill(self, newest):
         """A role was approved whose form is filled in by itself: the window opens and does it (window.js). newest: when that role came. Whoever closes the window
         is left alone until another role is approved."""
-        if not newest or newest <= (self.state.get("filled") or "") or not self.shows:
-            return
-        self.note(filled=newest)
+        with self.guard:
+            if not newest or newest <= (self.state.get("filled") or "") or not self.shows:
+                return
+            self.note(filled=newest)
         with contextlib.suppress(Exception):                     # the forms are extra: the work here goes on
             desk = window()
             if desk.find_chrome() and not desk.is_open(self.home):
@@ -432,63 +839,53 @@ class Computer:
         self.problem = {"code": code, "text": text, "until": until} if code else None
         self.note(problem=(text or SAY.get(code, code)) if code else None)
 
-    # ---- our own programs
+    def stops(self, e, again=0):
+        """What stops one line stops them all: a limit, nobody logged in, no LibreOffice. GradHarbour hears it first, so what was asked for goes back to it at once.
+        Then every line ends. again: it is tried again after so many seconds, when nothing says how long it takes."""
+        with self.talks:
+            if self.halt:
+                return
+            until = e.until or (time.time() + again if again else None)
+            self.wrong(e.code, e.text, until)
+            self.due = until or 0
+            with contextlib.suppress(Away, Gone):
+                self.beat()
+            self.halt = lambda: Trouble(e.code, e.text, until)   # never Rests: a line would go on with the other one of the two
+
+    def show(self, now=False):
+        """home/now.json, for the app on this computer: every customer in work with the role and the step (lines), and the first of them once more on top. It is written
+        when something changes (now) and once a minute besides: when "at" is older, nobody works here."""
+        with self.guard:
+            if not self.shows or not now and time.monotonic() - self.written < 60:
+                return
+            self.written = time.monotonic()
+            lines, paused = [x.now for x in self.lines if x.now["step"]], self.works == "paused" or (self.home / "paused").exists()
+            p, waits = None if paused else self.problem, "An owner has to allow this computer first" if self.state.get("state") == "waiting" else self.word
+            text = "" if lines or paused else p and (p["text"] or SAY.get(p["code"])) or self.state.get("away") or waits
+            with contextlib.suppress(OSError):
+                write(self.home / "now.json", json.dumps({"at": iso(time.time()), "state": "works" if lines else "paused" if paused else "waits", **{k: (lines or [IDLE])[0][k] for k in IDLE},
+                                                          "problem": p and p["code"], "text": text, "lines": lines}))
+
+    @contextlib.contextmanager
+    def app(self):
+        """The app sees what this program does while it runs."""
+        try:
+            yield
+        finally:
+            if self.shows:
+                drop(self.home / "now.json")
+
     def version(self):
         with contextlib.suppress(OSError):
             return (CODE / "VERSION").read_text(encoding="utf-8").strip()
         return "0"
 
-    def env(self):
-        tmp = str(self.work / "tmp")
-        return {**{k: v for k, v in os.environ.items() if not k.startswith(("APPLYJET_", "GRADHARBOUR_"))}, "GRADHARBOUR_AGENT": self.state["name"],
-                "GRADHARBOUR_FEW": str(4 + len(self.late)) if self.works == "auto" else "0", "GRADHARBOUR_LATE": ",".join(self.late), "APPLYJET_CLIENTS": str(self.work / "clients"), "APPLYJET_DB": str(self.work / "applyjet.db"),
-                "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
-
-    def program(self, name, *words, stdin=None, timeout=1800):
-        """One command of ours in a process of its own. Returns (exit code, its answer)."""
-        (self.work / "tmp").mkdir(parents=True, exist_ok=True)
-        child = subprocess.Popen([sys.executable, "-X", "utf8", str(CODE / "gradharbour" / name), *words], cwd=CODE, env=self.env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", **(QUIET or {"start_new_session": True}))
-        out, asked = [], threading.Thread(target=lambda: out.append(child.communicate(stdin)[0]), daemon=True)
-        asked.start()
-        end = time.monotonic() + timeout
-        try:
-            while asked.is_alive() and time.monotonic() < end:
-                asked.join(1)
-                self.alive()
-        except BaseException:                                    # this computer was taken away: nothing of ours goes on writing
-            kill(child)
-            raise
-        if asked.is_alive():
-            kill(child)
-            raise Failed(f"{name} {words[0]} did not end")
-        try:
-            return child.returncode, json.loads(out[0])
-        except (ValueError, IndexError):
-            raise Failed(f"{name} {words[0]} ended with code {child.returncode} and no answer") from None
-
-    def alive(self):
-        """A sign of life while something takes long. Without network the work goes on."""
-        if time.monotonic() - self.told > BEAT:
-            self.told = time.monotonic()
-            with contextlib.suppress(Away):
-                self.beat()
-
     def leave_now(self):
         return self.quitting or (self.home / "stopped").exists()
 
-    def look(self):
-        """Between and during the answers of Claude."""
-        self.alive()
-        if self.leave_now():
-            raise Failed("This computer was stopped")
-
     # ---- can it work?
     def able(self):
-        if self.claude is None and not find_claude():
-            raise Trouble("claude-missing")
-        if not self.logged_in():
-            raise Trouble("claude-signed-out")
+        self.who(True)
         if not any(shutil.which(x) or os.path.isfile(x) for x in ("soffice", "libreoffice", r"C:\Program Files\LibreOffice\program\soffice.exe", "/Applications/LibreOffice.app/Contents/MacOS/soffice")):
             raise Trouble("office-missing")
         if shutil.disk_usage(self.home).free < 300_000_000:
@@ -501,249 +898,184 @@ class Computer:
             return None
 
     def logged_in(self):
-        r = self.command("auth", "status")
-        if r is None:
-            return False
-        with contextlib.suppress(ValueError, AttributeError):
-            return json.loads(r.stdout).get("loggedIn", r.returncode == 0)
-        return r.returncode == 0
+        """Is one of the two that write signed in here?"""
+        return "on" in ours("minds").signed(self.claude).values()
 
-    def talk(self):
-        return Talk(self.claude or find_claude() or ["claude"], self.work / "empty", self.look)
+    def who(self, gpt=False, first="claude"):
+        """Who writes now: Claude, or ChatGPT, which reads only about a customer whom an owner switched it on for (gpt). Failed: this customer has to wait, the
+        others go on. Trouble, which names both: nobody can."""
+        now, there = time.time(), ours("minds").signed(self.claude)
+        with self.guard:
+            for k in [k for k, e in self.out.items() if e.until <= now]:
+                del self.out[k]
+            out = dict(self.out)
+        can = [k for k in sorted(WHY, key=lambda k: k != first) if there[k] == "on" and k not in out]
+        if can and (gpt or "claude" in can):
+            return can[0] if gpt else "claude"
+        a, b = (str(out[k]) if k in out else WHY[k].get(there[k]) or "ChatGPT is not switched on for this customer" for k in WHY)
+        text, back = f"{a[0].upper()}{a[1:]}, and {b}", out.get("claude")
+        if can:
+            raise Failed(text, back and back.until)
+        rest = min(out.values(), key=lambda e: e.until, default=None)
+        if rest and (back or rest.until < now + DAY):
+            raise Trouble(rest.code, text, rest.until)
+        raise Trouble("claude-signed-out" if there["claude"] == "out" else "gpt-signed-out" if there["chatgpt"] == "out" else "claude-missing", text)
 
-    # ---- one customer
-    def whole(self, page, cid, role):
-        """The page for somebody who can open no file: complete in itself, and it says which part to answer with."""
-        old = re.search(r"There is a version already|It says the same as the CV in", page)
-        there = self.program("few.py", "old", cid, role)[1].get("cv") if old else ""
-        file = r"[^\n]*?(?:jobs|resumes_md)[\\/]\w+?_?{}\.md"
-        page = THEN.sub("", page)
-        for find, put in ((r"\bWrite [^\n]*?jobs[\\/]eval_\w+\.md", "Answer with the part === EVALUATION ==="),
-                          (r"\bWrite [^\n]*?resumes_md[\\/]\w+_v8\.md", "Answer with the part === CV ==="),
-                          (r"\bCorrect [^\n]*?resumes_md[\\/]\w+_v8\.md", "Answer with the whole corrected part === CV ==="),
-                          (r"\bCorrect [^\n]*?resumes_md[\\/]\w+_Letter\.md", "Answer with the whole corrected part === LETTER ==="),
-                          (r"A cover letter: [^\n]*?resumes_md[\\/]\w+_Letter\.md", "A cover letter, as the part === LETTER ==="),
-                          (r"There is a version already: [^\n]*?_v8\.md\.", "There is a version already, it stands at the end of this page."),
-                          (r"It says the same as the CV in " + file.format("v8"), "It says the same as the CV, which stands at the end of this page"),
-                          (r"\bBefore the command,", "Before you answer,")):
-            page = re.sub(find, put, page)
-        page = self.plain(page, cid)
-        if there:
-            page = page.rstrip() + "\n\n--- THE CV THAT IS THERE ---\n" + there.strip() + "\n--- end of the CV ---"
-        return page.rstrip() + "\n\nAfter the last part comes the line === END ==="
+    def listed(self, id):
+        """Did an owner switch ChatGPT on for this customer? Asked only where it could work."""
+        with contextlib.suppress(Away):
+            if ours("minds").signed(self.claude)["chatgpt"] == "on":
+                return any(p["candidateId"] == id and p.get("gpt") is True for p in self.ask("GET", "/api/agent/roster")["people"])
+        return False
 
-    def plain(self, text, cid):
-        """No place on this computer and no name of a folder goes to Claude."""
-        for x in {str(self.work), str(self.work).replace("\\", "/"), str(CODE), str(CODE).replace("\\", "/")}:
-            text = re.sub(re.escape(x) + r"[^\s\"';,)]*", "the file", text)
-        return text.replace(cid, "the customer")
+    # ---- the lines
+    def free(self):
+        """How many customers more can be worked on now: as the memory allows, and not more than the owners want at once (Operations > Control). None while everything
+        ends, and none while something waits that is only done when nobody is worked on: a new program, a new key."""
+        if self.halt or self.ages or self.leave_now() or self.wants_update(time.time()):
+            return 0
+        return max(0, min(most(), self.parallel) - len(self.lines))
 
-    def customer(self, cid):
-        """From the first page to the last. True when no role is left."""
-        code, p = self.program("run.py", "next", cid, "--json")
-        asked = collections.Counter()
-        with self.talk() as talk:
-            while True:
-                then = THEN.search(p.get("page") or "")
-                if p.get("stop") or not then or self.works == "paused":
-                    return not then
-                self.look()
-                self.waiting_forms()
-                what, role, page = then[1], then[3], p["page"]
-                asked[role] += 1
-                if asked[role] > PAGES:                          # the tools count the versions. Whatever goes wrong there, nobody is asked for ever
-                    self.program("few.py", "give", cid, role, "CV")
-                    p = self.program("run.py", "next", cid, "--json")[1]
-                    if asked[role] > PAGES + 1:
-                        return True
-                    continue
-                want = "EVALUATION" if what == "fit" else "LETTER" if "WRITE THE LETTER:" in page else "CV"
-                message = self.whole(page, cid, role)
-                p = self.answered(talk, cid, what, role, want, message)
+    def add(self, line):
+        self.lines.append(line)
+        line.thread.start()
 
-    def answered(self, talk, cid, what, role, want, message):
-        """Ask until the tool takes the answer. Returns its next page."""
-        for n in range(TRIES):
-            got = {k: v for k, v in parts(talk.ask(message)).items() if (k == "EVALUATION") == (want == "EVALUATION")}
-            if want not in got:
-                message = f"That could not be read. Answer again with the whole part === {want} ===, then the line === END ==="
+    def ended(self):
+        """The lines that are over give their place to the next one. A fault of one customer lets only that one wait, and what stops all of them stands in problem."""
+        for line in [x for x in self.lines if not x.thread.is_alive()]:
+            self.lines.remove(line)
+            e, id = line.error, line.only
+            if isinstance(e, Gone):
+                raise e
+            if not id or isinstance(e, (Trouble, Halted)):
                 continue
-            self.program("few.py", "put", cid, role, stdin=json.dumps(got, ensure_ascii=False))
-            _, p = self.program("run.py", what, cid, role, "--json")
-            if any(g.get("status") == "SKIP" and g.get("required") for g in p.get("gates") or []):
-                raise Trouble("office-missing", "LibreOffice does not work on this computer: open it once, or install it again from libreoffice.org")
-            if p.get("ok") or p.get("page"):
-                return p
-            said = str(p.get("error") or "It did not pass")
-            if said.startswith("STOP"):
-                return {"page": "", "stop": "stopped"}
-            want = "LETTER" if re.search(r"letter", said, re.I) and "LETTER" in got else want
-            message = f"NOT READY YET: {self.plain(said, cid)[:1500]}\nAnswer with the whole corrected part === {want} ===, then the line === END ==="
-        self.program("few.py", "give", cid, role, want)          # a person takes this role. The others go on
-        return self.program("run.py", "next", cid, "--json")[1]
+            if line.did:
+                self.note(last=iso(time.time()))
+            else:                                                # nothing to do, or it broke off: this customer waits for a better hour
+                self.late[id] = getattr(e, "until", None) or time.time() + (3 * HOUR if e else HOUR)
+            if line.did or e:
+                self.due = 0                                     # there may be another one
+        if not self.lines:
+            self.halt = None
 
-    # ---- a form whose page is open and waits
-    def waiting_forms(self):
-        """In the middle of a customer's work: the page of a form is open somewhere, so it does not wait until this customer is done."""
-        if time.monotonic() - self.forms_seen < FORMS:
-            return
-        self.forms_seen = time.monotonic()
-        with contextlib.suppress(Away):                          # the work here goes on without network, and the website asks a person
-            self.forms(self.new(self.beat(1, "only"), form=True))
+    def ends(self, why=Halted):
+        """Every line ends, and we wait for it: what is ready is sent first."""
+        self.halt = why
+        while self.lines:
+            self.lines[0].thread.join(1)
+            self.show()
+            with contextlib.suppress(Gone):
+                self.ended()
+        self.halt = None
 
     def new(self, said, form=False):
         """The orders of this beat that were not begun in the last ten minutes: the forms, or everything else."""
         return [o for o in said.get("orders") or [] if (o.get("kind") == "answers") == form and time.time() - self.seen.get(o["id"], 0) > 600]
 
-    def forms(self, orders):
-        for o in orders:
-            self.seen[o["id"]] = time.time()
-            with awake():
-                self.form(o)
+    def waiting(self):
+        """The customers who are due, as GradHarbour's list says it: first whose papers lie here still, then who waits longest. When only ChatGPT can work, nobody whom an
+        owner did not switch it on for, and word says how many wait for Claude."""
+        said, now = self.ask("GET", "/api/agent/roster"), time.time()
+        self.parallel = said.get("parallel") or 8
+        taken = {x.only for x in self.lines} | {x["candidateId"] for x in said.get("leases") or [] if x.get("stage") in ("find", "tailor") and x.get("agent") != self.state["name"]}
+        free = [p for p in said["people"] if p["candidateId"] not in taken]
+        here = [p for p in free if self.place(p["candidateId"]).exists()]
+        due = [p for p in free if p not in here and p.get("autopilot") and not p.get("elsewhere") and p.get("builtToday", 0) < p.get("dailyCap", 0)
+               and (ago(p.get("lookedAt")) > AGAIN or str(p.get("jobsRev") or "") > str(p.get("lookedAt") or ""))]
+        due.sort(key=lambda p: p.get("lookedAt") or "")
+        n = sum(p.get("gpt") is not True for p in due) if self.who(True) == "chatgpt" else 0
+        self.word = f"{n} customer{' waits' if n == 1 else 's wait'} for Claude: ChatGPT is not switched on for them" if n else ""
+        if n:
+            due = [p for p in due if p.get("gpt") is True]
+        self.leftovers({self.work, *(self.place(p["candidateId"]) for p in said["people"])})
+        return [p["candidateId"] for p in here + due if self.late.get(p["candidateId"], 0) <= now]
 
-    def proven(self, d):
-        """The answers to the questions of a form, each one held against the facts (form_answers.py): {"answers", "wrong", "left"}. Claude may correct them once."""
-        message, said = self.program("form_answers.py", "page", stdin=json.dumps(d), timeout=120)[1]["page"], {}
-        with self.talk() as talk:
-            for _ in range(2):
-                text = parts(talk.ask(message)).get("ANSWERS", "")
-                new = self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
-                said = new if len(new["answers"]) >= len(said.get("answers") or []) else said
-                if not new["wrong"]:
-                    break
-                message = "NOT READY YET:\n" + "\n".join(f"- {x}" for x in new["wrong"])[:3000] + "\nCorrect only these. What the facts do not prove is Unknown. Give the whole part === ANSWERS === again, then the line === END ==="
-        return said
-
-    def form(self, order):
-        """What an employer's form asks, answered from the facts (form_answers.py). What can't be proven stays open for a person. In a conversation of
-        its own, so nothing of one customer is beside another, and nothing of it is written on this computer."""
-        path, who, trouble, said = f"/api/agent/orders/{order['id']}", {"candidateId": order["candidateId"], "email": order["email"]}, None, {}
-        ends = {**who, "kind": "answers", "state": "done"}
-        try:
-            d = self.ask("GET", f"{path}?candidateId={urllib.parse.quote(order['candidateId'], safe='')}", more={"X-Candidate-Email": order["email"]})["ask"]
-            said = self.proven(d)
-            ends["answer"] = {"answers": said["answers"]}
-            self.log(f"a form: {len(said['answers'])} of {len(d['questions'])} questions answered")
-        except (Trouble, Failed) as e:
-            trouble = e if isinstance(e, Trouble) else None
-            ends.update(state="failed", message=str(e)[:300])
-            self.log(f"a form: {e}")
-        self.ask("POST", path + "/answer", ends)
-        self.ask("POST", path + "/go-on", who, timeout=150)      # the browser fills the rest of the form while we wait
-        if trouble:
-            raise trouble
-
-    def round(self):
-        """One look: a customer from the start to the end, or nothing to do. True when there was one."""
-        self.late = {k: at for k, at in self.late.items() if at > time.time()}
-        with awake():
-            code, plan = self.program("run.py", "start", "--customers", "1", "--json")
-            if code not in (0, 3):
-                raise Failed("start: " + ("the plan was refused" if plan.get("error") else "a problem"))
-            if code == 3:
-                self.tidy()
-                self.log(f"nothing to do, {len(plan.get('problems') or [])} problems")
-                return False
-            cid, trouble, why = plan["plan"][0]["client"], None, None
-            self.log("a customer")
-            try:
-                self.customer(cid)
-            except Trouble as e:                                 # first the website hears it: an order goes back at once, then this run ends
-                trouble, why = e, str(e)
-                e.until = e.until or time.time() + HOUR / 2      # able() did not see it, so only a new try can tell. Not at once: each one costs a CV
-                self.wrong(e.code, e.text, e.until)
-                with contextlib.suppress(Away):
-                    self.beat()
-            except Failed as e:
-                why = str(e)
-            try:
-                done = self.program("run.py", "finish", cid, "--cloud", *(["--failed", why] if why else []), "--json")[1]
-                said = (done.get("clients") or [{}])[0]
-                self.log(f"finished: {len(said.get('sent') or [])} things sent" + (f". {why}" if why else "") + "".join(f". PROBLEM {str(x)[:600]}" for x in said.get("problems") or []))
-            finally:
-                self.tidy()
-        if trouble:
-            raise trouble
-        if why:                                                  # the others do not wait for this customer, and this customer waits for a better hour
-            self.late[cid] = time.time() + 3 * HOUR
-        else:
-            self.note(last=iso(time.time()))
-        return True
-
-    def tidy(self):
-        """Nothing of a customer stays: their folder goes, and with the last one the database, which keeps what was deleted from it."""
-        if not self.state.get("name") or not (self.work / "applyjet.db").exists():
-            left = {"left": 0, "ends": 0}
-        else:
-            try:
-                left = self.program("few.py", "clear")[1]
-            except Failed:
-                left = {"left": 1}
-        if not left.get("left") and not left.get("ends"):
-            for path in self.work.iterdir() if self.work.exists() else []:
-                if path.name != "gradharbour-jobs.json":         # the adverts of the open job boards, nothing about a customer
-                    drop(path)
-        elif self.work.exists():
-            drop(self.work / "tmp")
+    def begins(self, said, now):
+        """A line for everybody who is next: the forms that wait, then whom the team asked for, then who is due."""
+        forms, asked, busy, free = self.new(said, form=True), {}, {x.only or type(x) for x in self.lines}, self.free()
+        for o in self.new(said) if free else []:
+            if o["candidateId"] not in busy:                     # who is worked on already comes when that is done
+                asked.setdefault(o["candidateId"], []).append(o["id"])
+        looks = self.works == "auto" and now >= self.due and free > len(asked)
+        text = said.get("linkedin") and free and Texts not in busy and self.late.get("linkedin", 0) <= now
+        if not (forms or asked or looks or text):
+            return
+        self.able()
+        if forms and Forms not in busy:                          # they do not wait for a free place
+            self.add(Forms(self, forms))
+        if text:                                                 # the customers come with the next look
+            return self.add(Texts(self))
+        todo = list(asked)
+        if looks:
+            todo += [id for id in self.waiting() if id not in asked]
+            self.due = now + HOUR + random.uniform(0, 300)       # so that computers do not all come at once
+        for id in todo:
+            if not self.free():
+                self.due = 0
+                break
+            self.seen.update(dict.fromkeys(asked.get(id, []), now))
+            self.add(Line(self, id))
 
     # ---- the loop
     def wait(self, seconds):
+        """Until the next look. It comes at once when a line is over, with Start or Pause in the app, and when this program has to end."""
         end = time.monotonic() + seconds
-        while time.monotonic() < end and not self.leave_now():
+        self.show(True)
+        while time.monotonic() < end and not self.leave_now() and not self.woken() and (self.home / "paused").exists() == self.paused and all(x.thread.is_alive() for x in self.lines):
+            self.show()
             time.sleep(min(1, max(0.01, end - time.monotonic())))
 
+    def woken(self):
+        """Somebody pressed Start in the app (home/wake): the next look is now, and what waited for a better hour is tried again."""
+        if not (self.home / "wake").exists() or not drop(self.home / "wake"):
+            return False
+        ours("minds").SEEN.clear()
+        with self.guard:
+            self.out.clear()
+        self.due, self.late, self.seen = 0, {}, {}
+        if self.problem and self.problem["code"] != "update":
+            self.wrong()
+        return True
+
     def turn(self):
-        """One look at everything. Returns the seconds until the next one."""
-        now = time.time()
+        """One look at everything: which line is over, what GradHarbour says, and who is next. The lines work on meanwhile. Returns the seconds until the next look."""
+        now, self.paused = time.time(), (self.home / "paused").exists()
         if self.state.get("state") == "waiting":
             return self.allowed()
-        if (self.home / "paused").exists():
-            self.problem = {"code": "other", "text": "Paused on this computer"}
-        elif self.problem and (self.problem.get("text") == "Paused on this computer" or self.problem.get("until") and self.problem["until"] <= now):
+        self.ended()
+        if self.paused:
+            self.problem = {"code": "other", "text": PAUSED}
+        elif self.problem and (self.problem.get("text") == PAUSED or self.problem.get("until") and self.problem["until"] <= now):
             self.wrong()
         if now - self.state.get("key_seen", 0) > DAY:
             self.renew()
             window().sweep(self)
-        stopped = bool(self.problem and self.problem["code"] != "update")
-        said = self.beat(0 if stopped or self.works == "paused" else 1, "too")
-        if self.wants_update(now):
+        stopped, free = bool(self.problem and self.problem["code"] != "update"), self.free()
+        try:                                                     # GradHarbour hears of a pause before the lines end, so what was asked for goes back to it
+            said = self.beat(0, "too") if stopped or self.works == "paused" else self.news(free)
+        finally:
+            if self.lines and (self.paused or self.works == "paused"):
+                self.halt = self.halt or Halted
+        if self.wants_update(now) and not self.lines:
             if self.update():
                 self.quitting = self.restart = True
                 return 0
-        if self.problem and self.problem["code"] != "update" and not self.problem.get("until") and self.problem.get("text") != "Paused on this computer":
-            with contextlib.suppress(Trouble):                   # somebody may have put it right
+        p = self.problem
+        if p and p["code"] != "update" and not self.paused and not self.lines and (not p.get("until") or re.match("claude|gpt", p["code"])):
+            with contextlib.suppress(Trouble):                   # somebody may have put it right, or logged in to the other one
                 self.able()
                 self.wrong()
-                stopped = False
-                self.beat(0)
-        orders, waits = [o["id"] for o in self.new(said)], self.new(said, form=True)
-        busy, linkedin = orders or self.works == "auto" and now >= self.due, said.get("linkedin")
-        if stopped or self.works == "paused" or not (busy or waits or linkedin):
-            return BEAT
-        try:
-            if waits:                                            # first: the page of the form is open. The rest comes with the next look
-                self.able()
-                self.forms(waits)
-                return 1
-            if linkedin:                                         # then a text for LinkedIn: minutes, where a customer takes an hour
-                self.able()
-                window()                                         # it stands on this file as well
-                import linkedin_work
-                if linkedin_work.take(self):
-                    return 1
-                if not busy:
-                    return BEAT
-            self.seen.update(dict.fromkeys(orders, now))
-            self.due = now + HOUR + random.uniform(0, 300)       # so that computers do not all come at once
-            self.able()
-            if self.round():
-                self.due = 0                                     # there may be another one
-            return 1
-        except Trouble as e:
-            self.wrong(e.code, e.text, e.until)
-            self.due = e.until or 0
-            self.beat()
-            return BEAT
+                stopped, self.due, said = False, 0, self.news(free)
+        if self.word:
+            with contextlib.suppress(Trouble):
+                if self.who(True) == "claude":                   # now for those who waited for Claude
+                    self.word, self.due, self.late = "", 0, {}
+        if not (stopped or self.works == "paused" or self.halt):
+            try:
+                self.begins(said, now)
+            except Trouble as e:
+                self.stops(e)
+        return FORMS if self.lines else BEAT
 
     def allowed(self):
         """An owner has not decided yet. The ticket is spent, it only says how the request stands."""
@@ -756,7 +1088,7 @@ class Computer:
         return BEAT
 
     def run(self, wait=0):
-        with lock(self.home / "worker.lock", wait) as mine:
+        with lock(self.home / "worker.lock", wait) as mine, self.app():
             if not mine:
                 return 0
             if not self.state.get("name") or self.leave_now():
@@ -764,6 +1096,7 @@ class Computer:
             self.log(f"on, version {self.version()}")
             self.note(pid=os.getpid())
             self.shows = True
+            self.show(True)
             if not wait:                                         # switched on again, not only a newer program: what was approved and did not begin gets its window
                 self.note(filled=None)
             self.leftovers()
@@ -775,39 +1108,42 @@ class Computer:
                     pause = 60
                     self.note(seen=iso(time.time()), away=None)
                 except Gone:
-                    if drop(self.work) and (time.time() - self.state.get("refused", time.time()) >= 600 or self.state.get("state") == "waiting"):
+                    self.ends(Gone)
+                    if drop(self.work) & drop(self.home / "lines") and (time.time() - self.state.get("refused", time.time()) >= 600 or self.state.get("state") == "waiting"):
                         self.log("this computer was taken away")
                         self.forget("This computer is not on GradHarbour's list any more. To add it again: Operations > Team > Computers.")
                         return 0
                     self.note(refused=self.state.get("refused") or time.time())
-                    drop(self.work)
                     after = 610
                 except Away as e:
                     after, pause = pause, min(900, pause * 2)
                     self.note(away=str(e))
                     self.log(str(e))
                 except Exception as e:                           # whatever it is: never the end, never a loop without a pause, and never a name in the log
-                    self.log(str(e) if isinstance(e, Failed) else f"{type(e).__name__} in line {traceback.extract_tb(e.__traceback__)[-1].lineno}")
+                    self.log(fault(e))
                     self.due, after = time.time() + HOUR, BEAT
                 self.wait(after)
+            self.ends()
             self.log("off")
             self.note(pid=None)
         if self.restart:
             launch("run", "--wait", "60")
         return 0
 
-    def leftovers(self):
-        """The computer was switched off in the middle: what is ready is sent, the customer is given back."""
-        if not (self.work / "applyjet.db").exists():
-            return drop(self.work / "clients")
-        with contextlib.suppress(Failed, Gone, Away):
-            self.program("run.py", "finish", "--all", "--cloud", "--failed", "The computer was switched off in between.", "--json")
-        with contextlib.suppress(Failed, Gone):
-            self.tidy()
+    def leftovers(self, known=()):
+        """The computer was switched off in the middle: what is ready is sent, the customers are given back. known: the folders that somebody comes back to."""
+        for folder in {self.work, *(self.home / "lines").glob("*")} - {x.work for x in self.lines} - set(known):
+            left = Work(self, folder)
+            with contextlib.suppress(Failed, Gone, Away):
+                if (folder / "applyjet.db").exists():
+                    left.program("run.py", "finish", "--all", "--cloud", "--failed", SWITCHED, "--json")
+            with contextlib.suppress(Failed, Gone):
+                left.tidy()
 
     # ---- the key, the program
     def renew(self):
-        """A key ends after 90 days. The new one is on the disk before GradHarbour hears of it, so a lost answer locks nobody out."""
+        """A key ends after 90 days. The new one is on the disk before GradHarbour hears of it, so a lost answer locks nobody out. A line that works now has the old
+        one: then the new one comes when it is done."""
         path = self.key_file()
         new = path.with_suffix(".next")
         if new.exists():
@@ -815,11 +1151,15 @@ class Computer:
             if self.http("GET", "/api/agent/me", key=key)[0] == 200:
                 os.replace(new, path)
         said = self.ask("GET", "/api/agent/me")
-        if dt.datetime.fromisoformat(said["expiresAt"].replace("Z", "+00:00")).timestamp() - time.time() < RENEW:
+        self.ages = dt.datetime.fromisoformat(said["expiresAt"].replace("Z", "+00:00")).timestamp() - time.time() < RENEW
+        if self.ages:
+            if self.lines:
+                return
             key = self.read_key(new) if new.exists() else "gha_" + secrets.token_urlsafe(32)
             self.save_key(new, key)
             self.ask("POST", "/api/agent/me/key", {"code": hashlib.sha256(key.encode()).hexdigest()})
             os.replace(new, path)
+            self.ages = False
             self.log("the key was renewed")
         self.note(key_seen=time.time())
 
@@ -850,7 +1190,7 @@ class Computer:
         """Everything of a customer, their browsers with who is signed in, the key and the start with the system go. The empty program stays, with one
         sentence for whoever looks."""
         window().end(self.home)
-        for path in (self.work, *(self.home / x for x in ("people", "desk.json", "mind.json", "minds.key"))):
+        for path in (self.work, *(self.home / x for x in ("lines", "shared", "people", "desk.json", "mind.json", "minds.key"))):
             drop(path)
         for path in (self.key_file(), self.key_file().with_suffix(".next")):
             drop(path)
@@ -973,13 +1313,17 @@ def icon(on):
                            "GH_WORDS": f'"{where / "start.pyw"}" open', "GH_HOME": str(where), "GH_ICON": str(where / "applyjet.ico")})
 
 
-def window():
-    """The ApplyJet window (desk.py). It stands on this file, and gets this very copy of it."""
+def ours(name):
+    """A file of ours that stands on this one (desk.py, minds.py). It gets this very copy of it."""
     sys.modules.setdefault("pc", sys.modules[__name__])
     if str(CODE / "gradharbour") not in sys.path:
         sys.path.insert(0, str(CODE / "gradharbour"))
-    import desk
-    return desk
+    return importlib.import_module(name)
+
+
+def window():
+    """The ApplyJet window."""
+    return ours("desk")
 
 
 def launch(*words):
@@ -1080,29 +1424,33 @@ def claude_ready(pc, line=""):
     if tuple(map(int, found.groups())) < OLDEST_CLAUDE:
         print("Claude on this computer is too old. Bringing it up to date.", flush=True)
         pc.command("update", timeout=600)
-    if not pc.logged_in():
+    if ours("minds").state("claude", pc.claude or find_claude()) != "on":
         tell(pc, line, "login", "Log in to Claude with your own account, in the window on that computer.", True)
         enter("\nNow log in to Claude with your own account. Press Enter, a page opens in your browser. This program never sees your password.")
         with contextlib.suppress(OSError):
             subprocess.run([*(pc.claude or find_claude()), "auth", "login"], env=clean_env())
-    if not pc.logged_in():
+    if not pc.logged_in():                                       # ChatGPT is enough to begin: for the customers whom an owner switched it on for
         print(SAY["claude-signed-out"])
         tell(pc, line, "login", SAY["claude-signed-out"])
         return False
     tell(pc, line, "login")
     tell(pc, line, "test", "Read the note about privacy in the window on that computer, then press Enter.", True)
     enter("\nCustomers' CVs go through your Claude account. Switch off \"Help improve Claude\" at claude.ai/settings/data-privacy-controls.\n"
-          "On a Team plan that is not needed. Press Enter when it is off.")
+          "On a Team plan that is not needed. "
+          + ("ChatGPT is logged in here too: switch off \"Improve the model for everyone\" at chatgpt.com, Settings, Data controls. " if ours("minds").signed(pc.claude)["chatgpt"] == "on" else "")
+          + "Press Enter when it is off.")
     return try_claude(pc, line)
 
 
 def try_claude(pc, line=""):
+    """A made-up advert for whoever writes now: Claude, or else ChatGPT."""
+    def work(talk):
+        got = parts(talk.ask(EXAMPLE + "\nAfter the last part comes the line === END ===")).get("EVALUATION", "")
+        return talk.name, re.search(r"SCORE\W*:?\W*[1-5]", got) and re.search(r"VERDICT", got)
     try:
-        with pc.talk() as talk:
-            got = parts(talk.ask(EXAMPLE + "\nAfter the last part comes the line === END ===")).get("EVALUATION", "")
-        good = re.search(r"SCORE\W*:?\W*[1-5]", got) and re.search(r"VERDICT", got)
+        name, good = pc.goes_on(True, work)
         tell(pc, line, "test")
-        print("Claude works on this computer." if good else "Claude answered, but not in the right shape. The work starts all the same, and every CV is checked.")
+        print(f"{name} works on this computer." if good else f"{name} answered, but not in the right shape. The work starts all the same, and every CV is checked.")
         return True
     except (Trouble, Failed) as e:
         print(e)
@@ -1164,7 +1512,7 @@ def main(argv=None):
     p = sub.add_parser("run", help="the work itself, started by the system")
     p.add_argument("--wait", type=int, default=0)
     for name, what in (("start", "work, and with the computer from now on"), ("stop", "no more work until start"), ("status", "what it does and what is wrong"), ("pause", "no new work until resume"),
-                       ("resume", "work again"), ("test", "ask Claude about a made-up advert"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
+                       ("resume", "work again"), ("test", "ask the AI about a made-up advert"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
         sub.add_parser(name, help=what)
     for name, what in (("open", "the ApplyJet window: a browser for each customer that stays signed in"), ("window", "the same, in this process")):
         sub.add_parser(name, help=what).add_argument("--practice", action="store_true", help="made-up customers and employers: nothing leaves this computer")
@@ -1200,12 +1548,13 @@ def main(argv=None):
         return stop(pc)
     elif a.cmd == "pause":
         (pc.home / "paused").touch()
-        print("Paused. The customer it is at is finished first.")
+        print("Paused. What is ready is sent first.")
     elif a.cmd == "resume":
         drop(pc.home / "paused")
-        print("It goes on within two minutes.")
+        (pc.home / "wake").touch()
+        print("It goes on.")
     elif a.cmd == "test":
-        return 0 if pc.logged_in() and try_claude(pc) else print(SAY["claude-signed-out"]) or 1
+        return 0 if try_claude(pc) else 1
     elif a.cmd == "update":
         try:
             print("The newest program is there. It is used from the next start on." if pc.update() else "The update did not work. The program stays as it is.")

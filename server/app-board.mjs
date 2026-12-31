@@ -96,7 +96,7 @@ async function appBoard(env, user, past) {
   const alone = waiting.filter((one) => one.form && !one.customer);
   if (alone.length) for (const row of await all(stmt(env.DB, 'SELECT m.id, m.candidate_id AS customer, m.company, m.role, m.review_cv_id AS cv FROM matches m WHERE m.id IN (SELECT value FROM json_each(?))', JSON.stringify(alone.map((one) => one.id))))) Object.assign(alone.find((one) => one.id === row.id), row);
   const daily = Map.groupBy(sent.filter((row) => known.has(row.id)), (row) => row.day);
-  return json({ at, day, news: last?.id || 0, me: { email: user.email, name: user.name || '', owner: Boolean(user.isOwner) }, real: desk.windowFor, floor: AGENT_ATS_FLOOR, sending: sending.on,
+  return json({ at, day, news: last?.id || 0, me: { email: user.email, name: user.name || '', owner: Boolean(user.isOwner) }, real: desk.windowFor, gpt: desk.gptFor, floor: AGENT_ATS_FLOOR, sending: sending.on,
     computers: appComputers(tools, at), customers, turn: waiting.filter((one) => known.has(one.customer)),
     days: !past ? undefined : Array.from({ length: APP_DAYS }, (_, index) => { const one = accessAddDays(first, index); return { day: one, sent: (daily.get(one) || []).reduce((sum, row) => sum + row.n, 0), by: Object.fromEntries((daily.get(one) || []).map((row) => [row.id, row.n])) }; }) });
 }

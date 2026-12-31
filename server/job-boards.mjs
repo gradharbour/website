@@ -1,4 +1,5 @@
-// Which links belong to a job site: LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie. A person applies there by hand, never software.
+// Which links belong to a job site: LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie. A person applies there by hand, never software. Gmail stands here too, because its password is
+// kept with theirs: also for a person alone. Google's own pages for jobs (careers.google.com) are not Gmail.
 // The website uses this file, and so does the ApplyJet window on a computer of the team (server/pack-computers.mjs puts it into its engine).
 
 // A plain link (no port, no user, nothing written in another alphabet) says its host and its path without being parsed.
@@ -25,6 +26,7 @@ const CONNECTION_SITES = [
   { key: 'glassdoor', label: 'Glassdoor', host: 'glassdoor.com', match: connectionDomainMatch(CONNECTION_BOARD_DOMAINS.glassdoor), board: true },
   { key: 'irishjobs', label: 'IrishJobs', host: 'irishjobs.ie', match: /(?:^|\.)irishjobs\.ie$/ },
   { key: 'jobs-ie', label: 'Jobs.ie', host: 'jobs.ie', match: /(?:^|\.)jobs\.ie$/ },
+  { key: 'gmail', label: 'Gmail', host: 'google.com', match: /^(?:(?:(?:accounts|mail|myaccount)\.)?google|(?:(?:www|mail)\.)?(?:gmail|googlemail))\.com$/ },
 ];
 const CONNECTION_VAULT_SITES = CONNECTION_SITES.filter((site) => site.host);
 const connectionSite = (key) => CONNECTION_SITES.find((site) => site.key === key) || null;

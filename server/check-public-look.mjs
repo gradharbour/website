@@ -194,7 +194,7 @@ const audit = `(() => {
 })()`;
 try {
   let socketUrl = null;
-  for (let i = 0; i < 100 && !socketUrl; i++) {
+  for (let i = 0; i < 400 && !socketUrl; i++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     try { const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); socketUrl = `ws://127.0.0.1:${port}${path}`; } catch { /* starting */ }
   }

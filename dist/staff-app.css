@@ -597,3 +597,42 @@ dialog.ll[open] { display: grid; grid-template: auto auto minmax(0, 1fr) auto / 
 /* A phone on its side: every line counts, so all of it stands in one row. */
 @media (max-height: 480px) { .ll > .ll-top { min-height: 44px; padding-block: 2px; } .ll-help { overflow: hidden; padding-bottom: 4px; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; } .ll-foot { flex-wrap: nowrap; padding-block: 6px; } .ll-foot label { flex: 0 1 auto; max-width: 96px; margin: 0; line-height: 1.2; } .ll-words { flex-basis: 120px; min-height: 38px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }
+
+/* ---------- Passwords ---------- */
+.keys-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 0 30px; }
+.keys-two > div { min-width: 0; }
+.keys-two .tabs button { flex: 1 1 0; min-width: 0; white-space: normal; text-align: center; line-height: 1.2; }
+.tabs button[aria-pressed=true] { background: var(--on); color: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / .12); }
+.keys-said { display: grid; } .keys-said > p { grid-area: 1 / 1; padding: 7px 2px; } .keys-said > .holds { visibility: hidden; }
+#keys-person { margin-top: 6px; padding-top: 9px; border-top: 1px solid var(--hair); }
+.keys-row { display: flex; align-items: center; gap: 6px 10px; min-height: 50px; border-top: 1px solid var(--hair); }
+.keys-row > b { flex: none; width: 74px; font-size: 14px; }
+.keys-row > .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keys-row > input { flex: 1 1 0; min-width: 0; height: 36px; padding: 4px 11px; border: 1px solid var(--hair); border-radius: 10px; background: var(--bg); }
+.keys-row .acts, .key .acts { flex-wrap: nowrap; gap: 6px; }
+.veiled { -webkit-text-security: disc; }
+.secret { font: 500 14px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+code.secret { user-select: all; -webkit-user-select: all; }
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 0; border-top: 1px solid var(--hair); }
+.key:first-child { border-top: 0; }
+.key-name { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 22px; }
+.key-words { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.key-name b, .key .small, .key .secret { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.key .small.warn { white-space: normal; }
+.key .key-more { flex: 1 1 100%; flex-wrap: wrap; }
+.short { display: none; }
+/* Where the card is narrow the name of the site goes before the words of the buttons. */
+#keys-saved { container-type: inline-size; }
+@container (max-width: 859px) { .key .long { display: none; } .key .short { display: inline; } }
+.keys-form { display: grid; gap: 12px; }
+.keys-pair { display: flex; align-items: end; gap: 8px; } .keys-pair .field { flex: 1; min-width: 0; } .keys-pair .btn { min-height: 40px; }
+@media (pointer: coarse) { .keys-row > input { height: 40px; } #keys-saved .find input { min-height: 40px; font-size: 16px; } }
+@media (max-width: 699px) {
+  .keys-row.tall { flex-wrap: wrap; row-gap: 5px; padding: 5px 0 7px; } .keys-row.tall > .grow { line-height: 36px; } /* as high as the box that comes there with "Change" */
+  .keys-row.tall > .acts { flex: 1 1 100%; flex-wrap: wrap; }
+  #keys-saved .card-head { flex-wrap: wrap; } #keys-saved .find { order: 3; flex: 1 1 100%; } #keys-saved .find input { width: 100%; }
+  .key .acts { flex: 1 1 100%; order: 2; flex-wrap: wrap; gap: 5px; }
+  .key .btn, .keys-row .btn { padding-inline: 10px; } .key .btn.round, .keys-row .btn.round { padding: 0; }
+  .long { display: none; } .short { display: inline; } .keys-row:not(.tall) .short { display: none; }
+}
+@media (max-width: 699px) and (pointer: coarse) { .keys-row.tall > .grow { line-height: 40px; } }

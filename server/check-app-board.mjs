@@ -174,6 +174,12 @@ try {
   await press(page, 'dialog[open] .btn.main', 'Switch it on'); assert.equal(real().includes('aoife'), true);
   await page.until("document.querySelector('[role=switch][aria-label^=\"Fill in real forms\"]')?.getAttribute('aria-checked') === 'true'", 'the switch shows it');
   await press(page, '[role=switch][aria-label^="Fill in real forms"]'); assert.equal(real().includes('aoife'), false);
+  // ChatGPT for one customer: the same way, after reading that the facts then also go to OpenAI.
+  const gpt = () => JSON.parse(row("SELECT value FROM crm_settings WHERE key = 'applydesk'").value).gptFor || [];
+  await page.click('[role=switch][aria-label^="ChatGPT may write"]'); await page.sees('dialog[open]', 'The privacy page does not name OpenAI yet'); assert.equal(gpt().includes('aoife'), false, 'not before somebody pressed it');
+  await press(page, 'dialog[open] .btn.main', 'Switch it on'); assert.deepEqual(gpt(), ['aoife']);
+  await page.sees('#person', 'Where Claude can not write, ChatGPT does');
+  await press(page, '[role=switch][aria-label^="ChatGPT may write"]'); assert.deepEqual(gpt(), []); await page.sees('#person', 'Only Claude writes for Aoife');
   await press(page, '#person .btn', 'Connect it'); assert.equal(await opened(page), '/staff#customers?customer=aoife&tab=account');
   await page.run("document.getElementById('app-toast')?.remove(); 1"); await page.pick('#person .pick', '15'); await page.sees('#app-toast', 'Saved: up to 15 CVs a day.');
   assert.equal(row("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'aoife'").cap, 15);

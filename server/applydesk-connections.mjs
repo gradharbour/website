@@ -1,6 +1,7 @@
 // ApplyJet Connections (spec 2026-12-15-apply-desk-connections-design.md, approved by the founder): the team connects and runs every one of a
 // customer's job accounts (job Gmail, LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, any employer portal); the customer never signs in.
-// Passwords live in the encrypted vault (applydesk-vault.mjs) and are write-only: no list, log, error, audit, email or WhatsApp text has one.
+// Passwords live in the encrypted vault (applydesk-vault.mjs): no list, log, error, audit, email or WhatsApp text has one. A person sees one at a press, and the ApplyJet
+// window gets one for the career page that asks for it (window-login.mjs).
 // Routes:
 //   GET    /api/staff/candidates/:id/connections             'ops' -> { vaultReady, connections: [connectionRow], links: [openLink] }
 //   POST   /api/staff/candidates/:id/collect-links           'ops' body { site, host? } -> { link, url } (the url holds the token; shown once)
@@ -11,7 +12,8 @@
 // The collect link: 32 random bytes in the link's #fragment (never sent to the server in the address, so never in a log); only its SHA-256
 // is stored. It lasts 48 hours, works once and is for one customer and one site. /collect-login is no-store and noindex. The public routes
 // share the per-network form limit (limitPublicForm, 10 tries in 15 minutes, keyed with the vault key) and the edge form limit (security.mjs).
-// Agents and cloud runs read a customer's connections only by that customer's id (and email): no route lists another customer's rows.
+// There is no link for Gmail: nobody should type a Google password into another website. The customer connects the mailbox with Google (connect-link.mjs).
+// Agents and cloud runs read a customer's connections only by that customer's id (and email): no route lists another customer's rows, and none tells a program of the Gmail password.
 const CONNECTION_LINK_HOURS = 48;
 const CONNECTION_GONE = 'This link has expired or was already used. Ask GradHarbour for a new one.';
 const CONNECTION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -37,17 +39,17 @@ async function connectionUses(db, candidateId) {
 }
 function connectionLastUse(uses, row, site) {
   const mine = uses.filter((use) => (site === 'other' ? use.site === 'other' && (use.host === row.host || use.host.endsWith('.' + row.host)) : use.site === site));
-  return connectionLater(row.last_revealed_at, ...mine.map((use) => use.at));
+  return connectionLater(row.last_revealed_at, row.used_at, ...mine.map((use) => use.at));
 }
 
 function connectionRow(row, site, uses) {
-  const named = connectionSite(site);
-  return { site, label: named?.label || row.host, host: row.host, accountId: row.id, loginEmail: row.login_email,
+  const { label, state, byHand, making, madeAt, opens } = vaultAccount(row);
+  return { site, label, host: row.host, accountId: row.id, loginEmail: row.login_email, state, byHand, making, madeAt, opens,
     status: row.status === 'needs-attention' ? 'needs-attention' : 'connected', attentionReason: row.attention_reason ?? null, attentionAt: row.attention_at ?? null,
     lastUsedAt: connectionLastUse(uses, row, site), lastRevealedAt: row.last_revealed_at ?? null, lastRevealedBy: row.last_revealed_by ?? null,
     receivedAt: row.received_at ?? null, updatedAt: row.updated_at };
 }
-const connectionEmpty = (site) => ({ site: site.key, label: site.label, host: site.host, accountId: null, loginEmail: null, status: 'not-set-up', attentionReason: null,
+const connectionEmpty = (site) => ({ site: site.key, label: site.label, host: site.host, accountId: null, loginEmail: null, state: null, byHand: true, making: false, madeAt: null, opens: null, status: 'not-set-up', attentionReason: null,
   attentionAt: null, lastUsedAt: null, lastRevealedAt: null, lastRevealedBy: null, receivedAt: null, updatedAt: null });
 
 // Every connection of one customer, in a fixed order: job email, the named job sites, then employer portals by host. No secrets.
@@ -103,7 +105,8 @@ async function connectionLinkMake(request, env, url, user, candidateId) {
   const db = env.DB;
   const data = await readJson(request, 1000);
   if (data.site === 'job-email') fail(422, 'The customer connects the job email with Google on their dashboard, under Details, not with a link.');
-  const { site, host } = vaultTarget(data);
+  const { site, host } = await vaultTarget(db, candidateId, data);
+  if (site === 'gmail') fail(422, 'There is no link for Gmail: nobody should type a Google password into another website. Send the customer the email that connects the mailbox.');
   if (await stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first()) fail(409, 'This customer asked for their data to be deleted.');
   const token = jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
   const at = now();
@@ -191,6 +194,6 @@ async function agentConnections(request, env, candidateId) {
   const db = env.DB;
   const person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email'));
   if (person.deleting) return json({ connections: [] });
-  const list = await connectionsFor(db, person.candidateId);
+  const list = (await connectionsFor(db, person.candidateId)).filter(({ site }) => site !== 'gmail');
   return json({ connections: list.map(({ site, label, host, status, loginEmail, attentionReason }) => ({ site, label, host, status, loginEmail, attentionReason })) });
 }
