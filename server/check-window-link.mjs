@@ -27,8 +27,15 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 
-const mails = [], pushes = [], gone = new Set();
+const mails = [], pushes = [], gone = new Set(), telegram = [], TOKEN = '123456789:' + 'Ab_-'.repeat(9), blocked = new Set();
 globalThis.fetch = async (url, options = {}) => {
+  if (String(url).startsWith('https://api.telegram.org/bot')) {
+    const [token, method] = String(url).slice(28).split('/'), data = JSON.parse(options.body);
+    telegram.push({ token, method, data });
+    if (token !== TOKEN && method === 'getMe') return Response.json({ ok: false, error_code: 401 }, { status: 401 });
+    if (blocked.has(data.chat_id)) return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+    return Response.json({ ok: true, result: method === 'getMe' ? { username: 'made_up_bot' } : true });
+  }
   if (String(url).startsWith('https://api.resend.com')) { mails.push(JSON.parse(options.body)); return Response.json({ id: 'e' }); }
   if (String(url).includes('/v1/turn/keys/')) return Response.json({ iceServers: [{ urls: ['turn:turn.example:443'], username: 'u', credential: 'c' }] });
   pushes.push({ url: String(url), headers: options.headers, body: options.body });
@@ -281,7 +288,7 @@ assert.ok(by === open && await webcrypto.subtle.verify({ name: 'ECDSA', hash: 'S
 const { aud, exp, sub } = JSON.parse(text(claims));
 assert.ok(aud === 'https://fcm.googleapis.com' && exp * 1000 - Date.now() < 86400000 && sub.startsWith('https://'));
 
-const reset = () => { pushes.length = 0; mails.length = 0; run('UPDATE window_forms SET told_at = NULL, state_at = ?', minutes(-1)); };
+const reset = () => { pushes.length = 0; mails.length = 0; telegram.length = 0; run('UPDATE window_forms SET told_at = NULL, mailed_at = NULL, state_at = ?', minutes(-1)); };
 run("DELETE FROM window_forms");
 await tell(form({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }));
 pushes.length = 0;
@@ -289,6 +296,7 @@ await tell([]);
 assert.equal(pushes.length, 0, 'who sits there does it at once: no alert in the first moment');
 reset(); await tell([]);
 assert.deepEqual(pushes.map(({ url }) => url), [PHONE], 'practice: only the person of this computer');
+assert.equal(mails.length, 0, 'and no email');
 await tell([]); await tell(form({ form: 'practice-eva:other', company: 'Other', state: 'ready', note: 'Filled in' }));
 run("UPDATE window_forms SET state_at = ? WHERE told_at IS NULL", minutes(-1)); await tell([]);
 assert.equal(pushes.length, 1, 'one alert a minute, however many forms wait');
@@ -299,8 +307,97 @@ run('DELETE FROM window_forms');
 await tell(real({ state: 'ready', note: 'Filled in. Read it, then press Submit yourself' }));
 reset(); await tell([]);
 assert.deepEqual(pushes.map(({ url }) => url).sort(), [PHONE, PAD].sort(), 'a real role: every owner and admin who turned alerts on');
-assert.deepEqual(mails.map(({ to, subject }) => [to, subject]), [[['olga@example.com'], 'Ada Demo, Company a-1: the form is ready to submit']], 'and one email to who has the role');
-assert.match(mails[0].text, /press Submit yourself\.\nOpen: https:\/\/\S+#apply-queue\?match=a-1$/);
+const READY = 'Ada Demo, Company a-1: the form is ready to submit', to = () => mails.map((mail) => mail.to[0]).sort(), realId = () => one("SELECT id FROM window_forms WHERE form = 'a-1'").id;
+assert.deepEqual(mails.map(({ to: [who], subject }) => [who, subject]).sort(), [['anna@example.com', READY], ['olga@example.com', READY]], 'and an email to every owner and admin');
+assert.ok(mails[0].text.includes('See it live and do it there: https://example.com/staff#apply-queue?live=' + realId() + '\n') || mails[0].text.includes('/staff#apply-queue?live=' + realId() + '\n'), mails[0].text);
+assert.match(mails[0].text, /asks for your log-in/); assert.match(mails[0].text, /\nAnalyst\nFilled in\. Read it, then press Submit yourself\n/, 'the role, and what the form says about itself');
+await tell([]); assert.equal(mails.length, 2, 'once');
+// Another step of the same form at once: the phones hear of it, the next email waits until ten minutes are over.
+mails.length = 0; pushes.length = 0;
+await tell(real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }));
+run('UPDATE window_forms SET state_at = ?', minutes(-1)); run('INSERT INTO window_forms (id, agent, form, practice, person, company, state, state_at, seen_at, mailed_at) SELECT ?, agent, ?, 1, ?, ?, ?, ?, ?, ? FROM window_forms LIMIT 1', 'earlier', 'practice-eva:earlier', 'Eva', 'Earlier', 'sent', minutes(-5), minutes(-5), minutes(-5));
+await tell([]); assert.deepEqual([pushes.length, mails.length], [2, 0], 'phones at once, no second email within ten minutes');
+run("UPDATE window_forms SET mailed_at = ? WHERE id = 'earlier'", minutes(-11)); await tell([]);
+assert.deepEqual([pushes.length, to(), mails[0].subject], [2, ['anna@example.com', 'olga@example.com'], 'Ada Demo, Company a-1: the page asks whether you are human'], 'then it goes, with the words of the page');
+run("DELETE FROM window_forms WHERE id = 'earlier'");
+// Who does not want them, and the most for one day.
+await push('PUT', '/mail', { on: false }, 'anna'); assert.deepEqual([(await push('GET', '', undefined, 'anna')).mail, (await push('GET')).mail], [false, true]);
+reset(); await tell([]); assert.deepEqual(to(), ['olga@example.com']);
+await push('PUT', '/mail', { on: true }, 'anna'); await push('PUT', '/mail', { on: 'yes' }, 'anna', 422);
+run("UPDATE staff_alerts SET mails = 14 WHERE email = 'olga@example.com'"); reset(); await tell([]);
+assert.match(mails.find((mail) => mail.to[0] === 'olga@example.com').text, /last of these emails today/); assert.doesNotMatch(mails.find((mail) => mail.to[0] === 'anna@example.com').text, /last of these emails today/);
+reset(); await tell([]); assert.deepEqual([to(), pushes.length], [['anna@example.com'], 2], 'fifteen a day for each person: the log-in codes go by the same service');
+run("UPDATE staff_alerts SET mail_day = '2026-01-01' WHERE email = 'olga@example.com'"); reset(); await tell([]);
+assert.deepEqual([to(), one("SELECT mails AS n FROM staff_alerts WHERE email = 'olga@example.com'").n], [['anna@example.com', 'olga@example.com'], 1], 'a new day');
+// A button for a finger, with the address in full in the words for a mail program without pictures.
+assert.match(mails[0].html, new RegExp('<a href="[^"]+/staff#apply-queue\\?live=' + realId() + '"[^>]*>See it live and do it there</a>'));
+// A test of the email, on the same count.
+mails.length = 0; assert.deepEqual(await push('POST', '/test', { way: 'mail' }), { sent: 1 });
+assert.deepEqual([to(), mails[0].subject, one("SELECT mails AS n FROM staff_alerts WHERE email = 'olga@example.com'").n], [['olga@example.com'], 'A test: alerts arrive here', 2]); assert.match(mails[0].html, /Open Operations<\/a>/);
+run("UPDATE staff_alerts SET mails = 15 WHERE email = 'olga@example.com'"); assert.match((await push('POST', '/test', { way: 'mail' }, 'olga', 409)).error, /15 of these emails today/); run("UPDATE staff_alerts SET mails = 1 WHERE email = 'olga@example.com'");
+// What each of them wants to hear of, whatever the way: Anna no human checks. A question reaches her all the same.
+assert.deepEqual((await push('GET')).about, { you: true, ask: true, ready: true });
+for (const data of [{ about: 'mail', on: false }, { about: 'constructor', on: false }, { about: 'you' }, {}]) await push('PUT', '/about', data, 'anna', 422);
+await push('PUT', '/about', { about: 'you', on: false }, 'anna'); assert.deepEqual((await push('GET', '', undefined, 'anna')).about, { you: false, ask: true, ready: true });
+reset(); await tell([]); assert.deepEqual([to(), pushes.length], [['olga@example.com'], 1], 'no human check for Anna');
+assert.equal((await call('/api/staff/window/next', { headers: person('anna') })).count, 0, 'and her phone would not name it');
+await tell([real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }), form({ form: 'practice-eva:pinebrook', company: 'Pinebrook', state: 'ask', asks: ASKS })]);
+run("UPDATE window_forms SET practice = 0, match_id = 'a-2', candidate_id = 'ada', person = NULL WHERE form = 'practice-eva:pinebrook'"); reset(); await tell([]);
+assert.deepEqual(mails.map((mail) => [mail.to[0], mail.subject]).sort(), [['anna@example.com', 'Ada Demo, Company a-2: the form has a question'], ['olga@example.com', '2 forms wait for a person']], 'each hears of their own ones');
+run("DELETE FROM window_forms WHERE form = 'practice-eva:pinebrook'"); await push('PUT', '/about', { about: 'you', on: true }, 'anna');
+
+// ---------- Telegram ----------
+const HOOK = '/api/telegram/webhook', chat = (text, id = 501, more = {}) => ({ update_id: 1, message: { message_id: 1, chat: { id, type: 'private', first_name: 'Anna\n' }, text, ...more } });
+const hear = async (update, secret, status = 200) => { const answer = await worker.fetch(new Request(origin + HOOK, { method: 'POST', headers: { 'content-type': 'application/json', ...(secret ? { 'x-telegram-bot-api-secret-token': secret } : {}) }, body: JSON.stringify(update) }), env, { waitUntil() {} }); assert.equal(answer.status, status, await answer.clone().text()); return answer.json(); };
+assert.deepEqual([(await push('GET')).telegram, (await push('GET')).owner, (await push('GET', '', undefined, 'anna')).owner], [{ bot: null }, true, undefined]);
+await push('POST', '/telegram', {}, 'anna', 409); await push('PUT', '/telegram/bot', { token: TOKEN }, 'anna', 403);
+for (const token of ['', 'x', TOKEN + '/sendMessage', undefined]) await push('PUT', '/telegram/bot', { token }, 'olga', 422);
+telegram.length = 0;
+assert.match((await push('PUT', '/telegram/bot', { token: '987654321:' + 'x'.repeat(35) }, 'olga', 422)).error, /does not know this token/);
+assert.deepEqual(await push('PUT', '/telegram/bot', { token: ' ' + TOKEN + ' ' }), { bot: 'made_up_bot' });
+const hook = telegram.find((call) => call.method === 'setWebhook').data, SECRET = hook.secret_token;
+assert.ok(hook.url.endsWith(HOOK) && /^[\w-]{43}$/.test(SECRET) && hook.allowed_updates.join() === 'message');
+assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM automation_state').all()).includes(TOKEN.slice(10)) && !JSON.stringify(sql.prepare('SELECT * FROM staff_activity').all()).includes(TOKEN.slice(10)), 'the token is kept sealed and stands in no log');
+const { url: link } = await push('POST', '/telegram', {}, 'anna'), code = link.match(/^https:\/\/t\.me\/made_up_bot\?start=([\w-]{32})$/)[1];
+assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM staff_alerts').all()).includes(code), 'only the fingerprint of the code is kept');
+await hear(chat('/start ' + code), null, 403); await hear(chat('/start ' + code), 'x'.repeat(43), 403);
+assert.match((await hear(chat('/start ' + 'y'.repeat(32)), SECRET)).text, /not good any more/);
+assert.deepEqual(await hear(chat('/start ' + code, 501, { chat: { id: -9, type: 'group' } }), SECRET), {}, 'never in a group');
+run('UPDATE staff_alerts SET telegram_code_at = ? WHERE telegram_code IS NOT NULL', minutes(-16)); assert.match((await hear(chat('/start ' + code), SECRET)).text, /not good any more/);
+run('UPDATE staff_alerts SET telegram_code_at = ? WHERE telegram_code IS NOT NULL', minutes(-1));
+const hello = await hear(chat('/start ' + code), SECRET);
+assert.deepEqual([hello.method, hello.chat_id, /^Connected\./.test(hello.text)], ['sendMessage', '501', true]);
+assert.match((await hear(chat('/start ' + code, 777), SECRET)).text, /not good any more/, 'the link is good once');
+assert.deepEqual([(await push('GET', '', undefined, 'anna')).telegram.name, (await push('GET')).telegram.name], ['Anna', undefined]);
+telegram.length = 0; assert.equal((await push('POST', '/test', { way: 'telegram' }, 'anna')).sent, 1); assert.equal((await push('POST', '/test', { way: 'telegram' })).sent, 0);
+reset(); await tell([]);
+assert.deepEqual(telegram.map(({ method, data }) => [method, data.chat_id, data.text, data.reply_markup.inline_keyboard[0][0].text, data.reply_markup.inline_keyboard[0][0].url.split('/staff')[1]]),
+  [['sendMessage', '501', 'Company a-1: the page asks whether you are human.', 'Company a-1: see it live', '#apply-queue?live=' + realId()]]);
+assert.doesNotMatch(JSON.stringify(telegram), /Ada/, 'Telegram never reads the name of a customer');
+await tell(real({ state: 'you', reason: null, note: 'Ada Demo, ada@example.com is no good address, says the page' })); reset(); await tell([]);
+assert.deepEqual([telegram[0].data.text, telegram.some((one) => /Ada|ada@/.test(JSON.stringify(one)))], ['Company a-1: the form needs a person.', false], 'and no note: a page can write anything into one'); assert.match(mails[0].text, /is no good address/);
+await tell(real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' })); reset(); await tell([]);
+await tell([]); assert.equal(telegram.length, 1, 'once');
+run("UPDATE booking_access SET enabled = 0 WHERE email = 'anna@example.com'"); reset(); await tell([]); assert.equal(telegram.length, 0, 'who left the team hears nothing');
+run("UPDATE booking_access SET enabled = 1 WHERE email = 'anna@example.com'");
+blocked.add('501'); reset(); await tell([]); assert.deepEqual([telegram.length, (await push('GET', '', undefined, 'anna')).telegram.name], [1, undefined], 'a chat that blocked the bot is forgotten'); blocked.clear();
+const again = (await push('POST', '/telegram', {}, 'anna')).url.split('start=')[1]; await hear(chat('/start ' + again), SECRET);
+assert.match((await hear(chat('/stop'), SECRET)).text, /off here/); assert.equal((await push('GET', '', undefined, 'anna')).telegram.name, undefined);
+assert.match((await hear(chat('Hello'), SECRET)).text, /only sends alerts/);
+const third = (await push('POST', '/telegram', {}, 'anna')).url.split('start=')[1]; await hear(chat('/start ' + third), SECRET); await push('DELETE', '/telegram', undefined, 'anna');
+assert.equal((await push('GET', '', undefined, 'anna')).telegram.name, undefined);
+await push('DELETE', '/telegram/bot', undefined, 'anna', 403); assert.deepEqual(await push('DELETE', '/telegram/bot'), { bot: null }); assert.equal(telegram.at(-1).method, 'deleteWebhook');
+await hear(chat('/stop'), SECRET, 403); assert.deepEqual((await push('GET')).telegram, { bot: null });
+
+// ---------- WhatsApp to the owner, once the company number is connected ----------
+Object.assign(env, { WHATSAPP_TOKEN: 'w'.repeat(40), WHATSAPP_PHONE_NUMBER_ID: '123456' });
+reset(); await tell([]); assert.equal(pushes.filter(({ url }) => url.includes('graph.facebook')).length, 0, 'no number, no message');
+const owned = JSON.parse(one("SELECT value FROM crm_settings WHERE key = 'applydesk'").value); run("UPDATE crm_settings SET value = ? WHERE key = 'applydesk'", JSON.stringify({ ...owned, ownerWhatsapp: '+353850000001' }));
+reset(); await tell([]);
+const whats = pushes.filter(({ url }) => url.includes('graph.facebook')).map(({ body }) => JSON.parse(body));
+assert.deepEqual([whats.length, whats[0]?.to, whats[0]?.text.body.split('\n')[0]], [1, '353850000001', 'Company a-1: the page asks whether you are human.']); assert.match(whats[0].text.body, /\?live=/);
+delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID; run("UPDATE crm_settings SET value = ? WHERE key = 'applydesk'", JSON.stringify(owned));
+await tell(real({ state: 'ready', note: 'Filled in. Read it, then press Submit yourself' })); reset();
 gone.add(PHONE); run("UPDATE booking_access SET enabled = 0 WHERE email = 'anna@example.com'");
 reset(); await tell([]);
 assert.deepEqual([pushes.map(({ url }) => url), (await push('GET')).devices], [[PHONE], []], 'who left the team hears nothing, a phone that is gone is forgotten');

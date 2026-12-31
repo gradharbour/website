@@ -47,7 +47,7 @@ const all = el('button', { type: 'button', class: 'gh-link-button', text: 'Mark 
 const news = el('button', { type: 'button', class: 'button secondary compact nb-new', text: 'Show what is new', hidden: true, onclick: () => { load(); panel.focus(); } });
 const more = el('button', { type: 'button', class: 'button secondary compact', text: 'Show more', hidden: true, onclick: showMore });
 const write = el('button', { type: 'button', class: 'gh-link-button', text: 'News for the team', hidden: true, onclick: () => { close(); openNews(); } });
-const device = el('button', { type: 'button', class: 'gh-link-button', text: 'Alerts on this device', hidden: true, onclick: () => { close(); openAlerts(); } });
+const device = el('button', { type: 'button', class: 'gh-link-button', text: 'Your alerts', hidden: true, onclick: () => { close(); openAlerts(); } });
 const panel = el('div', { class: 'g-float nb', id: 's-bell-list', popover: 'auto', role: 'dialog', 'aria-labelledby': 's-bell-title', tabindex: '-1' },
   el('div', { class: 'nb-head' }, el('h2', { id: 's-bell-title', text: 'Notifications' }), all), el('div', { class: 'nb-body' }, now, news, said, list, more), el('div', { class: 'nb-foot' }, write, device));
 document.body.append(panel);

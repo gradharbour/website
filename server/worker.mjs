@@ -56,6 +56,8 @@ async function api(request, env, url) {
   if (pathname === SECURITY_REPORT_PATH) return securityReport(request);
   // Meta's Cloud API posts WhatsApp messages here, signed with WHATSAPP_APP_SECRET (whatsapp.mjs); it sends no Origin.
   if (pathname === '/api/whatsapp/webhook') return whatsappWebhook(request, env, url);
+  // Telegram posts here what the team writes to the bot for alerts, with a word that only it knows (telegram.mjs).
+  if (pathname === '/api/telegram/webhook') return telegramWebhook(request, env);
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(await publicSiteInfo(env));
   // Which GitHub commit this copy of the site was built from (server/build.mjs writes SITE_BUILD; docs/RELEASE.md),

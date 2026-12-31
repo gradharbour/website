@@ -152,6 +152,7 @@ const noPersonalData = {
   'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'mail.google.com': "a link the team opens to a customer's own Gmail: it holds only the address of that Gmail, and Google is named", 'www.linkedin.com': 'a link',
   'www.irishimmigration.ie': 'a link in an email', 'agent.internal': 'an internal address',
   'fake.host': 'an internal address',
+  'api.telegram.org': 'alerts for our own team: the employer and, in fixed words, what its form needs, never a customer (check-window-link.mjs)', 't.me': 'a link a teammate opens',
 };
 const serverFiles = (await readdir(new URL('server/', root))).filter((name) => name.endsWith('.mjs') && !/^(check|eval)-/.test(name));
 const hosts = new Set();

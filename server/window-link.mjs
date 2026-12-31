@@ -30,6 +30,7 @@ const WINDOW_ON_MS = 60000; // a window that is open calls every 5 to 20 seconds
 const WINDOW_LOOK_MS = 60000;
 const WINDOW_GRACE_MS = 20000; // who sits there answers at once: no alert
 const WINDOW_QUIET_MS = 60000; // one alert a minute at most, however many forms wait
+const WINDOW_MAIL_MS = 10 * 60000; // emails: one for all forms every ten minutes at most (and ALERT_MAILS a day for each person)
 const WINDOW_OFF = 'Real forms are not switched on for this customer.', WINDOW_ELSEWHERE = 'This form stands open on another computer.';
 const windowFor = async (db) => (await applydeskSettings(db)).windowFor; // the customers whose real forms may be filled in
 const windowBefore = (at, ms) => new Date(Date.parse(at) - ms).toISOString();
@@ -118,6 +119,7 @@ async function windowTold(request, env, agent) {
       ON CONFLICT(agent, form) DO UPDATE SET state = excluded.state, reason = excluded.reason, note = excluded.note, asks_json = excluded.asks_json, seen_at = excluded.seen_at,
         answers_json = CASE WHEN excluded.state = 'ask' AND excluded.asks_json = window_forms.asks_json THEN window_forms.answers_json END,
         told_at = CASE WHEN excluded.state = window_forms.state AND excluded.note = window_forms.note THEN window_forms.told_at END,
+        mailed_at = CASE WHEN excluded.state = window_forms.state AND excluded.note = window_forms.note THEN window_forms.mailed_at END,
         state_at = CASE WHEN excluded.state = window_forms.state AND excluded.note = window_forms.note THEN window_forms.state_at ELSE excluded.state_at END`, agent.name, at, JSON.stringify(rows)),
     stmt(db, `UPDATE window_looks SET answer = j.value ->> 'answer', refused = substr(j.value ->> 'no', 1, 200) FROM json_each(?2) j
       WHERE window_looks.id = j.value ->> 'id' AND window_looks.answer IS NULL AND EXISTS (SELECT 1 FROM window_forms f WHERE f.id = window_looks.form_id AND f.agent = ?1)`, agent.name, JSON.stringify(answers)),
@@ -148,23 +150,45 @@ async function windowTold(request, env, agent) {
   return json({ live: chosen.length > 0, answers: given, looks: asked.length ? asked.map((one) => ({ ...one, by: one.by.split('@')[0] })) : [], refused, ...(asked.length ? { line: await windowLine(env) } : {}) });
 }
 
-// Forms that wait for a person longer than a moment: an alert on the phones. For practice only the person of this computer, for a real role every owner and admin
-// who turned alerts on, and one email to the person of this computer, so that it is heard of without a phone too.
-const WINDOW_SAYS = { ask: 'has a question', you: 'needs a person', ready: 'is ready to submit' };
+// Forms that wait for a person longer than a moment: an alert on the phones and on Telegram, WhatsApp to the owner, and an email. For practice only the person of this
+// computer hears of it, and not by email; for a real role every owner and admin, each of what they want to hear of (alertWants). The link opens the live view of the
+// form, after the log-in.
+// Fixed words: Telegram and WhatsApp can read what is sent there, and a note may hold something from the form. The email has the note as well.
+const WINDOW_SAYS = { ask: 'the form has a question', ready: 'the form is ready to submit', captcha: 'the page asks whether you are human', 'sign-in': 'the page asks for a log-in', account: 'the page asks for an account', code: 'the page asks for a code' };
+const windowSays = (one) => WINDOW_SAYS[one.state] || WINDOW_SAYS[one.reason] || 'the form needs a person';
+const windowLiveLink = (env, one) => automationOrigin(env) + '/staff#apply-queue?live=' + one.id;
 async function windowAlert(env, agent, at) {
-  const db = env.DB;
-  const told = await all(stmt(db, `UPDATE window_forms SET told_at = ?2 WHERE agent = ?1 AND state IN ${WINDOW_WAITS} AND told_at IS NULL AND state_at <= ?3 AND NOT EXISTS (SELECT 1 FROM window_forms o WHERE o.agent = ?1 AND o.told_at > ?4)
-    RETURNING match_id AS matchId, state, note, state_at AS since`, agent.name, at, windowBefore(at, WINDOW_GRACE_MS), windowBefore(at, WINDOW_QUIET_MS)));
-  if (!told.length) return;
+  const db = env.DB, waits = `state IN ${WINDOW_WAITS} AND state_at <= ?3`, back = 'RETURNING id, match_id AS matchId, company, state, reason, note, state_at AS since';
+  const [told, mail] = (await batch(db, [
+    stmt(db, `UPDATE window_forms SET told_at = ?2 WHERE agent = ?1 AND ${waits} AND told_at IS NULL AND NOT EXISTS (SELECT 1 FROM window_forms o WHERE o.agent = ?1 AND o.told_at > ?4) ${back}`,
+      agent.name, at, windowBefore(at, WINDOW_GRACE_MS), windowBefore(at, WINDOW_QUIET_MS)),
+    stmt(db, `UPDATE window_forms SET mailed_at = ?2 WHERE agent = ?1 AND ${waits} AND mailed_at IS NULL AND practice = 0 AND NOT EXISTS (SELECT 1 FROM window_forms o WHERE o.mailed_at > ?4) ${back}`,
+      agent.name, at, windowBefore(at, WINDOW_GRACE_MS), windowBefore(at, WINDOW_MAIL_MS)),
+  ])).map((result) => result.results || []);
+  if (!told.length && !mail.length) return;
   try {
-    const real = told.filter((one) => one.matchId);
-    await pushTo(env, real.length ? [agent.holder, ...(await crmTeam(env)).map((one) => one.email)] : [agent.holder]);
-    if (!real.length) return;
-    const names = new Map((await all(stmt(db, `SELECT m.id, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer FROM matches m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS} WHERE m.id IN (SELECT value FROM json_each(?))`,
-      JSON.stringify(real.map((one) => one.matchId))))).map((row) => [row.id, row]));
-    const lines = real.map((one) => { const who = names.get(one.matchId); return [`${who.customer}, ${who.company}: the form ${WINDOW_SAYS[one.state]}`, `${who.role}. ${one.note.replace(/\.?$/, '.')}\nOpen: ${applydeskQueueLink(env, one.matchId)}`]; });
-    await applydeskTeamMail(env, agent.holder, lines.length === 1 ? lines[0][0] : lines.length + ' forms wait for you', lines.map((line) => line.join('\n')).join('\n\n'), 'window:' + real[0].matchId + ':' + real[0].since);
+    const roles = [...new Set([...told, ...mail].map((one) => one.matchId).filter(Boolean))], real = told.filter((one) => one.matchId);
+    const [names, people, wants] = await Promise.all([roles.length ? all(stmt(db, `SELECT m.id, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer FROM matches m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS} WHERE m.id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(roles))) : [], opsPeople(env), alertWants(env)]);
+    const role = (one) => names.find((row) => row.id === one.matchId), company = (one) => role(one)?.company || one.company;
+    const words = (forms) => forms.slice(0, 5).map((one) => company(one) + ': ' + windowSays(one) + '.').join('\n') + (forms.length > 5 ? '\nAnd ' + (forms.length - 5) + ' more.' : '');
+    const letters = wants(real.length ? people : people.filter((one) => one === agent.holder), told)
+      .map(([emails, forms]) => [emails, words(forms), forms.slice(0, 5).map((one) => [company(one) + (one.state === 'ask' ? ': answer' : ': see it live'), windowLiveLink(env, one)])]);
+    const work = [pushTo(env, letters.flatMap(([emails]) => emails)), tgTo(env, letters), windowMail(env, wants(people, mail), role, at), real.length ? waOwnerTell(env, words(real) + '\n' + windowLiveLink(env, real[0])) : null];
+    for (const done of await Promise.allSettled(work)) if (done.status === 'rejected') console.error('Window alert failed:', done.reason?.name || 'Error');
   } catch (error) { console.error('Window alert failed:', error?.name || 'Error'); }
+}
+// The email names the customer: it goes to the team alone. letters: [[emails, forms]], role(form) has the names.
+async function windowMail(env, letters, role, at) {
+  if (!letters.length) return;
+  const may = await alertMailTo(env, letters.flatMap(([emails]) => emails), at);
+  await Promise.all(may.map(({ email, mails }) => {
+    const [, forms] = letters.find(([emails]) => emails.includes(email)), about = (one) => `${role(one).customer}, ${role(one).company}: ${windowSays(one)}`;
+    return alertMail(env, email, forms.length === 1 ? about(forms[0]) : forms.length + ' forms wait for a person',
+      forms.map((one) => ({ title: about(one) + '.', text: [role(one).role, one.note].filter(Boolean).join('\n'), words: one.state === 'ask' ? 'Answer it' : 'See it live and do it there', url: windowLiveLink(env, one) })),
+      ['The button asks for your log-in, then it opens the form. The computer has to stay on.', ...(mails >= ALERT_MAILS ? ['This is the last of these emails today. Alerts on your phone and on Telegram go on.'] : []),
+        'You get these emails as an owner or admin. Choose what you hear of, or switch them off, in Operations: the bell, then Your alerts.'], 'window:' + forms[0].id + ':' + forms[0].since + ':' + email);
+  }));
 }
 
 // ---------- The real roles for a window ----------
@@ -307,7 +331,8 @@ async function staffWindowRoute(request, env, url, user) {
   if (pathname === '/api/staff/window' && method === 'GET') return json(await windowForms(env, user));
   if (pathname === '/api/staff/window/line' && method === 'GET') return json({ line: await windowLine(env) });
   if (pathname === '/api/staff/window/next' && method === 'GET') {
-    const waits = (await windowForms(env, user)).forms.filter((one) => one.on && ['ask', 'you', 'ready'].includes(one.state) && !one.answered && (!one.practice || one.mine));
+    const [{ forms }, heard] = await Promise.all([windowForms(env, user), alertHeard(env, user.email)]);
+    const waits = forms.filter((one) => one.on && heard[one.state] && !one.answered && (!one.practice || one.mine));
     return json({ count: waits.length, id: waits[0]?.id ?? null, company: waits[0]?.company ?? null, state: waits[0]?.state ?? null, reason: waits[0]?.reason ?? null });
   }
   const looked = pathname.match(/^\/api\/staff\/window\/looks\/([0-9a-f-]{36})$/);
