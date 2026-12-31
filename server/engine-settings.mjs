@@ -15,7 +15,7 @@
 // customer; 'settings' owners, for everybody), home, hint where the label is not enough, and by: who acts on it. 'server' GradHarbour itself,
 // 'tool' only a tool that reads this list (one that sends a beat), 'both' each its own part. Control says so while no such tool is connected,
 // so no switch looks as if it did something when nothing reads it. check-staff-control.mjs looks for each name where it is said to be read.
-const ENGINE_ATS_LOWEST = 60; // the lowest score any customer may have; the server refuses a CV under it (AGENT_ATS_FLOOR, agents.mjs)
+const ENGINE_ATS_LOWEST = 85; // the lowest score any customer may have; the server refuses a CV under it (AGENT_ATS_FLOOR, agents.mjs)
 const ENGINE_JSON_MAX = 8000;
 const engineSteps = (from, to, by, unit = '') => Array.from({ length: Math.floor((to - from) / by) + 1 }, (item, index) => ({ value: from + index * by, label: from + index * by + unit }));
 const engineChoices = (values, unit = '') => values.map((value) => ({ value, label: value + unit }));
@@ -63,7 +63,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),
   engineOwn('rhythm', 'schedule.max_per_run', 'CVs in one run', 'choice', 3, { choices: engineChoices([1, 2, 3, 5, 8, 10]) }),
   engineOwn('cv', 'gh.titles', 'Job titles', 'choice', 'official', { choices: [{ value: 'official', label: 'The real title' }, { value: 'official-fit', label: 'The real title and one true bracket' }] }),
-  engineOwn('cv', 'gh.headline', 'Headline', 'choice', 'official', { choices: [{ value: 'official', label: 'The real present title' },
+  engineOwn('cv', 'gh.headline', 'Headline', 'choice', 'role', { choices: [{ value: 'role', label: 'The job they apply for' }, { value: 'official', label: 'The real present title' },
     { value: 'official-fit', label: 'The real title and one true bracket' }, { value: 'none', label: 'None' }] }),
   engineOwn('cv', 'gh.length', 'Length', 'choice', 'by-experience', { choices: [{ value: 'by-experience', label: 'By experience' }, { value: '1', label: 'One page' }, { value: '2', label: 'Two pages' }],
     hint: 'By experience: one page up to about 5 years, then two' }),
@@ -73,8 +73,8 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'gh.skills', 'Skill groups', 'choice', 3, { choices: engineChoices([3, 4]) }),
   engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { template: true, choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
   engineOwn('cv', 'gh.style', 'How it is written', 'text', '', { template: true, home: 'cv_templates', max: 900 }),
-  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 85, 5), hint: 'A CV with a lower score is not accepted.', by: 'both' }),
-  engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5), by: 'both' }),
+  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), hint: 'A CV with a lower score is not accepted.', by: 'both' }),
+  engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 90, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
   engineOwn('cv', 'resume.template', 'Template', 'choice', 'gradharbour', { choices: [{ value: 'gradharbour', label: 'GradHarbour' }, { value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }], by: 'both' }),
@@ -255,6 +255,9 @@ function engineRev(parts, services, sharedAt) {
   return ['p' + (parts.revPermission ?? 0), 'a' + (parts.revSwitch ?? 0), 'e' + (parts.revSettings ?? 0), 'g' + (parts.revGoal ?? 0), 'c' + (parts.revCv || 0),
     's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), ...(parts.revAddress ? ['m' + Math.floor(Date.parse(parts.revAddress) / 1000).toString(36)] : []), ...(parts.revRules ? ['w' + parts.revRules] : []), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
 }
+
+// The parts of it that can change what a CV may say: the form, the CV, the facts, the settings and the writer's rules. Not the switch, the goal or the services.
+const engineCvRev = (rev) => String(rev || '').split('.').filter((part) => /^[pcfewd]/.test(part)).join('.');
 
 // After how many days without an answer the team follows up with an employer (gh.follow_days), as SQL: the customer's own value, else the
 // one for everybody, else the standard. It gives a number, or 'never', from which date() makes no date. customer: SQL of the customer's id.

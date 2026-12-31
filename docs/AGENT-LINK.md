@@ -162,10 +162,10 @@ synced as a match for that person), `X-Content-SHA256` (of the exact file), `X-A
 100), `X-Filename` (percent-encoded), `X-Run-Id` (optional: the run that wrote it). Needs the `tailor` lease. Maximum 5 MB.
 
 The server enforces the run's rules (audit item 47):
-- A new tailored CV must score 60 or more on ATS Hound (`422`). 60 is the lowest for everybody. A person's own lowest score (`resume.limits.ats`) and the goal (`resume.limits.aim`, 85 when nobody chose another) are in their settings: the tool keeps to them. `X-Past-Application: true` marks the CV that was really sent for a past application; it skips the floor and the cap. Any other value is `422`.
+- A new tailored CV must score 85 or more on ATS Hound (`422`). 85 is the lowest for everybody (a founder's rule since 30 December 2026). A person's own lowest score (`resume.limits.ats`) and the goal (`resume.limits.aim`, 90 when nobody chose another) are in their settings: the tool keeps to them. `X-Past-Application: true` marks the CV that was really sent for a past application; it skips the floor and the cap. Any other value is `422`.
 - At most the person's daily cap of tailored CVs a day (Irish date; `dailyCap` on the roster, default 12). One more is `429`. A CV for an order of the team (`engine_orders`, taken by this key) is always let through and not counted. The CVs of "Write all waiting CVs again" are counted, from the moment they are asked for (`builtToday` on the roster).
 - A job the team already approved keeps its CV (`409`, audit item 40). A new CV would undo the team's decision.
-- A new (not past) `application` record whose CV scores under 60 on ATS Hound is `409`.
+- A new (not past) `application` record whose CV scores under 85 on ATS Hound is `409`.
 
 `X-ATS-Report` (optional): the ATS Hound report as base64url JSON without padding, up to 8000 characters. Its
 `overall` must equal `X-ATS-Score`. These fields are kept, each checked; anything else is dropped. A wrong report gets
@@ -284,7 +284,7 @@ kept. Operations and the tool read that list; nothing repeats it. Keys that star
 paths of the tool's own configuration. Ours start with `gh.`. The server puts a person's list together: the default, then the value
 for everybody, then the person's own. The tool gets the finished list in `settings` and never learns where a value came from. A key
 that is missing there was never chosen and stays as the tool's look has it. An unknown key, a value outside the choices, a lowest ATS
-score under 60 and a goal under the lowest score are refused (`422`).
+score under 85 and a goal under the lowest score are refused (`422`).
 
 A setting does what its name says, or it is not there. The boards under "Where to look" are the ones the search reads. The four switches under
 "Links of these sites" (LinkedIn, Indeed, IrishJobs, Jobs.ie) are read by the server: when one is off, a job that Scrape Studio found with a

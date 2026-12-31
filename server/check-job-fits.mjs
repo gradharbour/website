@@ -495,7 +495,7 @@ const veraPage = await pageOf('vera');
 let view = await fits('vera');
 assert.ok(used <= 5, 'one customer in few calls: ' + used);
 assert.deepEqual([view.counts, view.jobs.length, view.last, view.customer.why, view.customer.mode, view.customer.minFit], [{ suggested: 12, added: 0, skipped: 0 }, 12, null, null, 'suggest', 70]);
-assert.deepEqual([view.customer.name, view.customer.roles, view.customer.places], ['vera@example.com', ['Chemist'], ['Cork']]);
+assert.deepEqual([view.customer.name, view.customer.roles, view.customer.places], ['Marked Name vera', ['Chemist'], ['Cork']]);
 assert.ok(view.jobs.every((job) => job.score >= 70 && job.why[0] === 'Title fits' && job.blocked === null));
 assert.equal((await call('/api/staff/jobs-found')).customers.find((one) => one.id === 'vera').suggested, 12, 'the number beside her name');
 const ids = view.jobs.map((job) => job.id);

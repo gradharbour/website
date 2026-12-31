@@ -127,19 +127,19 @@ const inFile = async (path, rule) => Number(rule.exec(await read(path))[1]);
 assert.equal(SCORERS['ats-hound'].lowest, await inFile('server/agents.mjs', /^const AGENT_ATS_FLOOR = (\d+);/m), 'the page and the server hold the same lowest score');
 assert.equal(SCORERS['ats-hound'].lowest, await inFile('applyjet/tools/gradharbour.py', /^ATS_LOWEST = (\d+)/m), 'and so does the CV maker');
 assert.equal(SCORERS['ats-hound'].goal, await inFile('applyjet/gradharbour/rules/CV-RULES.md', /aim (\d+) \(`resume\.limits\.aim`\)/), 'the page and the CV maker hold the same goal');
-for (const [kind, goal, lowest, words] of [['ats-hound', 85, 60, ['Good', 'Below the goal', 'Not accepted']], ['requirements', 80, 65, ['Good', 'Below the goal', 'Low']]]) {
+for (const [kind, goal, lowest, words] of [['ats-hound', 90, 85, ['Good', 'Below the goal', 'Not accepted']], ['requirements', 80, 65, ['Good', 'Below the goal', 'Low']]]) {
   for (let score = 0; score <= 100; score++) {
     const step = score >= goal ? 0 : score >= lowest ? 1 : 2;
     assert.deepEqual([scoreTone(score, kind), scoreWord(score, kind)], [['good', 'warn', 'bad'][step], words[step]], kind + ' ' + score);
   }
 }
 // One customer's own limits. Under the lowest score is never good, also when the CV was measured against a lower goal.
-assert.deepEqual([[89, { goal: 90, lowest: 70 }], [90, { goal: 90, lowest: 70 }], [69, { goal: 90, lowest: 70 }], [82, { goal: 80, lowest: 85 }], [85, { goal: 80, lowest: 85 }], [84, {}]].map(([score, own]) => scoreTone(score, 'ats-hound', own)),
+assert.deepEqual([[89, { goal: 90, lowest: 70 }], [90, { goal: 90, lowest: 70 }], [69, { goal: 90, lowest: 70 }], [82, { goal: 80, lowest: 85 }], [85, { goal: 80, lowest: 85 }], [89, {}]].map(([score, own]) => scoreTone(score, 'ats-hound', own)),
   ['warn', 'good', 'bad', 'bad', 'good', 'warn']);
 // The scorer stands beside every score, so two kinds are never read as one number.
 assert.deepEqual([scoreText(88, 'ats-hound'), scoreText(72, 'requirements'), scoreText(70, null)], ['ATS Hound 88', 'Requirements 72%', 'Unknown scorer 70']);
 assert.deepEqual([scoreTone(90, null), scoreWord(90, null)], ['muted', ''], 'a score without a scorer is not judged');
-assert.equal(scoreTip(72, 'ats-hound'), 'Below the goal: ATS Hound score out of 100, the goal is 85, a new CV needs 60 or more');
+assert.equal(scoreTip(87, 'ats-hound'), 'Below the goal: ATS Hound score out of 100, the goal is 90, a new CV needs 85 or more');
 assert.equal(scoreTip(72, 'requirements'), 'Below the goal: share of the advert\u2019s listed requirements found in the CV, the goal is 80%');
 assert.equal(scoreTip(72, 'ats-hound', { goal: 70, lowest: 65 }), 'Good: ATS Hound score out of 100, the goal is 70, a new CV needs 65 or more', 'the tip names the limits it is judged by');
 // Two versions beside each other: a word counts as won only when the new CV is known to have it. The server keeps the first 20 missing words, so

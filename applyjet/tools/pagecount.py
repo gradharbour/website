@@ -2,7 +2,7 @@
 Uses LibreOffice (soffice) to convert to PDF, then counts pages with pypdf.
 Usage: python tools/pagecount.py resumes/<prefix>-<Code>.docx [--keep-pdf] [--client <id>]
 Exit code 1 if the resume is longer than 2 pages."""
-import os, pathlib, shutil, subprocess, sys, tempfile
+import hashlib, os, pathlib, shutil, subprocess, sys, tempfile
 import ws
 try:
     from pypdf import PdfReader
@@ -23,17 +23,26 @@ def soffice():
     return office() or sys.exit("LibreOffice was not found. Install it from libreoffice.org (Linux: bash setup.sh).")
 
 def office_home(cid):
-    """LibreOffice's own settings folder for one client: two conversions at the same time need two of them."""
-    return os.path.join(tempfile.gettempdir(), "applyjet-soffice", cid)
+    """LibreOffice's own settings folder for one client: two conversions at the same time need two of them. Its name is short, because
+    LibreOffice writes 132 characters below it and a path in Windows ends at 260."""
+    return os.path.join(tempfile.gettempdir(), "lo", hashlib.sha256(cid.encode()).hexdigest()[:8])
 
 def to_pdf(docx_path, out_dir):
     ready, out = os.path.splitext(docx_path)[0] + ".pdf", os.path.join(out_dir, os.path.splitext(os.path.basename(docx_path))[0] + ".pdf")
     if os.path.isfile(ready) and ready != out and os.path.getmtime(ready) >= os.path.getmtime(docx_path):
         return shutil.copyfile(ready, out)
     own = [] if ws.client() == ws.ME else [f"-env:UserInstallation={pathlib.Path(office_home(ws.client())).as_uri()}"]
-    subprocess.run([soffice(), *own, "--headless", "--convert-to", "pdf", "--outdir", out_dir, docx_path],
-                   check=True, capture_output=True, timeout=180)
-    return os.path.join(out_dir, os.path.splitext(os.path.basename(docx_path))[0] + ".pdf")
+    for again in (True, False) if own else (False,):  # a settings folder that an interrupted run left behind stops it every time: once more, with a new one
+        try:
+            subprocess.run([soffice(), *own, "--headless", "--convert-to", "pdf", "--outdir", out_dir, docx_path],
+                           check=True, capture_output=True, timeout=180)
+            if os.path.isfile(out) or not again:
+                break
+        except subprocess.SubprocessError:
+            if not again:
+                raise
+        shutil.rmtree(office_home(ws.client()), ignore_errors=True)
+    return out
 
 if __name__ == "__main__":
     args = ws.args()

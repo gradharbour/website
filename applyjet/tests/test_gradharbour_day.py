@@ -20,6 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_gradharbour_run as hours  # noqa: E402  first: with it comes the guard that no test reaches the network
 from test_gradharbour_run import base, db, gh, progress, run, ws  # noqa: E402
 
+import few  # noqa: E402
 import guard  # noqa: E402
 import one_role  # noqa: E402
 import own_words  # noqa: E402
@@ -132,11 +133,14 @@ class Pages(unittest.TestCase):
 
 
 class Day(hours.Agent):
-    """The hours of a day. make() stands for LibreOffice and the ten checks."""
+    """The hours of a day. make() stands for LibreOffice and the ten checks. The facts of the made-up people are enough for every advert here."""
 
     def setUp(self):
         super().setUp()
         self.bad, real = [], run.tool                            # self.bad: what the checks say the next time
+        self.enough = unittest.mock.patch.object(run, "too_thin", lambda *a, **k: None)
+        self.enough.start()
+        self.addCleanup(self.enough.stop)
 
         def tool(cid, name, *words, **how):
             if words[0] == "open-check":
@@ -183,6 +187,35 @@ class Day(hours.Agent):
         self.assertIn(f"check {cid} {job}", self.go("fit", cid, job)["page"])
         self.write(cid, job, "# CV", "cv")
         return self.go("check", cid, job)
+
+    def test_judged_as_worth_a_cv_is_first(self):
+        """a role that a run found worth a CV, and that ended before the CV was made, comes before everything that nobody has judged yet"""
+        cid, = self.customers("p-nora")
+        plan = self.go("start")["plan"][0]["roles"]
+        last = plan[-1]["id"]
+        self.assertGreater(len(plan), 1)
+        self.assertNotEqual(plan[0]["id"], last)
+        self.edit(cid, last, eval_verdict="build", eval_score=4.4, fit=88)
+        self.assertEqual(run.steps(self.store, cid, gh.run_now(self.store, cid))[0]["id"], last)
+
+    def test_a_finished_cv_is_never_lost(self):
+        """a CV that passed and can't go to GradHarbour stays here, the team reads why, and it goes with the next look. For a while it was deleted without a word"""
+        cid, = self.customers("p-nora")
+        self.board[:] = self.board[:1]
+        page = self.go("next", self.go("start")["plan"][0]["client"])
+        job = page["roles"][0]["id"]
+        self.cv(cid, page)
+        with unittest.mock.patch.object(gh.guard, "check", lambda *a, **k: {"ok": False, "problems": ["Employer 'Analyst' is not in facts.md."]}):
+            said = self.go("finish", cid, "--cloud", code=1)["clients"][0]
+            self.assertIn("Employer 'Analyst'", said["problems"][0])
+            self.assertEqual([x for x in said["report"]["errors"] if "Analyst" in x][0][:40], f"The CV is ready and waits here, {job}: "[:40])
+            for _ in range(2):                                   # nobody deletes it, however often this computer looks
+                self.assertEqual(few.clear(None)["left"], 1)
+                self.go("start", code=run.NOTHING)
+            self.assertEqual(self.there("p-nora")["cvs"], [])
+        self.go("start", code=run.NOTHING)
+        self.assertEqual(len(self.there("p-nora")["cvs"]), 1)
+        self.assertEqual(few.clear(None)["left"], 0)
 
     def test_facts_wait(self):
         """a customer that the team has started while nobody confirmed the facts: start names what a person must do, not \"paused\""""

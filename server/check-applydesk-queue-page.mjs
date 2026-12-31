@@ -476,9 +476,9 @@ await qa('a role the team may not work on: the person who holds it can record wh
 
 // ---------- Part 6: 200 customers in one queue ----------
 await qa('both scores stand on the row, and nothing where nobody gave one', async () => {
-  everything.push(make('scored', 'ready-to-decide', { cvId: 'cv-9', fitScore: 82, atsScore: 88, atsKind: 'ats-hound' }), make('bare', 'ready-to-decide', { cvId: 'cv-8', fitScore: null, atsScore: null, atsKind: null }));
+  everything.push(make('scored', 'ready-to-decide', { cvId: 'cv-9', fitScore: 82, atsScore: 92, atsKind: 'ats-hound' }), make('bare', 'ready-to-decide', { cvId: 'cv-8', fitScore: null, atsScore: null, atsKind: null }));
   await refresh(); await showState('ready-to-decide');
-  assert.equal(row('scored').querySelector('.aq-scores').textContent, 'Fit 82 of 100ATS Hound 88 · Good');
+  assert.equal(row('scored').querySelector('.aq-scores').textContent, 'Fit 82 of 100ATS Hound 92 · Good');
   assert.ok(!row('bare').querySelector('.aq-scores'));
   // The verdict of the customer's own goal and lowest score, as the ring of the panel under it says it.
   everything.push(make('high-goal', 'ready-to-decide', { cvId: 'cv-9', atsScore: 88, atsKind: 'ats-hound', atsLimits: { goal: 95, lowest: 90 } }));

@@ -75,7 +75,7 @@ STAGE = {"match": "find", "cv": "tailor", "deliverable": "tailor", "application"
 SERVICES = {"match": ("application-support", "job-search"), "cv": ("application-support",), "application": ("application-support",)}
 SERVICES["evaluation"] = SERVICES["match"]
 FEW, EVALS = 6, 20                   # records, and scores of roles, in one call
-ATS_LOWEST = 60                      # GradHarbour takes no new CV under this; the team may set a higher one (resume.limits.ats)
+ATS_LOWEST = 85                      # GradHarbour takes no new CV under this; the team may set a higher one (resume.limits.ats)
 MOST_PDF, MOST_DOCX, MOST_LETTER, MOST_FACTS = 5 * 1024 * 1024, 2 * 1024 * 1024, 6000, 60000
 MOST_ADVERT = 60000                                              # characters of the text of an advert
 LEASE = 3600                         # seconds a step at GradHarbour is ours; taken again when less than two minutes are left
@@ -94,6 +94,9 @@ NEWS = {"received": ("Acknowledgement", "neutral"), "assessment": ("Assessment",
         "offer": ("Offer", "positive"), "rejection": ("Rejection", "negative"), "info": ("Action", "neutral")}      # as tools/gmail_scan.py
 NEEDS_PERSON = (("unreadable", r"^unreadable"), ("captcha", r"captcha"), ("code", r"\b(code|otp)\b"), ("sign-in", r"\b(sign|log)[ -]?in\b"), ("account", r"\baccount\b"),
                 ("unreadable", r"unreadable|can.?not (read|open)|blocked"))
+# What our program could not do for a role, and not what a person has to do at the employer: a CV that the checks refused, facts that are too thin, an advert it
+# could not read. A newer program tries such a role once more, and GradHarbour itself forgets the first two when the customer's facts or settings change.
+OUR_LIMIT = (("fact", re.compile(re.escape(truth.THIN))), ("cv", re.compile(r"The CV failed our checks")), ("form", re.compile(r"unreadable")))
 COMPANY_WORDS = re.compile(r"\b(the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b")
 EMPTY = (None, "", [], {})
 WITH_TEAM = batch.READY + ": with GradHarbour's team now"       # so no worker opens the form, and tools/batch.py counts the job as ready
@@ -535,6 +538,8 @@ def on_list(link, store, cid, row, save_it):
         new["status"], mark["paused"] = "paused", ws.today()
     new["external"] = {**(old.get("external") or {}), CONN: mark}
     change = {k: v for k, v in new.items() if old.get(k) != v}
+    if "@" in str(old.get("name") or "") and "@" not in name:
+        change["name"] = name                                    # the address only stood for a name that GradHarbour did not know yet: nobody chose it
     state = "new" if not old else "paused" if not on else "back" if back else "changed" if change else "same"
     if save_it:
         if old:
@@ -1022,6 +1027,17 @@ def alike(a, b):
     return a == b or a in ENDED and b in ENDED
 
 
+def our_limit(why):
+    """The kind of a reason that lies with our program, None when a person has to do something at the employer."""
+    return next((kind for kind, rx in OUR_LIMIT if rx.match(str(why or ""))), None)
+
+
+def left_to_a_person(m):
+    """Why a run left this role of GradHarbour's list to a person, None when nobody did, or when a newer program may try it once more."""
+    why = m.get("waitsFor")
+    return None if our_limit(why) and m.get("waitsApp") != truth.progress.version() else why
+
+
 def jobs_there(ctx):
     """GradHarbour's roles and applications of one customer: one entry per job, in our words."""
     sent, out = {a["matchId"]: a for a in ctx.get("applications") or []}, []
@@ -1032,13 +1048,14 @@ def jobs_there(ctx):
                   else "skipped" if m.get("decision") == "declined" else "tailored" if m.get("reviewCvId") else "shortlisted")
         hound = not str(m.get("reviewCvId")).startswith("auto-")  # CVs of GradHarbour's own engine have another kind of score
         updates = sorted(a.get("updates") or [], key=lambda u: u["receivedAt"])
-        info = {"match": m["id"], "application": a.get("id"), "decision": m.get("decision"), "declined": m.get("declineReason"),
+        left = left_to_a_person(m)
+        info = {"match": m["id"], "application": a.get("id"), "decision": m.get("decision"), "declined": m.get("declineReason"), "waits": left and plain(left, 200),
                 "withdrawn": m.get("withdrawnAt"),               # the customer took the approval back
                 "over": m.get("queue") == "closed" or None,      # the team closed it, also after it was sent
                 "cv": m.get("reviewCvFilename"), "notes": a.get("notes"), "updates": updates}
         out.append({
             "id": m["id"], "url": m["url"], "status": status, "sent": done, "application": a.get("id"), "decision": m.get("decision"),
-            "cv": m.get("reviewCvSha256"), "cv_id": m.get("reviewCvId"), "waits": m.get("waitsFor"), "news": updates, "info": {k: v for k, v in info.items() if v not in EMPTY},
+            "cv": m.get("reviewCvSha256"), "cv_id": m.get("reviewCvId"), "waits": left, "news": updates, "info": {k: v for k, v in info.items() if v not in EMPTY},
             "says": {"company": m["company"], "role": m["role"], "location": m["location"] if m["location"] != NO_PLACE else None, "link": m["url"],
                      "date": a.get("submittedOn"), "follow_up": a.get("followUpOn"), "confirmation": a.get("evidenceUrl"),
                      "ats_score": (m.get("reviewCvAtsScore") if hound else None)}})
@@ -1175,6 +1192,8 @@ class Job:
     def needs(self):
         """Why a person of the team is needed, and the same in one sentence for them."""
         left = str(self.d.get("handoff") or "")
+        if our_limit(left) in ("cv", "fact"):                    # nothing at the employer: the words in it are the ones of the advert, "account management"
+            return {}
         why = next((why for why, rx in NEEDS_PERSON if re.search(rx, left, re.I)), None)
         said = plain(re.sub(r"^\w+:\s*", "", left), 300)
         return {"needsPerson": why, "needsNote": said[:1].upper() + said[1:]} if why else {}
@@ -1216,8 +1235,9 @@ class Job:
         return path
 
     def checked(self, path):
-        """Nothing of another person may be in this paper (tools/guard.py)."""
-        r = guard.check(str(path), self.run.cid, records=self.run.records)
+        """Nothing of another person may be in this paper (tools/guard.py). It is read in the look of this customer: in another one a job title counts as an employer."""
+        with ws.acting(self.run.cid):
+            r = guard.check(str(path), self.run.cid, records=self.run.records)
         if not r["ok"]:
             raise Waits(f"{path.name}: {r['problems'][0]}" + (f" And {len(r['problems']) - 1} more: python tools/guard.py check "
                                                               f"{ws.rel(path, self.run.cid)} --client {self.run.cid}" if r["problems"][1:] else ""))
@@ -1294,7 +1314,8 @@ class Job:
         if not ad:
             return self.d.get("ats_score"), None
         r = ats_hound.score(ats_hound.read(str(docx)), ad)
-        return r["overall"], self.report(docx, ad, r)
+        with ws.acting(self.run.cid):
+            return r["overall"], self.report(docx, ad, r)
 
     def report(self, docx, ad, r):
         """What the team sees beside a CV: the score with its parts, what is in the CV and what is missing, our own checks, pages and wording.

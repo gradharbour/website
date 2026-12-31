@@ -89,7 +89,7 @@ assert.equal(work.length, 1, 'the CV and everything around it is one call to the
 assert.deepEqual({ ...panel.cv, createdAt: null }, { id: 'new', filename: 'new.pdf', createdAt: null, bytes: 9, word: null, letter: 'Dear team,\nI write about the role.', letterFiles: null, runId: 'r-1', rules: 'p12.a4' });
 assert.deepEqual(panel.customer, { id: 'aoife', name: 'Aoife Byrne' });
 assert.deepEqual(panel.role, { id: 'm1', company: 'Harbour Bank Ltd', role: 'Data Analyst', jobUrl: 'https://careers.harbourbank.example.ie/jobs/7', decision: 'pending', queue: 'ready-to-decide' });
-assert.deepEqual([panel.score.kind, panel.score.scorer, panel.score.value, panel.score.goal, panel.score.lowest, panel.score.pages], ['ats-hound', 'ATS Hound 2026.12', 86, 88, 60, 1], 'the goal the CV was measured against, and the lowest score of today');
+assert.deepEqual([panel.score.kind, panel.score.scorer, panel.score.value, panel.score.goal, panel.score.lowest, panel.score.pages], ['ats-hound', 'ATS Hound 2026.12', 86, 88, 85, 1], 'the goal the CV was measured against, and the lowest score of today');
 assert.deepEqual(panel.score.parts, [{ name: 'Technical skills', pct: 90, got: 18, total: 20 }, { name: 'Abilities', pct: 82, got: 9, total: 11 }], 'a part that came without numbers is left out');
 assert.deepEqual([panel.score.keywords, panel.score.matched, panel.score.missing], [{ found: 38, total: 40 }, ['sql', 'python'], ['power bi', 'looker']]);
 assert.deepEqual(panel.score.checks, [{ name: 'title', ok: true, note: 'Data Analyst' }, { name: 'degree', ok: false, note: 'A degree in statistics is asked for' }, { name: 'wording', ok: false, note: '2 phrases to rewrite' },
@@ -103,7 +103,7 @@ assert(!JSON.stringify(panel).includes('brian'), 'nothing of the other customer'
 
 // ---------- An older CV answers with what is there ----------
 const plain = await call('/api/staff/cvs/plain');
-assert.deepEqual([plain.score.value, plain.score.goal, plain.score.lowest], [72, 85, 60]);
+assert.deepEqual([plain.score.value, plain.score.goal, plain.score.lowest], [72, 90, 85]);
 assert.deepEqual([plain.score.scorer, plain.score.parts, plain.score.keywords, plain.score.matched, plain.score.missing, plain.score.checks, plain.score.audit, plain.score.pages], [null, [], null, null, null, [], null, null]);
 const old = await call('/api/staff/cvs/old');
 assert.deepEqual([old.score.value, old.score.kind, old.cv.letter, old.cv.runId, old.cv.rules], [null, null, null, null, null]);
@@ -118,20 +118,20 @@ put("UPDATE application_cv_versions SET ats_detail_json = '[1', ats_missing_json
 assert.deepEqual((await call('/api/staff/cvs/brians')).score.parts, [], 'a damaged report is no report');
 
 // ---------- The customer's own goal and lowest score ----------
-put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('aoife', '{\"resume.limits.ats\":70,\"resume.limits.aim\":90}', 1, 'owner@example.com', ?)", minutes(-5));
+put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('aoife', '{\"resume.limits.ats\":90,\"resume.limits.aim\":95}', 1, 'owner@example.com', ?)", minutes(-5));
 const own = await call('/api/staff/cvs/plain');
-assert.deepEqual([own.score.goal, own.score.lowest], [90, 70]);
+assert.deepEqual([own.score.goal, own.score.lowest], [95, 90]);
 assert.equal((await call('/api/staff/cvs/new')).score.goal, 88, 'the goal it was measured against stays');
 // A row of the Apply queue and the tabs of the customer get the same limits as the ring in the panel: one CV has one verdict on a screen.
 const rowLimits = async (id) => (await call('/api/staff/apply-queue/' + id)).item.atsLimits;
-assert.deepEqual(await rowLimits('m1'), { goal: 88, lowest: 70 });
+assert.deepEqual(await rowLimits('m1'), { goal: 88, lowest: 90 });
 put("UPDATE matches SET review_cv_id = 'plain' WHERE id = 'm1'");
-assert.deepEqual(await rowLimits('m1'), { goal: 90, lowest: 70 });
+assert.deepEqual(await rowLimits('m1'), { goal: 95, lowest: 90 });
 put("UPDATE matches SET review_cv_id = 'new' WHERE id = 'm1'");
 assert.equal(await rowLimits('b1'), null, 'the other scorer has limits of its own');
-assert.deepEqual((await call('/api/staff/apply-queue')).items.map((item) => [item.matchId, item.atsLimits]).sort(), [['b1', null], ['m1', { goal: 88, lowest: 70 }]]);
-assert.deepEqual((await call('/api/staff/candidates/aoife/progress')).cvLimits, { goal: 90, lowest: 70 });
-assert.deepEqual((await call('/api/staff/candidates/brian/progress')).cvLimits, { goal: 85, lowest: 60 });
+assert.deepEqual((await call('/api/staff/apply-queue')).items.map((item) => [item.matchId, item.atsLimits]).sort(), [['b1', null], ['m1', { goal: 88, lowest: 90 }]]);
+assert.deepEqual((await call('/api/staff/candidates/aoife/progress')).cvLimits, { goal: 95, lowest: 90 });
+assert.deepEqual((await call('/api/staff/candidates/brian/progress')).cvLimits, { goal: 90, lowest: 85 });
 assert(!JSON.stringify(await call('/api/progress', { headers: aoife })).includes('cvLimits'), 'not for the customer');
 
 // ---------- "Improve CV": why it cannot be asked for ----------

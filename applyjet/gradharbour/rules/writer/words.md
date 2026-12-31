@@ -1,6 +1,6 @@
 - A number only when the facts have it, and only for the thing that they count. Without one: what, with whom, which system, and what it led to when the facts say it.
 - A list of three ("A, B and C") in one line at most, no em dash, no "not this, but that", no two endings with -ing in one sentence. Begin with different plain verbs, and mix short and long sentences.
 - Say it as the customer would say it to somebody in the same field. One thought in one line. When a shorter word says the same, take it.
-- No praise of oneself: show the work, and let the reader judge. "Hard-working" and "excellent" prove nothing. A soft skill of the advert stands only where a line of the facts shows it.
+- No praise of oneself: show the work, and let the reader judge. "Hard-working" and "excellent" prove nothing. A soft skill of the advert stands in Key Skills or in a line about work that needs it, never as praise in the summary. Leading, mentoring and speaking in public need a line of the facts.
 - No empty beginnings: "responsible for", "helped with", "worked on", "involved in". Say what the person did.
 - Never these words, also not as a part of another word: {never_words}. An exception: the advert itself uses the word.

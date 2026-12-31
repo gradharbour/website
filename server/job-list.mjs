@@ -51,8 +51,8 @@ async function jlStart(env, user) {
     list('SELECT company_domain AS site, COUNT(*) AS n FROM hiring_contacts WHERE shelf IS NULL GROUP BY company_domain'),
     list(`SELECT ${JL_SEARCH} FROM job_searches ORDER BY id DESC LIMIT ${JL_SEARCHES}`),
     // Whom new roles may be found for today: the service is on, a paid one covers finding jobs, and they are not leaving.
-    list(`SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, ${fitWaiting('c.id')} AS suggested, s.profile_json AS profile, p.target_roles AS older, p.location FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
-      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE s.mode = 'active' AND EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = c.id
+    list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name, ${fitWaiting('c.id')} AS suggested, s.profile_json AS profile, p.target_roles AS older, p.location FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
+      ${CUSTOMER_NAME_JOINS} WHERE s.mode = 'active' AND EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = c.id
         AND x.removed_at IS NULL AND x.expires_on >= ? AND x.service IN ('${AGENT_KIND_SERVICES.match.join("', '")}'))
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`, todayInDublin()),
     fitClosedLately(list, at),

@@ -18,6 +18,7 @@ Fixed, whatever a setting says: a person of the team sends every application. No
 to anybody. A customer whom the team paused gets no work: the next command for them refuses (progress.py). In plain words: docs/gradharbour.md.
 """
 import argparse
+import collections
 import contextlib
 import itertools
 import json
@@ -52,6 +53,7 @@ HOUR = 3600
 POOL_TIME, POOL_DAYS = 110 * 60, 30                      # the jobs of all boards are read again with every second hourly run
 batch.FIND_AGAIN = 1.5                                   # hours after a run until we search again for this customer: with the next reading of the boards
 MOST_ROLES = 15                                          # roles for one customer in one plan
+MOST_THIN = 6                                            # adverts that the facts can't reach: so many are judged in one run, to say which words a person may confirm
 OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of tools/tracker.py that no agent does here: the team does them, or clean_up()
 CV_STEPS = ("keywords", "write", "build", "gates", "fix-resume")
 NOW = {"evaluate": "evaluate", "letter": "letter"}        # what the team sees while the model works at a page. Everything else is the CV
@@ -202,8 +204,11 @@ def search(store, cid, rows, most):
             why = gh.why_out(" ".join(flags))
             left[why] = left.get(why, 0) + 1
     found, steps = ws.path("jobs", "candidates.json", cid=cid), level_off(store, cid)
-    # The best first: how well title, town and day fit (companies.rank, the way of career-ops), a level that is one step off counts less. Then the newest.
-    ws.save_json(found, sorted(ws.read_json(found) or [], key=lambda j: (bool(j["flags"]), not j["clear"], steps(j["title"]) - j.get("points", 0), not j["top_tier"], -day_of(j.get("posted")))))
+    texts, jobs = {db.job_link(j["url"]): j["text"] for j in wanted_here}, ws.read_json(found) or []
+    # First the adverts that a true CV can reach (truth.thin). Then the best: how well title, town and day fit (companies.rank, the way of career-ops), a level
+    # that is one step off counts less. Then the newest.
+    poor = {j["url"]: bool(not j["flags"] and too_thin(cid, j["title"], texts.get(db.job_link(j["url"])))) for j in jobs}
+    ws.save_json(found, sorted(jobs, key=lambda j: (bool(j["flags"]), not j["clear"], poor[j["url"]], steps(j["title"]) - j.get("points", 0), not j["top_tier"], -day_of(j.get("posted")))))
     progress.note(gh, store, cid, "find", count=len(wanted_here))
     code, said = tool(cid, "applyjet.py", "shortlist", "--top", str(most), "--json")
     if code != 0:
@@ -230,13 +235,24 @@ def steps(store, cid, run):
     most = gh.engine(cid).get("gh.at_employer", 2)               # GradHarbour counts too, so another computer can't go round it
     out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS or not gh.full(apps, x["id"], most)]
     no = {x["id"] for x in out if one_role.declined(apps[x["id"]], apps.values())}      # like a role that the team declined: last
+    late = run.get("late") or []                                 # the facts are too thin for these adverts: whatever can end in a CV comes first
+    out = [x for x in out if x["asked"] or x["step"] != "evaluate" or x["id"] not in late or x["id"] in late[:MOST_THIN] and made < run.get("cvs", 0)]
     says = lambda d: str(d.get("notes") if str(d.get("notes")).startswith("posted ") else d.get("created") or "")   # the day of the advert, else the day it came on the list
     off = level_off(store, cid)
 
     def suits(d):                                                # as in search(): between roles that nobody has judged yet, the one whose title, town and day fit best
         return companies.rank({"title": d.get("role"), "company": d.get("company"), "location": d.get("location"), "posted": says(d).removeprefix("posted ")}, me)[0] - off(d.get("role"))
+    for x in out:
+        x["rank"] = (not x["asked"], x["id"] in no, x["id"] in late, apps[x["id"]].get("eval_verdict") != "build", *x["rank"])      # judged as worth a CV, by a run that ended before it was made
     with ws.acting(cid):
-        return sorted(out, key=lambda x: (not x["asked"], x["id"] in no, *x.pop("rank"), -suits(apps[x["id"]]), -day_of(says(apps[x["id"]]))))[:MOST_ROLES]
+        out.sort(key=lambda x: (*x["rank"], -suits(apps[x["id"]]), -day_of(says(apps[x["id"]]))))
+    # Of equal rank, what waits on the customer's list and what was found today take turns. A new one has a day and a point for it, so the list would wait for ever.
+    turn = collections.Counter()
+    for x in out:
+        new = not (apps[x["id"]].get("external") or {}).get(gh.CONN)
+        turn[x["rank"], new] += 1
+        x["rank"] = (*x["rank"], turn[x["rank"], new], new)
+    return sorted(out, key=lambda x: x.pop("rank"))[:MOST_ROLES]
 
 
 def plan_of(store, cid):
@@ -552,16 +568,24 @@ def push(link, store, cid, row, job=None, match=None):
     return rows
 
 
+def stuck(rows, jobs):
+    """{job: why}: the finished CVs that are not at GradHarbour yet. One that came too late, after another CV or an approval, is thrown away."""
+    return {x["job"]: x["why"] for x in rows["waits"] if x["kind"] == "cv" and x["job"] in jobs and not re.match(gh.NEWER, x["why"])}
+
+
 def send_held(link, store, here):
-    """CVs that were ready when the team paused somebody go out when they are started again, also when there is no other work. Returns the problems."""
+    """CVs that were ready and could not go, because the team paused somebody for example, go out as soon as they can, also when there is no other work. One that
+    still can't go stays here for a day (few.py clear). Returns the problems."""
     out = []
     for cid, person in here.items():
-        if person.get("autopilot") and not gh.run_now(store, cid).get("id") and (store.remote(cid, gh.CONN, "agent_runs", "held") or {}).get("base"):
+        held = (store.remote(cid, gh.CONN, "agent_runs", "held") or {}).get("base") or {}
+        if person.get("autopilot") and not gh.run_now(store, cid).get("id") and held:
             rows = push(link, store, cid, person)
             if rows["error"]:
                 out.append(f"{cid}: {rows['error']}")
             else:
-                store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {})
+                left = stuck(rows, held.get("jobs") or [])
+                store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {**held, "jobs": list(left)} if left else {})
     return out
 
 
@@ -676,7 +700,8 @@ def finish_one(link, store, cid, failed=None, cloud=False):
             gh.set_run(store, cid, lambda r: r.pop("ended", None))
             progress.beat(link, store, take=0, force=True)       # the last look at the steps, and how the orders went
             gh.set_run(store, cid, lambda r: r.update(ended=True))
-        errors = ([failed] if failed else []) + [f"{x['job']}: {x['text']}" for x in rows["did"] if x["state"] == "rejected"]
+        held = stuck(rows, run.get("ready") or [])
+        errors = ([failed] if failed else []) + [f"{x['job']}: {x['text']}" for x in rows["did"] if x["state"] == "rejected"] + [f"The CV is ready and waits here, {job}: {why}" for job, why in held.items()]
         with gh.claimed(store, cid):
             out["report"] = gh.run_report(link, store, cid, errors, True, "failed" if failed else "done")
         out["problems"] += [f"{cid}: {x}" for x in out["report"]["refused"]]
@@ -685,9 +710,8 @@ def finish_one(link, store, cid, failed=None, cloud=False):
         out["problems"].append(f"{cid}: {e}")
         return out
     gh.set_run(store, cid, None)
-    held = [x["job"] for x in out["waits"] if x["kind"] == "cv" and x["job"] in (run.get("ready") or [])]
     if held:
-        store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {"jobs": held, "at": time.time()})
+        store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {"jobs": list(held), "at": time.time()})
     papers = [x for x in out["waits"] if x["kind"] != "match" and not re.match(gh.NEWER, x["why"])]     # a role that nobody has read is found again, and
                                                                  # a CV that came too late, after another one or an approval, is thrown away
     if cloud and papers:
@@ -785,6 +809,13 @@ def renew(store, cid):
     return []
 
 
+def too_thin(cid, role, advert=None, file=None):
+    """Why the confirmed facts can't reach the lowest score for this advert (truth.thin), "" when they can, or when there is no text yet."""
+    with ws.acting(cid):
+        text = one_role.read(file) if file else advert or ""
+        return one_role.truth.thin(text, role=role or "") if len(text.split()) >= LEAST else ""
+
+
 def go_on(store, cid):
     """The next page for the model: (its text, the plan). Everything on the way there that needs no model is done here."""
     lists = {db.job_link(j["url"]): j.get("text") or "" for j in ws.read_json(ws.path("jobs", "found.json", cid=cid)) or []}
@@ -803,6 +834,9 @@ def go_on(store, cid):
             read_advert(cid, {**d, "step": r["step"]}, r["id"], lists.get(db.job_link(d.get("link"))) or "")
             continue
         team, run = gh.engine(cid), gh.run_now(store, cid)
+        if r["step"] == "evaluate" and not r["asked"] and r["id"] not in (run.get("late") or []) and too_thin(cid, d.get("role"), file=d.get("jd_file")):
+            gh.set_run(store, cid, lambda run: run.update(late=[*(run.get("late") or []), r["id"]]))
+            continue
         had, new = bool(run.get("facts")), r["id"] not in (run.get("read") or [])       # what was shown in this run is not shown again
         now = {"step": NOW.get(r["step"], "write"), "note": gh.plain(f"{r['company']}, {r['role']}", 200)}
         with ws.acting(cid):
@@ -811,6 +845,10 @@ def go_on(store, cid):
             elif r["step"] == "letter":
                 page = one_role.to_write_letter(r["id"], d, cid, r["note"], new, had)
             else:
+                poor = too_thin(cid, d.get("role"), file=d.get("jd_file"))
+                if poor:                                         # every version for nothing, and a person hears only then what is missing
+                    tool(cid, "applyjet.py", "set", r["id"], f"handoff={poor}")
+                    continue
                 page, now["told"] = one_role.to_write(r["id"], d, cid, r["note"], r["asked"], new, had, bool(run.get("told"))), True
         gh.set_run(store, cid, lambda run: run.update(now, facts=True, read=[*(run.get("read") or []), r["id"]][-50:]))
         with contextlib.suppress(gh.LinkError, db.DbError):      # the team sees what is being done now, not what was done last. A stop is heard with the next command
