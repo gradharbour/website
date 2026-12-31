@@ -49,7 +49,7 @@ assert.deepEqual(found, [], 'every page looks right');
   assert.match(await after('html body.staff-page .ctl-strip button { overflow: hidden !important; width: 40px !important; min-width: 0 !important; }'), /to decide" is cut off: \d+ in 40/, 'words longer than their button');
   assert.match(await after('html body.staff-page .ctl-strip button + button { margin-left: -60px !important; }'), /lie on each other/, 'two buttons on each other');
   assert.match(await after('html body.staff-page .ctl-strip { transform: translateX(3000px) !important; }'), /stands beyond the edge/, 'a button beyond the edge');
-  assert.match(await after('html body.staff-page .control-root { margin-bottom: 300px !important; } html body.staff-page .control-root::after { content: ""; display: block; height: 200px; }'), /ends with \d+ points of nothing/, 'an empty place at the end of a panel');
+  assert.match(await after('html body.staff-page #control .portal-panel { padding-bottom: 300px !important; }'), /ends with \d+ points of nothing/, 'an empty place at the end of a panel');
   await view.close();
 }
 await browser.close();
