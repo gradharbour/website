@@ -619,7 +619,7 @@ for (const [time, open, why] of [['2027-01-05T10:00:00.000Z', true, 'Tuesday 10:
 const work = (time) => '2027-01-05T' + time + ':00.000Z';
 const waitingSince = (matchId, iso) => sql.prepare('UPDATE applydesk_queue SET state_at = ? WHERE match_id = ?').run(iso, matchId);
 const waitsSince = (state, iso, extra = {}) => { const id = inState(state, { candidateId: 'c-note', ...(state === 'needs-person' ? { reason: 'code' } : {}), ...extra }); waitingSince(id, iso); return id; };
-const live = sql.prepare("UPDATE customer_services SET expires_on = '2027-06-01' WHERE candidate_id = ?");
+const live = sql.prepare("UPDATE customer_services SET expires_on = '2099-06-01' WHERE candidate_id = ?"); // on whatever day this runs
 live.run('c-note');
 customer('c-owen'); nameOf('c-owen', 'Owen Other'); live.run('c-owen');
 const young = waitsSince('needs-person', work('07:30'));
@@ -1341,6 +1341,8 @@ assert.equal(waiting('c-busy').length, 13);
 
 // The 5-minute tick runs it inside its call budget, and logs when it has no room.
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
+// The team was reminded just now. Its email has checks of its own above; on a working day it would take the room of the mail here.
+sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('applydesk-remind-at', ?1, ?1)").run(new Date().toISOString());
 const waits = [];
 await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
 await Promise.all(waits);
@@ -3105,6 +3107,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const id of gone) sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, id);
     const alive = [waiting('ready-to-decide', 30), waiting('waiting-customer', 80)];
     nameOf('c-oldstop', 'Olaf Oldstop'); live.run('c-oldstop'); for (const id of [...ids, ...gone, alive[0]]) waitingSince(id, '2026-01-04T09:00:00.000Z');
+    waitingSince(alive[1], '2027-01-02T03:00:00.000Z'); // 80 hours before the working day of this check, not before today
     const rows = () => [...ids, ...gone].map((id) => ({ ...queueRow(id) }));
     const before = rows();
     await atWork();

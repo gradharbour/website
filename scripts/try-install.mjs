@@ -261,7 +261,14 @@ async function app(words, work) {
     await work(window);
   } catch (error) { await shot(window, 'the-app-at-the-end'); throw error; } finally { desk.stdin.end(); await over; await window.close(); }
 }
-const says = (window, name, words, seconds = 30) => window.until(`[...document.querySelectorAll('.this-pc .line')].some((one) => one.querySelector('b').textContent === ${JSON.stringify(name)} && one.innerText.includes(${JSON.stringify(words)}))`, name + ': ' + words, seconds * 1000);
+// What takes long says once a minute how far it is: a machine that is stopped from outside tells where it stood.
+async function says(window, name, words, seconds = 30) {
+  const row = `[...document.querySelectorAll('.this-pc .line')].find((one) => one.querySelector('b').textContent === ${JSON.stringify(name)})?.innerText.replace(/\\s+/g, ' ')`;
+  for (let past = 0; ; past += 60) {
+    try { return await window.until(`${row}?.includes(${JSON.stringify(words)})`, name + ': ' + words, Math.min(seconds - past, 60) * 1000); }
+    catch (error) { if (seconds - past <= 60) throw error; tell(`${past / 60 + 1} min: ${await window.run(row)}`); }
+  }
+}
 // The page of a maker's log-in is open and waits for the person. Nobody is one here.
 async function logInWaits(window, name) {
   await window.click(`[aria-label="Log in: ${name}"]`);

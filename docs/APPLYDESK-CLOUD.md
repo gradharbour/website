@@ -48,7 +48,7 @@ The customer dashboard has no list of these accounts (23 Dec 2026): the team con
 
 The switch is `cloudCodes` in `PUT /api/staff/applydesk/settings`, beside `cloudLive`. Operations > Control > Defaults says how both stand.
 
-**The practice forms** (`server/practice-forms/`, `node server/check-practice-forms.mjs`, about 40 seconds): twelve made-up employers with the shapes that real forms have, and three more that want an account first, for the window on a computer. The whole way runs in a real Chrome with a made-up mailbox. It fails when something is asked that the saved details say, when something is asked twice, when a hidden box is filled, or when anything is sent.
+**The practice forms** (`server/practice-forms/`, `node server/check-practice-forms.mjs`, about 40 seconds): twelve made-up employers with the shapes that real forms have, three more that want an account first, and two that it can not finish alone, for the window on a computer ([A page that our filler does not know](APPLYJET-WINDOW.md#a-page-that-our-filler-does-not-know)). The whole way runs in a real Chrome with a made-up mailbox. It fails when something is asked that the saved details say, when something is asked twice, when a hidden box is filled, or when anything is sent.
 
 Final approval rechecks both `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. If either is off or missing, approval returns 409 without submitting. Keep real submissions disabled. The live view and the phone controls are in the Apply queue (issue #63): see "Apply queue" in `docs/OPERATIONS.md`.
 

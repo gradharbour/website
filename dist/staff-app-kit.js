@@ -87,6 +87,10 @@ export function ago(iso) {
   return minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : minutes < 1440 ? many(Math.round(minutes / 60), 'hour') + ' ago' : 'on ' + dayWords(iso);
 }
 
+// How a computer of the team stands. needs: it is on and writes no CV before somebody does something there. rests: its AI is at its limit, and it goes on by itself.
+export const stands = (one) => (!one.on ? 'off' : one.works === 'paused' ? 'paused' : !one.stops ? 'on' : one.stops.rests ? 'rests' : 'needs');
+export const STANDS = { on: ['On', 'good'], off: ['Off', ''], paused: ['Paused', 'warn'], rests: ['Rests', 'warn'], needs: ['Needs you', 'warn'] };
+
 // ---------- What is said over the page ----------
 export const top = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body; // a window that is open stands over everything
 let toastEnds;

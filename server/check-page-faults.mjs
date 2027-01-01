@@ -40,8 +40,29 @@ const everyPage = async (on, kind, width, height) => {
   await view.close();
 };
 for (const [width, height] of [[1536, 639], [1280, 800], [1024, 768], [820, 1180], [360, 740], [844, 390]]) await everyPage(browser, 'busy', width, height);
-const quiet = await site('quiet');
+let few = null;
+const quiet = await site('quiet', (world) => { few = world; });
 for (const [width, height] of [[1536, 639], [1280, 800]]) await everyPage(quiet, 'quiet', width, height);
+// "Email the team" stands under the shorter column of the page Team: beside few computers on their side, beside more of them on the other. While somebody looks it stays where it is, also when the
+// list grows; it goes over with the next visit.
+{
+  const view = await quiet.open('owner', '/staff', { width: 1536, height: 639 }), under = () => view.run("(() => { const at = (id) => Math.round(document.getElementById(id).getBoundingClientRect().left), one = at('team-email'); return one === at('computers') ? 'computers' : one === at('access') ? 'access' : 'nothing'; })()");
+  await view.quiet();
+  await go(view, 'team');
+  assert.equal(await under(), 'computers', 'beside no computer it stands on their side');
+  for (const [name, mark] of [['olga-desk', 'a'], ['sam-laptop', 'b']]) few.put(`INSERT INTO agent_keys (name, key_hash, created_by, created_at, holder, label, system) VALUES ('${name}', '${mark.repeat(64)}', 'owner@example.com', '2026-07-01T10:00:00.000Z', 'owner@example.com', '${name.toUpperCase()}', 'windows')`);
+  await view.run("import('/staff-computers.js').then(({ openComputers }) => openComputers()).then(() => 1)");
+  await view.sees('#computer-list', 'SAM-LAPTOP');
+  assert.equal(await under(), 'computers', 'nothing goes over while somebody looks');
+  await go(view, 'settings');
+  await go(view, 'team');
+  assert.equal(await under(), 'access', 'the next time it stands on the other side');
+  assert.deepEqual(await view.run(faultsOf('team')), [], 'and no place is empty');
+  await view.goto('/staff#computers');
+  await view.sees('#computer-list', 'SAM-LAPTOP');
+  await view.until("Math.round(document.getElementById('team-email').getBoundingClientRect().left) === Math.round(document.getElementById('access').getBoundingClientRect().left)", 'so it does when a link leads straight here');
+  await view.close();
+}
 await quiet.close();
 assert.deepEqual(found, [], 'every page looks right');
 

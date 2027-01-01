@@ -117,9 +117,9 @@ body.staff-page .cd-row-side { display: flex; align-items: center; justify-conte
   body.staff-page .cd-row-side { justify-content: flex-start; }
 }
 
-/* ---------- Paid services of every customer (staff-access.js) ---------- */
-body.staff-page #service-access.cd-fold { padding: 6px 20px; background: var(--d-card); }
-body.staff-page .customer-content #service-access > summary h2 { margin: 0; font: 600 1.05rem/1.3 var(--font); }
+/* ---------- One line until it is opened: paid services of every customer (staff-access.js), keys for ApplyJet (staff-agents.js) ---------- */
+body.staff-page :is(#service-access, #agents).cd-fold { padding: 6px 20px; background: var(--d-card); }
+body.staff-page .customer-content :is(#service-access, #agents) > summary h2 { margin: 0; font: 600 1.05rem/1.3 var(--font); }
 body.staff-page #service-access .cd-tools { margin-top: 6px; }
 body.staff-page #service-access .gh-table-scroll { margin-bottom: 14px; }
 body.staff-page #service-access td .gh-small { display: block; }
@@ -360,12 +360,10 @@ body.staff-page .cvp-pick { display: grid; gap: 4px; min-width: 0; max-width: 10
 body.staff-page .cvp-pick select { min-width: 0; max-width: 100%; min-height: 40px; padding: 6px 10px; font: 500 14px/1.4 var(--font); }
 body.staff-page .cvp-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 18px; min-width: 0; }
 body.staff-page .cvp-pages { display: grid; gap: 10px; min-width: 0; }
-/* While a CV loads its place has the height of a page already: the buttons under it do not move away from under a finger. */
-body.staff-page .cvp-pages .cv-view-pages:has(> [role="status"]) { align-content: start; aspect-ratio: 595 / 842; }
 /* The formats of a CV that waits (staff-cv-formats.js): 1, 2, 3 over its pages. */
 body.staff-page .cvf-row { display: flex; justify-self: stretch; }
 body.staff-page .cvf-row button { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* As high in every format, one page at most, so nothing on the page moves when somebody flips. */
+/* As high in every format and while it loads, one page at most: nothing on the page moves when somebody flips or when the pages come. */
 body.staff-page .cvf-place { min-width: 0; container-type: inline-size; --sheet-gap: 10px; }
 body.staff-page .cvf-place > .cv-view-pages { height: min(70vh, calc((100cqw - 22px) * 1.4151 + 22px)); align-content: start; aspect-ratio: auto; }
 @media (max-width: 760px) { body.staff-page .cvf-row button { padding: 0 5px; font-size: 13px; } }

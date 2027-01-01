@@ -4,7 +4,7 @@
 // only that customer or that kind again. Giving work to somebody is staff-give.js, the same menu as everywhere.
 // From the Team view (staff-team-work.js), another part of this page, it shows the list of a colleague or the shared list the same way. The third
 // part is the board (staff-work-board.js).
-import { api } from '/portal-shared.js';
+import { api, goTo } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, teamChanged, whenStaffReady } from '/staff-crm-kit.js';
 import { drop, plural } from '/staff-customer-kit.js';
@@ -146,7 +146,6 @@ async function readShared() {
 }
 
 // ---------- One line ----------
-const goTo = (hash) => { if (location.hash === hash) window.dispatchEvent(new Event('hashchange')); else location.hash = hash; };
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 // The line opens after its page is shown: what is hidden can not get the focus.
 const goToLine = (hash, detail) => { window.addEventListener('hashchange', () => send('gh:open-line', detail), { once: true }); goTo(hash); };

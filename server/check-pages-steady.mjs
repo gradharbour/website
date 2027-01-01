@@ -66,7 +66,7 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   const view = await browser.open('owner', '/staff#today', { width: 1440, height: 900 });
   await view.quiet();
   browser.late('owner', 'GET /api/staff/data', 1500);
-  await view.run('scrollTo(0, 300)');
+  await view.until('(scrollTo(0, 300), Math.round(scrollY) === 300)', 'the page is there, and long enough to stand in its middle');
   // Where the window stands is part of what is seen: Chrome goes to the part an address names, and must not take the page before along.
   const seen = await view.run(`new Promise((done) => { const from = performance.now(), told = []; document.querySelector('#staff-tabs a[href="#database"]').click();
     const look = () => { const now = ${names.active} + ' at ' + Math.round(scrollY), at = performance.now() - from; if (told.at(-1)?.now !== now) told.push({ now, marked: ${names.marked}, at }); if (at > 900) done(told); else setTimeout(look, 5); }; setTimeout(look, 5); })`);

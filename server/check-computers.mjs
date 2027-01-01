@@ -395,6 +395,13 @@ at$('computers').hidden = false;
 page.show('team');
 await page.modules.staffComputers.openComputers();
 await page.until(() => at$('computer-now').textContent.startsWith('No computer is on'), 'the words when nothing works');
+{ // One that is on and where nobody is logged in to an AI is neither "no computer" nor "1 computer on".
+  const { name, ...was } = sql.prepare('SELECT name, last_seen_at AS seen, problem_json AS problem, works FROM agent_keys WHERE holder IS NOT NULL AND revoked_at IS NULL LIMIT 1').get();
+  const stands = async ({ seen, problem, works }, words) => { sql.prepare('UPDATE agent_keys SET last_seen_at = ?, problem_json = ?, works = ? WHERE name = ?').run(seen, problem, works, name); await page.modules.staffComputers.openComputers(); await page.until(() => at$('computer-now').textContent.startsWith(words), words); };
+  const at = new Date().toISOString();
+  await stands({ seen: at, works: 'auto', problem: JSON.stringify({ code: 'claude-signed-out', text: null, until: null, at }) }, '1 computer is on and can’t write CVs now');
+  await stands(was, 'No computer is on');
+}
 // What is rarely needed stands behind the three dots of a line.
 const rowOf = (name) => at$('computer-list').children.find((row) => row.textContent.startsWith(name));
 const menuOf = (name) => { const menu = rowOf(name).querySelector('.cd-pop'); menu.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState: 'open' })); return menu; };

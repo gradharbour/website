@@ -1,4 +1,4 @@
-// Practice in the ApplyJet app: three made-up customers and fifteen made-up employers (people.json, server/practice-forms). The app shows them in the same rooms as real ones. What GradHarbour
+// Practice in the ApplyJet app: three made-up customers and seventeen made-up employers (people.json, server/practice-forms). The app shows them in the same rooms as real ones. What GradHarbour
 // answers for a real customer is answered here, from the forms on this computer: a job is found, its CV waits for Approve, the form is filled in, a person presses Submit. Nothing leaves this computer.
 const NEEDS = ['ask', 'you', 'ready', 'stop'], LINE = ['queue', 'work', 'paused'], GOALS = Array.from({ length: 20 }, (_, index) => index + 1), WITH_CV = 4; // so many jobs of each customer have their CV at the start
 const today = (back = 0) => new Date(Date.now() - back * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });

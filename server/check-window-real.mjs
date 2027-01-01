@@ -226,6 +226,7 @@ def proven(self, d):
         text += f"[{n}]\\nAnswer: {answer if proof else 'Unknown'}\\nProof: {proof}\\n"
     return self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
 desk.Here.proven = proven
+desk.pilot.Pilot.steps = lambda self, *page: {"none": "Nobody is logged in to an AI here"}
 desk.webbrowser.open = lambda url: bool(pathlib.Path(sys.argv[4]).write_text(url, encoding="utf-8"))
 sys.exit(desk.main(False, False))
 `);

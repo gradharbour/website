@@ -30,6 +30,15 @@ const PATIENCE = 450, FILLING = 4000, seen = new WeakSet();
 let change = null; // { from: the page that stays, to: the one that comes, held: what had the keyboard there, then: what waits until the new one is seen }
 export const whenShown = (run) => { if (change) change.then.push(run); else run(); };
 
+// Two columns that fill from the top (.s-stack, staff-look.css): the part with data-even stands under the shorter one, so no place stays empty beside the longer one, however many teammates
+// and computers there are. It goes over only at the moment in which its page is shown, never while somebody looks at it.
+const even = (view) => {
+  const part = view.querySelector(':scope > .s-stack > [data-even]'), stacks = part ? [...view.querySelectorAll(':scope > .s-stack')] : [];
+  if (!part || part.contains(document.activeElement) || getComputedStyle(part.parentElement).display !== 'grid' || stacks.some((one) => one.offsetTop !== stacks[0].offsetTop)) return;
+  const tall = (stack) => [...stack.children].reduce((sum, one) => (one === part ? sum : sum + one.offsetHeight), 0), low = stacks.reduce((best, one) => (tall(one) < tall(best) ? one : best));
+  if (part.parentElement !== low) low.append(part);
+};
+
 // The browser writes down what a page asked the server when it was opened from the menu. The next time these questions go out while the mouse rests on its name, or when a finger
 // touches it, so the answers are there when the page is. Only addresses are kept, none that names a person, and each question still goes out once.
 const ASKS = 'gh-first-asks', REST = 70;
@@ -69,6 +78,7 @@ export function showView(view) {
     item.classList.toggle('is-coming', Boolean(change) && item === view);
   } };
   paint();
+  if (!waits) { even(view); if (!from) answered(FILLING, view).then(() => { if (view.classList.contains('is-active')) even(view); }); }
   // What was pressed to come here gives the keyboard up at once, as if its page were gone: the new one takes it. Who turns back before that has it where it was,
   // now and in the next picture: Chrome takes it away when the address names a part of the page.
   const back = () => { if (!change && document.activeElement === document.body) held?.focus({ preventScroll: true }); };
@@ -79,10 +89,12 @@ export function showView(view) {
     if (all) { listen(null); if (heard) learn(view.id, heard); }
     else view.classList.add('is-filling');
     paint();
+    if (all) even(view);
     for (const run of mine.then) run();
     const y = window.scrollY;
     if (!all) answered(FILLING, view).then(() => {
       view.classList.remove('is-filling');
+      even(view);
       if (!change) listen(null);
       if (heard) learn(view.id, heard);
       if (view.classList.contains('is-active') && !change && window.scrollY === y) for (const run of mine.then) run(); // what it goes to has its place only now; whoever moved the page meanwhile stays
@@ -102,8 +114,8 @@ export function showView(view) {
 // Make sure the view holding this element is on screen (used before scrolling to a card or section).
 export function showViewFor(element) {
   const view = element?.closest?.('.s-view');
-  // What stands in a closed fold is opened with it.
-  for (let fold = element?.parentElement?.closest('details'); fold; fold = fold.parentElement.closest('details')) fold.open = true;
+  // What stands in a closed fold is opened with it, and a fold that is asked for by its own name.
+  for (let fold = element?.closest?.('details'); fold; fold = fold.parentElement?.closest('details')) fold.open = true;
   if (view && (!view.classList.contains('is-active') || view === change?.from)) showView(view);
   return view;
 }

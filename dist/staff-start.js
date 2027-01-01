@@ -3,7 +3,7 @@
 //   openStart({ id, name, lead, running }, { done, go })   done(auto, text): saved, with the switch as it is now. go(tab, options): another tab of the customer
 // Every answer has its own place on the server and is asked there again: the lead (team-work.mjs), who steps in (their own days away), the switch
 // with the computer and the limit (applydesk-autopilot.mjs). The switch is saved last, so nothing starts when something before it was refused.
-import { api } from '/portal-shared.js';
+import { api, goTo } from '/portal-shared.js';
 import { sampleDialog } from '/staff-cv-sample.js';
 import { NOBODY, giveLeads, givesWork, load, mayHave, staffTeam, workName, you } from '/staff-give.js';
 import { act, checkLine, el, engineSave, labelled, note, person, plural, sureForms } from '/staff-customer-kit.js';
@@ -58,7 +58,7 @@ export async function openStart({ id, name, lead = null, running = false }, { do
   // ---- What has to be right
   const checks = el('ul', { class: 'ck-list', 'aria-label': 'What is ready and what is missing' });
   function drawChecks() {
-    const on = list.filter(works), chosen = list.find((row) => row.name === which.querySelector('select').value), rows = [];
+    const on = list.filter(works), stuck = list.find((row) => row.on && row.works !== 'paused' && row.problem?.stops), chosen = list.find((row) => row.name === which.querySelector('select').value), rows = [];
     if (can) rows.push(checkLine('good', 'Service, CV and answers are complete'));
     else for (const text of auto.missing) rows.push(checkLine('bad', text, { side: /paid service/.test(text) ? act('Services', () => leave('services')) : /CV is not uploaded/.test(text) ? act('CVs', () => leave('resume')) : /data to be deleted/.test(text) ? null : act('Details', () => leave('details')) }));
     if (facts) rows.push(facts.state === 'confirmed' ? checkLine('good', 'Facts from the CV are confirmed') : facts.state === 'check' ? checkLine('warn', 'Facts from the CV wait for your look', { small: 'No CV is written before that.', side: act('Look', () => leave('details', { part: 'Facts for the CV' })) })
@@ -66,6 +66,7 @@ export async function openStart({ id, name, lead = null, running = false }, { do
     if (facts?.confirmed && facts.asked?.length) rows.push(checkLine('warn', 'Adverts ask for ' + plural(facts.asked.length, 'skill') + ' that no fact says', { small: 'Add the ones that are true, and more CVs reach 85.', side: act('Look', () => leave('details', { part: 'Facts for the CV' })) }));
     if (chosen && !works(chosen) && on.length) rows.push(checkLine('warn', chosen.label + ' is ' + whyNot(chosen), { small: on[0].label + ' starts instead.' }));
     else rows.push(on.length ? checkLine('good', (chosen || on[0]).label + ' is on', { small: !chosen && on.length > 1 ? plural(on.length, 'computer') + ' can start.' : '' })
+      : stuck ? checkLine('warn', stuck.label + ' is on and can’t write CVs now', { small: stuck.problem.text, side: act('Computers', toComputers) })
       : checkLine('warn', 'No computer is on', { small: list.length ? 'The work begins when one is on.' : 'The work waits until one is added.', side: act(list.length ? 'Computers' : 'Add a computer', toComputers) }));
     rows.push(mailLine());
     rows.push(formsLine());
@@ -111,7 +112,7 @@ export async function openStart({ id, name, lead = null, running = false }, { do
   async function toComputers() {
     box.close();
     document.querySelector('.cd-ws[open]')?.close();
-    location.hash = '#team';
+    goTo('#team');
     const { openComputers } = await import('/staff-computers.js');
     openComputers(true);
   }

@@ -1,6 +1,6 @@
 // What the screens of the HR emails share: small parts of a form, the card of one email, and the lines that say what still blocks sending.
 // For staff-outreach.js (the page), staff-outreach-start.js (the sheet) and staff-hiring-contacts.js (By role). Team only.
-import { api, refocus } from '/portal-shared.js';
+import { api, goTo, refocus } from '/portal-shared.js';
 import { chip, copy, el, openCustomer, say, when } from '/staff-crm-kit.js';
 import { closeSheet } from '/dash-detail.js';
 
@@ -79,7 +79,7 @@ export function mailCard(mail, { open = false, byHand = false, tag = 'li', head 
 
 // What still stands in the way of sending, each with the button that solves it. In the sheet and at the top of the page; empty when nothing does.
 export function blockLines(from, owner) {
-  const go = (text, hash) => press(text, () => { closeSheet(); location.hash = hash; });
+  const go = (text, hash) => press(text, () => { closeSheet(); goTo(hash); });
   return from.blocks.map((one) => el('li', { 'data-key': one.key }, el('span', { text: one.text + (one.key !== 'mailbox' && !owner ? ' An owner does this: ' + from.owners.join(', ') + '.' : '') }),
     one.key === 'mailbox' ? (one.customer ? press('Connect a mailbox', () => { closeSheet(); openCustomer({ id: one.customer, tab: 'account' }); }) : go('Open Customers', '#customers')) : owner ? go(one.key === 'firm' ? 'Write the name' : 'Allow sending', '#control?view=outreach') : null));
 }

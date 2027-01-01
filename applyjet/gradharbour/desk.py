@@ -1,7 +1,7 @@
 """desk.py: the ApplyJet app on a computer of the team. In plain words: APPLYJET-APP.md and APPLYJET-WINDOW.md in the docs of the website.
 
   gradharbour open               every customer of GradHarbour with all their services, and the forms that this computer fills in
-  gradharbour open --practice    the same with three made-up customers and fifteen made-up employers. No real customer and no real employer.
+  gradharbour open --practice    the same with three made-up customers and seventeen made-up employers. No real customer and no real employer.
                                  On a computer that is connected, Operations shows these forms as practice (server/window-link.mjs)
 
 Every customer has two browsers of their own, each in a folder of its own, so any number of LinkedIn, Indeed or Gmail accounts stay signed in beside each other and
@@ -44,6 +44,7 @@ import mails
 import minds
 import needs
 import pc
+import pilot
 import practice_accounts
 import screen
 import whole
@@ -162,14 +163,15 @@ class Here(pc.Computer):
         if time.monotonic() > self.end:                          # somebody sits at the form: better a question to them than a long wait
             raise pc.Failed("Claude is busy")
 
-    def talk(self, gpt=False):
-        """The AI that this computer uses for the forms (minds.py). Claude and ChatGPT stand in for each other. gpt: ChatGPT may read about this customer."""
+    def talk(self, gpt=False, rules="PC", stop=None):
+        """The AI that this computer uses for the forms (minds.py). Claude and ChatGPT stand in for each other. gpt: ChatGPT may read about this customer. rules, stop: of pilot.py,
+        which asks those two its own way."""
         d = self.trying or self.choice.now()
         if not self.trying and d["kind"] in pc.WHY:
             return super().talk(gpt or self.practice, d["kind"])
         if not self.practice and not self.trying and not minds.MINDS[d["kind"]]["customers"]:
             raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} works with made-up customers only. Choose Claude, or a model on this computer")
-        return minds.talk(self, self.choice, d) or super().talk()
+        return minds.talk(self, self.choice, d, stop, rules) or super().talk()
 
     def agreed(self, kind):
         """Made-up people have nothing to hide: practice, and an AI that is examined."""
@@ -629,6 +631,7 @@ class Desk:
         self.shown = None                                        # the app's own Chrome
         self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
         self.wishes, self.hears = wishes.Wishes(computer), None  # what somebody says to the app (wishes.py), here and on the website
+        self.pilots = pilot.Pilot(computer, self.asking)         # a page of a form that our filler does not know
         self.panel = needs.MadeUp(self.say, computer.version()) if practice else needs.Panel(computer, self.say, self.asking, lambda: brand(find_chrome()))     # "This computer"
         self.mails = mails.Mails(self, short)                    # who is signed in to Gmail
         self.server = same_door(self.home / "window.port", self.handler())
@@ -955,6 +958,8 @@ class Desk:
             pc.launch("window", "--practice")
         elif what == "answers":
             return self.answers(who, d)
+        elif what == "pilot":
+            return self.pilot(who, d)
         elif what == "wish":
             return self.wish(d)
         elif what == "whole":                                    # "computer, open Word": the voice program for all windows of this computer
@@ -1015,17 +1020,18 @@ class Desk:
         return self.wishes.answer(d, gpt, papers)
 
     def role(self, who, role):
-        """What goes into the form of one role: of a made-up customer from this program, of a real one from GradHarbour, which gives it only while an owner has it switched on."""
+        """What goes into the form of one role: of a made-up customer from this program, of a real one from GradHarbour, which gives it only while an owner has it switched on. past: what
+        the window takes out of a page before an AI reads it (pilot.py)."""
         if not self.practice:
             self.part(who, role)
             said = self.computer.call("POST", f"/api/agent/window/roles/{urllib.parse.quote(role, safe='')}/open", {})
             if said.get("whose") not in (None, {"customer": who, "role": role}):          # never the papers of one customer in the form of another
                 raise Busy("GradHarbour sent the papers of somebody else. Nothing was filled in.", 424)     # a number of its own: the page always says this one (work.js)
             self.papers[who, role] = said.pop("facts")
-            return said
+            return {**said, "past": pilot.past(self.papers[who, role].get("facts"))}
         p = next(x for x in self.practice.people if x["id"] == who)
         soon = time.strftime("%Y-%m-%d", time.localtime(time.time() + 45 * pc.DAY))
-        return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "files": {kind: {"name": self.practice.file(who, kind)[0], "type": "application/pdf"} for kind in ("cv", "letter")}}
+        return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "past": pilot.past(p["facts"]), "files": {kind: {"name": self.practice.file(who, kind)[0], "type": "application/pdf"} for kind in ("cv", "letter")}}
 
     def file(self, who, role, kind):
         if kind not in ("cv", "letter"):
@@ -1044,6 +1050,11 @@ class Desk:
                 return {"answers": self.computer.proven(ask)["answers"]}
             except (pc.Trouble, pc.Failed, pc.Away, pc.Gone, OSError) as e:
                 return {"answers": [], "why": str(e)[:200] or "It is not ready on this computer."}
+
+    def pilot(self, who, d):
+        """The next steps on a page of a form that our filler does not know, as the AI says them (pilot.py). The window checks each of them and does it (window/pilot.js)."""
+        role = self.part(who, d.get("role"))["id"]
+        return self.pilots.steps(f"{who}/{role}", bool(self.practice) or self.person(who).get("gpt") is True, d)
 
     def handler(desk):
         class Window(Quiet):
@@ -1150,6 +1161,7 @@ class Desk:
         """The browsers at work close. One that is open by hand stays, because somebody may be in the middle of something, unless all of it has to go."""
         self.over.set()
         self.wishes.close()
+        self.pilots.close()
         if self.hears:
             pc.drop(self.home / wishes.HEARS)                    # from now on the program that runs all day hears the wishes of the website
         self.panel.close()

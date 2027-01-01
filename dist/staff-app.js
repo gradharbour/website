@@ -1,7 +1,7 @@
 // The ApplyJet app (docs/APPLYJET-APP.md): every customer with the five services on one screen, what waits for a person, and the forms live. The same files run in two places:
 // on the website at /staff/app, for a phone, a tablet or any browser (staff-app-web.js), and in the window on a computer of the team (applyjet/gradharbour/window). What differs
 // stands in the host: { here, logo, api(method, path, body), file(path), open(url, customer), operations(place), engine, forms, tools, mark?, notes?, person?, install?, signIn? }.
-import { button, calm, copy, el, firstName, icon, moves, place, round, sheet, timeWords, toast } from '/staff-app-kit.js';
+import { button, calm, copy, el, firstName, icon, moves, place, round, sheet, stands, timeWords, toast } from '/staff-app-kit.js';
 import { board, canWork, doing, factsWait, SERVICES } from '/staff-app-board.js';
 import { live } from '/staff-app-live.js';
 import { person, TABS } from '/staff-app-person.js';
@@ -57,7 +57,12 @@ export function startApp(host, born = () => {}) {
     async run(list) {
       if (!list.length) throw new Error('Nobody can be worked for now. Switch a customer on, or confirm the facts that wait.');
       await api('POST', 'engine/orders', { customers: list.map((one) => one.id), kind: 'run' }); app.wake();
-      toast(app.data.computers.some((one) => one.on) ? 'It starts now.' : 'Ordered. It starts as soon as a computer is on.'); await read();
+      await read(); toast(app.soon('It starts now.')); // read first: a computer that was paused goes on since this press
+    },
+    // What a press says that orders work from a computer: now, or what it waits for.
+    soon(now) {
+      const all = new Set(app.data.computers.map(stands));
+      return all.has('on') ? now : all.has('rests') ? 'Ordered. It goes on when the AI is free again.' : all.has('needs') ? 'Ordered. It waits until the computer can write.' : all.has('paused') ? 'Ordered. It starts when the computer goes on.' : 'Ordered. It starts as soon as a computer is on.';
     },
     give(one, key) {
       const box = sheet(SERVICES[key][3] + ' for ' + firstName(one.name), el('p', { text: 'This service is not booked for ' + one.name + '. Give it in Operations, and it appears here at once.' }), el('div', { class: 'acts' }, button('Give it in Operations', 'main', () => { box.close(); app.operations('services', one.id); })));
@@ -88,17 +93,24 @@ export function startApp(host, born = () => {}) {
     if (on.length && on.every((tool) => tool.works === 'paused')) return { state: 'paused', text: works.length ? 'Pauses now' : 'Paused' };
     if (works.length) return { state: 'works', text: firstName(works[0].name) + ': ' + doing(works[0].jobs.now) + (works.length > 1 ? ', and ' + (works.length - 1) + ' more' : '') };
     if (!on.length) return { state: 'off', text: data.computers.length ? 'No computer is on' : 'No computer yet' };
+    // On is not enough: where nobody is logged in to an AI no CV is written, and that must not look like "Ready".
+    if (!on.some((one) => stands(one) === 'on')) {
+      const needs = on.filter((one) => stands(one) === 'needs'), until = on.map((one) => one.stops?.until).filter(Boolean).sort()[0];
+      return needs.length ? { state: 'needs', text: needs.length === 1 ? needs[0].label + ' needs you' : needs.length + ' computers need you' } : { state: 'rests', text: 'Rests' + (until ? ' until ' + timeWords(until) : ': the AI is at its limit') };
+    }
     return { state: 'waits', text: 'Ready' + (next ? ', next look ' + timeWords(next) : '') };
   }
   function drawTop() {
     // A computer that stands still is started here, on that computer. From another device a run is ordered, and the first computer that is on takes it.
-    const now = stateOf(app.data), tone = { works: 'work', waits: 'good', paused: 'warn', off: '' }[now.state], still = now.state === 'paused' || (now.state === 'off' && host.here === 'computer'), go = still ? 'Start' : 'Run now';
+    const now = stateOf(app.data), tone = { works: 'work', waits: 'good', paused: 'warn', needs: 'warn', rests: 'warn', off: '' }[now.state], still = now.state === 'paused' || (now.state === 'off' && host.here === 'computer'), go = still ? 'Start' : 'Run now';
     place(word, now, () => [el('i', { class: 'pulse ' + tone }), el('span', { text: now.text })]);
     place(tools, [now.state, host.tools?.key?.()], () => [ear, host.tools?.list(app) || [], now.state === 'works' ? button('Pause', 'soft', async () => { await host.engine.pause(app); await read(); }, { sign: 'pause', 'aria-label': 'Pause' })
       : button(go, 'main', async () => { if (still) await host.engine.start(app); await app.run(app.data.customers.filter((one) => canWork(one) && !one.jobs.now)); }, { sign: 'play', 'aria-label': go })]);
   }
+  // From the website: what has to be done on a computer that is on and can not write, while no other one can. The window on a computer says it for its own (computer.js).
+  const stuck = () => { const all = host.here === 'web' && app.data?.computers || []; return all.some((one) => stands(one) === 'on') ? [] : all.filter((one) => stands(one) === 'needs').slice(0, 2).map((one) => [one.label + ' writes no CVs now. ' + one.stops.text.replace(/\.?$/, '.'), 'warn']); };
   function drawNotes() {
-    const said = host.notes?.() || [];
+    const said = [...host.notes?.() || [], ...stuck()];
     place(notes, said.map(([text, tone, ...acts]) => [text, tone, acts.map((act) => act.textContent)]), () => said.map(([text, tone, ...acts]) => el('div', { class: 'said ' + tone }, el('p', { text }), acts)));
   }
   function drawDock() {

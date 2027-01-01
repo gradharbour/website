@@ -55,6 +55,7 @@ CLAUDE = "https://downloads.claude.ai/claude-code-releases"              # only 
 ROOM = {"office": 2.5e9, "claude": 9e8, "chatgpt": 6e8}                  # bytes on the disk while it is loaded and unpacked
 AGAIN = (120, 600, 1800, 7200)   # seconds until it is tried again by itself: after the first time that it did not work, the second, ...
 FULL = 28                        # what the system says when the disk is full
+SLOW, AFTER = 1_000_000, 15      # an address that gives less than so many bytes a second, after so many seconds, is left for another one
 LOGIN = 600                      # seconds that somebody has for the page of a log-in
 LOG_IN = {"claude": ("auth", "login"), "chatgpt": ("login",)}
 LEARNING = {"claude": "https://claude.ai/settings/data-privacy-controls", "chatgpt": "https://chatgpt.com/#settings/DataControls"}
@@ -312,8 +313,13 @@ class Get:
             raise pc.Failed(f"{LABEL[what]} needs {want / 1e9:.1f} GB of room, and this disk has {free / 1e9:.1f} GB. Make some room, then it goes on by itself")
 
     def load(self, addresses, size, sha, name):
-        """One file, whole and checked. After a break it goes on where it was, from the other address when one does not answer."""
-        path, breaks, anew = self.home / name, 0, True
+        """One file, whole and checked. After a break it goes on where it was, from the other address when one does not answer or gives almost nothing."""
+        path, breaks, anew, slow = self.home / name, 0, True, {}
+
+        def best(n):
+            """The next address that is not known to be slow. When all of them are, this computer's own line is: the fastest of them."""
+            turn = n % len(addresses)
+            return next((x for x in addresses[turn:] + addresses[:turn] if x not in slow), None) or max(slow, key=slow.get)
         for n in range(200):
             here = path.stat().st_size if path.exists() else 0
             if here >= size:
@@ -325,24 +331,35 @@ class Get:
                 if not anew:
                     raise pc.Failed("What arrived is not what its maker published, so nobody opened it. It is tried again by itself")
                 anew, here = False, 0
-            address = addresses[n % len(addresses)]
+            address, start = best(n), here
             self.says(step="loads", done=here, size=size)
             try:
                 with web(address, here) as r, open(path, "ab") as f:
                     if here and r.status != 206:                 # this one does not know how to go on: from the start
                         f.truncate(0)
                         here = 0
-                    while here <= size and (got := r.read(1 << 18)):
+                    begun, first = time.monotonic(), here
+                    while here <= size and (got := r.read(1 << 16)):
                         f.write(got)
                         here, breaks = here + len(got), 0
                         self.look()
                         self.says(done=min(here, size))
-                if here < size:
-                    raise OSError("it broke off")
+                        if (passed := time.monotonic() - begun) > AFTER:
+                            speed, begun, first = (here - first) / passed, time.monotonic(), here
+                            if speed < SLOW and address not in slow and size - here > SLOW * AFTER:
+                                slow[address] = speed
+                                self.log(f"{name} from {address.split('/')[2]}: {speed / 1e6:.2f} MB a second")
+                                if best(n) != address:
+                                    break
+                    else:
+                        if here < size:
+                            raise OSError("it broke off")
             except (OSError, http.client.HTTPException) as e:
                 if getattr(e, "errno", None) == FULL:
                     raise
                 self.log(f"{name} from {address.split('/')[2]}: {type(e).__name__} {e}")
+                if slow and here == start:
+                    slow[address] = 0                            # a slow one that answers is better than one that gives nothing
                 breaks += 1
                 if breaks > 5:
                     break

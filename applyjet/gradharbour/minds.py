@@ -353,15 +353,15 @@ def models(kind, key=None, port=None):
     raise wrong
 
 
-def talk(computer, choice, d=None, stop=None):
-    """A conversation with the AI that is chosen (or with d, one that is being tried)."""
+def talk(computer, choice, d=None, stop=None, rules="PC"):
+    """A conversation with the AI that is chosen (or with d, one that is being tried). rules: as for Talk of pc.py."""
     d = d or choice.now()
     if d["kind"] == "claude":
         return None                                              # Talk of pc.py, as ever
     if d["kind"] == "chatgpt":
-        return ChatGPT(computer.work / "empty", stop or computer.look)
+        return ChatGPT(computer.work / "empty", stop or computer.look, rules=rules)
     base = bases(d["kind"], d.get("port"))[0][0]
-    return Mind(base, d["model"], choice.key(d["kind"]), (pc.CODE / "gradharbour/rules/PC.md").read_text(encoding="utf-8"), stop or computer.look)
+    return Mind(base, d["model"], choice.key(d["kind"]), (pc.CODE / f"gradharbour/rules/{rules}.md").read_text(encoding="utf-8"), stop or computer.look)
 
 
 def exam(proven):

@@ -90,8 +90,11 @@ const engine = {
       return { state: 'works', text: (name ? firstName(name) + ': ' : '') + doing(first) + (lines.length > 1 ? ', and ' + (lines.length - 1) + ' more' : '') };
     }
     if (fills) return { state: 'works', text: 'Fills in ' + (fills === 1 ? 'a form' : fills + ' forms') };
+    if (!now.practice && (!day || day.state === 'off')) return data.computers.some((one) => one.on && one.name !== now.name) ? null : { state: 'off', text: 'Stands still' };
+    // What stops the writing is said under the bar: a person does something (amber), or it is on its way.
+    const stops = here.strip();
+    if (stops) return stops[1] === 'warn' ? { state: 'needs', text: 'Needs you' } : { state: 'waits', text: 'Gets ready' };
     if (now.practice) return { state: 'waits', text: 'Ready' };
-    if (!day || day.state === 'off') return data.computers.some((one) => one.on && one.name !== now.name) ? null : { state: 'off', text: 'Stands still' };
     const next = data.computers.find((one) => one.name === now.name)?.next;
     return { state: 'waits', text: day.text || 'Ready' + (next ? ', next look ' + timeWords(next) : '') };
   },

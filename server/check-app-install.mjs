@@ -85,11 +85,12 @@ sys.exit(desk.main(True, False))
     await page.sees('.this-pc .note.good', 'Ready. It writes CVs and fills in forms.');
     await did({ what: 'login', kind: 'claude' }, { what: 'agree', kind: 'claude' });
     await page.click('dialog[open] [aria-label="Close"]');
-    await page.gone('.said', 'write CVs');
+    await page.gone('.said', 'write CVs'); await page.sees('.top .doing', 'Ready');
 
     // Nothing jumps while a bar moves, and it is the same bar from the first to the last byte.
     const places = () => page.run("JSON.stringify([...document.querySelectorAll('.this-pc .line')].map((one) => { const { top, height } = one.getBoundingClientRect(); return [Math.round(top), Math.round(height)]; }))"), loads = { claude: { is: 'waits' }, stops: 'LibreOffice and Claude are on their way' };
     await shown({ ...loads, office: { is: 'comes', step: 'loads', done: 9e6, size: 373121024 } });
+    await page.sees('.top .doing', 'Gets ready'); // nobody has to do anything
     await page.click('.said .btn', 'This computer'); await says('LibreOffice', 'Loads it: 9 of 373 MB'); await says('Claude', 'Comes next');
     await page.sees('.this-pc .note', 'No CVs yet: LibreOffice and Claude are on their way. Everything else works already.');
     const before = await places(); await page.run("globalThis.bar = document.querySelector('.this-pc .meter')");
@@ -126,7 +127,7 @@ sys.exit(desk.main(True, False))
     // What stops the writing stands above the pages, with the way to it.
     await page.click('dialog[open] [aria-label="Close"]');
     await shown({ ...base, welcome: false, stops: 'nobody is logged in to Claude' });
-    await page.sees('.said.warn', 'This computer can’t write CVs yet: nobody is logged in to Claude.');
+    await page.sees('.said.warn', 'This computer can’t write CVs yet: nobody is logged in to Claude.'); await page.sees('.top .doing', 'Needs you');
     await look(page, 'here-5-strip', ['computer', 'phone']);
     await page.click('.said .btn', 'This computer'); await page.sees('dialog[open] h2', 'This computer');
     assert.deepEqual([...page.problems, ...page.dialogs], []);
@@ -231,6 +232,17 @@ async function online() {
     await tell('login'); await tell('test'); put('UPDATE agent_keys SET last_seen_at = ?', iso(0)); await page.sees('.joins .note.good', 'Studio PC is added and works. You can close this window.');
     await page.quiet(); const asked = asks(page); await wait(5000); assert.equal(asks(page), asked, 'it is done, and nothing is asked any more');
     await close(page); await page.gone('.room .none', 'No computer yet'); assert.equal(await app.count(page, '.room .none .btn'), 0, 'the offer goes when a computer is on');
+    // On is not enough. Nobody is logged in to an AI there: the bar says whose turn it is and the line under it what to do, by themselves, and no press says that it starts now.
+    const stuck = (problem) => put('UPDATE agent_keys SET last_seen_at = ?, problem_json = ?', iso(0), problem && JSON.stringify({ text: null, until: null, at: iso(0), ...problem })), words = (css) => page.run(`[...document.querySelectorAll('${css}')].map((one) => one.innerText.trim()).filter(Boolean).join(' / ')`);
+    stuck(null); await app.again(page); await page.sees('.doing', 'Ready'); assert.equal(await words('.notes .said'), '');
+    stuck({ code: 'claude-signed-out', text: 'Nobody is logged in to Claude. In ApplyJet on that computer: More, This computer' });
+    await page.sees('.doing', 'Studio PC needs you'); await page.sees('.notes .said.warn', 'Studio PC writes no CVs now. Nobody is logged in to Claude. In ApplyJet on that computer: More, This computer.');
+    await look(page, 'online-8-needs');
+    await press(page, '.top .btn', 'Run now', 'Ordered. It waits until the computer can write.');
+    await page.goto('/staff/app#customers'); await page.sees('.line', 'Nobody is logged in to Claude'); assert.match(await words('.line .chip'), /Needs you/); assert.match(await words('.side .chip'), /Needs you/);
+    // An AI at its limit goes on by itself: nobody is called for.
+    stuck({ code: 'claude-limit', until: iso(0.05) }); await page.sees('.doing', 'Rests until '); assert.equal(await words('.notes .said'), ''); assert.match(await words('.line .chip'), /Rests/);
+    stuck(null); await page.sees('.doing', 'Ready'); assert.match(await words('.line .chip'), /\bOn\b/); await page.goto('/staff/app#rooms');
     put('UPDATE agent_keys SET last_seen_at = ?', iso(-3)); await app.again(page); await page.sees('.room .none', 'No computer is on');
     // A window that was closed asks nothing any more either.
     await more(page); await press(page, '.install .btn', 'Make the line'); await page.sees('.joins .note', 'Waiting'); await close(page); await page.quiet(); { const before = asks(page); await wait(5000); assert.equal(asks(page), before); }

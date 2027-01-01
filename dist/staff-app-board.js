@@ -1,5 +1,5 @@
 // The first page of the ApplyJet app: today from found to sent, every customer with the five services, the last two weeks and the computers. Everything on it can be pressed.
-import { ago, button, chip, dayWords, el, empty, face, icon, many, meter, place, plainText, sheet, timeWords, toggle } from '/staff-app-kit.js';
+import { ago, button, chip, dayWords, el, empty, face, icon, many, meter, place, plainText, sheet, STANDS, stands, timeWords, toggle } from '/staff-app-kit.js';
 
 // The five services, as the app calls them: [sign, over the column, in a tile on a phone, in full].
 export const SERVICES = { jobs: ['jobs', 'Jobs', 'Jobs', 'Applying for jobs'], cv: ['cv', 'CVs', 'CVs', 'Tailored CVs'], linkedin: ['linkedin', 'LinkedIn', 'LinkedIn', 'LinkedIn profile'], hr: ['hr', 'HR emails', 'Emails', 'Emails to HR'], people: ['people', 'Outreach', 'Outreach', 'LinkedIn outreach'] };
@@ -100,8 +100,8 @@ export function board(app) {
   }
   const WORKS = { auto: 'Works by itself', asked: 'Only when asked', paused: 'Paused' };
   function drawTools({ computers }) {
-    place(tools, computers.map((one) => [one.name, one.on, one.works, one.next, ago(one.seen || 0)]), () => [el('div', { class: 'card-head' }, el('h2', { class: 'grow', text: 'Computers' }), button('Add', 'link', () => app.operations('computers'), { 'aria-label': 'Add a computer' })),
-      computers.length ? computers.slice(0, 4).map((one) => el('div', { class: 'line' }, el('i', { class: 'pulse ' + (one.on ? (one.works === 'paused' ? 'warn' : 'good') : '') }), el('div', { class: 'grow' }, el('b', { text: one.label }), el('span', { class: 'small', text: one.on ? WORKS[one.works] + (one.works === 'auto' && one.next ? ', next look ' + timeWords(one.next) : '') : one.seen ? 'Last heard of ' + ago(one.seen) : 'Never heard of' })), chip(one.on ? 'On' : 'Off', one.on ? 'good' : '')))
+    place(tools, computers.map((one) => [one.name, one.on, one.works, one.stops, one.next, ago(one.seen || 0)]), () => [el('div', { class: 'card-head' }, el('h2', { class: 'grow', text: 'Computers' }), button('Add', 'link', () => app.operations('computers'), { 'aria-label': 'Add a computer' })),
+      computers.length ? computers.slice(0, 4).map((one) => el('div', { class: 'line' }, el('i', { class: 'pulse ' + STANDS[stands(one)][1] }), el('div', { class: 'grow' }, el('b', { text: one.label }), el('span', { class: 'small', text: one.on && one.stops ? one.stops.text : one.on ? WORKS[one.works] + (one.works === 'auto' && one.next ? ', next look ' + timeWords(one.next) : '') : one.seen ? 'Last heard of ' + ago(one.seen) : 'Never heard of' })), chip(...STANDS[stands(one)])))
         : empty('No computer yet', 'One computer of the team has to be on: it writes the CVs and fills in the forms.')]);
   }
   const draw = () => { const { data } = app; if (!data) return; drawFlow(data); drawRows(data); drawDays(data); drawTools(data); };

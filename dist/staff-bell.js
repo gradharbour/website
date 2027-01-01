@@ -2,7 +2,7 @@
 // lines, for every role. A press opens the list: first up to three lines that are counted at that moment and not stored (what is late or due, an
 // open alert), then the lines, the newest first, 20 at a time. A line opens its record and is read by that. Owners and admins write news here.
 // The number comes with the question of live.js that is asked anyway, so a page that only stands open costs nothing more.
-import { api } from '/portal-shared.js';
+import { api, goTo as go } from '/portal-shared.js';
 import { openSheet } from '/dash-detail.js';
 import { el, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { act, drop, labelled, miniForm, note, when } from '/staff-customer-kit.js';
@@ -22,7 +22,6 @@ let problem = '';
 let asking = false;
 let marking = 0; // how many "read" are on their way: until they are saved, the number of the page is newer than that of the server
 
-const go = (hash) => { if (location.hash === hash) window.dispatchEvent(new Event('hashchange')); else location.hash = hash; };
 // "10:24" today, "23 Dec, 10:24" before.
 const stamp = (at) => el('time', { datetime: at, title: when(at), text: shortWhen(at).includes(':') ? shortWhen(at) : shortWhen(at) + ', ' + timeOf(at) });
 

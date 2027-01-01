@@ -432,6 +432,7 @@ def proven(self, d):
         f.write(json.dumps(d) + "\\n")
     return {"answers": [{"id": q["id"], "answer": "Yes", "proof": "Built weekly reports in Python"} for q in d["questions"] if "Python" in q["question"]]}
 desk.Here.proven = proven
+desk.pilot.Pilot.steps = lambda self, *page: {"none": "Nobody is logged in to an AI here"}
 sys.exit(desk.main(False, False))
 `);
 const viewer = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + join(folder, 'viewer'), '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--window-size=900,900',

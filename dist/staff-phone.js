@@ -2,7 +2,7 @@
 // has to stand on the Home Screen first, Apple allows it only there), on Telegram and by email (server/telegram.mjs), and for the owner on WhatsApp. Each opens the form
 // live, after the log-in. For the live view on mobile data an owner puts in the key of Cloudflare's relay here too (server/window-link.mjs).
 // Every button says in words what it did, in the line or box where it stands (data-way). A way that is not set up yet has a button to where that is done.
-import { api } from '/portal-shared.js';
+import { api, goTo } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { act, el, fold, line, note } from '/staff-customer-kit.js';
 import { shortWhen } from '/staff-desk.js';
@@ -62,7 +62,7 @@ export function openAlerts() {
     return one;
   };
   const show = (name) => { const one = find(name); one.open = true; one.scrollIntoView({ block: 'start' }); one.querySelector('summary').focus({ preventScroll: true }); };
-  const go = (text, place) => act(text, () => { closeSheet(); location.hash = place; });
+  const go = (text, place) => act(text, () => { closeSheet(); goTo(place); });
   const test = (way, none) => press(async () => ((await api(PATH + '/test', { method: 'POST', data: { way } })).sent ? 'Sent. It comes in a moment.' : none));
   let link = null; // the address that connects Telegram, while it is good
 
@@ -135,13 +135,22 @@ export function openAlerts() {
       steps('Open dash.cloudflare.com, then Realtime, then TURN Server.', 'Create a TURN key with a name such as GradHarbour live view.', 'Copy its ID and its token in here. Cloudflare shows the token only once.'),
       oneTime([['ph-relay-id', 'ID of the TURN key'], ['ph-relay', 'Its token', 'password']], async (id, token) => { await api(RELAY, { method: 'PUT', data: { id, token } }); return 'The relay is set up. The live view now works on mobile data too.'; })]);
   }
+  // From a form to the alert and back to Submit, with a made-up employer. The form stands on a computer of this person: with none, or one that is off, that comes first.
+  function tryBox(computer) {
+    const place = (text) => el('div', { class: 'cd-actions' }, go(text, '#computers'));
+    if (!computer) return part('try', 'Try the whole way', 'needs a computer', [note('The forms stand on a computer of yours that has ApplyJet. You have none yet.'), place('Add a computer')]);
+    const { label, on, seenAt } = computer;
+    if (!on) return part('try', 'Try the whole way', 'your computer is off', [note(label + (seenAt ? ' was last on ' + shortWhen(seenAt) : ' was never on') + '. Switch it on: two minutes later it is here.'), place('See your computers')]);
+    return part('try', 'Try the whole way', 'three minutes', [note('With a made-up employer. Nothing is sent to anybody.'),
+      steps('On ' + label + ', in ApplyJet: press the three dots, then Open at Practice.', 'In Jobs found, at Larkspur Mills, press Write a CV. Then press Approve.', 'Within a minute the alert comes. Press its button, tap “I am a person” in the picture, then Submit application.')]);
+  }
   const aboutBox = (about) => el('fieldset', { class: 'ph-about', 'data-way': 'about' }, el('legend', { text: 'What you hear of' }), el('div', { class: 'fq-options' }, ABOUT.map(([state, words]) => el('label', {},
     el('input', { type: 'checkbox', name: 'about', value: state, checked: about[state], onchange: async ({ currentTarget: box }) => {
       where = 'about'; tell('');
       try { await api(PATH + '/about', { method: 'PUT', data: { about: state, on: box.checked } }); tell(box.closest('fieldset').querySelector(':checked') ? 'Saved.' : 'Saved. No alert comes now.'); } catch (error) { box.checked = !box.checked; tell(error.message, true); }
     } }), el('span', { text: words })))));
   async function draw() {
-    const [{ key, devices, mail, about, telegram, owner, whatsapp, relay }, here] = await Promise.all([api(PATH), mine().catch(() => null)]);
+    const [{ key, devices, mail, about, telegram, owner, whatsapp, relay, computer }, here] = await Promise.all([api(PATH), mine().catch(() => null)]);
     const on = here && devices.find((one) => one.endpoint === here.endpoint), others = devices.filter((one) => one !== on);
     if (telegram.name) link = null;
     let device, home = null;
@@ -161,7 +170,7 @@ export function openAlerts() {
         way('mail', line('Email', mail ? 'On, at most every ten minutes' : 'Off', mail ? act('Send a test', test('mail', 'The email was not accepted. Try again in a few minutes.')) : null,
           act(mail ? 'Turn off' : 'Turn on', press(() => api(PATH + '/mail', { method: 'PUT', data: { on: !mail } }), mail ? 'Emails are off.' : 'Emails are on.'), { 'aria-label': (mail ? 'Turn off' : 'Turn on') + ' emails' }))),
         owner ? way('whatsapp', whatsappLine(whatsapp)) : null),
-      ...(owner ? [botBox(telegram), whatsapp && !whatsapp.to ? numberBox() : '', relayBox(relay)] : []),
+      tryBox(computer), ...(owner ? [botBox(telegram), whatsapp && !whatsapp.to ? numberBox() : '', relayBox(relay)] : []),
       ...(others.length ? [part('others', 'Your other devices', String(others.length), [el('ul', { class: 'cd-cv-list' }, others.map((one) => line(one.label, 'Since ' + shortWhen(one.addedAt), act('Remove', press(() => api(PATH + '/' + one.id, { method: 'DELETE' }), 'Removed.'), { 'aria-label': 'Remove ' + one.label }))))])] : []));
   }
   openSheet({ title: 'Your alerts', body: box });

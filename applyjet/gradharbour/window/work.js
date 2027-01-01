@@ -3,9 +3,10 @@
 //
 // Every form has a window of its own, out of sight until somebody wants it. For one customer one form is filled in at a time, several customers go side by side. While a form
 // waits for a person the next one begins, as many as this computer has memory for, and whoever has the fewest open comes first: one customer's trouble never stops the others.
-// Log-ins, new accounts and codes on career pages are in enter.js, and only where an owner switched them on for the customer.
+// Log-ins, new accounts and codes on career pages are in enter.js, and only where an owner switched them on for the customer. A page that the filler does not know is in pilot.js.
 // What the program never does: solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor, press Submit.
 import { enter } from '/enter.js';
+import { pilot } from '/pilot.js';
 import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydeskFormBank, applydeskIsBoard, applydeskSubmitConfirmed, browserEval, browserPage, cdpClient, formForAi, formStranger } from '/engine.js';
 
 // ---------- The program behind the window ----------
@@ -86,6 +87,15 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
   const did = (job, text) => { job.steps.push({ at: new Date(), text }); changed(); };
   const forgetPage = (job) => { job.tab = null; job.session = null; };
 
+  // The CV or the letter of a role, as bytes.
+  async function paperOf(job, kind) {
+    const answer = await fetch('/file?' + new URLSearchParams({ person: job.person, role: job.role, kind })), name = kind === 'cv' ? 'The CV' : 'The cover letter';
+    // An error in words is no file: the employer would get it as the CV.
+    if (!answer.ok) throw new Error(name + ' did not arrive. ' + ((await answer.json().catch(() => null))?.error || 'Is this computer online?'));
+    const bytes = new Uint8Array(await answer.arrayBuffer());
+    if (!bytes.length || bytes.length > FILE_MOST) throw new Error(name + (bytes.length ? ' is too large for a form: ' + (bytes.length / 1e6).toFixed(1) + ' MB.' : ' is empty.') + ' Make a new one in Operations.');
+    return bytes;
+  }
   function browser(job) {
     const connect = async () => { const one = line(job.person); job.lines.add(one); one.addEventListener('close', () => job.lines.delete(one)); return one; };
     return applydeskBrowserProvider({
@@ -100,14 +110,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
         } finally { await cdp.close(); }
       },
       connect,
-    }, async ({ kind }) => {
-      const answer = await fetch('/file?' + new URLSearchParams({ person: job.person, role: job.role, kind })), name = kind === 'cv' ? 'The CV' : 'The cover letter';
-      // An error in words is no file: the employer would get it as the CV.
-      if (!answer.ok) throw new Error(name + ' did not arrive. ' + ((await answer.json().catch(() => null))?.error || 'Is this computer online?'));
-      const bytes = new Uint8Array(await answer.arrayBuffer());
-      if (!bytes.length || bytes.length > FILE_MOST) throw new Error(name + (bytes.length ? ' is too large for a form: ' + (bytes.length / 1e6).toFixed(1) + ' MB.' : ' is empty.') + ' Make a new one in Operations.');
-      return bytes;
-    }, FILE_MOST);
+    }, ({ kind }) => paperOf(job, kind), FILE_MOST);
   }
   // One order to the window of a form, outside of the form filler.
   async function inTab(job, work) {
@@ -184,14 +187,28 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
     stop();
     if (!job.session || !await there(job)) {
       forgetPage(job);
-      Object.assign(job, { began: new Date().toISOString(), entered: null });
+      Object.assign(job, { began: new Date().toISOString(), entered: null, pilot: null });
       job.session = (await filler.open({ url: job.url })).sessionId;
       did(job, 'Opened the page of ' + job.company);
     }
+    const given = () => ({ own: job.own, kept: new Map([...before, ...[...keptOf(job.person)].map(([key, one]) => [key, one.answer])]), company: job.company });
+    const typed = (key, field, value, by = 'details') => job.typed.set(key + '|' + field, { label: FIELDS[key] || field, value: String(value ?? ''), by: job.proofs.has(key) ? 'AI' : job.said.has(key) ? job.said.get(key) : by, proof: job.proofs.get(key) });
     // What enter.js needs to get into a form that stands behind a log-in. fields: the details that every form asks for. began: no code is older than that.
     const tools = { stop, fields, began: job.began, look: () => filler.look(job.session), page: (work) => inTab(job, work), send: (what, data) => ask(what, { person: job.person, role: job.role, ...data }), say: (text) => { if (!job.stopped) { job.note = text; changed(); } },
-      did: (text) => did(job, text), person: (reason, over, note) => person(job, filler, reason, { over, note }), again: () => filler.open({ url: job.url, sessionId: job.session }) };
-    for (let round = 0; round < 12; round++) {
+      did: (text) => did(job, text), person: (reason, over, note) => person(job, filler, reason, { over, note }), again: () => filler.open({ url: job.url, sessionId: job.session }),
+      // And pilot.js on a page that our filler does not know.
+      questions: (asks) => questions(job, asks), typed: (key, field, value) => typed(key, field, value, 'pilot'), open: (url) => filler.open({ url, sessionId: job.session }),
+      details: () => ({ fields, bank, ...given(), past: paper.past, files: { cv: paper.files.cv?.name, letter: paper.files.letter?.name }, letter: paper.letter }),
+      file: async (kind) => { const bytes = await paperOf(job, kind), { name: filename, type } = paper.files[kind]; let text = ''; for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return { kind, filename, type, base64: btoa(text) }; } };
+    let rounds = 12; // of our own filler. What the AI does in between is counted in pilot.js
+    // Before a person has to come, the AI of this computer tries. When it can not go on either, all is as it was, and the person reads what was tried.
+    const stuck = async (note, more) => {
+      const { on, asked, said } = await pilot(job, tools);
+      if (on) rounds++; else if (!asked) set(job, 'you', note, { ...more, help: more.help + (said ? ' ' + said : '') });
+      return Boolean(on);
+    };
+    for (;;) {
+      if (rounds-- <= 0 && !await stuck('Have a look at the page', { help: 'It asks the same thing again and again.', reason: 'look' })) return;
       stop();
       const page = await filler.look(job.session);
       if (applydeskIsBoard(null, page.url)) return set(job, 'you', YOU.board[0], { help: YOU.board[1], reason: 'board' });
@@ -202,9 +219,8 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       stop();
       job.note = 'Fills in the form'; changed();
       const kind = (name) => paper.files[name] && { kind: name, filename: paper.files[name].name, contentType: paper.files[name].type };
-      const done = await filler.fill(job.session, { fields, bank, cv: kind('cv'), letter: kind('letter'), coverLetter: paper.letter,
-        given: { own: job.own, kept: new Map([...before, ...[...keptOf(job.person)].map(([key, one]) => [key, one.answer])]), company: job.company } });
-      for (const one of done.typed) job.typed.set(one.key + '|' + one.field, { label: FIELDS[one.key] || one.field, value: String(one.value ?? ''), by: job.proofs.has(one.key) ? 'AI' : job.said.has(one.key) ? job.said.get(one.key) : 'details', proof: job.proofs.get(one.key) });
+      const done = await filler.fill(job.session, { fields, bank, cv: kind('cv'), letter: kind('letter'), coverLetter: paper.letter, given: given() });
+      for (const one of done.typed) typed(one.key, one.field, one.value);
       if (done.typed.length) did(job, 'Filled in ' + done.typed.length + (done.typed.length === 1 ? ' box' : ' boxes'));
       stop();
       // A page where somebody else is signed in fills in their address, name and phone by itself: that form is never sent.
@@ -213,17 +229,16 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       const after = await filler.look(job.session);
       if (applydeskCloudCheck(after)) continue;
       if (done.unanswered.length) { if (await questions(job, done.unanswered)) continue; return; }
-      if (done.byHand.length) return set(job, 'you', 'Only you can fill this in: ' + done.byHand.join('; '), { help: 'Do it on the page. Then press Go on.', reason: 'by-hand' });
+      if (done.byHand.length) { if (await stuck('Only you can fill this in: ' + done.byHand.join('; '), { help: 'Do it on the page. Then press Go on.', reason: 'by-hand' })) continue; return; }
       // Its own human check stands in the way to the next page. At the end it comes last, with Submit: a tick is good for about two minutes only.
       if (!after.atReview && after.human) { await person(job, filler, 'captcha', { own: true }); continue; }
       if (!after.atReview && !after.form && await enter(job, null, tools)) continue;
-      if (!after.atReview) return set(job, 'you', 'Have a look at the page', { help: job.why ? job.why + ' Then press Go on.' : 'Something on it is not as expected. Put it right there. Then press Go on.', reason: 'look' });
+      if (!after.atReview) { if (await stuck('Have a look at the page', { help: job.why ? job.why + ' Then press Go on.' : 'Something on it is not as expected. Put it right there. Then press Go on.', reason: 'look' })) continue; return; }
       job.print = await inPage(job, BROWSER_PRINT);
       did(job, 'Everything is filled in');
       if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'The tick is good for about two minutes, so read first.', reason: 'captcha' });
       return set(job, 'ready', 'Filled in. Read it, then press Submit yourself');
     }
-    set(job, 'you', 'Have a look at the page', { help: 'It asks the same thing again and again.', reason: 'look' });
   }
   // A step that is a person's. Nothing is typed or read out of a box meanwhile: only whether the page still asks for it. own: the form's own human check.
   // Until it is done the customer's next form goes on. over and note, from enter.js: what else ends it, and what to do in this case.

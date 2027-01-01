@@ -161,8 +161,8 @@ const seed = (person, tag) => {
     VALUES (?, ?, ?, 'IE', 'stamp-1g', ?, 'no_replies', 'application-support', 'new', 'fit-check', 72, ?, ?, 'v1', ?)`)
     .run(tag + '-lead', tag, tag.toLowerCase() + '@example.com', tag + ' Analyst', at(-60), at(-60), tag === 'Alice' ? '+353 87 111 1111' : '+353 87 222 2222');
   sql.prepare("INSERT INTO service_mail (id, candidate_id, kind, next_at, sent_at, attempts) VALUES (?, ?, 'welcome', ?, ?, 1)").run(tag + '-mail', person, at(-42), at(-42));
-  sql.prepare("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', '2026-12-01', '2027-03-01', 'owner@example.com', ?, 'owner@example.com', ?)")
-    .run(tag + '-svc', person, at(-41), at(-41));
+  sql.prepare("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)")
+    .run(tag + '-svc', person, at(-30 * 1440).slice(0, 10), at(60 * 1440).slice(0, 10), at(-41), at(-41));
 };
 seed(alice, 'Alice');
 seed(bob, 'Bob');

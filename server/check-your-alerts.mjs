@@ -106,7 +106,7 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
   if (width < 1000) {
     // An admin has the same ways, and nothing that only an owner sets up.
     const two = { who: 'admin', ...await open('admin', width, height) };
-    assert.deepEqual(await two.page.run("[...document.querySelectorAll('.ph [data-way]')].map((one) => one.dataset.way)"), ['about', 'device', 'telegram', 'mail']);
+    assert.deepEqual(await two.page.run("[...document.querySelectorAll('.ph [data-way]')].map((one) => one.dataset.way)"), ['about', 'device', 'telegram', 'mail', 'try']);
     await ways(two); await two.connect(); await two.press('telegram', 'Turn off', 'Alerts on Telegram are off.');
     assert.deepEqual(two.page.problems, []); await two.page.close();
   }
@@ -135,6 +135,16 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
   refuse = true; await press('whatsapp', 'Send a test', 'WhatsApp did not take it. Write a short message to the company number from your phone, then try again.'); refuse = false;
   await press('whatsapp', 'Turn off', 'Alerts on WhatsApp are off.'); assert.match(await page.run(`document.querySelector('${at('whatsapp')} .cd-ws-sub').textContent`), /It needs your own number\.$/);
   delete env.WHATSAPP_TOKEN; delete env.WHATSAPP_PHONE_NUMBER_ID;
+  // The whole way, tried by hand: each time the row says what comes next, and its button leads there.
+  const tried = async (now, words) => { await show(); await page.sees(at('try') + ' summary', now); await page.click('.ph summary', 'Try the whole way'); await page.sees(at('try'), words); await page.quiet(); assert.deepEqual(await page.run(faultsOf('.ph')), [], now); };
+  const leads = async (button) => { await page.click(at('try') + ' button', button); await page.gone('.ph'); await page.sees('#computers h2', 'Computers'); await page.until("!document.querySelector('.is-coming, .is-filling')", 'the page Team is there'); await page.quiet(); const [top, bar, end] = await page.run("(({ top }) => [Math.round(top), document.querySelector('.s-top').offsetHeight, Math.round(document.documentElement.scrollHeight - innerHeight - scrollY)])(document.querySelector('#computers').getBoundingClientRect())"); assert.ok(top >= bar && (top < bar + 24 || end < 2), `${button}: the computers stand at ${top} under a bar of ${bar}, and the page goes on for ${end}`); };
+  await hide(); await tried('needs a computer', 'You have none yet.'); await leads('Add a computer');
+  put(`INSERT INTO agent_keys (name, key_hash, created_by, created_at, holder, label, system) VALUES ('olga-desk', '${'a'.repeat(64)}', 'owner@example.com', '2026-07-01T10:00:00.000Z', 'owner@example.com', 'OLGA-DESK', 'windows')`);
+  await tried('your computer is off', 'OLGA-DESK was never on. Switch it on'); await hide();
+  put("UPDATE agent_keys SET last_seen_at = '2026-07-01T10:00:00.000Z' WHERE name = 'olga-desk'");
+  await tried('your computer is off', 'OLGA-DESK was last on '); await leads('See your computers');
+  put("UPDATE agent_keys SET last_seen_at = ? WHERE name = 'olga-desk'", new Date().toISOString());
+  await tried('three minutes', 'On OLGA-DESK, in ApplyJet: press the three dots, then Open at Practice.'); await picture('alerts-try');
   // How it looks with every box open, on every size people have, light and dark.
   await page.run("for (const one of document.querySelectorAll('.ph details')) one.open = true; 1");
   if (width < 1000) for (const [across, high] of [[320, 640], [390, 844], [844, 390], [820, 1180], [1366, 768]]) for (const [scheme, wide] of [['light', true], ['light', false], ['dark', false]]) {
@@ -143,6 +153,7 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
     await page.run(letters(wide)); await page.quiet(); assert.deepEqual(await page.run(faultsOf('.ph')), [], `${across}, ${scheme}${wide ? ', wide letters' : ''}`);
   }
   assert.deepEqual(page.problems.filter((one) => !/status of 422/.test(one)), [], 'no problem on the page: only the wrong token and the wrong number were refused'); assert.deepEqual(strangers, [], 'nothing went anywhere else');
+  put("DELETE FROM agent_keys WHERE name = 'olga-desk'");
   await page.close();
 }
 await browser.close();

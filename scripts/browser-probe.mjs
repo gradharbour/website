@@ -188,7 +188,9 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
       }
     }
     // A press that did not count, because the page moved in the same moment, is made again a moment later, as a person does it.
+    // What the page said about a press before this one is over: a check that pressed with the mouse itself left it there, and the press here was made twice.
     async function click(css, text) {
+      await run('globalThis.missed = false').catch(() => {});
       for (let tries = 1; ; tries += 1) {
         const { x, y } = await spotOf(css, text);
         const at = { x, y, button: 'left', clickCount: 1 };

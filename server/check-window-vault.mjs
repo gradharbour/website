@@ -172,6 +172,7 @@ import desk
 desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
 desk.pc.launch = lambda *words: None
 desk.Here.proven = lambda self, d: ""
+desk.pilot.Pilot.steps = lambda self, *page: {"none": "Nobody is logged in to an AI here"}
 desk.webbrowser.open = lambda url: True
 desk.LIGHT += ["--ignore-certificate-errors", "--host-resolver-rules=" + sys.argv[3]]
 sys.exit(desk.main(False, False))

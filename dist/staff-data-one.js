@@ -1,6 +1,6 @@
 // Operations > Database: one record, opened in the sheet at the side (docs/DATABASE-PAGE.md). First what its line knows, at once; then its facts, its text, the
 // messages under it and what hangs on it. From here it is changed, archived, deleted, put back, or opened where the work with it is done.
-import { api } from '/portal-shared.js';
+import { api, goTo } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { el, openCustomer, roleAddress, say, whatStays, whatsappLink, when } from '/staff-crm-kit.js';
 import { act, copyButton, facts, labelled, miniForm, note, outLink } from '/staff-customer-kit.js';
@@ -13,7 +13,7 @@ import { openWork } from '/staff-my-work.js';
 import { showViewFor } from '/staff-views.js';
 import { actsFor, chipsOf, churns, keyOf, recordRow, wordsOf } from '/staff-data-list.js';
 
-const page = (hash) => () => { location.hash = hash; };
+const page = (hash) => () => goTo(hash);
 const file = ({ id, customer, title }) => openLarge('/api/staff/candidates/' + encodeURIComponent(customer) + '/cv/' + encodeURIComponent(id), title);
 // Where the work with a record is done: [the words of the button, what it does, true: it opens over the record, which stays].
 const WHERE = {

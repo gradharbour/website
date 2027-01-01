@@ -14,8 +14,8 @@ body.staff-page .s-view.is-active {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 12px; align-items: start;
 }
 body.staff-page :is(#today, #pipeline, #control, #hiring-contacts).is-active { grid-template-columns: minmax(0, 1fr); }
-body.staff-page :is(.s-view, .d-card, .portal-panel) { scroll-margin-top: 84px; }
-@media (max-width: 1199px) { body.staff-page :is(.s-view, .d-card, .portal-panel) { scroll-margin-top: 128px; } }
+/* A part that a link goes to stands right under the top bar, without the end of the part before it. */
+html:has(> body.staff-page) { scroll-padding-top: calc(var(--s-top-h, 56px) + 12px); }
 
 /* ---------- Shell and top bar ---------- */
 /* Short views (Messages, Team) still fill the screen, so the page background never repeats in bands. */
