@@ -122,7 +122,14 @@ try {
   await page.run("document.getElementById('app-toast')?.remove(); 1"); await page.click('dialog[open] .advert'); await page.press('Enter');
   await page.sees('#app-toast', 'Approved. The form opens by itself on the computer.'); await page.quiet();
   assert.equal(inQueue(best).state, 'ready-to-apply');
-  await page.sees('dialog[open] h2', "Conor O'Brien"); await shut(page);
+  await page.sees('dialog[open] h2', "Conor O'Brien");
+  // Skip goes on through the list, by the button or the arrow, and never back to one that was skipped. At the end it says how many are still there, and the next reading begins with all of them.
+  const title = () => page.run("document.querySelector('dialog[open] h2').textContent"), many = Number(/(\d+) left/.exec(await page.text('dialog[open] footer'))[1]), heads = [await title()];
+  assert.ok(many > 3, 'enough CVs to skip: ' + many);
+  for (let n = many - 1; n; n -= 1) { if (n % 2) await page.press('ArrowRight'); else await page.click('dialog[open] footer .btn', 'Skip'); await page.sees('dialog[open] footer', n + ' left'); heads.push(await title()); }
+  assert.equal(new Set(heads).size, many, 'each one once: ' + heads.join(' | '));
+  await page.click('dialog[open] footer .btn', 'Skip'); await page.sees('#app-toast', `No more CVs. ${many} that you skipped are still here.`); await page.gone('dialog[open]');
+  await page.click('.turn .btn', 'Read it'); await page.sees('dialog[open] footer', many + ' left'); await shut(page);
   assert.equal(await turns(), first - 1);
   // Not this one: with a reason, which counts for the next jobs.
   const next = row("SELECT m.id FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id JOIN applydesk_queue q ON q.match_id = m.id WHERE v.ats_score = 93 AND m.candidate_id = 'conor' AND q.state = 'ready-to-decide'").id;

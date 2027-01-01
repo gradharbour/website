@@ -65,8 +65,15 @@ export function turn(app) {
       for (const tab of looks.children) tab.setAttribute('aria-selected', String(tab === event.currentTarget));
     }, text: what === 'cv' ? 'CV' : 'Advert' })));
     window.querySelector('header').after(el('div', { class: 'read-tabs only-narrow' }, looks, button('Change the CV', 'link', () => edit(one))));
-    const rest = () => list().filter((other) => other.kind === 'decide'), next = () => { const others = rest().filter((other) => other.id !== one.id); return others[0]; };
-    const go = (other, said = 'No more CVs to approve.') => { if (other) { one = other; open(); } else { window.close(); if (said) toast(said); } };
+    // Who skips a CV goes on through the list, and it comes again when somebody reads the next time.
+    const passed = new Set(), all = () => list().filter((other) => other.kind === 'decide'), rest = () => all().filter((other) => !passed.has(other.id)), next = () => rest().find((other) => other.id !== one.id);
+    const skip = () => { passed.add(one.id); go(next()); };
+    const go = (other, quiet = false) => {
+      if (other) { one = other; open(); return; }
+      const left = all().length;
+      window.close();
+      if (!quiet) toast(left ? `No more CVs. ${left} that you skipped ${left === 1 ? 'is' : 'are'} still here.` : 'No more CVs to approve.');
+    };
     async function open() {
       const mine = one, id = encodeURIComponent(one.id), file = app.file(`candidates/${encodeURIComponent(mine.customer)}/cv/${encodeURIComponent(mine.cv)}`);
       const real = (box) => import('/cv-pages.js').then(({ cvPages }) => { if (mine === one) return cvPages(file, box, 'The CV for ' + mine.company, { note: 'note' }); });
@@ -74,11 +81,11 @@ export function turn(app) {
       const formats = names && files !== undefined ? cvFormats({ names, files, place: paper, real, ask: () => app.api('GET', 'cvs/' + encodeURIComponent(mine.cv) + '/layout'), look: 'tabs', pressed: (byMouse) => { if (byMouse) window.focus({ preventScroll: true }); } }) : null;
       reading = { id: one.id, formats, window };
       title.replaceChildren(one.company + ', ' + one.role, ' ', el('span', { class: 'small', text: nameOf(one) }));
-      foot.replaceChildren(score(one.score, 'little'), el('span', { class: 'small grow', text: rest().length + ' left' }), button('Skip', 'link', () => go(next())), ...(list().some((other) => other.kind === 'decide' && other.id === one.id) ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
+      foot.replaceChildren(score(one.score, 'little'), el('span', { class: 'small grow', text: rest().length + ' left' }), button('Skip', 'link', skip), ...(list().some((other) => other.kind === 'decide' && other.id === one.id) ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
         button('Approve', 'main large', async () => {
           const other = next(), makes = formats?.chosen().makes, going = approve(mine);
           if (makes) going.catch((error) => toast(error.message, 'stop')); else await going; // the next one is read while the files of this one are made
-          go(other, makes ? '' : undefined);
+          go(other, makes);
         }, { sign: 'check', title: 'Enter' })] : []));
       window.focus({ preventScroll: true });
       words.replaceChildren(note('Loading the advert…')); paper.replaceChildren(); paper.scrollTop = words.scrollTop = 0;
@@ -96,7 +103,7 @@ export function turn(app) {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target.matches('input, textarea, select')) return;
       if (/^[1-4]$/.test(event.key)) { format(Number(event.key)); return; }
       if (event.target.matches('button, summary')) return;
-      if (event.key === 'Enter') foot.querySelector('.main')?.click(); else if (event.key === 'ArrowRight') go(next());
+      if (event.key === 'Enter') foot.querySelector('.main')?.click(); else if (event.key === 'ArrowRight') skip();
     });
     window.addEventListener('close', () => { if (reading?.window === window) reading = null; });
     open();
