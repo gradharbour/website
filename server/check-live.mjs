@@ -56,8 +56,8 @@ const sites = made.CONNECTION_SITES.map((site) => site.label).concat('Portal');
 const lines = (list) => list.map((words) => [words, false]);
 const VALUES = {
   'outreach.mjs what': [['Outreach round started', false], ['Outreach round stopped', false]],
-  'activity.mjs action': lines([...made.ACTIVITY_LABELS.map(([, label]) => label), 'Application service turned on', 'Application service paused', 'Application service stopped', 'Signed in', 'Signed out', 'POST /api/support/:id/replies',
-    'PUT /api/staff/candidates/x/services', 'PATCH /api/staff/x', 'DELETE /api/staff/x', 'POST /api/intro-call/manage']),
+  'activity.mjs action': lines([...made.ACTIVITY_LABELS.map(([, label]) => label), 'Application service turned on', 'Application service paused', 'Application service stopped', 'Signed in', 'Signed out',
+    'PUT /api/staff/candidates/x/services', 'PATCH /api/staff/x', 'DELETE /api/staff/x', 'POST /api/x']),
   "activity.mjs label || 'Email sent: ' + String(row.kind).replace(/-/g, ' ')": lines(['Weekly report sent', 'Monthly report sent', 'Service email sent', 'Application service email sent', 'Account set-up email sent', 'Email sent: welcome']),
   'staff.mjs action': [], // auditStaff itself
   'job-inbox.mjs action': [], // the log of mailboxStaffRoute: its calls are read below
@@ -272,7 +272,7 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   assert.deepEqual(await call('/api/changes', cara), { id: about }, 'also when many of them came since');
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
   const page = ['CV uploaded', 'Support reply sent', 'Job closed', 'Set the weekly goal to 20 applications', 'Removed the weekly goal', 'Employer update recorded: interview', 'Employer update: rejected', 'Tailored CV added', 'Weekly report sent',
-    'Gave Application Support access (bought 2026-12-01, expires 2027-01-01)', 'Updated CV Rewrite to delivered', 'Application service paused', 'Job mailbox disconnected', 'LinkedIn link saved', 'Customer set-up: form saved', 'POST /api/support/:id/replies',
+    'Gave Application Support access (bought 2026-12-01, expires 2027-01-01)', 'Updated CV Rewrite to delivered', 'Application service paused', 'Job mailbox disconnected', 'LinkedIn link saved', 'Customer set-up: form saved', 'Support message answered by the customer',
     'ApplyJet team declined a role', 'Asked the customer to update their details (2 items)', 'Email draft approved and sent: support-answer', 'Support mail receipt sent'];
   let last = about;
   for (const action of page) { log(action, { customer: 'cara', subject: 'cara' }); const { id } = await call('/api/changes', cara); assert.notEqual(id, last, action); last = id; }
