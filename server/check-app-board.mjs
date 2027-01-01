@@ -235,7 +235,7 @@ try {
   await shows(() => phone.until(`document.querySelector(${JSON.stringify(card('Aoife Byrne') + ' [role=switch]')}).getAttribute('aria-checked') === 'true'`, 'what the computer switched on shows on the phone', SOON));
   // Approved in Operations by somebody else: gone from "Your turn" here.
   const other = row("SELECT m.id, m.company FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id JOIN applydesk_queue q ON q.match_id = m.id WHERE v.ats_score = 90 AND m.candidate_id = 'conor' AND q.state = 'ready-to-decide'");
-  const before = await turns();
+  await page.quiet(); const before = await turns(); // the switch of Aoife, who has a CV to approve, is read to its end first
   await call(`/api/staff/apply-queue/${other.id}/decide`, { who: 'admin', data: { decision: 'approve' } });
   await shows(() => page.until(`Number(document.querySelector('[aria-label="Your turn"] .count')?.textContent || 0) === ${before - 1}`, 'what was approved in Operations', SOON));
   // What a computer does just now moves on the screen without all the numbers being read again.
@@ -243,7 +243,8 @@ try {
   put("UPDATE engine_runs SET state = 'working', step = 'write', done = 3, total = 5, beat_at = ? WHERE candidate_id = 'conor'", iso(0));
   const until = page.requests.length;
   await page.until("document.querySelector('.top .doing').textContent.includes('3 of 5')", 'the step of the computer', SOON);
-  assert.deepEqual([...new Set(page.requests.slice(until).map((one) => one.replace(/=.*/, '')))], ['GET /api/staff/app/pulse?since'], 'the small question alone');
+  const questions = [...new Set(page.requests.slice(until).map((one) => one.replace(/=.*/, '')))]; // the forms have a clock of their own, and it may strike now
+  assert.deepEqual(questions.filter((one) => one !== 'GET /api/staff/window'), ['GET /api/staff/app/pulse?since'], 'the small question alone');
   // Every place in Operations that the app leads to is there, and it is the right one.
   const ops = await browser.open('owner', '/staff#your-alerts', { width: 1536, height: 700 }); seen.push(ops);
   await ops.sees('dialog[open], .d-sheet', 'Your alerts'); await ops.quiet();

@@ -7,7 +7,7 @@
 // Owners and admins (staffNeed: 'ops'). What a press does goes to the addresses that Operations uses too: nothing is decided here.
 const APP_CUSTOMERS = 200, APP_TURN = 80, APP_DAYS = 14, APP_ROLES = 100;
 const APP_LISTS = {
-  written: 'v.created_at >= ?1', good: `v.created_at >= ?1 AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR}`,
+  written: `v.created_at >= ?1 AND ${cvWritten('v')}`, good: `v.created_at >= ?1 AND ${cvWritten('v')} AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR}`,
   decide: `q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')}`, fill: "q.state = 'ready-to-apply'", person: "q.state = 'needs-person'",
   sent: 'EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) = ?2)',
   cvs: "v.created_at >= date(?2, '-30 days') AND ?1 <> ''", // every version, of roles that are over as well
@@ -44,7 +44,7 @@ async function appBoard(env, user, past) {
         ${appSum("q.state = 'ready-to-apply'")} AS fill, ${appSum("q.state = 'needs-person'")} AS person FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
       WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person') AND ${APP_OPEN} GROUP BY q.candidate_id`)),
     all(stmt(db, `SELECT candidate_id AS id, ${appSum('created_at >= ?1')} AS today, ${appSum(`created_at >= ?1 AND ${cvAtsKind('v')} = 'ats-hound' AND ats_score >= ${AGENT_ATS_FLOOR}`)} AS good, ${appSum('created_at >= ?2')} AS week,
-        CAST(ROUND(AVG(CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN ats_score END)) AS INTEGER) AS score FROM application_cv_versions v WHERE created_at >= ?3 GROUP BY candidate_id`, from, week, past ? month : from)),
+        CAST(ROUND(AVG(CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN ats_score END)) AS INTEGER) AS score FROM application_cv_versions v WHERE created_at >= ?3 AND ${cvWritten('v')} GROUP BY candidate_id`, from, week, past ? month : from)),
     all(stmt(db, `SELECT m.candidate_id AS id, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS day, COUNT(*) AS n FROM applications a CROSS JOIN matches m ON m.id = a.match_id WHERE a.created_at >= ?1 GROUP BY 1, 2 HAVING day >= ?2`, before, first)),
     all(stmt(db, `SELECT candidate_id AS id, ${appSum('created_at >= ?1')} AS found, ${appSum("state <> 'suggested' AND updated_at >= ?1")} AS judged FROM job_fits WHERE updated_at >= ?1 GROUP BY +candidate_id`, from)), // "+": else the whole table is read, in the order of the customers
     all(stmt(db, APP_RUNS, engineLater(at, -ENGINE_SILENT_MINUTES))),
@@ -68,6 +68,7 @@ async function appBoard(env, user, past) {
   ]);
   const by = (list) => new Map(list.map((row) => [row.id, row])), people = rows.filter((row) => !row.deleting), known = new Set(people.map((row) => row.id));
   const [roleOf, cvOf, fitOf, runOf, reportOf, linkedinOf, mailOf, boxOf] = [roles, cvs, fits, runs, reports, linkedin, mails, boxes].map(by), forAll = engineShared(shared?.value), sending = outreachSettingsOf(outreach);
+  const formats = await cvFormatsShown(env.DB, forAll, people, turn); // of customers with more than one CV format (cv-formats.mjs)
   const sentOf = Map.groupBy(sent, (row) => row.id), orderOf = Map.groupBy(orders, (row) => row.id), monday = accessAddDays(day, -((new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7));
   const customers = people.map((row) => {
     const has = new Set((services.get(row.id) || []).map(({ service }) => service)), own = engineParse(row.settingsJson), mine = sentOf.get(row.id) || [], add = (test) => mine.filter(test).reduce((sum, one) => sum + one.n, 0);
@@ -78,13 +79,13 @@ async function appBoard(env, user, past) {
         goal: boardDayGoal({ live: true, running: row.running === 1, cap: row.dailyCap }, row.goal || 0, forAll, own).goalDay || row.dailyCap, sent: add((one) => one.day === day), week: past ? add((one) => one.day >= monday) : null,
         found: fitOf.get(row.id)?.found || 0, judged: fitOf.get(row.id)?.judged || 0, decide: role?.decide || 0, write: role?.write || 0, fill: role?.fill || 0, person: role?.person || 0,
         now: run ? { step: run.step, done: run.done, total: run.total, note: run.note, computer: run.computer, since: run.since } : null, asked: (orderOf.get(row.id) || []).some((order) => order.kind === 'run'), last: reportOf.get(row.id)?.at || null },
-      cv: { facts: row.facts, known: row.known === 1, today: cv?.today || 0, good: cv?.good || 0, week: past ? cv?.week || 0 : null, score: past ? cv?.score ?? null : null },
+      cv: { facts: row.facts, known: row.known === 1, today: cv?.today || 0, good: cv?.good || 0, week: past ? cv?.week || 0 : null, score: past ? cv?.score ?? null : null, formats: formats.names.get(row.id) },
       linkedin: linkedinOf.get(row.id)?.linkedin || { has: false }, people: linkedinOf.get(row.id)?.people || { has: false },
       hr: { has: hr, on: Boolean(waits?.on), why: !hr ? '' : waits ? (!waits.on ? 'Switched off' : waits.waits || (sending.on ? '' : OUTREACH_OFF)) : 'No job mailbox is connected', today: mail?.today || 0, week: mail?.week || 0, planned: mail?.planned || 0, answers: mail?.answers || 0 } };
   });
   const formOf = by(forms.filter((form) => form.id));
   const waiting = [
-    ...turn.filter((row) => known.has(row.customer)).map(({ low, ...row }) => { const form = formOf.get(row.id) || null; return { ...row, kind: row.state !== 'needs-person' ? 'decide' : form?.state === 'ask' ? 'ask' : 'person', form }; }),
+    ...turn.filter((row) => known.has(row.customer)).map(({ low, ...row }) => { const form = formOf.get(row.id) || null; return { ...row, look: formats.lookOf(row.cv), kind: row.state !== 'needs-person' ? 'decide' : form?.state === 'ask' ? 'ask' : 'person', form }; }),
     // A form on a computer that asks something, shows a human check, stopped, or stands filled in: its role itself waits for nothing.
     ...forms.filter((form) => APP_FORM_WAITS[form.state] && form.id && !turn.some((row) => row.id === form.id)).map((form) => ({ kind: APP_FORM_WAITS[form.state], id: form.id, reason: form.reason, note: form.note, at: form.at, form })),
     ...customers.filter((one) => one.cv.facts === 'check' && one.jobs.has).map((one) => ({ kind: 'facts', id: 'facts:' + one.id, customer: one.id })),
@@ -108,8 +109,8 @@ async function appList(env, url) {
   const all_ = ['sent', 'cvs', 'written', 'good'].includes(what), cv = ['written', 'good', 'cvs'].includes(what) ? 'JOIN application_cv_versions v ON v.match_id = m.id' : 'LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id';
   const rows = await all(stmt(env.DB, `SELECT m.id, m.candidate_id AS customer, COALESCE(${CUSTOMER_NAME}, c.email) AS name, m.company, m.role, q.state, v.id AS cv, v.ats_score AS score, v.created_at AS at FROM matches m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
     ${all_ ? 'LEFT JOIN' : 'JOIN'} applydesk_queue q ON q.match_id = m.id ${cv} WHERE ${APP_LISTS[what]} ${all_ ? '' : 'AND ' + APP_OPEN} AND (?1 <> '' AND ?2 <> '') AND (?3 = '' OR m.candidate_id = ?3) ORDER BY ${what === 'cvs' ? 'v.created_at DESC' : 'v.ats_score DESC'}, m.created_at DESC LIMIT ${APP_ROLES}`,
-  dublinMidnight(day), day, customer));
-  return json({ what, roles: rows });
+  dublinMidnight(day), day, customer)), { lookOf } = await cvFormatsListed(env.DB, rows);
+  return json({ what, roles: rows.map((row) => ({ ...row, look: lookOf(row.cv) })) });
 }
 
 async function appBoardRoute(request, env, url, user) {

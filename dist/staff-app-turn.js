@@ -1,5 +1,6 @@
 // "Your turn" in the ApplyJet app: everything that waits for a person, of every customer, one at a time. What was done goes away at once and the next one is there.
 import { ago, button, el, empty, face, field, firstName, icon, note, place, round, sheet, toast } from '/staff-app-kit.js';
+import { cvFormats } from '/staff-cv-formats.js';
 
 // kind: [sign, what it is, in the list]
 const KIND = { person: ['hand', 'A form needs you'], ask: ['hand', 'A form asks something'], submit: ['check', 'Read it and press Submit'], facts: ['cv', 'Facts to confirm'], answer: ['hr', 'An answer from HR'], decide: ['cv', 'A CV to approve'], linkedin: ['linkedin', 'LinkedIn profile'], people: ['people', 'LinkedIn outreach'] };
@@ -9,10 +10,12 @@ const WHY = { captcha: 'The page asks whether you are human.', 'sign-in': 'The p
 export const REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer', pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
 export const score = (value, look = '') => el('span', { class: 'score ' + look + (value < 85 ? ' low' : ''), vars: { part: value }, 'aria-label': 'Score ' + value + ' of 100', text: String(value) });
 const keyOf = (one) => one.kind + ':' + one.id;
+const AGAIN = 8000; // milliseconds until a PDF that found no printer is tried again
 
 export function turn(app) {
   const box = el('section', { class: 'card', 'aria-label': 'Your turn' }), node = el('div', { class: 'part', 'data-part': 'turn' }, box), done = new Map(); // done: what was pressed here, until the server has it too
   let at = 0, only = '', shows = '', whose = ''; // shows: the one that stands there, by its name. whose: the customer whose page was open then
+  let reading = null, line = Promise.resolve(), waiting = 0; // reading: the CV in the reader, and its formats
   const nameOf = (one) => app.customer(one.customer)?.name || '';
   // The customer whose page is open comes first.
   const list = () => (app.data?.turn || []).filter((one) => !done.has(keyOf(one))).sort((a, b) => (b.customer === app.shown) - (a.customer === app.shown) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (b.score || 0) - (a.score || 0));
@@ -20,12 +23,25 @@ export function turn(app) {
 
   // One thing is done: it goes at once. If that did not work it is back, and the message says why.
   async function finish(one, work, said) {
-    done.set(keyOf(one), Date.now()); draw(); app.badge();
-    try { const answer = await work(); toast(typeof said === 'function' ? said(answer) : said); } catch (error) { done.delete(keyOf(one)); draw(); app.badge(); throw error; }
+    done.set(keyOf(one), Infinity); draw(); app.badge();
+    try { const answer = await work(); done.set(keyOf(one), Date.now()); toast(typeof said === 'function' ? said(answer) : said); } catch (error) { done.delete(keyOf(one)); draw(); app.badge(); throw error; }
     app.changed();
   }
-  const approve = (one) => finish(one, () => app.api('POST', `apply-queue/${encodeURIComponent(one.id)}/decide`, { decision: 'approve' }),
-    () => (app.data.real.includes(one.customer) ? 'Approved. The form opens by itself on the computer.' : 'Approved. Real forms are still switched off for ' + firstName(nameOf(one)) + ': Jobs, "Fill in real forms".'));
+  // The files of a CV in another of its formats are made first, and that takes a moment: one after the other, and again when no printer was free. Closing the page meanwhile asks first.
+  function inLine(work) {
+    const mine = line.then(async () => { for (let left = 2; ; left -= 1) { try { return await work(); } catch (error) { if (error.code !== 'later' || !left) throw error; } await new Promise((go) => setTimeout(go, AGAIN)); } });
+    waiting += 1;
+    line = mine.catch(() => {}).then(() => { waiting -= 1; });
+    return mine;
+  }
+  addEventListener('beforeunload', (event) => { if (waiting) event.preventDefault(); });
+  // What is shown is what goes out: the version, and the format in which it is read just now (cvFormats). Without reading it the files go as they are.
+  function approve(one) {
+    const shown = reading?.id === one.id ? reading.formats?.chosen() : null;
+    const work = () => app.api('POST', `apply-queue/${encodeURIComponent(one.id)}/decide`, { decision: 'approve', ...(one.cv ? { cv: one.cv } : {}), ...shown?.sends });
+    if (shown?.makes) toast('The files are made in ' + shown.name + ' now. Then it is approved.');
+    return finish(one, shown?.makes ? () => inLine(work) : work, () => 'Approved' + (shown?.makes ? ' in ' + shown.name : '') + '. ' + (app.data.real.includes(one.customer) ? 'The form opens by itself on the computer.' : 'Real forms are still switched off for ' + firstName(nameOf(one)) + ': Jobs, "Fill in real forms".'));
+  }
   const decline = (one) => new Promise((resolve) => {
     let said = false;
     const window = sheet('Why not ' + one.company + '?', el('div', { class: 'acts' }, Object.entries(REASONS).map(([reason, text]) => button(text, 'soft', async () => {
@@ -38,27 +54,36 @@ export function turn(app) {
   });
 
   // ---------- Read a CV and its advert, side by side ----------
-  // Enter approves, the arrow goes on: one press is one CV, however long the key is held. On a phone one of the two at a time.
+  // Enter approves, the arrow goes on: one press is one CV, however long the key is held. On a phone one of the two at a time. A CV that waits stands there in each format of its customer: 1, 2 and 3 flip.
   function read(first) {
-    const paper = el('div', { class: 'paper here', 'data-show': 'cv' }), words = el('div', { class: 'words', 'data-show': 'advert' }), foot = el('footer'), window = sheet('', []);
+    const paper = el('div', { class: 'paper' }), pages = el('div', { class: 'pages here', 'data-show': 'cv' }, paper), words = el('div', { class: 'words', 'data-show': 'advert' }), foot = el('footer'), window = sheet('', []);
     const title = window.querySelector('h2'), body = window.querySelector('.body');
     let one = first;
-    window.classList.add('wide'); body.replaceChildren(paper, words); window.append(foot);
+    window.classList.add('wide'); body.replaceChildren(pages, words); window.append(foot);
     const looks = el('div', { class: 'tabs only-narrow' }, ['cv', 'advert'].map((what) => el('button', { type: 'button', 'aria-selected': String(what === 'cv'), on: (event) => {
       for (const part of body.children) part.classList.toggle('here', part.dataset.show === what);
       for (const tab of looks.children) tab.setAttribute('aria-selected', String(tab === event.currentTarget));
     }, text: what === 'cv' ? 'CV' : 'Advert' })));
     window.querySelector('header').after(looks);
     const rest = () => list().filter((other) => other.kind === 'decide'), next = () => { const others = rest().filter((other) => other.id !== one.id); return others[0]; };
-    const go = (other) => { if (other) { one = other; open(); } else { window.close(); toast('No more CVs to approve.'); } };
+    const go = (other, said = 'No more CVs to approve.') => { if (other) { one = other; open(); } else { window.close(); if (said) toast(said); } };
     async function open() {
-      const mine = one, id = encodeURIComponent(one.id);
+      const mine = one, id = encodeURIComponent(one.id), file = app.file(`candidates/${encodeURIComponent(mine.customer)}/cv/${encodeURIComponent(mine.cv)}`);
+      const real = (box) => import('/cv-pages.js').then(({ cvPages }) => { if (mine === one) return cvPages(file, box, 'The CV for ' + mine.company, { note: 'note' }); });
+      const names = app.customer(one.customer)?.cv?.formats, files = one.look ?? app.data.turn.find((each) => each.kind === 'decide' && each.cv === one.cv)?.look;
+      const formats = names && files !== undefined ? cvFormats({ names, files, place: paper, real, ask: () => app.api('GET', 'cvs/' + encodeURIComponent(mine.cv) + '/layout'), look: 'tabs', pressed: (byMouse) => { if (byMouse) window.focus({ preventScroll: true }); } }) : null;
+      reading = { id: one.id, formats, window };
       title.replaceChildren(one.company + ', ' + one.role, ' ', el('span', { class: 'small', text: nameOf(one) }));
       foot.replaceChildren(score(one.score, 'little'), el('span', { class: 'small grow', text: rest().length + ' left' }), button('Skip', 'link', () => go(next())), ...(list().some((other) => other.kind === 'decide' && other.id === one.id) ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
-        button('Approve', 'main large', async () => { const other = next(); await approve(mine); go(other); }, { sign: 'check', title: 'Enter' })] : []));
+        button('Approve', 'main large', async () => {
+          const other = next(), makes = formats?.chosen().makes, going = approve(mine);
+          if (makes) going.catch((error) => toast(error.message, 'stop')); else await going; // the next one is read while the files of this one are made
+          go(other, makes ? '' : undefined);
+        }, { sign: 'check', title: 'Enter' })] : []));
       window.focus({ preventScroll: true });
-      words.replaceChildren(note('Loading the advert…')); paper.scrollTop = words.scrollTop = 0;
-      import('/cv-pages.js').then(({ cvPages }) => { if (mine === one) return cvPages(app.file(`candidates/${encodeURIComponent(mine.customer)}/cv/${encodeURIComponent(mine.cv)}`), paper, 'The CV for ' + mine.company, { note: 'note' }); });
+      words.replaceChildren(note('Loading the advert…')); paper.replaceChildren(); paper.scrollTop = words.scrollTop = 0;
+      pages.replaceChildren(...(formats ? [formats.row] : []), paper);
+      if (formats) formats.begin(); else real(paper);
       const [cv, advert] = await Promise.allSettled([app.api('GET', 'cvs/' + encodeURIComponent(mine.cv)), app.api('GET', `roles/${id}/advert`)]);
       if (mine !== one || !window.open) return;
       const url = cv.value?.role.jobUrl, missing = cv.value?.score.missing || [], found = cv.value?.score.matched || [];
@@ -67,9 +92,18 @@ export function turn(app) {
         advert.value?.body ? el('div', { class: 'advert', text: advert.value.body }) : note(advert.reason?.message || 'The text of this advert was not kept.'));
     }
     window.tabIndex = -1; // the keys stay with this window after a click on the paper
-    window.addEventListener('keydown', (event) => { if (event.repeat || event.target.matches('button, input, textarea, select, summary')) return; if (event.key === 'Enter') foot.querySelector('.main')?.click(); else if (event.key === 'ArrowRight') go(next()); });
+    window.addEventListener('keydown', (event) => {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target.matches('input, textarea, select')) return;
+      if (/^[1-4]$/.test(event.key)) { format(Number(event.key)); return; }
+      if (event.target.matches('button, summary')) return;
+      if (event.key === 'Enter') foot.querySelector('.main')?.click(); else if (event.key === 'ArrowRight') go(next());
+    });
+    window.addEventListener('close', () => { if (reading?.window === window) reading = null; });
     open();
   }
+
+  // "Format 2", by a key or by voice: true when the CV in the reader stands there in it.
+  const format = (n) => reading?.formats?.number(n) ?? false;
 
   // ---------- What can be pressed, by kind ----------
   async function page(one) {
@@ -126,5 +160,5 @@ export function turn(app) {
       shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => to(index) }, each.kind === 'decide' ? score(each.score, 'little') : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
         el('span', { class: 'grow' }, el('b', { text: headOf(each) + (['decide', 'person', 'ask', 'submit'].includes(each.kind) ? ', ' + each.role : '') }), el('span', { class: 'small', text: nameOf(each) })), icon('next'))))) : null]);
   }
-  return { node, draw, count, read, decline, approve, paste, gone, answer };
+  return { node, draw, count, read, decline, approve, paste, gone, answer, format };
 }

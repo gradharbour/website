@@ -11,7 +11,7 @@
 //   apply   approved: its form waits for its turn or is being filled in                     you     a person is needed: a human check, a question, Submit, or a job site such as LinkedIn
 //   sent    today's applications
 // The doors: found -> cv is the setting "Jobs found" (gh.jobs), cv -> apply is "CV to form" (gh.pass). By itself goes only a CV of 85 or more on ATS Hound, of a customer who is
-// switched on, and only as many as the goal of the day still needs. Submit is always a person's. Every card carries the ids of its own customer, role and CV, read in one question.
+// switched on, and only as many as the goal of the day still needs. Of a customer with more than one CV format only number 1 goes (cv-formats.mjs). Submit is always a person's. Every card carries the ids of its own customer, role and CV, read in one question.
 const ROOM_NAMES = ['found', 'cv', 'apply', 'you', 'sent'], ROOM_CARDS = 40, ROOM_EACH = 8, ROOM_ONE = 80; // the most cards of a room, of each customer in it, and in the view of one customer
 const ROOM_READ = 12, ROOM_ROWS = 1200, ROOM_SUGGESTED = 5, ROOM_NEW_MINUTES = 5; // read for each customer and part; at the latest after so many minutes everything is read again
 const ROOM_BEST = 50, ROOM_PASS_MOST = 100, ROOM_GOALS = ENGINE_DAY_GOALS.filter((goal) => goal <= 20); // the door: the best CVs it looks at for each customer, and the most that go in one call
@@ -99,7 +99,7 @@ async function appRooms(env, url) {
   // Two questions about the roles just read: did Scrape Studio see the advert of a finished CV closed, and why has a role no CV yet. "2 are open at this employer" goes through all roles of a customer, so only when one is chosen.
   const good = mine.filter((row) => row.state === 'ready-to-decide' && row.good).map((row) => ({ matchId: row.id, jobUrl: row.url, openCheckedAt: row.openCheckedAt }));
   const none = words ? mine.filter((row) => row.state === 'ready-to-decide' && !row.cv).map((row) => ({ matchId: row.id, candidateId: row.customer, company: row.company })) : [];
-  const [over, left, full] = await Promise.all([queueAdvertsClosed(list, good), queueLeft(list, none), only ? employerFull(list, none) : new Map()]);
+  const [over, left, full, formats] = await Promise.all([queueAdvertsClosed(list, good), queueLeft(list, none), only ? employerFull(list, none) : new Map(), cvFormatsShown(env.DB, forAll, rows, mine)]);
 
   const runOf = new Map(news.runs.map((run) => [run.id, run])), formOf = new Map(news.forms.map((form) => [form.id, form])), asked = new Set(orders.map((order) => order.id)), told = new Map();
   const rooms = Object.fromEntries(ROOM_NAMES.map((room) => [room, { count: 0, cards: [] }]));
@@ -115,7 +115,7 @@ async function appRooms(env, url) {
     rooms[part].count -= 1;
     rooms[room].count += 1;
     put(room, kind, { ...row, at: form?.at || (room === 'cv' && cvAt) || row.at, ...(form ? { reason: form.reason, note: form.note } : {}) }, { matched: matched || 0, missing: short.length ? short.slice(0, 4) : undefined, lacks: short.length || undefined, hand: hand || undefined, url: link,
-      waits: kind === 'good' && waits ? waits : undefined, approved: state !== 'ready-to-decide' || undefined, asked: asked.has(row.id) || undefined,
+      look: formats.lookOf(row.cv), waits: kind === 'good' ? waits || (formats.held(row.customer, row.cv) ? 'format' : undefined) : undefined, approved: state !== 'ready-to-decide' || undefined, asked: asked.has(row.id) || undefined,
       ...(form ? { form: { form: form.form, agent: form.agent, state: form.state }, told: form.told || undefined } : {}), ...(kind === 'now' ? { now: { step: run.step, done: run.done, total: run.total, since: run.since } } : {}) });
   }
   for (const { job, url: advert, ...row } of suggested) if (known.has(row.customer)) { rooms.found.count += 1; put('found', 'suggested', { ...row, id: 'job:' + job + ':' + row.customer }, { job, url: advert }); }
@@ -149,22 +149,24 @@ async function roomsPass(env, at = now()) {
   const [people, ways, shared] = await Promise.all([list(`SELECT a.candidate_id AS id, a.running, a.daily_cap AS dailyCap, sp.weekly_goal AS goal, e.settings_json AS settingsJson FROM ${door}`, day), list(way(`SELECT a.candidate_id FROM ${door}`), day, from), engineSharedRow(db)]);
   const wayOf = new Map(ways.map((row) => [row.customer, row.n])), forAll = engineShared(shared?.value), goalOf = new Map(people.map((row) => [row.id, roomGoal(row, forAll)]).filter(([id, goal]) => goal > (wayOf.get(id) || 0)));
   if (!goalOf.size) return [];
+  // With more than one CV format only number 1 goes by itself. A CV in another one stays for a person, who reads it and takes the format they like.
+  const firsts = await cvFirstLooks(env.DB, forAll, people.filter((row) => goalOf.has(row.id))), open = JSON.stringify([...goalOf.keys()].map((id) => ({ id, look: firsts.get(id) })));
   // A role that somebody holds, that looks like a duplicate or that has a reason why a person is needed stays for a person. One on a job site goes last: there a person applies.
   const free = `q.state = 'ready-to-decide' AND m.decision = 'pending' AND ${ROOM_GOOD} AND ${roomWaits('?2')} IS NULL AND ${ROOM_OPEN}`;
-  const [best, may] = await Promise.all([list(`SELECT * FROM (SELECT q.match_id AS matchId, q.candidate_id AS customer, m.url AS jobUrl, o.updated_at AS openCheckedAt, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY ${ROOM_HAND}, v.ats_score DESC, q.state_at, q.match_id) AS n
-      FROM json_each(?1) w CROSS JOIN applydesk_queue q ON q.candidate_id = w.value JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
-      WHERE ${free}) WHERE n <= ${ROOM_BEST} ORDER BY n, customer`, JSON.stringify([...goalOf.keys()]), cutoff), applydeskEligibleFor(db, [...goalOf.keys()])]);
+  const [best, may] = await Promise.all([list(`SELECT * FROM (SELECT q.match_id AS matchId, q.candidate_id AS customer, v.id AS cv, m.url AS jobUrl, o.updated_at AS openCheckedAt, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY ${ROOM_HAND}, v.ats_score DESC, q.state_at, q.match_id) AS n
+      FROM json_each(?1) w CROSS JOIN applydesk_queue q ON q.candidate_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
+      WHERE ${free} AND (w.value ->> 'look' IS NULL OR ${cvLookSql('v')} IN ('', w.value ->> 'look'))) WHERE n <= ${ROOM_BEST} ORDER BY n, customer`, open, cutoff), applydeskEligibleFor(db, [...goalOf.keys()])]);
   if (!best.length) return [];
   const closed = await queueAdvertsClosed(list, best), asked = [];
-  for (const { matchId, customer } of best) {
+  for (const { matchId, customer, cv } of best) {
     const goal = goalOf.get(customer);
-    if (asked.length < ROOM_PASS_MOST && may.get(customer)?.ok && !closed.has(matchId) && asked.filter((one) => one.customer === customer).length + (wayOf.get(customer) || 0) < goal) asked.push({ id: matchId, customer, goal, track: trackingId(at) });
+    if (asked.length < ROOM_PASS_MOST && may.get(customer)?.ok && !closed.has(matchId) && asked.filter((one) => one.customer === customer).length + (wayOf.get(customer) || 0) < goal) asked.push({ id: matchId, customer, goal, cv: firsts.has(customer) ? cv : undefined, track: trackingId(at) }); // cv: the version that was looked at, when its format counts
   }
   if (!asked.length) return [];
   const roles = JSON.stringify(asked), system = applydeskSystem(), won = "m.decision = 'approved' AND m.decided_at = ?2";
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `UPDATE matches SET decision = 'approved', decided_at = ?4 WHERE decision = 'pending' AND closed_at IS NULL AND id IN (SELECT g.id FROM (SELECT q.match_id AS id, q.candidate_id AS customer, w.value ->> 'goal' AS goal, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY w.key) AS n
-        FROM json_each(?3) w CROSS JOIN applydesk_queue q ON q.match_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} WHERE ${free.replaceAll('?2', '?5')}) g
+        FROM json_each(?3) w CROSS JOIN applydesk_queue q ON q.match_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} WHERE ${free.replaceAll('?2', '?5')} AND v.id = COALESCE(w.value ->> 'cv', v.id)) g
       LEFT JOIN (${way("SELECT value ->> 'customer' FROM json_each(?3)")}) l ON l.customer = g.customer WHERE g.n + COALESCE(l.n, 0) <= g.goal) RETURNING id, candidate_id AS customer`, day, from, roles, at, cutoff),
     stmt(env.DB, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
       SELECT w.value ->> 'track', 'agent', ?3, ?4, 'ApplyJet team rule approved a role', q.candidate_id, ?2, q.candidate_id, json_object('role', q.match_id) FROM json_each(?1) w JOIN applydesk_queue q ON q.match_id = w.value ->> 'id' AND q.state = 'ready-to-decide' JOIN matches m ON m.id = q.match_id WHERE ${won}`, roles, at, system.id, system.email),

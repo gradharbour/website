@@ -25,24 +25,24 @@ const getApplication = (db, id) => stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APP
 
 const candidateExists = (db, id) => stmt(db, 'SELECT id FROM candidates WHERE id = ?', id).first();
 
+// What a decision writes, for one batch: the decision, its audit rows (only if the decision was won) and the queue row move together. An approval may come in with a new version (cvFormatApprove).
+const matchDecisionWrites = (db, { candidateId, matchId, decision, versionId, decidedBy, at }, audit = null) => [
+  stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
+    WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
+      AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
+    decision, at, matchId, candidateId, decision, versionId),
+  ...(audit ? audit(at) : []),
+  stmt(db, `UPDATE applydesk_queue SET state = CASE WHEN ?1 = 'declined' THEN 'closed' WHEN reason IS NOT NULL THEN 'needs-person' ELSE 'ready-to-apply' END,
+      decided_by = ?2, decided_at = ?3, state_at = ?3, updated_at = ?3
+    WHERE match_id = ?4 AND state = 'ready-to-decide'
+      AND EXISTS (SELECT 1 FROM matches WHERE id = ?4 AND decision = ?1 AND decided_at = ?3)`, decision, decidedBy, at, matchId),
+];
 // The one rule for approving or declining a role (the ApplyJet team, applydeskTeamDecide): the CV version must be the one
 // under review, the job must still be open, and only the first decision counts. won is false when the same decision
 // was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
 // audit: (at) -> the audit statements, each written only when the one before it was, and after them anything else to save with the decision.
 async function applyMatchDecision(db, candidateId, matchId, decision, versionId, decidedBy, audit = null) {
-  const at = now();
-  // One batch: the decision, its audit rows (only if the decision was won) and the queue row move together.
-  const [updated] = await batch(db, [
-    stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
-      WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
-        AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
-      decision, at, matchId, candidateId, decision, versionId),
-    ...(audit ? audit(at) : []),
-    stmt(db, `UPDATE applydesk_queue SET state = CASE WHEN ?1 = 'declined' THEN 'closed' WHEN reason IS NOT NULL THEN 'needs-person' ELSE 'ready-to-apply' END,
-        decided_by = ?2, decided_at = ?3, state_at = ?3, updated_at = ?3
-      WHERE match_id = ?4 AND state = 'ready-to-decide'
-        AND EXISTS (SELECT 1 FROM matches WHERE id = ?4 AND decision = ?1 AND decided_at = ?3)`, decision, decidedBy, at, matchId),
-  ]);
+  const [updated] = await batch(db, matchDecisionWrites(db, { candidateId, matchId, decision, versionId, decidedBy, at: now() }, audit));
   const match = updated.results?.[0];
   if (match) return { match, won: true };
 

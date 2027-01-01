@@ -112,6 +112,10 @@ try {
     await go_(page, '#hiring-contacts?answer=' + nora.id);
     await page.sees('.or-answer blockquote', 'could we talk on Tuesday');
     await page.click('.or-answer summary', 'Write an answer');
+    // News draw the list anew. What somebody opened stays open, also before the first letter is typed.
+    await page.run("window.card = document.querySelector('.or-answer'); dispatchEvent(new CustomEvent('gh:changed', { detail: { id: 1, all: true, changes: [], runs: [] } }))");
+    await page.until("!window.card.isConnected && document.querySelector('.or-answer')", 'the list drawn anew');
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.or-answer details')].map((fold) => fold.querySelector('summary').textContent + ' ' + fold.open)"), ['Our email false', 'Write an answer true'], 'what somebody opened stays open');
     await page.type('.or-answer textarea', 'Hello Nora,\n\nTuesday at 10 is good for me.');
     await fits(page, '#outreach-panel', phone);
     await picture(page, 'answer-' + size);
@@ -127,7 +131,8 @@ try {
     await call('/api/staff/outreach/stop-all', { method: 'POST', data: {} });
     await go_(page, '#hiring-contacts?answer=' + nora.id);
     await page.click('.or-answer button', 'Not now');
-    await page.until(`!document.querySelector('.or-answer .crm-chips')?.textContent.includes('Waits')`, 'the decision');
+    await page.sees('#outreach-panel [role=status]', 'Noted: Not now.');
+    assert.deepEqual(await page.run("[!!document.querySelector('.or-answer .crm-chips')?.textContent.includes('Waits'), !!document.querySelector('#outreach-bar .crm-col-count:not([hidden])')]"), [false, false], 'when it is said, the card and the number in the tabs have changed: nothing moves under the next press');
     assert.equal(one('SELECT answer FROM outreach_mails WHERE id = ?', nora.id).answer, 'notnow');
 
     // ---------- 4 By role: one email, by hand ----------

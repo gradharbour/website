@@ -162,7 +162,7 @@ export async function draw(app, one, box) {
     }
     const window = sheet(account ? 'Change ' + account.label : 'Add account', el('form', { class: 'keys-form', on: async () => {
       const career = of() === 'other', { account: now } = await app.api('PUT', path + 'portal-accounts', { ...(!career ? { site: of() } : account ? { host: account.host } : { page: page.value.trim() }), loginEmail: career ? email || '' : mail.value.trim(), password: input.value });
-      window.close(); changed(now); toast(now.label + ' is saved.');
+      input.value = ''; window.close(); changed(now); toast(now.label + ' is saved.'); // the closed window stands in the page a moment longer, the password does not
     } }, site && field('Site', site), pages, mails, el('div', { class: 'keys-pair' }, field(account ? 'New password' : 'Password', input), bareButton(input)), hint, el('div', { class: 'acts' }, el('button', { type: 'submit', class: 'btn main' }, 'Save'), button('Cancel', 'soft', () => window.close()))));
     window.classList.add('small-sheet'); fit();
     (account ? input : site).focus();

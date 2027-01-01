@@ -189,7 +189,7 @@ function answerCard(one, words) {
   const tell = async (button, data, done) => {
     if (!await once(button, note, () => api(BASE + '/answers/' + encodeURIComponent(one.id), { method: 'POST', data: { version: data.act === 'send' ? undefined : one.version, ...data } }))) return;
     if (data.act === 'send') reply.delete(key);
-    await answers(); load(); say(said.answers, done); said.answers.focus();
+    await Promise.all([answers(), load()]); say(said.answers, done); said.answers.focus();
   };
   const means = [['interested', 'Interested'], ['notnow', 'Not now'], ['somebody', 'Ask somebody else'], ['left', 'Has left']].filter(([value]) => value !== one.answer);
   const stop = (event, company) => window.confirm(company ? 'Never write to anybody at ' + one.company + ' again, for every customer?' : 'Never write to ' + one.email + ' again, for every customer?') && tell(event.currentTarget, { act: 'mean', answer: 'stop', company }, 'On the list of people we never write to.');

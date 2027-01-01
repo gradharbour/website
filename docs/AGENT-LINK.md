@@ -327,6 +327,12 @@ settings, over the values for everybody and under the customer's own, and `resum
 characters of short lines; the tool shows it to the writer after the prompt for the CV and before the locked rules (`truth.py`). With each new CV the site writes down which
 template and values were in force when it arrived.
 
+One customer can have up to three formats, in order, with a switch (Deepak, 31 December 2026; `server/cv-formats.mjs`): the settings `gh.formats`, `gh.format_2` and
+`gh.format_3`. Number 1 is `resume.template`. The tool hears nothing of it: it writes every CV in number 1. While that CV waits for a decision the browser draws the same words in the other formats.
+`POST /api/staff/apply-queue/:id/decide` takes `cv` (the version that was read), `format` and `mark` (the exact layout that was shown). When the files of that version have another look,
+the server makes a version in this one and approves it, both or nothing. `code: 'later'` in a refusal says that no PDF can be printed just now: the same press works a moment later. A format whose template
+is gone, or belongs to another customer, counts as not chosen.
+
 ## Prompts
 
 Five texts tell the AI how to work: reading an advert (`advert`), the CV (`cv`), the letter (`letter`), human wording (`words`) and answers in employers' forms (`form`,

@@ -1653,7 +1653,7 @@ What stands beside a CV that was written for a role: the cover letter as files, 
 
 ### cv_templates
 
-Our own looks for a CV. The looks that come with the site are not here. Which one a customer uses stands in their settings (engine_settings, resume.template).
+Our own looks for a CV. The looks that come with the site are not here. Which one a customer uses stands in their settings (engine_settings, resume.template; a second and a third format in gh.format_2 and gh.format_3).
 
 - One row: one look.
 - Personal data: some: only numbers or team addresses that lead to a person.

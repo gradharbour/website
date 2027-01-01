@@ -1,6 +1,6 @@
 // "Layout" of a tailored CV (dist/staff-cv-layout.js): the space around the page, font, sizes, colours and gaps, on the real pages. The words never change here. They come
 // from the database and not from the request, so nobody can put other words into a file this way.
-//   GET  /api/staff/cvs/:id/layout             the words of the CV, the layout it has, and the ones to begin with
+//   GET  /api/staff/cvs/:id/layout             the words of the CV, the layout it has, and the ones to begin with. formats: what it can be read and approved in, for a customer with more than one format (cv-formats.mjs)
 //   POST /api/staff/cvs/:id/files/word|pdf|html|tex   { layout }: the CV as a file in this layout. Nothing is kept
 //   POST /api/staff/cvs/:id/layout             { layout, takeBack? }: a new version with this layout, as Word and PDF, with the words, the score and the letter of the one before it
 // The lines and the measures are those of dist/staff-cv-draw.js, the files are written by cv-files.mjs. For owners and admins ('ops').
@@ -74,14 +74,16 @@ const cvLayoutKept = (layout, plain) => (layout ? layoutClean({ ...plain, ...lay
 
 async function cvLayoutView(env, id) {
   const { row, made, page, plain, paper, layout } = await cvLayoutPage(env, id);
-  const { one, list } = readTogether(env.DB);
-  const [templates, last] = await Promise.all([list(CV_TEMPLATES_OF, row.candidateId),
-    one("SELECT json_extract(v.made_json, '$.layout') AS layout FROM application_cv_versions v WHERE v.candidate_id = ?1 AND v.id <> ?2 AND json_extract(v.made_json, '$.layout') IS NOT NULL ORDER BY v.created_at DESC LIMIT 1", row.candidateId, id)]);
+  const db = gatherReads(env.DB), { one, list } = readTogether(db);
+  const [templates, last, formats] = await Promise.all([list(CV_TEMPLATES_OF, row.candidateId),
+    one("SELECT json_extract(v.made_json, '$.layout') AS layout FROM application_cv_versions v WHERE v.candidate_id = ?1 AND v.id <> ?2 AND json_extract(v.made_json, '$.layout') IS NOT NULL ORDER BY v.created_at DESC LIMIT 1", row.candidateId, id),
+    cvWaits({ ...row, newest: row.newest === row.id }) ? cvFormatsFor(db, row.candidateId, paper) : []]);
   const looks = [{ id: 'made', name: made?.template?.name ? 'Its template: ' + made.template.name : 'As it was made', layout: plain },
     { id: 'last', name: 'The last one used for this customer', layout: cvLayoutKept(jsonOr(last?.layout, null), plain) },
     ...Object.keys(CV_LOOKS).map((look) => ({ id: look, name: cvLookName(look), layout: layoutOf(cvTemplateFull({}, look), paper) })),
     ...templates.map(cvTemplateRow).filter((item) => !item.archivedAt).map((item) => ({ id: item.id, name: item.name, layout: layoutOf(cvTemplateFull(item.values), paper) }))].filter((item) => item.layout);
-  return json({ cv: { id: row.id, filename: row.filename }, customer: { id: row.candidateId, name: row.name }, page, layout, own: Boolean(made?.layout), looks, no: cvLayoutNo(row), takeBack: row.decision === 'approved', print: typeof env.BROWSER?.fetch === 'function' });
+  return json({ cv: { id: row.id, filename: row.filename }, customer: { id: row.candidateId, name: row.name }, page, layout, own: Boolean(made?.layout), looks, no: cvLayoutNo(row), takeBack: row.decision === 'approved', print: typeof env.BROWSER?.fetch === 'function',
+    ...(formats.length ? { formats: { files: cvMadeLook(made), list: formats.map(({ id: look, name, layout: drawn, mark }) => ({ id: look, name, layout: drawn, mark })) } } : {}) });
 }
 
 // ---------- The files ----------
@@ -117,14 +119,24 @@ async function cvLayoutDownload(request, env, url, user, id, kind) {
 // ---------- A new version ----------
 const cvPages = (pdf) => (new TextDecoder('latin1').decode(pdf).match(/\/Type ?\/Page\b(?!s)/g) || []).length;
 async function cvLayoutSave(request, env, url, user, id) {
-  const { data, layout } = await cvLayoutSent(request), { row, made, page, layout: before } = await cvLayoutPage(env, id), db = env.DB;
+  const { data, layout } = await cvLayoutSent(request), paged = await cvLayoutPage(env, id), { row, made, layout: before } = paged;
   if (data.takeBack !== undefined && typeof data.takeBack !== 'boolean') fail(422, 'Send takeBack as true or false.');
   const no = cvLayoutNo(row);
   if (no) fail(409, no);
   if (row.decision === 'approved' && !data.takeBack) fail(409, 'This role is approved. A new layout takes the approval back, and the team decides again.');
   if (CV_FIELDS.every(({ key }) => layout[key] === before[key])) fail(422, 'The CV has this layout already.');
-  if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
+  const { from, ...kept } = made || { by: 'tool' }; // from: it was one format of a version before it (cv-formats.mjs), and this one is no format any more
+  const { cv, pages } = await cvLayoutKeep(env, url, user, paged, layout, { ...kept, layout });
+  return json({ cv: { id: cv.id, filename: cv.filename }, pages }, 201);
+}
 
+// The settings that say how a finished CV looks, the paper among them: another format replaces these and nothing else (cv-formats.mjs).
+const cvLookSetting = ({ key, group }) => group === 'look' || key === 'resume.page';
+// The CV in another layout as its newest version: Word and PDF, with the words, the score and the letter of the one before it. paged: that one, as cvLayoutPage reads it. made: what is written down about its look.
+// pending and more: with the approval in the same step (cvFormatApprove, cv-formats.mjs).
+async function cvLayoutKeep(env, url, user, { row, page }, layout, made, { pending = false, more = () => [] } = {}) {
+  const db = env.DB, id = row.id;
+  if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
   const word = await cvLayoutFile(env, url, 'word', page, layout), pdf = await cvLayoutFile(env, url, 'pdf', page, layout);
   await refuseTraces(word, DOCX_TYPE, page.name);
   await refuseTraces(pdf, PDF_TYPE, page.name);
@@ -141,17 +153,18 @@ async function cvLayoutSave(request, env, url, user, id) {
   try {
     await env.BUCKET.put(cvDocxKey(cv.id), word, { httpMetadata: { contentType: DOCX_TYPE } });
     for (const [kind, body] of letters) if (body) await env.BUCKET.put(letterKey(cv.id, kind), body, { httpMetadata: { contentType: LETTER_TYPES[kind] } });
-    await keepTailoredCv(env, user, { id: row.matchId, candidateId: row.candidateId }, { data: pdf, cv, sha256: hash, clean: true, from: id, made: JSON.stringify({ ...(made || { by: 'tool' }), layout }),
+    await keepTailoredCv(env, user, { id: row.matchId, candidateId: row.candidateId }, { data: pdf, cv, sha256: hash, clean: true, from: id, pending, made: JSON.stringify(made),
       proof: { atsScore: row.score ?? undefined, atsKind: row.scoreKind, atsDetail: detail && JSON.stringify(detail), atsMissing: row.missing },
       more: (fresh, at) => [
         stmt(db, 'UPDATE application_cv_versions SET docx_key = ?2, docx_filename = ?3, docx_bytes = ?4, docx_sha256 = ?5, cover_letter_text = (SELECT cover_letter_text FROM application_cv_versions WHERE id = ?6) WHERE id = ?1', fresh, cvDocxKey(fresh), wordName, word.byteLength, wordHash, id),
         stmt(db, `INSERT INTO cv_papers (version_id, candidate_id, ${papers}, updated_at) SELECT ?1, candidate_id, ${papers}, ?3 FROM cv_papers WHERE version_id = ?2 AND ${here}`, fresh, id, at),
+        ...more(fresh, at),
       ] });
   } catch (error) {
     for (const key of [cvDocxKey(cv.id), ...letterKeys(cv.id)]) await env.BUCKET.delete(key).catch(() => {});
     throw error;
   }
-  return json({ cv: { id: cv.id, filename: cv.filename }, pages: cvPages(pdf) }, 201);
+  return { cv, pages: cvPages(pdf) };
 }
 
 // null: not one of these addresses. part: what stands behind the id of the CV (cvPanelRoute).

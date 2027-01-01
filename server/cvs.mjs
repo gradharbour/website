@@ -258,7 +258,8 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
 
 // Keeps a new version of the CV of a role, and brings the role back to the team's decision. The caller looked whether it may come and what is in the file.
 // from: the version it was made from, which must still be the newest one. more(id, at): what is written with it in the same step (cv-layout.mjs).
-async function keepTailoredCv(env, user, match, { data, cv, sha256, clean, proof = {}, made, from = null, more = () => [] }) {
+// pending: only while the role waits for the team's decision, which then comes with it (cv-formats.mjs).
+async function keepTailoredCv(env, user, match, { data, cv, sha256, clean, proof = {}, made, from = null, pending = false, more = () => [] }) {
   const db = env.DB, matchId = match.id;
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
@@ -267,7 +268,8 @@ async function keepTailoredCv(env, user, match, { data, cv, sha256, clean, proof
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
         ats_kind, ats_detail_json, ats_missing_json, run_id, order_id, made_json)
       SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) AND review_cv_id IS COALESCE(?, review_cv_id) RETURNING id`,
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) AND review_cv_id IS COALESCE(?, review_cv_id)
+        ${pending ? "AND decision = 'pending' AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'ready-to-decide')" : ''} RETURNING id`,
       cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, proof.atsScore === undefined ? null : proof.atsKind ?? null,
       proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, made, matchId, matchId, from),
     auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),

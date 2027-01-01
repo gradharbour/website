@@ -7,7 +7,8 @@
 //     goal in candidate_search_preferences.
 //   - A default of null means "the look decides": the tool's look (resume.template) brings its own font, spacing and headings, and
 //     naming one here would undo the look. Such a setting is left out of the finished list until somebody chooses.
-//   - resume.template is one of the tool's looks or a template of ours (cv-templates.mjs). The tool gets the values of ours, never its id.
+//   - resume.template is one of the tool's looks or a template of ours (cv-templates.mjs). The tool gets the values of ours, never its id. The same choices are in the places 2 and 3 of
+//     "More than one CV format" (CV_PLACES, cv-formats.mjs).
 //   - gh.style, how a CV is written, stands only in a template of ours (home 'cv_templates'): it comes from a CV that somebody likes, together with its look.
 //   - A saved value that is no longer one of the choices counts as not saved.
 // Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'order' all of the
@@ -40,6 +41,7 @@ const ENGINE_SECTIONS = [engineSection('summary', 'Summary', ['Professional Summ
 const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + word + '-{company}-{role}', 'Company-Role'], ['-' + word + '-{company}-{date}', 'Company-Date'], ['-' + word + '-{company}-{role}-{date}', 'Company-Role-Date']]
   .map(([pattern, words]) => ({ value: '{name}' + pattern, label: 'Name-' + word + '-' + words }));
 
+const CV_LOOK_CHOICES = [{ value: 'gradharbour', label: 'GradHarbour' }, { value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }];
 const ENGINE_DAY_GOALS = [...Array.from({ length: 20 }, (_, index) => index + 1), 25, 30, 40, 50];
 const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'look', label: 'Look' }, { id: 'sections', label: 'Sections' },
   { id: 'letter', label: 'Letter' }, { id: 'more', label: 'Files' }, { id: 'team', label: 'Defaults' }];
@@ -80,7 +82,11 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 90, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
-  engineOwn('cv', 'resume.template', 'Template', 'choice', 'gradharbour', { choices: [{ value: 'gradharbour', label: 'GradHarbour' }, { value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }], by: 'both' }),
+  engineOwn('cv', 'resume.template', 'Template', 'choice', 'gradharbour', { choices: CV_LOOK_CHOICES, by: 'both' }),
+  // "for a single customer i can have multiple resume format and this option can turned off and on" (Deepak, 31 December 2026): cv-formats.mjs.
+  engineOwn('cv', 'gh.formats', 'More than one CV format', 'switch', false, { by: 'server', hint: 'On: a CV that waits can be read in up to three formats, and Approve takes the one that is shown. The template is number 1, and only that one goes by itself.' }),
+  engineOwn('cv', 'gh.format_2', 'CV format 2', 'choice', 'none', { choices: [{ value: 'none', label: 'None' }, ...CV_LOOK_CHOICES], by: 'server' }),
+  engineOwn('cv', 'gh.format_3', 'CV format 3', 'choice', 'none', { choices: [{ value: 'none', label: 'None' }, ...CV_LOOK_CHOICES], by: 'server' }),
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
@@ -126,6 +132,7 @@ const CV_LOOKS = {
   recruiter: cvLook('Arial', [21, 9, 10.5, 10, 10.5, 9.5], [1.4, 1.6], 'normal', 'left', true, true, '157C8E', 'company', '6B21C0'),
 };
 const ENGINE_BY_KEY = new Map(ENGINE_CATALOGUE.map((entry) => [entry.key, entry]));
+const CV_PLACES = ['resume.template', 'gh.format_2', 'gh.format_3']; // the formats of a customer in their order: number 1 is the template itself (cv-formats.mjs)
 const engineCustomerKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'engine_settings');
 const ENGINE_SETTABLE = ENGINE_CATALOGUE.filter((entry) => entry.home !== 'cv_templates'); // what the pages of the settings show
 const engineTeamKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'crm_settings.engine');
@@ -135,7 +142,7 @@ const engineHour = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 // The value as it is stored, or undefined when it is not one of this setting's.
 function engineValue(entry, value) {
   if (entry.kind === 'switch') return typeof value === 'boolean' ? value : undefined;
-  if (entry.key === 'resume.template' && typeof value === 'string' && CV_TEMPLATE_ID.test(value)) return value; // that it is there and theirs: engineApply
+  if (CV_PLACES.includes(entry.key) && typeof value === 'string' && CV_TEMPLATE_ID.test(value)) return value; // that it is there and theirs: engineApply
   if (entry.kind === 'choice') return entry.choices?.some((choice) => choice.value === value) ? value : undefined;
   if (entry.kind === 'number') return Number.isInteger(value) && value >= entry.min && value <= entry.max ? value : undefined;
   if (entry.kind === 'text') {
@@ -199,6 +206,7 @@ function engineMerge(shared, own, templates = []) {
     if (value !== null) merged[entry.key] = value;
   }
   merged['resume.template'] = template ? 'classic' : id;
+  for (const key of CV_PLACES.slice(1)) if (!ENGINE_BY_KEY.get(key).choices.some((choice) => choice.value === merged[key])) merged[key] = 'none'; // the other formats are drawn by GradHarbour: the tool never gets the id of a template of ours
   if (template?.values['gh.style']) merged['gh.style'] = template.values['gh.style'];
   merged['resume.limits.aim'] = Math.max(merged['resume.limits.aim'], merged['resume.limits.ats']);
   return merged;

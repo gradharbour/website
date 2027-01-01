@@ -1,6 +1,7 @@
 // Operations > Jobs found: a job in words and as a row, the same in the search, among the suggestions of a customer and where it is opened.
 import { asGroups, asList, canSpeak, tongueName } from '/staff-jobs-search.js';
 import { chip, dublinDay, el, realName } from '/staff-crm-kit.js';
+import { farOff } from '/portal-shared.js';
 
 export const LEVELS = { intern: 'Internship', graduate: 'Graduate', junior: 'Junior', mid: 'Mid level', senior: 'Senior', lead: 'Lead', head: 'Head or director' };
 export const WAYS = { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' };
@@ -20,8 +21,8 @@ export const firstName = (name) => realName(name).split(/\s+/)[0];
 export const listOf = (name) => (firstName(name) ? firstName(name) + '’s list' : 'their list');
 
 // ---------- Days ----------
-// "12 Nov", and the year when it is another one.
-export const onDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(day.slice(0, 4) === dublinDay().slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'UTC' });
+// "12 Nov", and the year when it is half a year away or more.
+export const onDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(farOff(day) ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 // "today", "yesterday", "5 days ago", then the date.
 export function ago(day) {
   const days = Math.round((Date.parse(dublinDay()) - Date.parse(day)) / 86400000);

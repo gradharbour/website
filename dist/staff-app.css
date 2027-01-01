@@ -470,6 +470,27 @@ dialog.wide > footer .grow { min-width: max-content; }
 dialog.wide > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 16px calc(11px + env(safe-area-inset-bottom)); border-top: 1px solid var(--hair); background: var(--bar); }
 dialog.wide .paper { overflow-y: auto; overscroll-behavior: contain; padding: 14px; background: var(--bg); display: grid; gap: 12px; align-content: start; }
 dialog.wide .paper canvas { width: 100%; height: auto; border-radius: 6px; background: #fff; box-shadow: 0 1px 5px rgb(0 0 0 / .16); }
+/* "CV formats" in the tab CV: a picture of the first page, the choice, and its place in the order. */
+.look { flex: none; display: block; width: 46px; border-radius: 4px; }
+span.look { aspect-ratio: 210 / 297; border: 1px dashed var(--soft); opacity: .5; }
+.format .small { display: block; margin-bottom: 3px; }
+.format select.pick { width: 100%; }
+.format select.pick:disabled { opacity: .5; }
+.moves { flex: none; display: flex; gap: 6px; }
+.moves .up .icon { transform: rotate(180deg); }
+.look-large { width: min(100%, 640px); margin: 0 auto; }
+@media (max-width: 420px) { .moves { flex-direction: column; gap: 4px; } }
+/* The formats of a CV that waits (staff-cv-formats.js): their row stays over the pages, whichever is shown and however far one reads. */
+dialog.wide:focus-visible { outline: 0; } /* the keys belong to the whole window, so no ring says more */
+dialog.wide .pages { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+dialog.wide .pages > .paper { flex: 1; min-height: 0; }
+.cvf-row { flex: none; margin: 10px 14px 0; }
+.cvf-row button { flex: 1 1 auto; min-width: 0; }
+.cvf-row b { font-variant-numeric: tabular-nums; }
+.cvf-row span { overflow: hidden; text-overflow: ellipsis; }
+.cvf-pages { display: grid; gap: 12px; --sheet-gap: 12px; }
+.cvf-pages[hidden] { display: none; }
+.cvf-said { color: var(--soft); font-size: 14px; }
 dialog.wide .words { overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px; border-left: 1px solid var(--hair); display: grid; gap: 12px; align-content: start; }
 .advert { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
 .only-narrow { display: none; }

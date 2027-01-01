@@ -122,8 +122,8 @@ try {
   assert.equal(await count(page, '#hr-answers .hr-said'), 5);
   await look(page, 'answers');
   // Somebody else was faster: it is said, the page reads again, and the next press counts.
-  put('UPDATE outreach_mails SET updated_at = ? WHERE id = ?', iso(-0.001), 'o-conor-2');
-  await press(page, '[aria-label="Answered: Brindlewick"]', undefined, 'This answer has changed. Look at it again.');
+  browser.hush('owner', true); put('UPDATE outreach_mails SET updated_at = ? WHERE id = ?', iso(-0.001), 'o-conor-2');
+  await press(page, '[aria-label="Answered: Brindlewick"]', undefined, 'This answer has changed. Look at it again.'); browser.hush('owner');
   assert.equal(mail('o-conor-2').answered_by, null);
   await press(page, '[aria-label="Answered: Brindlewick"]', undefined, 'Noted as answered.');
   assert.equal(mail('o-conor-2').answered_by, OWNER);
@@ -217,8 +217,8 @@ try {
   assert.deepEqual([mail(nora.id).state, mail(nora.id).why], ['stopped', 'Left out']);
   assert.equal(await count(page, ROUND + ' .mail'), 3);
   // Somebody else changes an email while this page is open: nothing starts that nobody here has looked at.
-  put("UPDATE outreach_mails SET subject = 'Another subject', updated_at = ? WHERE id = ?", iso(0), inbox.id);
-  await press(page, ROUND + ' button', 'Start 3 emails', 'Look at it again.');
+  browser.hush('owner', true); put("UPDATE outreach_mails SET subject = 'Another subject', updated_at = ? WHERE id = ?", iso(0), inbox.id);
+  await press(page, ROUND + ' button', 'Start 3 emails', 'Look at it again.'); browser.hush('owner');
   assert.ok(draft());
   await page.sees(ROUND, 'Another subject');
   await press(page, ROUND + ' button', 'Start 3 emails', 'Started. They leave one by one, on working days from 9:00 to 16:30.');

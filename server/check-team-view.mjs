@@ -277,9 +277,9 @@ try {
   await olga.sees(option, 'Ben');
   await olga.click(option, 'Ben');
   await olga.sees(option, 'These 3 roles');
-  sql.exec("UPDATE applydesk_queue SET assignee_email = 'olga@example.com' WHERE candidate_id = 'ada'");
+  browser.hush('olga', true); sql.exec("UPDATE applydesk_queue SET assignee_email = 'olga@example.com' WHERE candidate_id = 'ada'");
   await olga.click(option, 'These 3 roles');
-  await olga.sees('.wk-toast', 'Nothing was changed.');
+  await olga.sees('.wk-toast', 'Nothing was changed.'); browser.hush('olga');
   await olga.sees(card('olga', 'ada'));
   assert.match(who('ada'), /a-1 olga/);
   sql.exec("UPDATE applydesk_queue SET assignee_email = NULL WHERE candidate_id = 'ada'");

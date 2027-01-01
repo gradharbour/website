@@ -66,11 +66,11 @@ LIGHT = ["--no-startup-window", "--disable-extensions", "--disable-component-ext
 
 
 class Busy(Exception):
-    """A sentence for the person at the window. status: what GradHarbour answered with."""
+    """A sentence for the person at the window. status: what GradHarbour answered with, code: its word for what the page can do about it."""
 
-    def __init__(self, words, status=409):
+    def __init__(self, words, status=409, code=None):
         super().__init__(words)
-        self.status = status
+        self.status, self.code = status, code
 
 
 def find_chrome():
@@ -132,9 +132,11 @@ class Here(pc.Computer):
         """To GradHarbour with this computer's key. When it says no, in its own words."""
         if not self.state.get("name") or not self.state.get("url"):
             raise Busy("This computer is not connected to GradHarbour. Add it in Operations, Team, Computers.")
-        status, said = self.http(method, path, body, self.read_key(self.key_file()), raw)
+        # A yes to a CV in another of its formats makes the PDF first, and there a browser may have to wait for its turn. Everything else answers in a moment.
+        slow = re.search(r"/(?:decide|files/\w+)$", path)
+        status, said = self.http(method, path, body, self.read_key(self.key_file()), raw, timeout=100 if slow else 30)
         if status >= 400:
-            raise Busy("This computer is not on GradHarbour's list any more." if status == 401 else str((said or {}).get("error") or f"GradHarbour refused it ({status}).")[:300], status)
+            raise Busy("This computer is not on GradHarbour's list any more." if status == 401 else str((said or {}).get("error") or f"GradHarbour refused it ({status}).")[:300], status, (said or {}).get("code"))
         return said
 
     def env(self):
@@ -945,7 +947,7 @@ class Desk:
                     d = json.loads(self.body())
                     return self.say(desk.do(self.path[1:], d if isinstance(d, dict) else {}))
                 except (Busy, pc.Away) as e:
-                    return self.say({"error": str(e)}, getattr(e, "status", 503))
+                    return self.say({"error": str(e), **({"code": e.code} if getattr(e, "code", None) else {})}, getattr(e, "status", 503))
                 except (OSError, ValueError, StopIteration):
                     return self.say({"error": "That did not work. Try again."}, 409)
 

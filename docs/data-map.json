@@ -1444,7 +1444,7 @@
     },
     "cv_templates": {
       "group": "files",
-      "about": "Our own looks for a CV. The looks that come with the site are not here. Which one a customer uses stands in their settings (engine_settings, resume.template).",
+      "about": "Our own looks for a CV. The looks that come with the site are not here. Which one a customer uses stands in their settings (engine_settings, resume.template; a second and a third format in gh.format_2 and gh.format_3).",
       "row": "one look",
       "personal": "some",
       "kept": "Until an owner or admin deletes it, which only works while nobody uses it.",

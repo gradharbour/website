@@ -1,6 +1,7 @@
 // The CVs of one customer in the ApplyJet app: the facts they are written from, which a person confirms once, and every CV with its score.
-import { ago, button, chip, el, empty, field, firstName, fold, line, many, note, place, sheet, toast, when } from '/staff-app-kit.js';
+import { ago, button, chip, el, empty, field, firstName, fold, line, many, note, place, round, select, sheet, toast, toggle, when } from '/staff-app-kit.js';
 import { score } from '/staff-app-turn.js';
+import { formatChoice } from '/staff-cv-formats.js';
 
 const known = new Map(); // customer -> { key, facts, cvs, chosen }
 // The words go on a line of their own under the skills, where the CV may use them. A text without that part gets one.
@@ -15,16 +16,38 @@ export function withWords(text, words) {
 // The facts as a person reads them: headings, jobs, points.
 const paper = (text) => text.split('\n').filter((one) => one.trim()).map((one) => (/^##\s/.test(one) ? el('h3', { text: one.replace(/^#+\s*/, '') }) : /^#/.test(one) ? el('b', { text: one.replace(/^#+\s*/, '') }) : el('p', { class: /^\s*[-*]/.test(one) ? 'point' : null, text: one.replace(/^\s*[-*]\s*/, '') })));
 
+// "CV formats": the switch, and under it up to three looks in their order (server/cv-formats.mjs), each with a picture of the first page of this customer's newest CV.
+const PLACE = ['1. Goes out by itself', '2. Second choice', '3. Third choice'];
+function formatsCard(choice, { firstPage }) {
+  const { page } = choice.model, last = choice.places.length - 1;
+  const large = (look) => sheet(look.name, el('div', { class: 'look-large' }, firstPage(page, look.layout)), page ? null : note('The words on this page are made up.')).classList.add('tall-sheet');
+  const row = (at) => {
+    const look = choice.look(choice.places[at]), offers = choice.offers(at), number = at + 1;
+    const pick = select({ ...(at ? { '': 'None' } : {}), ...Object.fromEntries(offers.map((one) => [one.id, one.name + (one.taken ? ' (number ' + one.taken + ')' : '')])) }, look?.id ?? '', (id) => choice.pick(at, id), { class: 'pick', disabled: at > last + 1, 'aria-label': 'Format ' + number });
+    for (const option of pick.options) option.disabled = offers.some((one) => one.id === option.value && one.taken);
+    return el('div', { class: 'line format', 'data-place': number }, look ? el('button', { type: 'button', class: 'look', 'aria-label': 'See format ' + number + ' large', title: 'See it large', on: () => large(look) }, firstPage(page, look.layout)) : el('span', { class: 'look' }),
+      el('label', { class: 'grow' }, el('span', { class: 'small', text: PLACE[at] }), pick), el('div', { class: 'moves' }, round('down', 'Move format ' + number + ' up', () => choice.move(at, -1), { class: 'btn round soft up', disabled: !at || !look }), round('down', 'Move format ' + number + ' down', () => choice.move(at, 1), { disabled: !look || at === last })));
+  };
+  return [el('div', { class: 'card-head' }, el('h2', { text: 'CV formats' }), el('span', { class: 'small grow', text: choice.on ? '' : choice.look(choice.places[0]).name }), el('span', { class: 'small', text: 'More than one CV format' }), toggle('More than one CV format', choice.on, (on) => choice.turn(on))), choice.on ? PLACE.map((_, at) => row(at)) : null];
+}
+
 export async function draw(app, one, box) {
   const id = encodeURIComponent(one.id), first = firstName(one.name), mine = known.get(one.id) || { chosen: new Set() };
   known.set(one.id, mine);
-  if (!box.children.length) box.append(el('div', { class: 'stage two' }, el('section', { class: 'card', id: 'facts' }), el('div', { class: 'tab' }, el('section', { class: 'card', id: 'asked', hidden: true }), el('section', { class: 'card', id: 'cvs' }))));
-  const [factsBox, askedBox, cvsBox] = ['facts', 'asked', 'cvs'].map((name) => box.querySelector('#' + name)), key = JSON.stringify([one.cv, one.jobs.last, app.presses]);
+  if (!box.children.length) box.append(el('div', { class: 'stage two' }, el('section', { class: 'card', id: 'facts' }), el('div', { class: 'tab' }, el('section', { class: 'card', id: 'asked', hidden: true }), el('section', { class: 'card', id: 'formats', hidden: true }), el('section', { class: 'card', id: 'cvs' }))));
+  const [factsBox, askedBox, formatsBox, cvsBox] = ['facts', 'asked', 'formats', 'cvs'].map((name) => box.querySelector('#' + name)), key = JSON.stringify([one.cv, one.jobs.last, app.presses]);
+  mine.again = () => draw(app, one, box);
   if (key !== mine.key) {
-    const [facts, cvs] = await Promise.all([app.api('GET', `candidates/${id}/facts`), app.api('GET', 'app/list?what=cvs&customer=' + id)]);
-    Object.assign(mine, { key, facts, cvs: cvs.roles });
+    const readFormats = () => app.api('GET', `candidates/${id}/formats`);
+    // Without the formats the rest of the page is there all the same: practice has none.
+    const [facts, cvs, formats] = await Promise.all([app.api('GET', `candidates/${id}/facts`), app.api('GET', 'app/list?what=cvs&customer=' + id), Promise.all([readFormats(), import('/staff-cv-pages.js')]).catch(() => null)]);
+    Object.assign(mine, { key, facts, cvs: cvs.roles, pages: formats?.[1] ?? mine.pages });
+    if (formats && mine.choice) mine.choice.fresh(formats[0]);
+    else if (formats) mine.choice = formatChoice(formats[0], { read: readFormats, save: async (data) => { const model = await app.api('PUT', `candidates/${id}/formats`, data); app.changed(); return model; }, changed: (error) => { if (error) toast(error.message, 'stop'); mine.again(); } });
   }
   if (!box.isConnected) return;
+  formatsBox.hidden = !mine.choice;
+  if (mine.choice) place(formatsBox, [mine.choice.on, mine.choice.places, mine.choice.model.looks, mine.choice.model.cv], () => formatsCard(mine.choice, mine.pages));
   const { facts } = mine, { state, version, open = [], asked = [], draft, confirmed } = facts, check = state === 'check', text = (check ? draft : confirmed)?.text || '';
   const save = async (words, confirm, said) => {
     const { goesOn } = await app.api('PUT', `candidates/${id}/facts`, { version, text: words, ...(confirm ? { confirm: true } : {}) });

@@ -492,10 +492,10 @@ try {
   }
   // Somebody looks at a form from another device: whoever sits here can end it.
   await page.click('.notes button' + named('End the live look of Olga Owner')); assert.equal(await page.run('globalThis.ended'), true);
-  // The page comes beside the app in the very moment in which somebody presses an answer. The app gets another shape then, but not under the finger: the press counts.
+  // The page comes beside the app in the very moment in which somebody presses an answer. The app gets another shape then, but not under the finger: the press counts. (First the answer is brought to its place, a hand needs longer than that: what came under the mouse a moment ago is not pressed.)
   await forms(`const show = applyjet.desk.show; applyjet.desk.show = (job) => new Promise((done) => { globalThis.comes = async () => { applyjet.desk.show = show; done(await show(job)); }; }); applyjet.open(job(${q(asks)}));`);
   await page.sees('.form-asks label.pick', 'Less than 1 month'); await page.sees('.form-say', 'A picture of the page stands below.'); await wait(400);
-  const pick = "[...document.querySelectorAll('.form-asks label.pick')].find((one) => one.textContent.trim() === 'Less than 1 month')", aim = await page.run(`(() => { ${pick}.scrollIntoView({ block: 'center' }); const { left, top, height } = ${pick}.getBoundingClientRect(); return { x: left + 24, y: top + height / 2 }; })()`), mouse = (type) => page.ask('Input.dispatchMouseEvent', { type, ...aim, button: 'left', clickCount: 1 });
+  const pick = "[...document.querySelectorAll('.form-asks label.pick')].find((one) => one.textContent.trim() === 'Less than 1 month')", aim = await page.run(`(async () => { ${pick}.scrollIntoView({ block: 'center' }); await new Promise((done) => setTimeout(done, 400)); const { left, top, height } = ${pick}.getBoundingClientRect(); return { x: left + 24, y: top + height / 2 }; })()`), mouse = (type) => page.ask('Input.dispatchMouseEvent', { type, ...aim, button: 'left', clickCount: 1 });
   await page.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', ...aim }); await mouse('mousePressed'); await page.run('comes()'); await wait(250); await mouse('mouseReleased');
   await page.sees('.form-say', 'The page stands beside this window.'); assert.equal(await page.run(`${pick}.querySelector('input').checked`), true, 'an answer that was pressed while the page came beside the app');
   await answer(await job(asks)); await becomes(asks, 'ready'); await back();

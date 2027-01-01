@@ -4,7 +4,7 @@
 // Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" window, saved views, inline edits, bulk
 // changes, an undo toast for every change, filters kept in the address, a refresh when something changed (live.js) and a CSV export.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
-import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
+import { api, byId, dateLabel, farOff, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerChanged, customerDashboard, dayLabel, daysAhead, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { inUse, whenFree } from '/staff-desk.js';
@@ -63,8 +63,8 @@ const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id:
 const quiet = (text) => el('p', { class: 'd-sub s-quiet', text });
 const fmtTime = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 const isoDay = (offset = 0) => shiftDay(dublinDay(), offset);
-// "12 Dec", and the year only when it is another one.
-const shortDay = (day) => dateLabel(day).replace(' ' + dublinDay().slice(0, 4), '');
+// "12 Dec", and the year only when it is half a year away or more.
+const shortDay = (day) => (farOff(day) ? dateLabel(day) : dateLabel(day).replace(/ \d{4}$/, ''));
 const ago = (value) => {
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60000);
   if (!Number.isFinite(minutes)) return '';
