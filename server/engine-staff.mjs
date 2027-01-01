@@ -490,8 +490,9 @@ async function engineFactsSave(request, env, user, id) {
     ...(data.confirm ? engineFactsGoOn(db, id, user, at, waited) : []),
   ]);
   if (!saved.results?.length) return stale();
-  // goesOn: a computer was asked to go on with this customer.
-  return json({ ...(await engineFactsPage(env, id)).view, ...(waited ? { goesOn: Boolean(await stmt(db, "SELECT 1 AS yes FROM engine_orders WHERE candidate_id = ? AND kind = 'run' AND state IN ('waiting', 'taken')", id).first()) } : {}) });
+  // cvsWrong: how many waiting CVs say something else about the jobs now (cvFactsMark). goesOn: a computer was asked to go on with this customer.
+  const cvsWrong = data.confirm ? await cvFactsMark(db, id) : undefined;
+  return json({ ...(await engineFactsPage(env, id)).view, cvsWrong, ...(waited ? { goesOn: Boolean(await stmt(db, "SELECT 1 AS yes FROM engine_orders WHERE candidate_id = ? AND kind = 'run' AND state IN ('waiting', 'taken')", id).first()) } : {}) });
 }
 
 // ---------- Orders ----------

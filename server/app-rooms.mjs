@@ -11,7 +11,7 @@
 //   apply   approved: its form waits for its turn or is being filled in                     you     a person is needed: a human check, a question, Submit, or a job site such as LinkedIn
 //   sent    today's applications
 // The doors: found -> cv is the setting "Jobs found" (gh.jobs), cv -> apply is "CV to form" (gh.pass). By itself goes only a CV of 85 or more on ATS Hound, of a customer who is
-// switched on, and only as many as the goal of the day still needs. Of a customer with more than one CV format only number 1 goes (cv-formats.mjs). Submit is always a person's. Every card carries the ids of its own customer, role and CV, read in one question.
+// switched on, whose jobs are those of the confirmed facts, and only as many as the goal of the day still needs. Of a customer with more than one CV format only number 1 goes (cv-formats.mjs). Submit is always a person's. Every card carries the ids of its own customer, role and CV, read in one question.
 const ROOM_NAMES = ['found', 'cv', 'apply', 'you', 'sent'], ROOM_CARDS = 40, ROOM_EACH = 8, ROOM_ONE = 80; // the most cards of a room, of each customer in it, and in the view of one customer
 const ROOM_READ = 12, ROOM_ROWS = 1200, ROOM_SUGGESTED = 5, ROOM_NEW_MINUTES = 5; // read for each customer and part; at the latest after so many minutes everything is read again
 const ROOM_BEST = 50, ROOM_PASS_MOST = 100, ROOM_GOALS = ENGINE_DAY_GOALS.filter((goal) => goal <= 20); // the door: the best CVs it looks at for each customer, and the most that go in one call
@@ -21,12 +21,15 @@ const ROOM_PEOPLE = `SELECT s.candidate_id FROM customer_services s WHERE s.serv
   AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = s.candidate_id)`;
 const ROOM_OPEN = `${APP_OPEN} AND m.decision <> 'declined' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id)`;
 const ROOM_CV = 'application_cv_versions v ON v.id = m.review_cv_id AND v.candidate_id = q.candidate_id AND v.match_id = q.match_id'; // its own CV, never one of another role or customer
-const ROOM_GOOD = `COALESCE(${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR}, 0)`;
+const ROOM_GOOD = `COALESCE(${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR} AND v.facts_wrong IS NULL, 0)`;
 const ROOM_HAND = `(COALESCE(q.route, '') = 'job-board' OR ${BOARD_LINKS})`; // a person applies there
 const roomForm = (when) => `EXISTS (SELECT 1 FROM window_forms w WHERE w.match_id = q.match_id AND w.practice = 0 AND ${when})`;
 const ROOM_STOPPED = roomForm("w.state IN ('paused', 'stop', 'sent')"); // as in WINDOW_GO (window-link.mjs): such a form does not begin again by itself
-// Why a good CV does not go by itself: somebody has the role in hand, it needs a person, or it looks like a role we had before. cutoff: a take older than this is over.
-const roomWaits = (cutoff) => `CASE WHEN q.taken_by IS NOT NULL AND q.taken_at > ${cutoff} THEN 'held' WHEN q.reason IS NOT NULL THEN 'person' WHEN q.note LIKE 'Looks like a duplicate%' THEN 'twice' END`;
+// Why a good CV does not go by itself: somebody has the role in hand, it needs a person, it looks like a role we had before, a new version of it is ordered, or nobody can say that its jobs are those of the
+// facts: nobody confirmed any, or it is older than they are and its words are not kept (cvFactsMark). cutoff: a take older than this is over.
+const roomWaits = (cutoff) => `CASE WHEN q.taken_by IS NOT NULL AND q.taken_at > ${cutoff} THEN 'held' WHEN q.reason IS NOT NULL THEN 'person' WHEN q.note LIKE 'Looks like a duplicate%' THEN 'twice'
+  WHEN EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = q.candidate_id AND n.kind IN ('cv', 'edit') AND n.match_id = q.match_id AND n.state IN ('waiting', 'taken')) THEN 'new'
+  WHEN NOT EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = q.candidate_id AND f.confirmed_text IS NOT NULL AND (f.confirmed_at <= v.created_at OR EXISTS (SELECT 1 FROM cv_papers p WHERE p.version_id = v.id AND p.source_text IS NOT NULL))) THEN 'facts' END`;
 // What is on its way to an employer, for each customer: approved, with a CV that may go. A role whose form begins by itself counts until it is sent. One that a person has to do (a job site, a question,
 // a form that was stopped) counts for three days after it was approved: else one that everybody forgot would hold a place for ever. The page and the door count with this.
 const roomWay = (who, from) => `SELECT q.candidate_id AS customer, COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV}
@@ -80,7 +83,7 @@ async function appRooms(env, url) {
         FROM (SELECT x.*, CASE WHEN x.live THEN 'apply' WHEN x.state = 'ready-to-decide' THEN CASE WHEN x.cv IS NOT NULL THEN 'cv' WHEN x.reason IS NOT NULL THEN 'you' ELSE 'found' END WHEN x.state <> 'ready-to-apply' OR x.board THEN 'you'
               WHEN x.cv IS NULL OR x.low THEN 'cv' WHEN x.stopped OR NOT x.good THEN 'you' ELSE 'apply' END AS part
           FROM (SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, q.route, m.company, m.role, m.location AS place, m.url, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fit,
-              v.id AS cv, v.created_at AS cvAt, CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN v.ats_score END AS score, ${ROOM_GOOD} AS good, ${cvTooLow('v')} AS low, ${ROOM_HAND} AS board, ${roomWaits('?4')} AS waits, ${ROOM_STOPPED} AS stopped,
+              v.id AS cv, v.created_at AS cvAt, CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN v.ats_score END AS score, ${ROOM_GOOD} AS good, ${cvTooLow('v')} AS low, v.facts_wrong AS wrong, ${ROOM_HAND} AS board, ${roomWaits('?4')} AS waits, ${ROOM_STOPPED} AS stopped,
               ${roomForm("w.state <> 'sent' AND w.seen_at > ?5")} AS live, EXISTS (SELECT 1 FROM engine_runs e WHERE e.candidate_id = q.candidate_id AND e.state = 'working' AND e.note = m.company || ', ' || m.role) AS running
             FROM applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id LEFT JOIN ${ROOM_CV}
             WHERE q.state IN ('${QUEUE_OPEN.join("', '")}') AND q.candidate_id IN (${ROOM_PEOPLE}) AND (?2 = '' OR q.candidate_id = ?2) AND ${ROOM_OPEN}) x) p) r
@@ -114,7 +117,7 @@ async function appRooms(env, url) {
     if (n === 1) rooms[part].count += many;
     rooms[part].count -= 1;
     rooms[room].count += 1;
-    put(room, kind, { ...row, at: form?.at || (room === 'cv' && cvAt) || row.at, ...(form ? { reason: form.reason, note: form.note } : {}) }, { matched: matched || 0, missing: short.length ? short.slice(0, 4) : undefined, lacks: short.length || undefined, hand: hand || undefined, url: link,
+    put(room, kind, { ...row, at: form?.at || (room === 'cv' && cvAt) || row.at, ...(form ? { reason: form.reason, note: form.note } : {}) }, { matched: matched || 0, missing: short.length ? short.slice(0, 4) : undefined, lacks: short.length || undefined, wrong: row.wrong || undefined, hand: hand || undefined, url: link,
       look: formats.lookOf(row.cv), waits: kind === 'good' ? waits || (formats.held(row.customer, row.cv) ? 'format' : undefined) : undefined, approved: state !== 'ready-to-decide' || undefined, asked: asked.has(row.id) || undefined,
       ...(form ? { form: { form: form.form, agent: form.agent, state: form.state }, told: form.told || undefined } : {}), ...(kind === 'now' ? { now: { step: run.step, done: run.done, total: run.total, since: run.since } } : {}) });
   }

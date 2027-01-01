@@ -484,6 +484,10 @@ said('at the same moment two computers, two people, and three people with two co
     await page.click(at(lowConor), 'Add facts'); await page.goes('#c/conor/cv');
     await page.click(at(lowConor), 'Read'); await page.sees('dialog.wide h2', NAMES.conor); await page.press('Escape'); await page.gone('dialog');
     for (const [id, text] of [[lowNora, 'Write again'], [unmeasured, 'Write it again']]) { await page.click(at(id), text); await page.said('Ordered.'); await page.in('cv', id, 'A new CV comes next'); assert.ok(ordered(id), text); }
+    // One that says something else about a job than the confirmed facts goes to nobody, whatever it scores: the card says what, and a new one is asked for (server/check-cv-facts.mjs).
+    const says = 'It names Harbour & Co, and the confirmed facts do not.'; put('UPDATE application_cv_versions SET facts_wrong = ?, ats_score = 93 WHERE match_id = ?', says, lowConor);
+    add('staff_activity', { tracking_id: 'made-up-facts', actor_kind: 'staff', actor_id: 'owner', actor_email: 'owner@example.com', action: 'Changed company details', subject_id: 'made-up-facts', occurred_at: iso(0) }); await page.news();
+    await page.in('cv', lowConor, says); await page.click(at(lowConor), 'The facts'); await page.goes('#c/conor/cv'); await page.click(at(lowConor), 'Write again'); await page.said('Ordered.'); await page.in('cv', lowConor, 'A new CV comes next'); assert.ok(ordered(lowConor));
     await page.click(at(without), 'Write it again'); await page.said('Ordered.'); await page.in('found', without, 'Asked for: it comes next'); assert.ok(ordered(without)); assert.equal(state(without).state, 'ready-to-decide', 'a new CV comes back to the door');
     said('Jobs found and CVs: written, skipped, pasted, ordered again, each for its own customer');
 

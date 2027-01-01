@@ -71,7 +71,20 @@ async function agentCvWords(request, env, agent, versionId) {
       ON CONFLICT(version_id) DO UPDATE SET source_text = COALESCE(excluded.source_text, cv_papers.source_text), gains_json = excluded.gains_json, weak_json = excluded.weak_json, updated_at = excluded.updated_at
       RETURNING version_id`, version.id, source, JSON.stringify(gains), engineFit(weak, 8000, 'end'), now()).first();
   if (!saved) fail(409, 'The application for this CV is recorded, so nothing about it changes.');
+  if (source) await cvFactsMark(db, data.candidateId, version.id); // it may have been begun with the facts of before
   return json({ state: 'saved', id: version.id });
+}
+
+// A CV that says something else about the jobs than the confirmed facts goes to nobody (cvTooLow, applydesk-autopilot.mjs). Compared when facts are confirmed (engineFactsSave): every CV of this customer that
+// waits and whose words are kept; and when the words of one come (versionId). Facts that are put right take the marks away again. -> how many of them have one now
+const CV_FACTS_MOST = 200;
+async function cvFactsMark(db, candidateId, versionId = '') {
+  const { one, list } = readTogether(db), waits = "v.id = m.review_cv_id AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined'";
+  const [facts, rows] = await Promise.all([one('SELECT confirmed_text AS text FROM customer_facts WHERE candidate_id = ?', candidateId), list(`SELECT v.id, v.facts_wrong AS said, p.source_text AS source FROM matches m JOIN application_cv_versions v ON v.match_id = m.id AND v.candidate_id = m.candidate_id
+    JOIN cv_papers p ON p.version_id = v.id WHERE m.candidate_id = ?1 AND ${versionId ? 'v.id = ?2' : waits} AND p.source_text IS NOT NULL AND ${NOT_SENT} ORDER BY m.created_at DESC LIMIT ${CV_FACTS_MOST}`, candidateId, ...(versionId ? [versionId] : []))]);
+  const { jobs } = factJobs(facts?.text), looked = rows.map(({ id, said, source }) => ({ id, said, wrong: factsAgainst(source, jobs) || null })), changed = looked.filter(({ said, wrong }) => said !== wrong);
+  if (changed.length) await stmt(db, `UPDATE application_cv_versions SET facts_wrong = (SELECT w.value ->> 'wrong' FROM json_each(?1) w WHERE w.value ->> 'id' = application_cv_versions.id) WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))`, JSON.stringify(changed)).run();
+  return looked.filter(({ wrong }) => wrong).length;
 }
 
 // ---------- The words of a CV, changed on the page ----------

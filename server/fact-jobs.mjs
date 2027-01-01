@@ -99,6 +99,26 @@ function factJobs(text, points = false) { // points: a job may be a point of a l
   if (!jobs.length && !points) { const listed = factJobs(text, true); if (listed.jobs.length) return listed; }
   return { text: out.join('\n'), jobs, unread: (jobs.length ? unread : [...unread, ...spoken]).map((one) => one.slice(0, 160)).slice(0, 20) };
 }
+// ---------- A CV against the facts ----------
+// One employer written in many ways: with and without what stands in brackets or behind a comma, as the computers compare them (_names in applyjet/tools/guard.py).
+const fjNames = (company) => { const short = company.replace(/\(.*?\)/g, ' '); return [company, short, short.split(',')[0]].map((one) => (one.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ')).filter(Boolean); };
+// "Mar 2020 – today" -> [{ year: 2020, month: 3 }, { year: 0, month: 0 }]: the year 0 still goes on, the month 0 was not said. null: no range.
+const FJ_ENDS = new RegExp(`(?<![\\w/.])(${FJ_DAY})\\s*(?:-|–|—|\\bto\\b|\\buntil\\b)\\s*(?:(${FJ_DAY})|(?:present|now|today|current|ongoing)\\b)`, 'i'), FJ_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const fjEnd = (text) => (text ? { year: Number(text.slice(-4)), month: /^[a-z]/i.test(text) ? FJ_MONTHS.indexOf(text.slice(0, 3).toLowerCase()) + 1 : Number(/^(\d{1,2})[/.]/.exec(text)?.[1] || 0) } : { year: 0, month: 0 });
+const fjEnds = (dates) => { const both = FJ_ENDS.exec(dates); return both && [fjEnd(both[1]), fjEnd(both[2])]; };
+const fjSame = (one, two) => one.every(({ year, month }, n) => year === two[n].year && (!month || !two[n].month || month === two[n].month));
+// What the words of a CV say about its jobs and the facts do not, in one sentence for the team: an employer they do not have, or dates that none of their jobs there has. '' when nothing. jobs: factJobs(facts).jobs.
+function factsAgainst(source, jobs) {
+  const known = jobs.map((job) => ({ ...job, names: fjNames(job.company), ends: fjEnds(job.dates) }));
+  if (known.length) for (const { part, kind, text } of cvLines(source)) {
+    if (kind !== 'place' || !FJ_JOBS.test(part)) continue;
+    const cells = text.split('|').map((one) => one.trim()), company = cells[0].slice(0, 80), dates = cells.at(-1).slice(0, 40), names = fjNames(cells[0]), ends = fjEnds(dates), there = known.filter((job) => job.names.some((one) => names.includes(one)));
+    if (!there.length) return `It names ${company}, and the confirmed facts do not.`;
+    if (ends && there.every((job) => job.ends && !fjSame(ends, job.ends))) return `It says ${dates} at ${company}, and the confirmed facts say ${there[0].dates.slice(0, 40)}.`;
+  }
+  return '';
+}
+
 // What a person is told about a job that cannot be read, '' when all can. Such facts are not confirmed, for every CV would be refused.
 const FACT_JOB_FORM = 'Write each job in one line, like this: ### Data Analyst | Example Ltd, Cork | Jan 2023 - Present.';
 const factJobsSay = ({ jobs, unread }) => (!unread.length ? '' : jobs.length ? `This cannot be read as a job: "${unread[0]}"${unread.length > 1 ? ', and ' + (unread.length - 1) + ' more' : ''}. ${FACT_JOB_FORM} If it is no job, begin the line with "- ".`

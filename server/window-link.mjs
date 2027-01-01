@@ -258,7 +258,7 @@ const windowElsewhere = (agent, since) => `EXISTS (SELECT 1 FROM window_forms o 
 // By itself only: a role that is ready, whose CV is known to score enough. Not one that a person stopped or where something went wrong, not one whose questions wait for an
 // answer (it is in "needs-person" then), and not one that the cloud browser has in hand.
 const WINDOW_CHOSEN = "SELECT j.value FROM crm_settings z, json_each(z.value, '$.windowFor') j WHERE z.key = 'applydesk'";
-const WINDOW_GO = (states = "'ready-to-apply'") => `(q.state IN (${states}) AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR}
+const WINDOW_GO = (states = "'ready-to-apply'") => `(q.state IN (${states}) AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR} AND v.facts_wrong IS NULL
   AND NOT EXISTS (SELECT 1 FROM window_forms w WHERE w.match_id = q.match_id AND w.state IN ('paused', 'stop', 'sent')) AND NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state IN ${CLOUD_LIVE_STATES}))`;
 // The roles this computer may have: 1 its person, 2 its name, 3 a take older than this is over, 4 a window seen after this is open.
 const windowRoles = () => `FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN application_cv_versions v ON v.id = m.review_cv_id

@@ -201,7 +201,9 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
     // With the keyboard on the row or in the pages, 1, 2 and 3 flip as in the app.
     if (flip) pages.addEventListener('keydown', (event) => { if (/^[1-4]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && flip.row.isConnected) flip.number(Number(event.key)); });
     const side = el('div', { class: 'cvp-side' });
-    const plain = () => (standing ? details({ ...cv.score, gains: null, missing: null }) : [scoreHead(cv.score), madeLines(cv.made), ...details(cv.score)]);
+    // wrong: it says something else about a job than the confirmed facts (cvFactsMark, server/cv-papers.mjs).
+    const wrong = () => (cv.cv.wrong ? [el('p', { class: 'cd-said', 'data-error': true, text: cv.cv.wrong + ' No employer gets this CV.' })] : []);
+    const plain = () => [...wrong(), ...(standing ? details({ ...cv.score, gains: null, missing: null }) : [scoreHead(cv.score), madeLines(cv.made), ...details(cv.score)])];
     side.replaceChildren(...plain());
     const others = [...cv.versions.filter((item) => item.id !== cv.cv.id).map((item) => [item.id, label(item)]), ...(cv.own ? [[OWN, 'Their own CV']] : [])];
     let compared = 0;

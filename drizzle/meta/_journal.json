@@ -554,6 +554,13 @@
       "when": 1802966400000,
       "tag": "0081_missed_answers",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1803052800000,
+      "tag": "0082_cv_facts",
+      "breakpoints": true
     }
   ]
 }

@@ -43,6 +43,12 @@ their facts from the form and their CV. In Control open "Facts to check", read i
 written before that, so whoever is responsible also has it as a task in My work. With **Confirm** the task is done and the next free computer
 goes on at once. By hand, the next `start` finds jobs and prints a plan.
 
+**The facts and the CVs that wait.** When somebody corrects the facts, CVs of before may still wait. Every confirmation compares them: a CV that names an
+employer which the facts do not have, or other dates of one, gets a mark with one sentence (`facts_wrong`, `cvFactsMark` in `server/cv-papers.mjs`). It goes to
+nobody then: Approve is refused, no form begins with it, and the Rooms and the Apply queue say the sentence, with "Write again" beside it. Facts that are put
+right take the mark away. The words of a CV are also compared when they come, for a run may have begun with the facts of before. A CV whose words are
+not kept (an older one, or one that a person uploaded) cannot be compared: when it is older than the facts it never goes by itself, and a person who read it may approve it.
+
 **4. Every hour.** Save this as `C:\ApplyJet\agent.cmd`. The model may use these commands and write in the customers' folder, and nothing else. Keep
 it so: an advert is the text of a stranger, and it can hold orders for a model.
 
