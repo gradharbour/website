@@ -155,10 +155,12 @@ const source = await Promise.all(modules.map((name) => readFile(new URL(`./${nam
 const funnelIndex = modules.indexOf('funnel-emails');
 source[funnelIndex] = 'const { FUNNEL_EMAILS, renderFunnelEmail } = (() => {\n' + source[funnelIndex].replace(/^export /gm, '')
   + '\nreturn { FUNNEL_EMAILS, renderFunnelEmail };\n})();\n';
-// The page of a CV is drawn by one file, here and in the browser of the team (dist/staff-cv-draw.js). cv-files.mjs gets it in front of itself, also in its own scope.
-const draw = (await readFile(new URL('../dist/staff-cv-draw.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n'), drawn = [...draw.matchAll(/^export (?:const|function) (\w+)/gm)].map(([, name]) => name).join(', ');
-const filesIndex = modules.indexOf('cv-files');
-source[filesIndex] = `// oxlint-disable-next-line no-unused-vars -- the page uses the others\nconst { ${drawn} } = (() => {\n${draw.replace(/^export /gm, '')}\nreturn { ${drawn} };\n})();\n` + source[filesIndex];
+// Two files work in the browser and here, each in its own scope: how the page of a CV is drawn (dist/staff-cv-draw.js), in front of cv-files.mjs, and every country with the
+// code of its phones and its money (dist/countries.js), in front of everything.
+for (const [file, module] of [['staff-cv-draw', 'cv-files'], ['countries', 'common']]) {
+  const text = (await readFile(new URL(`../dist/${file}.js`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n'), names = [...text.matchAll(/^export (?:const|function) (\w+)/gm)].map(([, name]) => name).join(', '), index = modules.indexOf(module);
+  source[index] = `// oxlint-disable-next-line no-unused-vars -- the page uses the others\nconst { ${names} } = (() => {\n${text.replace(/^export /gm, '')}\nreturn { ${names} };\n})();\n` + source[index];
+}
 // The commit this build comes from, served at /api/version (docs/RELEASE.md). dirty: tracked files had changes that were
 // not committed, so the site would not match any commit. Both are null where git is not available.
 const git = (...args) => {

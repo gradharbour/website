@@ -354,12 +354,11 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     ['email', /e-?mail/], ['phone', /phone|mobile|telephone|\\btel\\b/], ['linkedin', /linkedin/],
     ['portfolio', /portfolio|website|personal site|github/], ['city', /\\bcity\\b|location|town|where do you live/],
     ['current-employer', /current (company|employer)|present employer/], ['current-title', /current (job )?title|current (role|position)/],
-    ['notice-period', /notice period/], ['expected-pay', /expected (salary|pay|compensation)|salary expectation|desired salary/],
+    ['notice-period', /notice period/],
     ['full-name', /full.?name|^name\\b|your name|\\bname\\b/],
   ];
   const values = Object.fromEntries(input.fields.map((f) => [f.key, f.value]));
-  // The saved pay is in euro for a year, and what somebody earns now is another question.
-  const OTHER_PAY = /current (salary|pay|compensation)|hour|daily|day rate|per day|month|week|£|gbp|\\$|usd|sterling|dollar/;
+  // Pay is answered below, with the questions: it counts for one country and in its money (formPay, applydesk-forms.mjs).
   const scope = place();
   const setValue = (el, value) => {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -375,7 +374,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     if (!words || /search|newsletter|subscribe|coupon|promo/.test(words)) continue;
     // A question that only has one of these words in it ("Which email tools have you used?") is no contact box: it is answered below or asked.
     if (words.includes('?') && !/\\b(what|which)( is| are|'s|’s) your\\b|where (do|are) you\\b|\\byour (full name|name|e-?mail|phone|mobile)\\b/.test(words)) continue;
-    const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words.replace(WHOLE_NAME, ''))) && !(key === 'expected-pay' && OTHER_PAY.test(words)) && !(key === 'portfolio' && /github/.test(words) && !/github/i.test(values[key])));
+    const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words.replace(WHOLE_NAME, ''))) && !(key === 'portfolio' && /github/.test(words) && !/github/i.test(values[key])));
     if (el.tagName === 'TEXTAREA' && /cover.?letter|covering letter|motivation/.test(words)) continue; // the cover letter has its own step below
     if (rule) {
       setValue(el, values[rule[0]]); filled++;
@@ -795,6 +794,10 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
         }
         return total;
       });
+    },
+    // Whose email address, phone and name stand in the page now (formStranger tells whether they are this customer's).
+    who(sessionId) {
+      return withPage(sessionId, (cdp, page) => browserEval(cdp, page.sessionId, FORM_WHO));
     },
     // Types the code that was emailed to the customer and presses the button that sends it. false: the page has no place for this code. The
     // code is typed and forgotten: it is in no answer, no log and no table.

@@ -290,15 +290,15 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   const text = await readFile(new URL('../dist/live.js', import.meta.url), 'utf8');
   assert(!/desk|scrape|studio|hound|jet|\bAI\b|robot|engine|\bagent/i.test(text), 'both pages load dist/live.js: no name of how we work in it');
   for (const page of ['staff.html', 'dashboard.html']) assert.match(await readFile(new URL('../dist/' + page, import.meta.url), 'utf8'), /<script type="module" src="\/live\.js"><\/script>/, page + ' loads it');
-  const { keepUp } = await import('data:text/javascript,' + encodeURIComponent(text.replace("import { api } from '/portal-shared.js';", 'const api = null;')));
+  const { keepUp } = await import('data:text/javascript,' + encodeURIComponent(text.replace("import { api, saves } from '/portal-shared.js';", 'const api = null, saves = null;')));
   const SEC = 1000;
-  const open = (team, server, { hidden = false } = {}) => {
+  const open = (team, server, { hidden = false, own = new Map() } = {}) => {
     const [page, win] = [new EventTarget(), new EventTarget()];
     page.hidden = hidden;
     let [time, next] = [0, 1];
     const [timers, asks, told] = [new Map(), [], []];
     for (const name of ['gh:changed', 'gh:customer-changed']) win.addEventListener(name, (event) => { if (event.detail.live !== undefined || name === 'gh:changed') told.push([name.slice(3), event.detail]); });
-    keepUp({ team, page, win, now: () => time, wait: (run, ms) => { timers.set(next, { run, at: time + ms }); return next++; }, stop: (key) => timers.delete(key),
+    keepUp({ team, page, win, own, now: () => time, wait: (run, ms) => { timers.set(next, { run, at: time + ms }); return next++; }, stop: (key) => timers.delete(key),
       ask: async (path) => { asks.push([time / SEC, path]); return server(path, time / SEC); } });
     const pass = async (seconds) => {
       const end = time + seconds * SEC;
@@ -374,6 +374,19 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   answer = calm(101, [line('queue', 'c1', true)]);
   await one.pass(5);
   assert.deepEqual(one.taken().map(([, detail]) => detail.changes?.length ?? detail.id), [1, 'c1']);
+  // The line of an own save is here before the page has told of it: the save is still on its way, or the page reads the new list first. It is told as this page's own (dist/portal-shared.js, saves).
+  const own = new Map(), held = one, ids = () => one.taken().filter(([name]) => name === 'customer-changed').map(([, { id, own: mine }]) => [id, mine || false]);
+  one = open(true, () => answer, { own });
+  answer = calm(100); await one.pass(1);
+  own.set('c1', { going: 1, at: 0 }); answer = calm(101, [line('queue', 'c1', true), line('queue', 'c2', false)]); await one.pass(5);
+  assert.deepEqual(ids(), [['c1', true], ['c2', false]]);
+  // Answered at second 7: its line is in the answer after that. A line that comes later is one of another page of the same person.
+  own.set('c1', { going: 0, at: 7 * SEC }); answer = calm(102, [line('queue', 'c1', true)]); await one.pass(5); assert.deepEqual(ids(), [['c1', true]]);
+  answer = calm(103, [line('queue', 'c1', true)]); await one.pass(5); assert.deepEqual(ids(), [['c1', false]]);
+  // A save whose address names no customer. And a colleague at the same customer in the same moment: that is news.
+  own.set('', { going: 0, at: 17 * SEC }); answer = calm(104, [line('queue', 'c4', true)]); await one.pass(5); assert.deepEqual(ids(), [['c4', true]]);
+  own.set('', { going: 0, at: 22 * SEC }); answer = calm(105, [line('queue', 'c4', true), line('queue', 'c4', false)]); await one.pass(5); assert.deepEqual(ids(), [['c4', false]]);
+  one = held;
   // A colleague's change to the same customer is told, also right after an own save.
   save('c1');
   answer = calm(102, [line('queue', 'c1', false)]);

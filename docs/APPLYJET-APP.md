@@ -23,6 +23,22 @@ Owners and admins open it: the button at the top of Operations, or `/staff/app`.
 | What runs by itself; Gmail accounts | the round button with the three dots | Two windows over every page, described below |
 
 Everything that is set once for a customer (services, details, templates, access, deleting) stays in Operations. The app leads there: `PLACES` in `dist/staff-app.js`.
+One part of the details stands here too, because every form goes by it: **Where they look for work**, at the end of the tab Jobs (below).
+
+## Customers from any country
+
+A customer can live in one country and look for work in up to eight. What counts in one country alone is kept for that country alone: the places, the permission with its last day, sponsorship, and the pay in the
+money of that country. The phone number is kept with its country code. The list of all countries, their codes and their money is `dist/countries.js`.
+
+- **Jobs.** Who said their countries gets jobs of these alone, and in each of them of the places named there: "Dublin" of who looks in the USA is the one in Ohio (`server/job-fits.mjs`). Jobs of a country that a
+  customer looks in and nobody collects yet show in **What runs by itself** with one button, **Keep them**.
+- **Forms.** A question is answered for the country it names, else for the country of the job (`server/applydesk-forms.mjs`). About a country nobody spoke about a person is asked, once, and that answer is kept for that
+  country. Pay goes out only in the money of its own country.
+- **One person, one form.** Before Submit every name, phone number and email address in the form is compared with the customer it is for. When one belongs to somebody else the form stops, on the computers and in the cloud browser.
+- **The same phone number at two customers** is shown to the team, here and in Operations. The customer never sees it.
+
+The rows are the same on the customer's own page, in Operations and here (`dist/land-rows.js`). What is missing for a further country never stops the customer at home. `server/check-countries.mjs` takes ten made-up
+customers from ten countries at the same time through details, jobs and the papers of 16 forms, and looks for anything of one in the papers of another.
 
 ## Rooms
 

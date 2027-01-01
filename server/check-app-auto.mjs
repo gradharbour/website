@@ -68,11 +68,18 @@ for (const who of ['desk', 'ada', null]) for (const [path, data] of [[GMAIL], [A
 }
 assert.equal(link('liam'), undefined);
 
+// Sunita looks for work in Germany and in Japan too, María in Germany and London, and Liam, who is switched off, in France. Nobody keeps the jobs of Germany and Japan yet, and the window says who looks there.
+{ const { jobs: before } = await call(AUTO); assert.deepEqual([before.keep, before.abroad], [['IE', 'GB'], []]);
+  await call('/api/staff/candidates/sunita/details', { method: 'PUT', data: { values: { more: [{ country: 'DE', locations: 'Berlin' }, { country: 'JP' }] }, channel: 'phone', note: '' } });
+  await call('/api/staff/candidates/liam/details', { method: 'PUT', data: { values: { more: [{ country: 'FR' }] }, channel: 'phone', note: '' } });
+  await call('/api/staff/candidates/maria/details', { method: 'PUT', data: { values: { more: [{ country: 'DE' }, { country: 'GB', locations: 'London' }] }, channel: 'phone', note: '' } });
+  assert.deepEqual((await call(AUTO)).jobs.abroad.map((one) => ({ ...one, customers: one.customers.toSorted() })).sort((a, b) => a.code.localeCompare(b.code)), [{ code: 'DE', name: 'Germany', customers: ['María José García-Márquez de la Cruz', 'Sunita Rao'] }, { code: 'JP', name: 'Japan', customers: ['Sunita Rao'] }]); }
+
 // What runs by itself: each automation as it went last, and what the hourly check found (for owners).
 for (const [job, status, ago] of [['backup', 'ok', 0.7], ['backup', 'failed', 1.7], ['retention', 'ok', 0.7], ['weekly', 'skipped', 3], ['self-check', 'ok', 0.02]]) add('ops_runs', { id: job + ago, job, status, started_at: iso(-ago), finished_at: iso(-ago), detail: '{}' });
 put('INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, ?, ?)', 'tick_done', '1', iso(-0.001));
 assert.equal((await call(AUTO)).runs.find((run) => run.job === 'automations').status, 'ok', 'the 5-minute job stands there too');
-add('ops_alerts', { key: 'tool:late', level: 'red', title: 'No computer was on today.', detail: 'Open ApplyJet on one of them.', first_at: iso(-0.4), last_at: iso(-0.01) });
+add('ops_alerts', { key: 'tool:late', level: 'red', title: 'No computer was on since 2026-12-02 23:05 UTC', detail: 'Open ApplyJet on one of them.', first_at: iso(-0.4), last_at: iso(-0.01) });
 {
   const data = await call(AUTO), reads = count.calls;
   assert.ok(reads <= 9, 'what runs by itself takes ' + reads + ' database calls');
@@ -92,7 +99,7 @@ const more = async (page, title) => { await press(page, 'header.top [aria-label=
 const card = (id, part) => `dialog[open] .gmail[data-customer="${id}"]${part ? ` [data-part="${part}"]` : ''}`;
 const page = await app.open('owner', 'rooms', 'computer', '.strip .goal');
 
-await more(page, 'What runs by itself'); await page.sees('dialog[open] .note', 'No computer was on today.');
+await more(page, 'What runs by itself'); await page.sees('dialog[open] .note', 'No computer was on since 2 Dec at 23:05. Open ApplyJet on one of them.');
 await look(page, 'auto');
 // How often the job pages of all employers are read: chosen here, and it holds.
 await page.pick(by('How often every employer is read'), 'morning'); await page.sees('#app-toast', 'Saved: weekdays at 06:30.');
@@ -105,6 +112,9 @@ put("UPDATE scrape_requests SET state = 'done', done_at = ?1, found = 5358, next
 await page.sees('#auto-reads', 'Next: '); assert.match(await page.text('#auto-reads'), /^Next: .*\d{2}:\d{2}\. Last: .*, 5,?358 jobs\.$/);
 await press(page, by('Read every employer now'), '', 'Every employer is read now.'); assert.deepEqual([ask().state, ask().repeat], ['waiting', 'morning'], 'read now, and it goes on repeating');
 await page.pick(by('How often every employer is read'), ''); await page.sees('#app-toast', 'Saved: only when somebody asks.'); assert.deepEqual([ask().state, ask().repeat], ['cancelled', null]);
+// A country that customers look in too, and whose jobs nobody keeps: one press, and the other one still stands there.
+await page.sees('dialog[open] .line', 'Jobs in Germany are not kept yet'); await press(page, by('Keep jobs in Germany')); await page.gone('dialog[open] .line', 'Jobs in Germany are not kept yet'); await page.sees('dialog[open] .line', 'Jobs in Japan are not kept yet');
+{ const { jobs } = await call(AUTO); assert.deepEqual([jobs.keep, jobs.abroad.map((one) => one.code)], [['IE', 'GB', 'DE'], ['JP']]); }
 // From here to the Gmail accounts.
 await press(page, by('Open Gmail accounts')); await page.sees('dialog[open] h2', 'Gmail accounts'); await page.sees('#gmail-said', '1 of 9 read by themselves, day and night.');
 await look(page, 'gmail');

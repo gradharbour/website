@@ -12,7 +12,7 @@ const keyOf = (one) => one.kind + ':' + one.id;
 
 export function turn(app) {
   const box = el('section', { class: 'card', 'aria-label': 'Your turn' }), node = el('div', { class: 'part', 'data-part': 'turn' }, box), done = new Map(); // done: what was pressed here, until the server has it too
-  let at = 0, only = '';
+  let at = 0, only = '', shows = '', whose = ''; // shows: the one that stands there, by its name. whose: the customer whose page was open then
   const nameOf = (one) => app.customer(one.customer)?.name || '';
   // The customer whose page is open comes first.
   const list = () => (app.data?.turn || []).filter((one) => !done.has(keyOf(one))).sort((a, b) => (b.customer === app.shown) - (a.customer === app.shown) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (b.score || 0) - (a.score || 0));
@@ -107,20 +107,23 @@ export function turn(app) {
     for (const [key, since] of done) if (Date.now() - since > 60000) done.delete(key); // the server knows by now
     const all = list(), kinds = Map.groupBy(all, (one) => GROUP[one.kind]);
     if (only && !kinds.has(only)) only = '';
-    const shown = only ? kinds.get(only) : all;
-    at = Math.min(at, Math.max(0, shown.length - 1));
-    const one = shown[at], step = (by) => { at = (at + by + shown.length) % shown.length; draw(); };
+    // What somebody reads stays, whatever comes in front of it meanwhile. When it is done, the one that takes its place comes, and on the page of a customer it begins with theirs.
+    if (whose !== app.shown) { whose = app.shown; at = 0; shows = ''; }
+    const shown = only ? kinds.get(only) : all, still = shown.findIndex((each) => keyOf(each) === shows);
+    at = still < 0 ? Math.min(at, Math.max(0, shown.length - 1)) : still;
+    const one = shown[at], to = (index) => { at = index; shows = ''; draw(); }, step = (by) => to((at + by + shown.length) % shown.length);
+    shows = one ? keyOf(one) : '';
     place(box, [only, at, app.shown, shown.slice(0, 40).map((each) => [keyOf(each), each.form?.state, each.note]), all.length], () => [
       el('div', { class: 'card-head' }, el('h2', { text: 'Your turn' }), all.length ? el('span', { class: 'count warn', text: String(all.length) }) : null, el('span', { class: 'grow' }),
         shown.length > 1 ? [round('back', 'The one before', () => step(-1)), el('span', { class: 'small num', text: at + 1 + ' of ' + shown.length }), round('next', 'The next one', () => step(1))] : null),
       kinds.size > 1 ? el('div', { class: 'filter acts', role: 'group', 'aria-label': 'Show' }, [['', 'All', all.length], ...[...new Set(Object.values(GROUP))].filter((group) => kinds.has(group)).map((group) => [group, group, kinds.get(group).length])]
-        .map(([kind, text, count]) => el('button', { type: 'button', class: 'btn', 'aria-pressed': String(kind === only), on: () => { only = kind; at = 0; draw(); } }, text + ' ', el('span', { class: 'num', text: String(count) })))) : null,
+        .map(([kind, text, count]) => el('button', { type: 'button', class: 'btn', 'aria-pressed': String(kind === only), on: () => { only = kind; to(0); } }, text + ' ', el('span', { class: 'num', text: String(count) })))) : null,
       one ? el('div', { class: 'turn', 'data-kind': one.kind }, el('div', { class: 'kind' }, icon(KIND[one.kind][0]), KIND[one.kind][1]),
         el('div', { class: 'what' }, one.kind === 'decide' ? score(one.score) : null, el('div', { class: 'grow' }, el('b', { text: headOf(one) }), el('span', { class: 'small', text: lineOf(one) }))),
         el('button', { type: 'button', class: 'whose', on: () => app.go(one.customer) }, face(nameOf(one), 'little'), el('span', { text: nameOf(one) }), one.at ? el('span', { class: 'small', text: ago(one.at) }) : null),
         whyOf(one) ? note(whyOf(one)) : null, el('div', { class: 'acts' }, ACTS[one.kind](one)))
         : empty('Nothing waits for you', app.data.customers.some((each) => each.jobs.now) ? 'The computer is at work. What needs you appears here.' : 'What needs you appears here.'),
-      shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => { at = index; draw(); } }, each.kind === 'decide' ? score(each.score, 'little') : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
+      shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => to(index) }, each.kind === 'decide' ? score(each.score, 'little') : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
         el('span', { class: 'grow' }, el('b', { text: headOf(each) + (['decide', 'person', 'ask', 'submit'].includes(each.kind) ? ', ' + each.role : '') }), el('span', { class: 'small', text: nameOf(each) })), icon('next'))))) : null]);
   }
   return { node, draw, count, read, decline, approve, paste, gone, answer };

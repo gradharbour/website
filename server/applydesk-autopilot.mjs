@@ -921,7 +921,7 @@ async function applydeskPack(db, user, matchId) {
     if (!renewed) fail(409, 'Take this role first.');
   }
   const [match, version, permission, accounts, checklist, person] = await Promise.all([
-    stmt(db, 'SELECT company, role, url, review_cv_id AS cvId FROM matches WHERE id = ?', matchId).first(),
+    stmt(db, 'SELECT company, role, url, location, review_cv_id AS cvId FROM matches WHERE id = ?', matchId).first(),
     stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing, v.cover_letter_text AS coverLetter, ${LETTER_FILES}
       FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id LEFT JOIN cv_papers papers ON papers.version_id = v.id WHERE m.id = ?`, matchId).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
@@ -933,9 +933,9 @@ async function applydeskPack(db, user, matchId) {
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
   // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the saved application details first.
-  const known = checklist.answers || profile;
+  const everywhere = checklist.answers || profile, land = landOfRole({ location: match.location }), known = formAnswersAt(everywhere, land), permit = applydeskFormBank(everywhere, land).permit;
   const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
-    .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+    .map((item) => ({ key: item.key, label: detailsLabelIn(item, known.country), group: item.group, value: (item.key === 'visa-type' && permit) || text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // The address on the CV: the one they made for applications, else the one of their account.
   if (person?.email) answers.unshift({ key: 'email', group: 'Contact', value: person.email, label: 'Email' });
   let claims = [];

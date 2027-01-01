@@ -97,6 +97,7 @@ let pageText = 'Apply for Analyst. Name, phone, CV upload.';
 let atReview = true;
 let pageHuman = false; // the form has a human check of its own, and nobody has done it yet
 let filled = {}; // what the filler says of the form
+let stands = []; // whose email address, phone and name stand in the page
 let submitFails = false;
 let noScreenshot = false;
 let unconfirmed = false; // audit item 43: the browser saw no confirmation after Submit
@@ -105,12 +106,13 @@ const browser = {
   async open({ contextId, url, idleMs }) { const id = 'ps-' + crypto.randomUUID().slice(0, 8); contexts.set(id, { contextId, cookies: contextId }); log.push({ op: 'open', contextId, url, idleMs, id }); return { sessionId: id }; },
   async look(sessionId) { log.push({ op: 'look', sessionId }); return { text: pageText, flags: pageFlags, atReview, form: pageHuman, human: pageHuman }; },
   async fill(sessionId, input) { log.push({ op: 'fill', sessionId, input }); return filled; },
+  async who() { return stands; },
   async liveView(sessionId) { log.push({ op: 'live', sessionId }); return 'https://live.browser.example/view/' + sessionId; },
   async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: noScreenshot ? null : new Uint8Array([137, 80, 78, 71]), confirmed: !unconfirmed }; },
   async close(sessionId) { log.push({ op: 'close', sessionId }); contexts.delete(sessionId); },
 };
 const ops = (name) => log.filter((entry) => entry.op === name);
-const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; pageHuman = false; filled = {}; submitFails = false; noScreenshot = false; unconfirmed = false; };
+const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; pageHuman = false; filled = {}; stands = []; submitFails = false; noScreenshot = false; unconfirmed = false; };
 
 customer('c-a', 'Riya Test');
 customer('c-b', 'Sam Other');
@@ -424,6 +426,12 @@ reset(); pageHuman = true; filled = { unanswered: [{ key: 'w:car', question: 'Do
 assert.deepEqual([session('m-check-asks').state, session('m-check-asks').pause_reason], ['paused', 'unreadable']);
 filled = {}; await proceed('m-check-asks');
 assert.deepEqual([session('m-check-asks').state, session('m-check-asks').pause_reason, ops('fill').length], ['paused', 'captcha', 2], 'the answers go in before anybody does the check');
+// A page that is signed in as somebody else fills in their details by itself: nothing goes on before they are put right (Deepak, 31 December 2026: "make sure data should not get mixed up").
+role('m-other', 'c-a', 'Omicron', 'https://jobs.omicron.example/apply');
+reset(); stands = [{ kind: 'name', text: 'Sam Other' }]; filled = { unanswered: [{ key: 'w:car', question: 'Do you have your own car?', kind: 'choice', options: ['Yes', 'No'] }] }; await start('m-other');
+assert.deepEqual([session('m-other').state, session('m-other').pause_reason, ops('submit').length], ['paused', 'unreadable', 0]);
+assert.match(session('m-other').note || queue('m-other').note || '', /Another name stands in this form: Sam Other\. It has to be Riya Test\./);
+stands = [{ kind: 'name', text: 'Riya Test' }]; filled = {}; await proceed('m-other'); assert.equal(session('m-other').state, 'review');
 // The live-view page does not keep a session alive.
 role('m52', 'c-a', 'Theta', 'https://jobs.theta.example/apply');
 reset(); await start('m52');

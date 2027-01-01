@@ -177,8 +177,11 @@ const SILENT = new Set(['amina oakhurst login', 'bruno alderwick code']); // to 
 const story = {}, typed = [], heard = [], wrong = [];
 // One line of a story. The same line once more right after it (a question for an email that is on its way) is no news, nor is the question that comes again and again
 // while a person signs in by hand: has somebody put the password right?
+// When somebody signs in while that question is on its way, it comes once more after them.
+const crossed = new Set();
 const note = (key, line) => {
   const all = story[key] ||= [], before = all.at(-1);
+  if (line.startsWith('asks in') && before === 'by hand' && !crossed.has(key)) { crossed.add(key); return; }
   if (before !== line && !(line === 'asks in' && before === 'person sign-in' && typeof HANDS[key]?.at(-1) === 'string')) all.push(line);
 };
 const post = (key, what) => { letters.push({ key, at: Date.now(), ...what }); (what.code ? codes : links).add(what.code || what.link); };

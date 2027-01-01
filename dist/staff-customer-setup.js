@@ -6,6 +6,8 @@
 // only the team's: draft and confirmed text side by side (engine-staff.mjs).
 import { api, dateLabel } from '/portal-shared.js';
 import { cvView } from '/staff-cv-view.js';
+import { landList, landName } from '/countries.js';
+import { DATELESS, landRows, moneyFor, statusFor } from '/land-rows.js';
 import { EMPLOYMENT, INDUSTRIES, LANGUAGES, PLACES, PROGRAMMES, ROLES, SUBJECTS, TIMES, TOWNS } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { act, chip, el, fold, labelled, later, line, miniForm, note, part, person, plural, shortList, when } from '/staff-customer-kit.js';
@@ -14,16 +16,16 @@ const CHOOSE = ['', 'Choose one'];
 const YES_NO = [CHOOSE, ['yes', 'Yes'], ['no', 'No']];
 const PAY = { kind: 'number', min: '1', max: '10000000', step: '1', inputmode: 'numeric' };
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
-const DATELESS = ['', 'citizen', 'eu-eea-uk', 'stamp-4']; // a status without an end date
 // [the answer's name, its label, its box]. The groups are those of the customer's form. choices: a list that can be searched, where anything
 // else can be typed too (staff-pick.js); many: several answers in one, with commas between them, as the customer writes them.
 const FORM = [
-  ['Contact', [['name', 'Full name', { maxlength: '120' }], ['phone', 'Phone', { kind: 'tel', maxlength: '40' }], ['city', 'City or county', { choices: TOWNS, maxlength: '80' }],
+  ['Contact', [['name', 'Full name', { maxlength: '120' }], ['phone', 'Phone', { kind: 'tel', maxlength: '40' }], ['city', 'City or county', { choices: TOWNS, maxlength: '80' }], ['lives', 'Country you live in', { options: [CHOOSE, ...landList()] }],
     ['linkedin', 'LinkedIn profile', { inputmode: 'url', maxlength: '2048', spellcheck: 'false' }], ['portfolio', 'Portfolio or website', { kind: 'url', maxlength: '2048', spellcheck: 'false' }]]],
-  ['Right to work', [['visaType', 'Visa or residence status', { options: [CHOOSE, ['citizen', 'Citizen or permanent resident where I want to work'], ['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
-    ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other']] }], ['visaExpiry', 'Permission valid until', { kind: 'date' }],
+  ['Right to work', [['country', 'Country you look for work in', { options: landList() }], ['visaType', 'Visa or residence status', { options: [CHOOSE, ['citizen', 'Citizen or permanent resident where I want to work'], ['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
+    ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other'], ['none', 'No permission yet']] }], ['visaExpiry', 'Permission valid until', { kind: 'date' }],
   ['authorised', 'Authorised to work where you apply', { options: YES_NO }], ['sponsorship', 'Sponsorship', { options: [CHOOSE, ['needs', 'I need sponsorship'], ['no', 'I do not need sponsorship']] }],
   ['workRight', 'Note on your right to work', { kind: 'textarea', maxlength: '600', rows: '2', wide: true }]]],
+  ['Other countries', [['more', 'Other countries']]],
   ['Job wanted', [['roles', 'Target roles', { choices: ROLES, many: true, maxlength: '400' }], ['locations', 'Locations', { choices: PLACES, many: true, maxlength: '400' }], ['expectedPay', 'Expected salary (EUR per year)', PAY],
     ['noticePeriod', 'Notice period', { options: [CHOOSE, ['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']] }],
     ['minimumPay', 'Minimum salary (EUR per year)', PAY], ['startDate', 'Earliest start date', { kind: 'date' }],
@@ -65,7 +67,7 @@ function details(pane, list, service, known) {
     const open = needed(name);
     const old = items.filter((item) => item.group === name && item.status === 'out-of-date');
     const given = fields.filter(([key]) => (Array.isArray(answers[key]) ? answers[key].length : answers[key])).length;
-    return fold(name, open.length ? chip(open.length + ' needed', 'warn') : old.length ? chip('Out of date', 'warn') : given ? given + ' of ' + fields.length : 'Empty', () => groupForm(name, fields, old), { open: pane.options.part === name });
+    return fold(name, open.length ? chip(open.length + ' needed', 'warn') : old.length ? chip('Out of date', 'warn') : fields[0][0] === 'more' ? (answers.more || []).map((one) => landName(one.country)).join(', ') || 'None' : given ? given + ' of ' + fields.length : 'Empty', () => groupForm(name, fields, old), { open: pane.options.part === name });
   });
 
   function boxOf(key, label, { choices, ...box }) {
@@ -76,16 +78,20 @@ function details(pane, list, service, known) {
     return list;
   }
   function groupForm(name, fields, old) {
-    const talk = fields.some(([key]) => key === 'languages') ? languageRows(answers.languages) : null;
-    const boxes = fields.filter(([key]) => key !== 'languages').map(([key, label, box]) => boxOf(key, label, { ...box, value: answers[key] ?? '', hint: old.find((item) => item.key.replace(/-./g, (at) => at[1].toUpperCase()) === key)?.why || '' }));
-    const form = miniForm(name, [el('div', { class: 'cd-fields' }, boxes), talk?.box], 'Save', async (sent) => {
-      const values = Object.fromEntries(fields.filter(([key]) => key !== 'languages').map(([key]) => [key, sent.elements[key].value.trim()]));
+    const talk = fields.some(([key]) => key === 'languages') ? languageRows(answers.languages) : null, country = answers.country || 'IE', plain = fields.filter(([key]) => !['languages', 'more'].includes(key));
+    const lands = plain.length ? null : landRows({ fields: 'cd-fields', button: 'button secondary compact', taken: () => country });
+    lands?.fill(answers.more, items);
+    const boxes = plain.map(([key, label, box]) => boxOf(key, label, { ...box, value: answers[key] ?? (key === 'country' ? country : ''), hint: old.find((item) => item.key.replace(/-./g, (at) => at[1].toUpperCase()) === key)?.why || '' }));
+    const form = miniForm(name, lands ? [note('Only for who looks for work in more than one country. Each one has its own permission and salary.'), lands.rows, el('div', { class: 'cd-ws-actions' }, act('Add a country', () => lands.add()?.focus(), { 'data-add': '' }))] : [el('div', { class: 'cd-fields' }, boxes), talk?.box], 'Save', async (sent) => {
+      const values = Object.fromEntries(plain.map(([key]) => [key, sent.elements[key].value.trim()]));
       if (talk) values.languages = talk.read();
+      if (lands) values.more = lands.read();
       // The link the form was filled with: a newer one that was saved meanwhile is not lost.
       if ('linkedin' in values) values.linkedinWas = answers.linkedin || '';
       const saved = await api(person(pane.id, 'details'), { method: 'PUT', data: { values, ...told() } });
       await again(!service.permission && saved.service.mode === 'active' ? 'Saved. Everything is there now, so applications are on. The customer got an email.' : name + ' saved. The customer sees it on their dashboard' + (saved.open ? '. ' + plural(saved.open, 'answer') + ' still needed.' : '.'), name);
     });
+    for (const key of ['expectedPay', 'minimumPay']) if (form.elements[key]) moneyFor(form.elements[key], country);
     if (form.elements.visaType) visaFields(form.elements);
     return form;
   }
@@ -119,6 +125,7 @@ function details(pane, list, service, known) {
         list.items.some((item) => item.status === 'out-of-date' || (item.required && item.status === 'missing')) ? ask : null)),
     part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Their details' }), missing ? chip(missing + ' needed', 'warn') : list.open ? chip('Out of date', 'warn') : chip('Complete', 'good')),
       el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Details came by', channel), el('label', { class: 'cd-ws-find' }, 'Note for the team', remark)),
+      list.twins?.length ? el('div', { class: 'cd-ws-row' }, note(`${list.twins.join(' and ')} ${list.twins.length > 1 ? 'have' : 'has'} the same phone number. Check whose it is before the next form.`), chip('Same phone', 'warn')) : null,
       cvFold(pane, cv, needed('CV'), channel, again), factsFold(pane, known), groups,
       fold(REMEMBERED, '', () => later(() => api(person(pane.id, 'form-answers')), (given) => rememberedView(pane, given), 'the answers'), { open: pane.options.part === REMEMBERED }),
       fold('Email addresses', '', () => later(() => api(person(pane.id, 'addresses')), (given) => addressForm(pane, given), 'the addresses'), { open: pane.options.part === 'Email addresses' }),
@@ -130,12 +137,13 @@ function details(pane, list, service, known) {
 // The end date is asked only for a status that has one, the note only for "Other", as on the customer's page.
 function visaFields(fields) {
   const show = () => {
-    const type = fields.visaType.value;
-    fields.visaExpiry.parentElement.hidden = DATELESS.includes(type);
-    if (DATELESS.includes(type)) fields.visaExpiry.value = '';
+    statusFor(fields.visaType, fields.country.value);
+    const type = fields.visaType.value, dated = Boolean(type) && !DATELESS.includes(type);
+    fields.visaExpiry.parentElement.hidden = !dated;
+    if (!dated) fields.visaExpiry.value = '';
     fields.workRight.parentElement.hidden = type !== 'other' && !fields.workRight.value;
   };
-  fields.visaType.addEventListener('change', show);
+  for (const one of [fields.visaType, fields.country]) one.addEventListener('change', show);
   show();
 }
 

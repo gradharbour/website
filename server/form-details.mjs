@@ -95,8 +95,12 @@ function enquiryDetails(row) {
 // The application service answers a customer saved, in the order of the dashboard form. Empty answers are left out.
 function serviceAnswers(profile) {
   const p = profile || {};
-  const pay = Number.isSafeInteger(p.minimumPay)
-    ? new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(p.minimumPay) : '';
+  // Pay is in the money of the country it is for.
+  const money = (amount, land) => (Number.isSafeInteger(amount) ? new Intl.NumberFormat('en-IE', { style: 'currency', currency: landMoney(land || 'IE') || 'EUR', maximumFractionDigits: 0 }).format(amount) : '');
+  const wide = landSaid(p), yes = { yes: 'may work there', no: 'may not work there yet' }, needs = { needs: 'needs sponsorship', no: 'no sponsorship needed' };
+  // A further country in one line: "Berlin; EU, EEA or UK citizen; may work there; no sponsorship needed; expects €55,000".
+  const land = (row) => [row.locations || 'any place there', [FORM_VISA_LABELS.get(row.visaType), row.visaType === 'other' ? row.workRight : '', formDate(row.visaExpiry) && 'valid until ' + formDate(row.visaExpiry)].filter(Boolean).join(', '),
+    yes[row.authorised], needs[row.sponsorship], money(row.expectedPay, row.country) && 'expects ' + money(row.expectedPay, row.country), money(row.minimumPay, row.country) && 'at least ' + money(row.minimumPay, row.country)].filter(Boolean).join('; ');
   return formPairs([
     ['Full name', p.name], ['Experience summary', p.experience], ['Verified skills', p.skills],
     ['Verified experience, education and achievements', p.facts], ['LinkedIn', p.linkedin],
@@ -106,10 +110,11 @@ function serviceAnswers(profile) {
     ['Share availability with recruiters', typeof p.availabilityReplies === 'boolean' ? (p.availabilityReplies ? 'Yes' : 'No') : ''],
     ['Daily application limit', p.dailyLimit], ['Authorised to work where you are applying', { yes: 'Yes', no: 'No' }[p.authorised]],
     ['Work authorisation details', p.workRight], ['Sponsorship', { needs: 'Needs sponsorship', no: 'Does not need sponsorship' }[p.sponsorship]],
-    ['Minimum annual salary', pay], ['Excluded employers', p.exclusions], ['Reusable application answers', p.answers],
-    ['Phone', p.phone], ['City or county', p.city], ['Visa or residence status', FORM_VISA_LABELS.get(p.visaType)], ['Permission valid until', formDate(p.visaExpiry)],
+    ['Minimum annual salary', money(p.minimumPay, p.country)], ['Excluded employers', p.exclusions], ['Reusable application answers', p.answers],
+    ['Phone', p.phone], ['City or county', p.city], ['Country they live in', landName(p.lives)], ['Looks for work in', wide ? landName(p.country || 'IE') : ''],
+    ...(Array.isArray(p.more) ? p.more : []).map((row) => ['Also in ' + landName(row.country), land(row)]), ['Visa or residence status', FORM_VISA_LABELS.get(p.visaType)], ['Permission valid until', formDate(p.visaExpiry)],
     ['Notice period', FORM_NOTICE_LABELS.get(p.noticePeriod)], ['Earliest start date', formDate(p.startDate)],
-    ['Expected salary (EUR per year)', Number.isSafeInteger(p.expectedPay) ? new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(p.expectedPay) : ''],
+    [detailsLabel('Expected salary (EUR per year)', p.country), money(p.expectedPay, p.country)],
     ['Current job title', p.currentTitle], ['Current employer', p.currentEmployer], ['Highest education', FORM_EDUCATION_LABELS.get(p.educationLevel)],
     ['Subject', p.educationSubject], ['College or university', p.educationSchool], ['Year finished', p.educationYear],
     ['Languages and level', Array.isArray(p.languages) ? p.languages.map((entry) => entry.language + ' (' + entry.level + ')').join(', ') : ''],
