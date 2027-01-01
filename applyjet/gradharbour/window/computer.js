@@ -12,8 +12,8 @@ const mb = (bytes) => Math.round(bytes / 1e6);
 const part = ({ done, size }) => (size ? Math.min(1, done / size) : 0);
 const loaded = ({ step, done, size }) => STEP[step] || 'Loads it' + (size ? ': ' + mb(done) + ' of ' + mb(size) + ' MB' : done ? ': ' + mb(done) + ' MB' : '');
 
-// state() -> { computer, trouble } of the window. heard(computer): it knows better now. -> { open(), draw(), strip() }
-export function thisComputer({ state, heard }) {
+// state() -> { computer, trouble } of the window. heard(computer): it knows better now. renew(): the window starts again with the new version, unless a form is under way. -> { open(), draw(), strip() }
+export function thisComputer({ state, heard, renew }) {
   let box = null, parts = {}, timer = 0;
   const does = async (what, more = {}) => { heard(await ask('computer', { what, ...more })); draw(); };
 
@@ -34,7 +34,7 @@ export function thisComputer({ state, heard }) {
     return line(name, small, one.wrong ? tests('Test again', 'soft') : [tests(one.works ? 'Test again' : 'Test'), chip(one.works ? 'Works' : 'Logged in', 'good')]);
   }
   function rest(it) {
-    const newest = async () => { const { newer } = await ask('computer', { what: 'update' }); toast(newer ? 'A new version came in. It starts by itself when no form is under way.' : 'This is the newest version.'); };
+    const newest = async () => { const { newer } = await ask('computer', { what: 'update' }); if (newer && await renew()) return; toast(newer ? 'A new version came in. It starts by itself when no form is under way and nobody uses this window.' : 'This is the newest version.'); };
     return [line('Memory and disk', (it.memory ? it.memory + ' GB of memory are free: it works on ' + (it.most > 1 ? 'up to ' + it.most + ' customers' : 'one customer') + ' at a time. ' : '') + it.disk + ' GB of the disk are free.', it.disk < 3 ? chip('Make room', 'warn') : null),
       line('Starts with the computer', 'The work goes on after every start.', toggle('Starts with the computer', it.starts, (on) => does('starts', { on }))),
       line('Version', it.version, button('Bring up to date now', 'link', newest))];

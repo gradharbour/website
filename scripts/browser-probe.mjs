@@ -156,6 +156,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
     await ask('Emulation.setTouchEmulationEnabled', { enabled: phone, maxTouchPoints: phone ? 5 : 1 });
     await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] });
     await ask('Page.addScriptToEvaluateOnNewDocument', { source: SIGHT });
+    if (process.env.AT_SHIFT) await ask('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const Real = Date, by = ${Number(process.env.AT_SHIFT)}; globalThis.Date = class extends Real { constructor(...args) { if (args.length) super(...args); else super(Real.now() + by); } static now() { return Real.now() + by; } }; })()` });
 
     async function run(expression, options = { returnByValue: true }) {
       const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression, awaitPromise: true, userGesture: true, ...options });

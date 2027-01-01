@@ -667,10 +667,18 @@ try {
   const jobs_ = await page.run('applyjet.jobs().length'), again = await view.open('here', '/', { width: 1536, height: 780, phone: false }); await again.ask('Page.navigate', { url: await desk.more() });
   await page.sees('.notes .said', 'ApplyJet is open in another window. Close this one.'); await again.until(`globalThis.applyjet?.jobs().length === ${jobs_}`, 'the app in the other window'); await again.close();
   await show(await desk.more());
-  // A new version waits for the forms that are under way.
+  // A new version: the window hears of it by itself, also when nothing else happens. It starts again on the same page when nobody is in the middle of something.
+  const renewals = async () => (await told('renewed')).length, old = await page.run('location.hash');
+  await page.run("location.hash = '#customers'"); await put('newer'); await page.sees('.notes .said', 'A new version is here. It starts by itself when no form is under way and nobody uses this window.');
+  await page.run(`const one = document.createElement('textarea'); one.id = 'made-up'; document.body.append(one); one.value = 'half a sentence'; one.dispatchEvent(new Event('input', { bubbles: true })); globalThis.clock = Date.now; Date.now = () => clock() + 11 * 60000; 1`);
+  await wait(6000); assert.equal(await renewals(), 0, 'not while words stand there that were not saved');
+  await page.run("document.getElementById('made-up').remove()"); await until('it starts again by itself', async () => (await renewals()) === 1, 12000);
+  assert.equal(await readFile(join(home, 'practice', 'window.at'), 'utf8'), '#customers', 'and the next window opens on the same page');
+  await page.run(`Date.now = clock; location.hash = ${JSON.stringify(old)}`); await drop('newer'); await page.gone('.notes .said', 'A new version is here'); await show(await desk.more());
+  // It waits for the forms that are under way.
   await page.click(stands('cv', LIAM + '/dunmarrow') + ' button', 'Approve'); await becomes(LIAM + '/dunmarrow', 'ask');
-  await put('newer'); await refresh(); await page.sees('.notes .said', 'A new version is here. It starts by itself when no form is under way.'); assert.deepEqual(await told('renewed'), []);
-  await page.click('.notes button', 'Start it now'); await until('it starts again', async () => (await told('renewed')).length); assert.deepEqual(await told('launched'), []);
+  const before_ = await renewals(); await put('newer'); await page.sees('.notes .said', 'A new version is here.'); await page.run('globalThis.clock = Date.now; Date.now = () => clock() + 11 * 60000; 1'); await wait(6000); assert.equal(await renewals(), before_, 'a form is under way');
+  await page.run('Date.now = clock; 1'); await page.click('.notes button', 'Start it now'); await until('it starts again', async () => (await renewals()) > before_); assert.deepEqual(await told('launched'), []);
   await desk.end(); assert.deepEqual(await told('launched'), [['window', '--practice']], 'the new one opens when this one has ended');
   passed = 'nine accounts stay signed in side by side, each Gmail says itself who is signed in, nobody else can open the window or give an order, and two forms at most stand open on a small computer.';
   }

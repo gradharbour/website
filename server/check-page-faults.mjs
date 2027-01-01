@@ -80,6 +80,15 @@ assert.deepEqual(found, [], 'every page looks right');
   assert.match(await after('html body.staff-page #control .portal-panel { width: 42px !important; }'), /is squeezed to 42 points/, 'a panel without room');
   assert.match(await after('html body.staff-page #control .portal-panel { padding-bottom: 300px !important; }'), /ends with \d+ points of nothing/, 'an empty place at the end of a panel');
   assert.match(await after('html body.staff-page #control .portal-panel :is(h2, h3) { position: relative !important; left: 3000px !important; }'), /runs over the edge of its box/, 'words beyond their panel');
+  // A name under a column may be wider than the column, as long as it keeps off the next name.
+  const graph = (names) => view.run(`(() => {
+    const make = (tag, name, ...kids) => { const one = document.createElement(tag); one.className = name; one.append(...kids); return one; }, plot = make('ol', 'ch-plot', ...${JSON.stringify(names)}.map((name) => make('li', '', make('button', 'ch-cell', make('span', 'ch-label', name)))));
+    plot.style.setProperty('--n', 2); plot.style.width = '100px';
+    document.getElementById('made-up')?.remove(); const stage = make('div', 'ch-stage', plot); stage.id = 'made-up'; document.querySelector('#control .portal-panel').append(stage); return 1;
+  })()`).then(() => after(''));
+  assert.equal(await graph(['', 'This week']), '', 'a name wider than its column, beside an empty one');
+  assert.match(await graph(['Last week', 'This week']), /"Last week" and "This week" touch each other under a graph/, 'two names without room');
+  await view.run("document.getElementById('made-up').remove()");
   for (const words of ['[object Object]', 'since undefined', 'NaN %', 'To null']) {
     assert.match(await view.run(`(() => { const one = document.createElement('p'); one.id = 'made-up'; one.textContent = ${JSON.stringify(words)}; document.querySelector('#control .portal-panel').append(one); return 1; })()`).then(() => after('')), /"[^"]+" is no word that a person writes/, words);
     await view.run("document.getElementById('made-up').remove()");

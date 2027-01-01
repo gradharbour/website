@@ -2,6 +2,7 @@
 // live site (paste what faultsOf gives into the console). A part of a page or a window over it goes by its class: faultsOf('.ph'). It measures what a person can press and read:
 //   pulled    something round that is far taller than a line: its row has pulled it out of shape
 //   cut       words that are longer than their button, tab or title and end without "…"
+//   touching  two names under the columns of a graph with no room between them (a name may be wider than its column: nothing is drawn around that one)
 //   edge      words that touch the edge of the coloured box they stand in
 //   words     what a program says and no person: [object Object], undefined, NaN, null
 //   over      words that run over the edge of the panel or window they stand in, or over the edge of the screen, where nothing scrolls sideways
@@ -50,7 +51,7 @@ export const faultsOf = (page) => `(() => {
       if (words.width >= 1 && room < 4 && room > -3) said.push('"' + text.data.trim().slice(0, 40) + '" touches the edge of its box');
     }
     const one = text.parentElement.closest(HOLDS);
-    if (!text.data.trim() || !one || !root.contains(one) || !seen(one) || !seen(text.parentElement)) continue;
+    if (!text.data.trim() || !one || one.matches('.ch-stage .ch-cell') || !root.contains(one) || !seen(one) || !seen(text.parentElement)) continue;
     // The box these words have to stay in: the first one that hides what is too long, or else the button itself. With "…", or cut after some lines, it is meant so.
     let box = text.parentElement;
     while (box !== one && getComputedStyle(box).overflowX === 'visible') box = box.parentElement;
@@ -59,6 +60,10 @@ export const faultsOf = (page) => `(() => {
     range.selectNodeContents(text);
     const words = range.getBoundingClientRect(), room = box.getBoundingClientRect();
     if (words.width >= 1 && (words.right > room.right + 3 || words.left < room.left - 3)) said.push(name(one) + ' is cut off: ' + Math.round(words.width) + ' in ' + Math.round(room.width));
+  }
+  for (const graph of root.querySelectorAll('.ch-stage .ch-plot')) {
+    const names = [...graph.querySelectorAll('.ch-label')].filter((one) => one.textContent && seen(one)).map((one) => { const range = document.createRange(); range.selectNodeContents(one); return { one, at: range.getBoundingClientRect() }; });
+    names.forEach(({ one, at }, n) => { const next = names[n + 1]; if (next && at.right > next.at.left - 2) said.push(name(one) + ' and ' + name(next.one) + ' touch each other under a graph'); });
   }
   const all = [...press, ...[...root.querySelectorAll('.d-chip')].filter((one) => seen(one) && !one.closest('button, a, summary'))].map(shown), boxes = all.filter((box) => box.right - box.left > 2 && box.bottom - box.top > 2);
   for (const box of all) if (box.lost) said.push(name(box.one) + ' stands beyond the edge');

@@ -1,6 +1,7 @@
 // The ApplyJet app in its own window on a computer of the team (../docs/APPLYJET-APP.md of the website). The app is the website's own (staff-app.js, packed by server/pack-computers.mjs). Here stands what
 // only a computer has: the program behind the window (desk.py), which asks GradHarbour with this computer's key and in the name of its person, the forms that are filled in here
 // (work.js, form.js), and the customers' own browsers.
+import { atRest } from '/newer.js';
 import { button, calm, chip, el, firstName, line, note, round, sheet, sure, timeWords, toast } from '/staff-app-kit.js';
 import { MORE, startApp } from '/staff-app.js';
 import { connectGmail, gmailWords } from '/staff-app-gmail.js';
@@ -22,7 +23,7 @@ const desk = office({ changed, slots: () => now.slots, most: () => now.most, asi
 const operations = link(desk, { names: nameOf, practice: () => Boolean(now.practice), changed });
 const made = rehearsal(desk, () => now.people, changed, () => rests);
 const paused = () => rests || far || now.day?.state === 'paused';
-const here = thisComputer({ state: () => now, heard: (computer) => { now.computer = computer; changed(); } });
+const here = thisComputer({ state: () => now, heard: (computer) => { now.computer = computer; changed(); }, renew: () => free() && startAgain() });
 let greeted = false; // whoever pasted the line sees "This computer" first, once
 const greet = () => { here.draw(); if (now.computer?.welcome && !greeted) { greeted = true; here.open(); } };
 const matchOf = (job) => (now.practice ? job.id : job.role);
@@ -34,10 +35,14 @@ async function load(path = 'state', data) {
   if (now.practice) made.flow(); else if (!now.newer && !paused()) desk.itself(now.people); // the new version begins it, and after Pause it begins with Start
   // The browser that somebody opened by hand is closed again: the app has the whole screen.
   if (side && side !== 'form' && !now.people.some((one) => one.id === side && one.open.hand)) await whole();
-  // A new version came in: with no form under way the window starts again by itself.
-  if (now.newer && desk.all().every((job) => ['new', 'sent'].includes(job.state))) await ask('renew', {});
+  if (now.newer) { renewal ||= setInterval(renew, 5000); renew(); }
   changed();
 }
+// A new version came in. The window starts again with it by itself, on the same page, as soon as no form is under way, nothing stands beside the app and nobody is in the middle of something.
+let renewal = 0;
+const free = () => !side && desk.all().every((job) => ['new', 'sent'].includes(job.state));
+function renew() { if (free() && atRest()) startAgain().catch(() => {}); }
+const startAgain = () => ask('renew', { at: location.hash });
 
 // ---------- GradHarbour ----------
 const BEGINS = /^(?:apply-queue\/[^/]+\/(?:decide|gone)|applydesk\/window|app\/rooms)$/; // after these a form may begin, or is not wanted any more: at once, not at the next look
@@ -120,7 +125,7 @@ function notes() {
     // Whoever sits here always sees that somebody looks, whichever customer is open.
     ...desk.all().flatMap((job) => [...job.watch].map(([by, end]) => [by + ' looks at the form of ' + job.company + ' live', 'seen', button('End it', 'soft', () => end(), { 'aria-label': 'End the live look of ' + by })])),
     here.strip(),
-    now.newer && ['A new version is here. It starts by itself when no form is under way.', 'news', button('Start it now', 'main', () => ask('renew', {}))],
+    now.newer && ['A new version is here. It starts by itself when no form is under way and nobody uses this window.', 'news', button('Start it now', 'main', startAgain)],
     ...mails.map((mail) => ['Practice email from ' + mail.company + ': your code is ' + mail.code, 'news', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); changed(); })]),
     ...mailNotes(),
   ].filter(Boolean);

@@ -166,6 +166,7 @@ try {
     assert.equal(await page.run("[...document.querySelectorAll('.ctl-bulk .ctl-bulk-row button')].every((item) => item.disabled)"), true);
     for (const who of ['c101', 'c103', 'c104', 'c100']) await page.click(line(who) + ' .ctl-box');
     await page.sees('.ctl-bulk', '100 chosen');
+    await page.quiet();
     const [doing, did] = size === 'desktop' ? ['Pause', 'Paused'] : ['Start', 'Started'];
     from = page.requests.length;
     await page.click('.ctl-bulk button', doing);

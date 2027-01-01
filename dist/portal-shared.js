@@ -97,12 +97,19 @@ async function ask(path, { method = 'GET', data, body, headers = {}, timeout = 2
   saves.set(key, one); one.going += 1;
   try { return await answerOf(path, request); } finally { one.going -= 1; one.at = Date.now(); }
 }
+let answers = ''; // the release that answers (server/worker.mjs). When another one does, an open page hears of it (newer.js)
+function hearRelease(build) {
+  if (!build || build === answers) return;
+  const before = answers; answers = build;
+  if (before) dispatchEvent(new CustomEvent('gh:build'));
+}
 async function answerOf(path, request) {
   let response;
   try { response = await fetch(own(path), request); } catch {
     const verb = request.method === 'GET' ? 'load this information' : 'complete that request';
     throw new Error('We couldn’t ' + verb + '. Please try again.');
   }
+  hearRelease(response.headers?.get('x-site-build'));
   if (response.status === 204) return null;
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) {

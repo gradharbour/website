@@ -147,6 +147,7 @@ Operations, the app on every computer and the app on every phone read and write 
 - Only when something moved are the numbers read again (`GET /api/staff/app?part=now`, today alone). The two weeks before are read at the start, on a new day and every half hour.
 - A box is drawn again only when what it shows is different (`place` in `dist/staff-app-kit.js`). While somebody presses, types or has a list open, it waits; one that waited never draws over a newer one.
 - Operations hears of a change within 5 seconds, the customer's own page within 10 (`dist/live.js`). When nobody used them for 2 minutes it is 15 and 30.
+- A page that is open when a new release goes out loads itself again (`dist/newer.js`): when nobody touched it for two minutes, or at once when somebody comes back to it. Words that were not saved always stay, and the page waits for them.
 - `server/check-app-board.mjs` presses a thing on one screen and measures when it stands on the other: within 8 seconds, or it fails.
 
 ## Wishes
