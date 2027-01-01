@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The link between Operations and the tool that finds roles and writes CVs (docs/AGENT-LINK.md): the one list of settings and how a
 // customer's values are put together, beats, orders, evaluations, facts, the pause, and the routes of Operations for all of it.
@@ -1211,7 +1212,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
     globalThis.Date = class extends Clock { constructor(...args) { super(...(args.length ? args : [stopped])); } static now() { return stopped; } };
     try { return await work(); } finally { globalThis.Date = Clock; }
   };
-  const job = async () => { calls = 0; const work = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => work.push(promise) }); await Promise.all(work); return calls; };
+  const job = async () => { calls = 0; const work = []; await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => work.push(promise) }); await Promise.all(work); return calls; };
   const check = (time = OPEN) => at(time, job);
   const news = () => rowsOf("SELECT candidate_id AS id, running, version, updated_by AS who FROM applydesk_autopilot WHERE candidate_id LIKE 'new-%' ORDER BY updated_at, candidate_id");
   const turn = (value) => put(`INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', ?1, 'owner@example.com', ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, value, minutes(0));

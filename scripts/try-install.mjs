@@ -448,11 +448,11 @@ try {
     await theLine(SCREEN ? undefined : 'the line, on a computer without a screen');
     await whatCame();
     if (SCREEN) { await itStaysThere(); await thisComputer(); await forms(); } else await noScreen();
-    // LibreOffice stays for the next part, as one that was there before.
-    const office = join(person, 'LibreOffice');
+    // LibreOffice stays for the next part, as one that was there before: on a Mac among the programs, for what the system starts there does not know our PATH.
+    const [its, office] = MAC ? [join(home, 'office', 'LibreOffice.app'), '/Applications/LibreOffice.app'] : [join(home, 'office'), join(person, 'LibreOffice')];
     if (live && CLEAN) {
-      await until('LibreOffice can be moved', () => rename(join(home, 'office'), office).then(() => true, () => false));
-      own.PATH += delimiter + join(office, MAC ? 'LibreOffice.app/Contents/MacOS' : 'program');
+      await until('LibreOffice can be moved', () => rename(its, office).then(() => true, () => false));
+      if (!MAC) own.PATH += delimiter + join(office, 'program');
     }
     await off();
   }

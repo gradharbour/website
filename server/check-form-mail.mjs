@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The emails about website forms and calls without the company Gmail bridge (docs/CRM.md): the alert to the team, the visitor's receipt,
 // a booking's confirmation, reminder, new time and cancellation. They wait in crm_jobs and the 5-minute job sends them through Resend.
@@ -68,7 +69,7 @@ async function tick() {
   calls = 0;
   console.warn = () => {};
   try {
-    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+    await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
     await Promise.all(waits);
   } finally { console.warn = warn; }
   assert.ok(calls <= 45, 'the 5-minute job used ' + calls + ' database calls');

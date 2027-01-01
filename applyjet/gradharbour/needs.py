@@ -592,12 +592,13 @@ class Panel:
 
     # ---- what it shows
     def state(self):
-        kept, now, at = read(self.home), coming(self.home), time.monotonic()
+        at = time.monotonic()
         if at - self.seen > (3 if at - self.looked < 60 else 30) or not self.slow:
             self.seen = at
             self.slow = {"office": bool(pc.office()), "browser": self.browser(), "memory": round(pc.memory() / 1e9), "most": pc.most(), "disk": round(shutil.disk_usage(self.home).free / 1e9), "starts": pc.starts()}
-        if at - self.asked > (60 if at - self.looked < 60 or self.stops(kept) else 600) or not self.there:
+        if at - self.asked > (60 if at - self.looked < 60 or self.stops(read(self.home)) else 600) or not self.there:
             self.there, self.asked = minds.signed(), at
+        kept, now = read(self.home), coming(self.home)           # last of all: the two above take seconds, and something may have come meanwhile
         return {**self.slow, "welcome": kept["welcome"], "office": self.thing("office", kept, now, "on" if self.slow["office"] else "missing"),
                 **{kind: self.mind(kind, kept, now) for kind in pc.WHY}, "stops": self.stops(kept), "version": self.computer.version()}
 
@@ -645,12 +646,16 @@ class Panel:
     def tells(self):
         new = self.state()
         if new != self.last:
-            if self.last and self.last["office"]["is"] == "comes" != new["office"]["is"]:
-                self.seen = 0                                    # it is here since a moment
-            if self.last and any(self.last[k]["is"] == "comes" != new[k]["is"] for k in pc.WHY):
-                self.again()
-            self.last = new
-            self.say({"t": "computer", "computer": new})
+            self.say({"t": "computer", "computer": self.knows(new)})
+
+    def knows(self, new):
+        """What the window hears last, also as the answer to a button: when that was older than what it was told meanwhile, the next look sees it and tells it again."""
+        if self.last and self.last["office"]["is"] == "comes" != new["office"]["is"]:
+            self.seen = 0                                        # it is here since a moment
+        if self.last and any(self.last[k]["is"] == "comes" != new[k]["is"] for k in pc.WHY):
+            self.again()
+        self.last = new
+        return new
 
     def again(self):
         """Everything is looked at anew."""
@@ -694,7 +699,7 @@ class Panel:
             webbrowser.open(LEARNING[kind])
         else:
             raise pc.Failed("Nothing here has this name")
-        return self.state()
+        return self.knows(self.state())
 
     def login(self, kind):
         """The maker's own program opens the maker's page in the browser of whoever sits here. We see nothing of it, and ask that program afterwards whether somebody is logged in."""

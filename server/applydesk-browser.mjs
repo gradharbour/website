@@ -478,7 +478,7 @@ async function browserKey(cdp, sessionId, key, keyCode) {
   for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: keyCode }, sessionId);
 }
 // Opens the list of a question, asks decide(options) which one says the answer, and clicks it. search: the words to type when the list is
-// empty or does not show it. Returns { option } once the page shows it as chosen, else { options } with the list closed again.
+// empty or does not show it. Returns { option } once the page shows it as chosen, else { options } with the list closed again, and missed when the list does not know those words.
 async function browserPick(cdp, sessionId, question, search, decide) {
   const find = `[data-gh-q="${question.id}"]`, typing = question.typing === true;
   const read = async (ms, ready) => {
@@ -511,7 +511,7 @@ async function browserPick(cdp, sessionId, question, search, decide) {
   await browserQuiet(cdp, sessionId, 500, 120);
   // All that a person can choose from, or nothing when only a part of the list was seen: they type it then.
   const all = first.options.length ? first : seen;
-  return { options: all.part ? [] : all.options };
+  return { options: all.part ? [] : all.options, ...(option === null && typing && search ? { missed: search } : {}) };
 }
 
 // ---------- A code that was emailed to the customer ----------
@@ -773,8 +773,9 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
               const read = (options) => applydeskFormPlan([{ ...q, options }], bank || {}, given);
               const done = await browserPick(cdp, sid, q, search, (options) => read(options).answers[0]?.option ?? null);
               if (done.option) { chosen++; const { field, key } = read([done.option]).answers[0] || { field: formClean(q.label), key: null }; put.set(field + '|', { field, kind: 'select', key, value: done.option, step }); continue; }
-              // Nothing of ours fits: a required one is asked, with what the list offers.
-              closed.set(q.label, applydeskFormPlan([{ ...q, options: done.options }], {}, { company: given.company }));
+              // Nothing of ours fits: a required one is asked, with what the list offers and what it did not know.
+              const left = applydeskFormPlan([{ ...q, options: done.options }], {}, { company: given.company });
+              closed.set(q.label, { ...left, asks: left.asks.map((ask) => (done.missed ? { ...ask, missed: done.missed } : ask)) });
               asks = asks.concat(closed.get(q.label).asks);
               byHand = byHand.concat(closed.get(q.label).byHand);
             }

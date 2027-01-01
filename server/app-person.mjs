@@ -45,6 +45,7 @@ const APP_PERSON_MAY = [
   // The CV of a role: its score, its words, and its files. "files/..." makes one in the layout that is sent and keeps nothing.
   'GET cvs/:id',
   'GET cvs/:id/words',
+  'POST cvs/:id/edit',
   'GET cvs/:id/layout',
   'GET cvs/:id/word',
   'GET cvs/:id/letter.docx',

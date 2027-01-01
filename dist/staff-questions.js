@@ -32,7 +32,9 @@ function openRole({ matchId, company }, text = company) {
 
 // One question with the control its form has. changed() after every answer.
 export function questionBox(question, several, changed) {
-  const { id, kind, options, keep, roles } = question, name = 'fq-' + id;
+  const { id, kind, options, keep, roles, missed } = question, name = 'fq-' + id;
+  // What was typed into the list of the page and is not in it: nobody writes the same again.
+  const unlisted = missed ? el('p', { class: 'cd-ws-sub', text: `The page’s list has no “${missed}”. ` + (options.length ? 'Choose one of these.' : 'Try other words.') }) : null;
   const draft = drafts.get(id) || { answer: '', keep };
   drafts.set(id, draft);
   const say = (answer) => { draft.answer = answer; changed(); };
@@ -40,11 +42,11 @@ export function questionBox(question, several, changed) {
   // Under the answer, on one line: which forms ask it, and whether the next ones get the same answer.
   const about = names || keep ? el('div', { class: 'fq-about' }, keep ? el('label', { class: 'fq-keep' }, el('input', { type: 'checkbox', checked: draft.keep, onchange: ({ target }) => { draft.keep = target.checked; } }), 'Use it for later forms too') : null, names ? el('small', { text: names }) : null) : null;
   const buttons = (type, choices, chosen, onchange) => el('fieldset', { class: 'fq-q' }, el('legend', { text: kind === 'consent' ? 'The form asks you to agree: ' + question.question : question.question }),
-    el('div', { class: 'fq-options' }, choices.map(([value, text]) => el('label', {}, el('input', { type, name, value, checked: chosen.includes(value), onchange }), el('span', { text })))), about);
+    el('div', { class: 'fq-options' }, choices.map(([value, text]) => el('label', {}, el('input', { type, name, value, checked: chosen.includes(value), onchange }), el('span', { text })))), unlisted, about);
   if (kind === 'choice' && options.length > FEW) {
     const list = pick(question.question, name, { value: draft.answer, choices: options });
     list.field.addEventListener('change', () => say(list.field.value));
-    return el('div', { class: 'fq-q' }, list, about);
+    return el('div', { class: 'fq-q' }, list, unlisted, about);
   }
   if (kind === 'choice' || kind === 'tick') return buttons('radio', kind === 'tick' ? [['Yes', 'Tick it'], ['No', 'Leave it empty']] : options.map((option) => [option, option]), [draft.answer], ({ target }) => say(target.value));
   if (kind === 'consent') return buttons('checkbox', [['Yes', 'Tick it for this form']], [draft.answer], ({ target }) => say(target.checked ? 'Yes' : ''));
@@ -54,7 +56,7 @@ export function questionBox(question, several, changed) {
   }
   const box = el(kind === 'long' ? 'textarea' : 'input', { name, maxlength: '4000', autocomplete: 'off', value: draft.answer, oninput: ({ target }) => say(target.value.trim()),
     ...({ long: { rows: '3' }, date: { type: 'date', min: today() }, number: { type: 'number', step: 'any', inputmode: 'decimal' } }[kind] || { type: 'text' }) });
-  return el('div', { class: 'fq-q' }, el('label', { class: 'fq-ask' }, question.question, box), about);
+  return el('div', { class: 'fq-q' }, el('label', { class: 'fq-ask' }, question.question, box), unlisted, about);
 }
 
 export function questionsBox({ only = null } = {}) {

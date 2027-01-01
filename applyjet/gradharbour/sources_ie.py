@@ -37,7 +37,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "tools"), os.path.join(ROOT, "gradharbour")]
 import progress  # noqa: E402
 
-H = {"User-Agent": "GradHarbour-Jobs/1.0 (reads public job lists)", "Accept": "application/json"}
+H = {"User-Agent": "PublicJobReader/1.0 (reads public job lists; obeys robots.txt)", "Accept": "application/json"}         # what it is, not whose
 LIST_PAUSE, PAGE_PAUSE = 1.5, 1.0       # seconds between two employers, and between two pages of one employer
 PAGES = 25                              # adverts read for one employer on Workday
 LIST = 100                              # rows of a Workday list

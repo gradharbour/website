@@ -1,6 +1,6 @@
 // One form, in the ApplyJet app on a computer. The real page stands beside it, in the customer's own Chrome: there a person reads it, does the human check and presses Submit. Here stands
 // whose form it is, how far it is, what it asks and what was filled in. When it is sent, the next one that waits for a person comes by itself.
-import { button, calm, chip, el, face, fold, moves, note, place, round, toast } from '/staff-app-kit.js';
+import { button, calm, chip, el, face, fold, moves, note, place, round, toast, unlisted } from '/staff-app-kit.js';
 import { FORM } from '/staff-app-live.js';
 import { score } from '/staff-app-turn.js';
 
@@ -55,7 +55,7 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
   function question(one, n) {
     const last = said.get(one.key) || '', keep = (value) => said.set(one.key, value);
     const picks = (words, type) => {
-      const list = el('fieldset', { class: 'ask' }, el('legend', { text: one.question }), words.map((word) => el('label', { class: 'pick' }, el('input', { type, name: 'q' + n, value: word, checked: last.split('\n').includes(word), onchange: () => keep([...list.querySelectorAll('input:checked')].map((box) => box.value).join('\n')) }), el('span', { text: word }))));
+      const list = el('fieldset', { class: 'ask' }, el('legend', { text: one.question }), words.map((word) => el('label', { class: 'pick' }, el('input', { type, name: 'q' + n, value: word, checked: last.split('\n').includes(word), onchange: () => keep([...list.querySelectorAll('input:checked')].map((box) => box.value).join('\n')) }), el('span', { text: word }))), unlisted(one));
       return list;
     };
     if (one.kind === 'tick') return picks(['Yes', 'No'], 'radio');
@@ -64,7 +64,7 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
     if (one.kind === 'choice' && one.options.length <= 6) return picks(one.options, 'radio');
     const write = (event) => keep(event.currentTarget.value);
     return el('label', { class: 'field ask' }, el('span', { text: one.question }), one.kind === 'choice' ? el('select', { onchange: write }, el('option', { value: '', text: 'Choose' }), one.options.map((word) => el('option', { value: word, text: word, selected: word === last })))
-      : one.kind === 'long' ? el('textarea', { rows: 4, maxlength: 4000, value: last, oninput: write }) : el('input', { type: one.kind === 'date' ? 'date' : 'text', inputmode: one.kind === 'number' ? 'decimal' : null, maxlength: 400, value: last, oninput: write }));
+      : one.kind === 'long' ? el('textarea', { rows: 4, maxlength: 4000, value: last, oninput: write }) : el('input', { type: one.kind === 'date' ? 'date' : 'text', inputmode: one.kind === 'number' ? 'decimal' : null, maxlength: 400, value: last, oninput: write }), unlisted(one));
   }
   function answer() {
     const answers = job.asks.map((one) => ({ ask: one, answer: String(said.get(one.key) || '').trim() }));

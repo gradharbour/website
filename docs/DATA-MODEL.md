@@ -31,6 +31,7 @@ erDiagram
   candidates ||--o{ applydesk_portal_accounts : "job-site logins"
   candidates ||--o| customer_vaults : "new accounts on career pages"
   candidates ||--o{ engine_orders : "asked of ApplyJet"
+  candidates |o--o{ app_wishes : "said to the app"
   candidates {
     text id PK
     text email UK
@@ -273,3 +274,5 @@ What each file in `drizzle/` added, in the order in which they run. The numbers 
 | `0077_linkedin` | LinkedIn for a customer: `linkedin_work` (the page of the profile, what was seen on it, the new texts and points) and `linkedin_people` (whom they write to, and the words). An older version of the site does not know them, and nothing waits there: every step is one of a person |
 | `0078_app_numbers` | Two indexes, for the numbers of today in the ApplyJet app: `job_fits_changed`, `outreach_mails_sent`. An older version of the site needs nothing of them |
 | `0079_customer_vaults` | Passwords for career pages: `customer_vaults`; `made_at`, `used_at`, `refused`, `making` and `page` on `applydesk_portal_accounts`; the index `staff_activity_viewed`, for the limit of 20 passwords an hour for one person. An older version of the site does not know them: nothing signs in by itself, and a person puts every password in by hand, as before |
+| `0080_wishes` | What somebody says to the ApplyJet app ("make the summary shorter") on its way to a computer of the team and back: `app_wishes`. A row lives a minute. An older version of the site does not know them, and nothing waits there |
+| `0081_missed_answers` | `missed` on `form_questions`: what was typed into the list of an employer’s page and is not in it. An older version of the site asks the same again without saying why |

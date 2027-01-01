@@ -2,7 +2,7 @@
 // computers and on the phones, so it is counted in one go and holds no long texts.
 //   GET /api/staff/app[?part=now]               { at, day, news, me, computers, real, customers: [{ id, name, email, jobs, cv, linkedin, hr, people }], turn: [what waits for a person], days: [the last 14 days] }
 //                                               part=now: today alone, without what was before it (days; week and score stand empty): a small part of the rows
-//   GET /api/staff/app/pulse[?since=]           { id, moved, runs, computers, forms }: what the app asks every few seconds (appPulse)
+//   GET /api/staff/app/pulse[?since=]           { id, moved, runs, computers, forms, wishes }: what the app asks every few seconds (appPulse)
 //   GET /api/staff/app/list?what=&customer=     the roles behind one number of today (APP_LISTS), up to 100
 // Owners and admins (staffNeed: 'ops'). What a press does goes to the addresses that Operations uses too: nothing is decided here.
 const APP_CUSTOMERS = 200, APP_TURN = 80, APP_DAYS = 14, APP_ROLES = 100;
@@ -22,16 +22,18 @@ const appComputers = (rows, at) => rows.map((tool) => ({ ...tool, on: Date.parse
 
 // One small question instead of all the numbers, again and again. moved: something that a screen shows was changed after the line "since" of the activity log (live.mjs), so the app reads
 // its numbers again. What a computer does just now, and whether it is on, goes straight onto the screen. forms is another word as soon as a form on a computer is another one.
+// wishes: how many wait for a computer (app-wishes.mjs). The program of a computer sees that number go by, and looks at once.
 async function appPulse(env, url) {
   const asked = url.searchParams.get('since') || '';
   if (!/^\d{0,15}$/.test(asked)) fail(422, 'Send since as the number of the last answer.');
   const since = asked ? Number(asked) : null, at = now(), { one, list } = readTogether(env.DB);
   const [last, lines, runs, tools, forms] = await Promise.all([
     one(LIVE_LAST), since === null ? [] : list('SELECT action FROM staff_activity WHERE id > ?1 ORDER BY id LIMIT ' + (LIVE_LINES + 1), since), list(APP_RUNS, engineLater(at, -ENGINE_SILENT_MINUTES)), list(APP_COMPUTERS),
-    one('SELECT COUNT(*) AS n, MAX(state_at) AS at, SUM(answers_json IS NOT NULL) AS answered FROM window_forms WHERE seen_at > ?1', windowBefore(at, WINDOW_ON_MS)),
+    one('SELECT COUNT(*) AS n, MAX(state_at) AS at, SUM(answers_json IS NOT NULL) AS answered, (SELECT COUNT(*) FROM app_wishes WHERE taken_by IS NULL AND answer_json IS NULL AND asked_at > ?2) AS wishes FROM window_forms WHERE seen_at > ?1',
+      windowBefore(at, WINDOW_ON_MS), engineLater(at, -WISH_MINUTES)),
   ]);
   const id = last?.id || 0;
-  return json({ id, moved: since !== null && (since > id || lines.length > LIVE_LINES || lines.some(({ action }) => liveArea(action).area)), runs, computers: appComputers(tools, at), forms: [forms.n, forms.at, forms.answered].join(' ') });
+  return json({ id, moved: since !== null && (since > id || lines.length > LIVE_LINES || lines.some(({ action }) => liveArea(action).area)), runs, computers: appComputers(tools, at), forms: [forms.n, forms.at, forms.answered].join(' '), wishes: forms.wishes });
 }
 
 async function appBoard(env, user, past) {

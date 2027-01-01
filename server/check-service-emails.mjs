@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Service emails (Deepak, 10 Dec 2026: "the customer must get email of every service activated or deactivated").
 // The customer gets one email when an owner gives, renews, changes, ends or removes a paid service, when a service
@@ -227,7 +228,7 @@ assert.deepEqual([take(), untold()], [[], []]);
 // QA 17 Dec 2026 (G12): an "off" email waits 10 minutes and goes on the 5-minute tick; a later switch-off replaces one not sent yet.
 const tick = async () => {
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), mailEnv, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 };
 const tenMinutesOn = () => sql.prepare("UPDATE service_mail SET next_at = ? WHERE candidate_id = 'dan' AND sent_at IS NULL").run(new Date(Date.now() - 1000).toISOString());

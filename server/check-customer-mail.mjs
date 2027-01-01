@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createHmac } from 'node:crypto';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Customer emails (company audit 16 Dec 2026, items 25 and 31-37). Queued customer emails go out through the same
 // sender as the log-in codes (Resend), every 5 minutes on the automations tick; each one sent or refused is logged; with
@@ -64,7 +65,7 @@ async function call(path, { method = 'GET', data, headers = {} } = {}, status = 
 }
 const tick = async () => {
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 };
 const tasks = (title) => sql.prepare('SELECT COUNT(*) AS n FROM staff_tasks WHERE title = ?').get(title).n;

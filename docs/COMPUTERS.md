@@ -116,6 +116,11 @@ does nothing, and what it held goes back at once. The person of the computer and
 When a form of an employer asks something the saved details do not say, a computer that is on answers it from the customer's facts, before all its other work and also in the middle of it.
 What no fact proves is left for a teammate ([AUTO-APPLY.md](AUTO-APPLY.md)).
 
+## A wish in the app
+
+What somebody says to the ApplyJet app ("make the summary shorter") is answered beside all other work, within seconds ([APPLYJET-APP.md](APPLYJET-APP.md#wishes)). For the app on this
+computer, and for one on a phone. The window does it while it is open, else the program that runs all day. One AI at a time is open for it, and it ends five minutes after the last wish.
+
 ## Which computer works for a customer
 
 **Start applying** asks for it. **Automatic** gives the customer to the first computer that is free. When one is chosen, the others leave that customer to it
@@ -132,6 +137,7 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 | `status` | What it does, and what is wrong |
 | `pause`, `resume` | No more work, and on again |
 | `test` | Asks the AI about a made-up advert |
+| `wishes` | How fast the AIs answer a wish in the app, about somebody made up: haiku and sonnet of Claude, and ChatGPT |
 | `login` | Logs in to Claude in the terminal, for a computer without a screen |
 | `update` | The newest program now. Otherwise it comes by itself |
 | `remove` | Sends what is ready, then takes everything of GradHarbour off the computer, with the Python and the LibreOffice that came with it. Claude stays |

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { FUNNEL_EMAILS, renderFunnelEmail } from './funnel-emails.mjs';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Synthetic checks for the fit check, intro-call booking, founder lead view and funnel emails.
 const sql = new DatabaseSync(':memory:');
@@ -281,7 +282,7 @@ assert.deepEqual(reclaim.messages.filter((row) => row.reference === cancelledEnq
 // The 5-minute tick closes both: removed, each with an activity row giving its reason, and one owner task for the late one.
 const tick = async () => {
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 };
 await tick();

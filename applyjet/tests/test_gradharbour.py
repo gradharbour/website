@@ -10,6 +10,7 @@ Every test gets a new GradHarbour and a new, empty ApplyJet in a temporary folde
 """
 import base64
 import contextlib
+import gc
 import hashlib
 import io
 import json
@@ -102,7 +103,7 @@ class World(unittest.TestCase):
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(tmp.cleanup)
+        self.addCleanup(lambda: (gc.collect(), tmp.cleanup()))   # Windows keeps a file that a database still has open, and nobody hears of it
         self.home = pathlib.Path(tmp.name)
         self.start()
         env = {"APPLYJET_DB": str(self.home / "applyjet.db"), "APPLYJET_CLIENTS": str(self.home / "clients"), "USERPROFILE": str(self.home), "HOME": str(self.home),

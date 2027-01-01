@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // ApplyJet portal accounts vault (Task 13): encrypted per-customer portal passwords. Synthetic people only; the key is generated here.
 const sql = new DatabaseSync(':memory:');
@@ -245,7 +246,7 @@ await save(recent, { host: 'careers.recent.example', loginEmail: 'c-recent.jobs@
 const live = customer('c-live', { ends: 5 });
 await save(live, { host: 'careers.live.example', loginEmail: 'c-live.jobs@mail.example', password: PW }, owner);
 const left = () => sql.prepare("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id LIKE 'c-old%'").get().n;
-const tick = async () => { const waits = []; await worker.scheduled({ cron: '*/5 * * * *' }, env, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits); };
+const tick = async () => { const waits = []; await worker.scheduled(fiveMinutes(), env, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits); };
 await tick();
 assert.equal(left(), 2, 'three purged per tick, the longest-ended first');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = 'c-old4'").get().n, 0, 'the oldest end goes first');

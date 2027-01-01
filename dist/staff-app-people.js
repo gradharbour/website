@@ -111,7 +111,7 @@ function paint(app, one, box, mine) {
   // Everything about one person: the three texts, as long as they are not sent, and what takes a wrong press back.
   function everything(person) {
     const texts = [['note', 'Note with the request', 200, 4, person.sentOn], ['message', 'Message when they accepted', 1000, 6, person.messageAt], ['follow', 'Second message, a week later', 1000, 4, person.followAt]].filter(([key, , , , gone]) => !gone || person[key]);
-    const boxes = new Map(texts.filter(([, , , , gone]) => !gone).map(([key, , max, rows]) => [key, el('textarea', { rows, maxlength: max, value: person[key] || '' })]));
+    const boxes = new Map(texts.filter(([, , , , gone]) => !gone).map(([key, , max, rows]) => [key, el('textarea', { rows, maxlength: max, value: person[key] || '', 'data-kind': 'note', 'data-match': person.matchId || null })]));
     const back = (words, change, told) => button(words, 'link', () => move(person, change, told, window), about(person, words));
     const window = sheet(person.name, el('p', { class: 'small', text: whoIs(person) + (person.role ? '. About the role ' + person.role : '') + '.' }),
       texts.map(([key, title, max, , gone]) => (gone ? el('div', { class: 'field' }, el('span', { text: title + ', sent ' + (key === 'note' ? sentOn(person) : when(gone)) }), el('div', { class: 'ln-words', text: person[key] })) : field(title + ', ' + max.toLocaleString('en-IE') + ' characters at most', boxes.get(key)))),

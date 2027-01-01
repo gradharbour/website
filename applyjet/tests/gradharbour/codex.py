@@ -42,6 +42,10 @@ if sys.argv[1:] == ["login", "status"]:
     print("Not logged in" if not on else "Logged in using an API key - sk-made***up" if on == "key" else "Logged in using ChatGPT", file=sys.stderr)
     sys.exit(0 if on else 1)
 text = sys.stdin.read()
+if not text:                                                     # it was started for a question that never came (ChatGPT.warm)
+    print("No prompt provided via stdin.", file=sys.stderr)
+    sys.exit(1)
+plan = json.loads(FILE.read_text(encoding="utf-8"))              # it may have waited for this question since before the test changed the plan
 says.note(plan, text=text, args=sys.argv[1:], folder=os.listdir("."), env=sorted(k for k in os.environ if k.startswith(("GRADHARBOUR_", "APPLYJET_", "ANTHROPIC_", "CLAUDE", "OPENAI_", "CODEX_"))))
 how = plan["next"].pop(0) if plan.get("next") else None
 if how is not None:                                              # else nothing is written: several of us may read the file at this moment
@@ -70,7 +74,7 @@ if how == "tool":
     item("command_execution", "started", command="dir", aggregated_output="", status="in_progress")
 if how == "helper":
     item("collab_tool_call", tool="wait", status="completed")
-answer = says.answer(text.split("=== NOW ANSWER THIS ===\n")[-1], plan, text)
+answer = how if how.startswith("===") else says.answer(text.split("=== NOW ANSWER THIS ===\n")[-1], plan, text)      # ===: the whole answer, word for word
 item("reasoning", text="Thinks about it")
 item("agent_message", text="I read the page first.")
 item("agent_message", text=answer[:-20] if how == "cut" else answer)

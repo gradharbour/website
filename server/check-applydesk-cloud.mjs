@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // ApplyJet cloud browser (Task 20): a hosted browser session fills ordinary fields, pauses at any human check, and presses
 // Submit only after a named person taps "Approve and submit". The browser itself is a stub here; synthetic people only.
@@ -364,7 +365,7 @@ assert.equal(typeof browser.signIn, 'undefined');
 // manual, review) is left alone for 2 hours, so sign-in and by-hand work in the live view is not wiped.
 reset();
 sql.prepare("UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE match_id IN ('m30', 'm31')").run(new Date(Date.now() - 16 * 60000).toISOString());
-const tick = async () => { let ticking = null; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil(promise) { ticking = promise; } }); await ticking; };
+const tick = async () => { let ticking = null; await worker.scheduled(fiveMinutes(), env, { waitUntil(promise) { ticking = promise; } }); await ticking; };
 await tick();
 assert.deepEqual([session('m30').state, session('m31').state], ['manual', 'paused'], 'a person-held session survives 16 minutes');
 assert.equal(ops('close').length, 0);

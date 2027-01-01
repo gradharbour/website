@@ -33,11 +33,12 @@ const pressed = (work) => async (event) => {
   } catch (error) { toast(error.message || 'That did not work. Try again.', 'stop'); } finally { if (button) { delete button.dataset.busy; button.removeAttribute('aria-busy'); } }
 };
 const ICONS = {
+  mic: 'M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3',
   jobs: 'M4 8.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM9 8.5V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2.5M4 13h16',
   cv: 'M7 3.5h7l4 4v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1zM14 3.5v4h4M9 12h6M9 15.5h6',
   linkedin: 'M4 5.5h16v13H4zM8.5 12a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5zM5.8 16c.3-1.6 1.3-2.4 2.7-2.4s2.4.8 2.7 2.4M14 9.5h3.5M14 13h3.5',
   hr: 'M4 6h16v12H4zM4.5 6.5l7.5 6 7.5-6', people: 'M9 11.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3 19c.4-3 2.7-4.7 6-4.7s5.6 1.7 6 4.7M16 5.3a3 3 0 0 1 0 5.9M17.5 14.5c2 .5 3.2 2 3.5 4.5',
-  key: 'M15.5 13a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12.3 11.7L4 20M7.2 16.8l2.6 2.6M10.2 13.8l2 2', plus: 'M12 6v12M6 12h12', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', down: 'M6 9l6 6 6-6', check: 'M5 12.5l4.5 4.5L19 7.5', close: 'M6 6l12 12M18 6L6 18', gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8',
+  key: 'M15.5 13a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12.3 11.7L4 20M7.2 16.8l2.6 2.6M10.2 13.8l2 2', plus: 'M12 6v12M6 12h12', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6', check: 'M5 12.5l4.5 4.5L19 7.5', close: 'M6 6l12 12M18 6L6 18', gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8',
   phone: 'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2', play: 'M8 5.5v13l10.5-6.5z', pause: 'M8.5 6v12M15.5 6v12', hand: 'M12 4v8M8 7v7.5M16 6v7M8 14.5L6 12.5a1.4 1.4 0 0 0-2 2l3.5 4.3A5 5 0 0 0 11.4 20.5H14a5 5 0 0 0 5-5V9',
   live: 'M4 6h16v10H4zM9 20h6M12 16v4', rules: 'M4 8h9M19 8h1M4 16h1M11 16h9M16 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 13.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', rooms: 'M4 5h4.5v14H4zM10 5h4.5v9H10zM16 5h4.5v5H16z', copy: 'M9 9h10v10H9zM5 15V5h10', open: 'M14 5h5v5M19 5l-8 8M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4', search: 'M11 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM15.5 15.5L20 20', more: 'M5 12h.01M12 12h.01M19 12h.01', wide: 'M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4', browser: 'M4 5h16v14H4zM4 9.5h16M6.8 7.2h.01M9.3 7.2h.01', bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4',
 };
@@ -87,7 +88,7 @@ export function ago(iso) {
 }
 
 // ---------- What is said over the page ----------
-const top = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body; // a window that is open stands over everything
+export const top = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body; // a window that is open stands over everything
 let toastEnds;
 export function toast(text, tone = '') {
   let box = document.getElementById('app-toast');
@@ -104,6 +105,8 @@ export async function copy(text, what = 'Copied') {
   }
   toast(what);
 }
+// What was typed into a list of an employer's page and is not in it (server/applydesk-browser.mjs): whoever is asked sees it, and does not write the same again.
+export const unlisted = ({ missed, options }) => (missed ? el('small', { class: 'small warn', text: `The page’s list has no “${missed}”. ` + (options?.length ? 'Choose one of these.' : 'Try other words.') }) : null);
 // A window over the page. sheet(title, ...kids) -> the dialog; close it with its button, Escape or a press beside it.
 export function sheet(title, ...kids) {
   const end = round('close', 'Close', () => box.close()), box = el('dialog', { class: 'sheet', 'aria-label': title }, el('header', {}, el('h2', { text: title }), end), el('div', { class: 'body' }, kids));
@@ -115,7 +118,7 @@ export function sheet(title, ...kids) {
 export const sure = (title, text, yes, look = 'main') => new Promise((resolve) => {
   let said = false;
   const box = sheet(title, el('p', { text }), el('div', { class: 'acts' }, button(yes, look, () => { said = true; box.close(); }), button('Cancel', 'soft', () => box.close())));
-  box.classList.add('small-sheet'); box.addEventListener('close', () => resolve(said));
+  box.classList.add('small-sheet'); box.dataset.sure = ''; box.addEventListener('close', () => resolve(said)); // data-sure: a question, which can be answered by voice too
   box.addEventListener('click', (event) => { if (event.detail > 1) { event.stopImmediatePropagation(); event.preventDefault(); } }, true); // the second half of a double click on what opened it is no answer
 });
 

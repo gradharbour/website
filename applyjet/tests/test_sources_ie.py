@@ -191,7 +191,9 @@ class Lists(World):
         self.scan(workday={"exampleco.wd3/Careers": "Example Co"}, workable={"examplewk": "W"}, personio={"exampleps": "P"})
         self.assertEqual({k for h in self.how for k in h} - {"headers", "timeout", "allow_redirects", "json", "params", "stream"}, set())
         self.assertEqual({k for h in self.how for k in h["headers"]}, {"User-Agent", "Accept"})
-        self.assertEqual({h["headers"]["User-Agent"] for h in self.how}, {"GradHarbour-Jobs/1.0 (reads public job lists)"})
+        [name] = {h["headers"]["User-Agent"] for h in self.how}
+        self.assertRegex(name, r"^\w+/[\d.]+ \(reads public job lists; obeys robots\.txt\)$")
+        self.assertNotRegex(name.lower(), "harbour|applyjet|@|http")         # a site hears what reads it, and nothing about whose it is
 
     def test_employers(self):
         """the employers of the three sites, and none of the sites that do not want us"""

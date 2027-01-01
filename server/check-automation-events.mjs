@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Automations, company audit 16 Dec 2026 item 93 (server/automations.mjs). Rules for the events that are about our own work (a step
 // turns red, a deletion request nears its deadline, an email failed for good), and a rule can make a customer email draft from
@@ -72,7 +73,7 @@ const TICK_LIMIT = 50;
 async function tick() {
   const waits = [];
   const before = dbCalls + fetches;
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
   const cost = dbCalls + fetches - before;
   assert(cost <= TICK_LIMIT, 'one tick made ' + cost + ' D1 calls and fetches; Workers Free allows ' + TICK_LIMIT);

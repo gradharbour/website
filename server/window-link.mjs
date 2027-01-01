@@ -45,7 +45,8 @@ function windowAsks(list) {
     const options = one?.options ?? [];
     if (!engineObject(one) || typeof one.key !== 'string' || !one.key || one.key.length > 200 || typeof one.question !== 'string' || !one.question.trim() || !Object.hasOwn(FORM_CONTROLS, one.kind)
       || !Array.isArray(options) || options.length > 400 || options.some((text) => typeof text !== 'string' || text.length > 300)) fail(422, 'A question needs key, question, kind and options.');
-    return { key: one.key, question: one.question.trim().slice(0, 300), kind: one.kind, options, keep: one.keep === true };
+    const missed = typeof one.missed === 'string' ? one.missed.trim().slice(0, 80) : '';
+    return { key: one.key, question: one.question.trim().slice(0, 300), kind: one.kind, options, keep: one.keep === true, ...(missed ? { missed } : {}) };
   });
 }
 // What somebody at the computer answered there since the last call: the questions, each with its answer.

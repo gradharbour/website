@@ -46,6 +46,8 @@ import needs
 import pc
 import practice_accounts
 import screen
+import whole
+import wishes
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window"
 BEGUN = time.monotonic()
@@ -557,7 +559,7 @@ class Practice:
 # ------------------------------------------------------------------ the window's server -------
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False
+    allow_reuse_address = os.name != "nt"                        # Linux and Mac keep the door of a window that was closed shut for a minute. On Windows this word would let two programs stand at one door
     request_queue_size = 128                                     # with the usual 5, several browsers that begin at once are turned away
 
     def server_bind(self):
@@ -595,6 +597,23 @@ class Quiet(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def same_door(kept, handler):
+    """The app has the same address at every start: Chrome remembers what somebody allowed this address, as the microphone for voice control. Where another program has it just now, a new one."""
+    try:
+        last = int(kept.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        last = 0
+    for port in dict.fromkeys((last if 1024 < last < 65536 else 0, 0)):
+        try:
+            server = Server(("127.0.0.1", port), handler)
+        except OSError:
+            continue
+        with contextlib.suppress(OSError):
+            kept.write_text(str(server.server_address[1]), encoding="utf-8")
+        return server
+    raise Busy("ApplyJet could not open its window on this computer. Start it again.")
+
+
 class Desk:
     def __init__(self, computer, practice=False):
         self.computer, self.home = computer, computer.home / "practice" if practice else computer.home
@@ -609,15 +628,17 @@ class Desk:
         self.up_till = 0                                         # until when the computer stays awake for a form
         self.shown = None                                        # the app's own Chrome
         self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
+        self.wishes, self.hears = wishes.Wishes(computer), None  # what somebody says to the app (wishes.py), here and on the website
         self.panel = needs.MadeUp(self.say, computer.version()) if practice else needs.Panel(computer, self.say, self.asking, lambda: brand(find_chrome()))     # "This computer"
         self.mails = mails.Mails(self, short)                    # who is signed in to Gmail
-        self.server = Server(("127.0.0.1", 0), self.handler())
+        self.server = same_door(self.home / "window.port", self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         threading.Thread(target=self.panel.watch, args=(self.over,), daemon=True).start()
         if not practice:
             threading.Thread(target=self.watch, daemon=True).start()
             threading.Thread(target=self.pulse, daemon=True).start()
+            self.hears = wishes.Listener(self.wishes, wishes.window_hears(self.home, computer))
 
     # ---- what the window hears
     def say(self, message):
@@ -680,7 +701,10 @@ class Desk:
 
     def as_person(self, d):
         """What the app asks of GradHarbour, in the name of the person of this computer. What it may ask is decided there (server/app-person.mjs)."""
-        return self.computer.call(self.word(d.get("method"), ("GET", "POST", "PUT", "PATCH", "DELETE")), "/api/agent/as/" + self.path_of(d.get("path")), d.get("body"))
+        said = self.computer.call(self.word(d.get("method"), ("GET", "POST", "PUT", "PATCH", "DELETE")), "/api/agent/as/" + self.path_of(d.get("path")), d.get("body"))
+        if self.hears and isinstance(said, dict) and said.get("wishes"):               # the look of every five seconds (app/pulse) says how many wait on the website
+            self.hears.wake()
+        return said
 
     @staticmethod
     def path_of(path):
@@ -931,6 +955,10 @@ class Desk:
             pc.launch("window", "--practice")
         elif what == "answers":
             return self.answers(who, d)
+        elif what == "wish":
+            return self.wish(d)
+        elif what == "whole":                                    # "computer, open Word": the voice program for all windows of this computer
+            return whole.ask(d)
         elif what == "writing":
             return self.writing(who)
         elif what == "operations":
@@ -963,6 +991,28 @@ class Desk:
                 if what == "said" or not rest:                   # told once only: the same refusal twice would be one too many
                     raise Busy(str(e)) from None
                 time.sleep(rest)
+
+    def wish(self, d):
+        """Somebody says what shall become of a text, or a sentence that no button understands. The answer is always one of the wishes (wishes.py), never a fault. "ready" opens the
+        conversation while the person still speaks."""
+        who, role = str(d.get("customer") or ""), str(d.get("matchId") or "")
+        about = [who] if who else [str(x.get("id")) for x in (d["world"].get("customers") or [] if isinstance(d.get("world"), dict) else []) if isinstance(x, dict)]
+        gpt = bool(self.practice) or all(x in {p["id"] for p in self.people if p.get("gpt")} for x in about)
+
+        def papers():
+            if self.practice:
+                p, one = next((p for p in self.practice.people if p["id"] == who), None), next((r for r in self.practice.roles(who) if r["id"] == role), {})
+                if not p:
+                    raise wishes.No("This customer is not on the list any more.")
+                return {"name": p["name"], "facts": p["facts"], "role": one.get("role") or "", "company": one.get("company") or "", "advert": ""}
+            try:
+                return self.computer.call("GET", "/api/agent/wishes/papers?" + urllib.parse.urlencode({"customer": who, "role": role}))
+            except Busy as e:
+                raise wishes.No(str(e)) from None
+        if d.get("what") == "ready":
+            threading.Thread(target=self.wishes.ready, args=(who, gpt, papers, role), daemon=True).start()
+            return {"state": "done"}
+        return self.wishes.answer(d, gpt, papers)
 
     def role(self, who, role):
         """What goes into the form of one role: of a made-up customer from this program, of a real one from GradHarbour, which gives it only while an owner has it switched on."""
@@ -1092,13 +1142,16 @@ class Desk:
         log(self.home, f"the browser starts: {found}")
         folder = self.home / ("window-edge" if brand(found) == "Microsoft Edge" else "window")
         words = [f"--app={self.address()}", f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--start-maximized",
-                 *[f"{flag},WebRtcHideLocalIpsWithMdns" if flag.startswith("--disable-features") else flag for flag in LIGHT if flag != "--no-startup-window"],     # the last one: a phone in the same Wi-Fi finds this window (look.js)
+                 *[f"{flag},WebRtcHideLocalIpsWithMdns" if flag.startswith("--disable-features") else flag for flag in LIGHT if flag not in ("--no-startup-window", "--disable-component-update")],     # the last one: a phone in the same Wi-Fi finds this window (look.js)
                  *(["--headless=new"] if os.environ.get("GRADHARBOUR_HEADLESS") else []), *(["--no-sandbox"] if sys.platform == "linux" and os.environ.get("CI") else [])]
         return subprocess.Popen(started(found, words), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def close(self, all_=False):
         """The browsers at work close. One that is open by hand stays, because somebody may be in the middle of something, unless all of it has to go."""
         self.over.set()
+        self.wishes.close()
+        if self.hears:
+            pc.drop(self.home / wishes.HEARS)                    # from now on the program that runs all day hears the wishes of the website
         self.panel.close()
         pc.drop(self.sign)
         ends = [threading.Thread(target=one.shut, kwargs={"hard": True}) for one in list(self.browsers.values()) if all_ or one.mode == "work"]

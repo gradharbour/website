@@ -371,7 +371,7 @@ console.log('Passed every waiting CV again: counted first, within the limit of t
   const save = (id, source) => agent('/cv/' + id + '/words', { method: 'PUT', data: { ...A, source, gains: [], weak: [] } });
   await save('e-old', text);
   const words = (id, status = 200, headers = mate) => call('/api/staff/cvs/' + id + '/words', { headers }, status);
-  const edit = (lines, { id = 'e-v1', takeBack = true, headers = mate } = {}, status = 201) => call('/api/staff/cvs/' + id + '/edit', { method: 'POST', headers, data: { lines, takeBack } }, status);
+  const edit = (lines, { id = 'e-v1', takeBack = true, headers = mate, added } = {}, status = 201) => call('/api/staff/cvs/' + id + '/edit', { method: 'POST', headers, data: { lines, takeBack, added } }, status);
   const panel = (id = 'e-v1') => call('/api/staff/cvs/' + id, { headers: mate });
   // A CV from before the words were kept says so, and so does an older version.
   assert.deepEqual((await panel()).edit, { newest: true, older: true, failed: null });
@@ -388,6 +388,8 @@ console.log('Passed every waiting CV again: counted first, within the limit of t
   for (const [change, why] of [[[], /Nothing was changed/], [[{ n: 1, text: 'Analyst with  four years of reports. ' }], /Nothing was changed/], [[{ n: 9, text: 'Built monthly reports in SQL' }], /Nothing was changed/], [[{ n: 7, text: 'Head of Data' }], /can not be changed/],
     [[{ n: 8, text: 'Google | Dublin | 2020 – 2024' }], /can not be changed/], [[{ n: 0, text: 'x' }], /can not be changed/], [[{ n: 99, text: 'x' }], /can not be changed/], [[{ n: '1', text: 'x' }], /can not be changed/], [[null], /can not be changed/],
     [[{ n: 1, text: 5 }], /can not be changed/], [[{ n: 10, text: 'Google | Dublin | 2020' }], /sign \|/], [[{ n: 1, text: 'x'.repeat(1001) }], /1000 characters/], ['all', /changed lines/]]) assert.match((await edit(change, {}, 422)).error, why, JSON.stringify(change).slice(0, 60));
+  // A new line stands behind a line with words, and is no job and no employer.
+  for (const [added, why] of [[[{ after: 7, text: 'x' }], /stands behind a line/], [[{ after: 99, text: 'x' }], /stands behind a line/], [[{ after: 9, text: 5 }], /stands behind a line/], [[{ after: 9, text: 'Google | Dublin | 2020 – 2024' }], /sign \|/], [[{ after: 9, text: 'x'.repeat(1001) }], /1000 characters/], [[{ after: 9, text: ' ' }], /Nothing was changed/], [Array.from({ length: 21 }, () => ({ after: 9, text: 'x' })), /up to 20 lines/], ['all', /up to 20 lines/]]) assert.match((await edit([], { added }, 422)).error, why, JSON.stringify(added).slice(0, 60));
   for (const headers of [booker, aoife, brian]) { await edit([{ n: 1, text: 'x' }], { headers }, 403); await words('e-v1', 403, headers); }
   await raw('/api/staff/cvs/e-v1/edit', {}, 405);
   await raw('/api/staff/cvs/e-v1/words', { method: 'POST', data: {} }, 405);
@@ -397,11 +399,11 @@ console.log('Passed every waiting CV again: counted first, within the limit of t
   const lead = [{ n: 1, text: '## **Analyst** who writes reports.' }, { n: 4, text: '- SQL, Excel, Power BI' }, { n: 10, text: ' ' }, { n: 9, text: 'Built monthly reports in SQL' }];
   assert.equal((await edit(lead, { takeBack: false }, 200)).refused[0].code, 'approved');
   assert.equal(asks(), 0);
-  const [{ id }] = (await edit(lead)).asked;
+  const added = [{ after: 9, text: 'Trained two new colleagues' }, { after: 4, text: '- Reports in Power BI' }, { after: 9, text: '**Wrote** the handbook' }], [{ id }] = (await edit(lead, { added })).asked;
   assert.deepEqual([get("SELECT decision FROM matches WHERE id = 'e1'").decision, get("SELECT state FROM applydesk_queue WHERE match_id = 'e1'").state], ['pending', 'ready-to-decide']);
   const ask = JSON.parse(get('SELECT ask_json AS ask FROM engine_order_papers WHERE order_id = ?', id).ask);
-  assert.deepEqual(ask, { cvId: 'e-v1', text: text.replace('Analyst with four years of reports.', 'Analyst who writes reports.').replace('SQL, Excel', 'SQL, Excel, Power BI').replace('- Worked on the stock list\n', ''),
-    lines: [{ n: 1, text: 'Analyst who writes reports.' }, { n: 4, text: 'SQL, Excel, Power BI' }, { n: 10, text: '' }] }, 'exactly these words, and every sign of the page stays');
+  assert.deepEqual(ask, { cvId: 'e-v1', text: text.replace('Analyst with four years of reports.', 'Analyst who writes reports.').replace('SQL, Excel', 'SQL, Excel, Power BI').replace('- Worked on the stock list\n', '').replace(/(.*SQL, Excel, Power BI\n)/, '$1Reports in Power BI\n').replace('- Built **monthly** reports in SQL\n', '- Built **monthly** reports in SQL\n- Trained two new colleagues\n- Wrote the handbook\n'),
+    lines: [{ n: 1, text: 'Analyst who writes reports.' }, { n: 4, text: 'SQL, Excel, Power BI' }, { n: 10, text: '' }], added: [{ after: 9, text: 'Trained two new colleagues' }, { after: 4, text: 'Reports in Power BI' }, { after: 9, text: 'Wrote the handbook' }] }, 'exactly these words, and every sign of the page stays');
   // Two people at the same CV: the second hears who was first. So does somebody who asks for a new one.
   assert.equal((await edit([{ n: 1, text: 'Second' }], { headers: owner }, 200)).refused[0].code, 'open');
   assert.equal((await askTool({ customers: ['aoife'], kind: 'cv', matchId: 'e1' }, 200)).refused[0].code, 'open');

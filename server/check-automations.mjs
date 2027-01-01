@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Built-in automations (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.2-5.7): owners make rules that listen
 // for one step event and run one action (a staff task, an email to the team or a signed webhook). Admins see rules and run
@@ -197,7 +198,7 @@ let lastTickCost = 0;
 async function tick(cron = '*/5 * * * *', limit = TICK_LIMIT) {
   const waits = [];
   const [d1Before, fetchBefore] = [dbCalls, calls.length];
-  await worker.scheduled({ cron }, env, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(cron === '*/5 * * * *' ? fiveMinutes() : { cron }, env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
   lastTickCost = dbCalls - d1Before + calls.length - fetchBefore;
   assert(lastTickCost <= limit, 'one tick made ' + lastTickCost + ' D1 calls and fetches; Workers Free allows ' + limit);

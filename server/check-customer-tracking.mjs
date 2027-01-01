@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Synthetic checks for customer tracking (migration 0024): LinkedIn profile links, employer updates about applications,
 // the weekly update email (send now, the mail sender, failures) and the Monday cron run. Fictional example.com people.
@@ -256,7 +257,7 @@ for (const [n, id] of [[4, 'weekly-dan-' + daysAgo(4).toISOString().slice(0, 10)
 }
 {
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), mailEnv, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 }
 assert.deepEqual(sent.slice(sentBefore).filter((m) => m.to === 'dan@example.com' && m.subject === 'Your GradHarbour weekly report').map((m) => /Applications sent: (\d+)/.exec(m.text)?.[1]), ['3'], 'only the newest waiting report is sent');
@@ -319,7 +320,7 @@ const slowEnv = { ...mailEnv, MAIL: { async send(message) { await new Promise((r
   await Promise.all([
     call('/api/staff/candidates/gail/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, slowEnv),
     call('/api/staff/candidates/gail/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, slowEnv),
-    worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, slowEnv, { waitUntil: (promise) => waits.push(promise) }),
+    worker.scheduled(fiveMinutes(), slowEnv, { waitUntil: (promise) => waits.push(promise) }),
   ]);
   await Promise.all(waits);
 }

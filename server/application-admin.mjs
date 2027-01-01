@@ -295,6 +295,8 @@ async function serviceDeleteAccount(env,user,id) {
     stmt(db,'UPDATE matches SET review_cv_id=NULL WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM application_cv_versions WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
+    // What somebody says to the app lives for a minute. A sentence about several customers names them, and has no customer of its own.
+    stmt(db,'DELETE FROM app_wishes WHERE candidate_id=? OR candidate_id IS NULL',id),
   ];
   for (const table of ['staff_notices','linkedin_people','linkedin_work','role_notes','employer_mails','connect_links','job_inbox_ids','job_inboxes','customer_addresses','job_fits','interview_pages','cv_papers','cv_templates','engine_order_papers','engine_orders','engine_runs','engine_settings','customer_facts','mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','window_forms','form_questions','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','customer_vaults','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The support inbox (company audit 16 Dec 2026, item 92; server/support-drafts.mjs). A proven sender of mail to support@ gets
 // one "we received your message" email, with the reply time of the support settings. With the owner's switch on and a model
@@ -81,7 +82,7 @@ async function call(path, { method = 'GET', data, headers = owner } = {}, status
 }
 const tick = async (useEnv = env) => {
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, useEnv, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), useEnv, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 };
 

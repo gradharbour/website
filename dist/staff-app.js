@@ -1,7 +1,7 @@
 // The ApplyJet app (docs/APPLYJET-APP.md): every customer with the five services on one screen, what waits for a person, and the forms live. The same files run in two places:
 // on the website at /staff/app, for a phone, a tablet or any browser (staff-app-web.js), and in the window on a computer of the team (applyjet/gradharbour/window). What differs
 // stands in the host: { here, logo, api(method, path, body), file(path), open(url, customer), operations(place), engine, forms, tools, mark?, notes?, person?, install?, signIn? }.
-import { button, calm, copy, el, firstName, icon, moves, place, sheet, timeWords, toast } from '/staff-app-kit.js';
+import { button, calm, copy, el, firstName, icon, moves, place, round, sheet, timeWords, toast } from '/staff-app-kit.js';
 import { board, canWork, doing, factsWait, SERVICES } from '/staff-app-board.js';
 import { live } from '/staff-app-live.js';
 import { person, TABS } from '/staff-app-person.js';
@@ -22,13 +22,13 @@ export const MORE = (app) => [['What runs by itself', 'Every automation, and whe
 export function startApp(host, born = () => {}) {
   // An answer changes the page: never under a finger.
   const api = async (...asked) => { try { return await host.api(...asked); } finally { await calm(); } };
-  const app = { here: host.here, data: null, api, file: host.file, open: host.open, operations: (page, ...about) => host.operations(PLACES[page](...about)), forms: host.forms, copy, extra: (one) => host.person?.(app, one) || [],
+  const app = { here: host.here, data: null, api, file: host.file, open: host.open, operations: (page, ...about) => host.operations(PLACES[page](...about)), forms: host.forms, copy, extra: (one) => host.person?.(app, one) || [], wish: host.wish,
     customer: (id) => app.data?.customers.find((one) => one.id === id),
     go(id, tab = 'jobs') { location.hash = id ? `#c/${encodeURIComponent(id)}/${tab}` : '#customers'; },
     back: () => { location.hash = from; },
     // A form that is open on a computer. What it asks is answered here when it stands somewhere else, all the rest is done in the form itself.
     // Two windows that are opened now and then, so they are loaded then.
-    gmail: async () => (await import('/staff-app-gmail.js')).gmailWindow(app, host.mail), auto: async () => (await import('/staff-app-auto.js')).autoWindow(app, app),
+    mail: host.mail, whole: host.whole, gmail: async () => (await import('/staff-app-gmail.js')).gmailWindow(app, host.mail), auto: async () => (await import('/staff-app-auto.js')).autoWindow(app, app),
     install: host.install && (() => { host.install(app); }), // on the website alone: on a computer the app is installed
     form: (form) => (form.state === 'ask' && app.here !== 'computer' ? parts.turn.answer({ id: form.match, customer: form.customer, company: form.company, role: form.role, kind: 'ask', form }) : app.forms.show(form)),
     presses: 0, wake: () => host.engine.wake?.(), badge: () => drawDock(),
@@ -67,6 +67,10 @@ export function startApp(host, born = () => {}) {
   const parts = { customers: board(app), rooms: rooms(app), turn: turn(app), live: live(app) }, one = person(app);
   let from = '#customers'; // where the page of a customer was opened from
   app.turn = parts.turn;
+  // Voice control (docs/VOICE.md): a microphone in the bar, wherever this browser can turn speech into words. Its file is read when the app stands, or with the first press.
+  let speech = null;
+  const listener = () => (speech ??= import('/staff-app-voice.js').then(({ voice }) => voice(app, ear), (error) => { speech = null; throw error; }));
+  const ear = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition ? round('mic', 'Voice control', async () => (await listener()).press(), { class: 'btn round soft ear', title: 'Voice control (V)', 'aria-pressed': 'false' }) : null;
 
   // ---------- The frame ----------
   const word = el('div', { class: 'doing', role: 'status' }), tools = el('div', { class: 'acts' }), dock = el('nav', { class: 'dock', 'aria-label': 'Parts' }), trouble = el('div', { class: 'trouble', role: 'alert', hidden: true }), notes = el('div', { class: 'notes', role: 'status' });
@@ -90,7 +94,7 @@ export function startApp(host, born = () => {}) {
     // A computer that stands still is started here, on that computer. From another device a run is ordered, and the first computer that is on takes it.
     const now = stateOf(app.data), tone = { works: 'work', waits: 'good', paused: 'warn', off: '' }[now.state], still = now.state === 'paused' || (now.state === 'off' && host.here === 'computer'), go = still ? 'Start' : 'Run now';
     place(word, now, () => [el('i', { class: 'pulse ' + tone }), el('span', { text: now.text })]);
-    place(tools, [now.state, host.tools?.key?.()], () => [host.tools?.list(app) || [], now.state === 'works' ? button('Pause', 'soft', async () => { await host.engine.pause(app); await read(); }, { sign: 'pause', 'aria-label': 'Pause' })
+    place(tools, [now.state, host.tools?.key?.()], () => [ear, host.tools?.list(app) || [], now.state === 'works' ? button('Pause', 'soft', async () => { await host.engine.pause(app); await read(); }, { sign: 'pause', 'aria-label': 'Pause' })
       : button(go, 'main', async () => { if (still) await host.engine.start(app); await app.run(app.data.customers.filter((one) => canWork(one) && !one.jobs.now)); }, { sign: 'play', 'aria-label': go })]);
   }
   function drawNotes() {
@@ -177,5 +181,6 @@ export function startApp(host, born = () => {}) {
   addEventListener('hashchange', () => { if (FORM.test(location.hash)) return arrive(); draw(); if (where().part === 'rooms') parts.rooms.open(); });
   host.forms.changed(async () => { await calm(); draw(); });
   host.engine.changed?.(async () => { await calm(); if (app.data) drawTop(); });
+  if (ear) setTimeout(() => listener().catch(() => {}), 1500); // from now on the key V works
   return read().then(arrive).then(() => app);
 }

@@ -1,6 +1,6 @@
 // What an employer's form asks and no saved answer covers, answered in the ApplyJet app: on a phone, or at another computer than the one where the form stands. After Save the form goes on
 // by itself (server/form-questions.mjs; a practice form: server/window-link.mjs). What was chosen and not saved is still there when the window is opened again.
-import { button, el, field, note, select, sheet, toast } from '/staff-app-kit.js';
+import { button, el, field, note, select, sheet, toast, unlisted } from '/staff-app-kit.js';
 
 const FEW = 8; // up to so many answers are buttons, a longer list is a list
 const drafts = new Map(); // the question's id -> { answer, keep }
@@ -10,7 +10,7 @@ function box(ask, changed) {
   drafts.set(ask.id, draft);
   const keep = ask.keep ? el('label', { class: 'q-keep' }, el('input', { type: 'checkbox', checked: draft.keep, onchange: ({ target }) => { draft.keep = target.checked; } }), 'Use it for later forms too') : null;
   const picks = (type, list, chosen, change) => el('fieldset', { class: 'q' }, el('legend', { text: (ask.kind === 'consent' ? 'The form asks for a yes: ' : '') + ask.question }),
-    el('div', { class: 'q-picks' }, list.map(([value, text]) => el('label', {}, el('input', { type, name, value, checked: chosen.includes(value), onchange: change }), el('span', { text })))), keep);
+    el('div', { class: 'q-picks' }, list.map(([value, text]) => el('label', {}, el('input', { type, name, value, checked: chosen.includes(value), onchange: change }), el('span', { text })))), unlisted(ask), keep);
   const words = ask.options.map((one) => [one, one]);
   if (ask.kind === 'tick') return picks('radio', [['Yes', 'Tick it'], ['No', 'Leave it empty']], [draft.answer], ({ target }) => say(target.value));
   if (ask.kind === 'consent') return picks('checkbox', [['Yes', 'Tick it for this form']], [draft.answer], ({ target }) => say(target.checked ? 'Yes' : ''));
@@ -21,7 +21,7 @@ function box(ask, changed) {
   }
   const own = { long: { rows: 3 }, date: { type: 'date', min: new Date().toISOString().slice(0, 10) }, number: { type: 'number', step: 'any', inputmode: 'decimal' } }[ask.kind] || { type: 'text' };
   return el('div', { class: 'q' }, field(ask.question, ask.kind === 'choice' ? select({ '': 'Choose', ...Object.fromEntries(words) }, draft.answer, say)
-    : el(ask.kind === 'long' ? 'textarea' : 'input', { maxlength: 4000, autocomplete: 'off', value: draft.answer, oninput: ({ target }) => say(target.value.trim()), ...own })), keep);
+    : el(ask.kind === 'long' ? 'textarea' : 'input', { maxlength: 4000, autocomplete: 'off', value: draft.answer, oninput: ({ target }) => say(target.value.trim()), ...own })), unlisted(ask), keep);
 }
 
 // one: { id (the role), customer, company, role, form? }. done(): every question has its answer. look(): the form itself, live.

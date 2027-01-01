@@ -346,7 +346,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 1. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
 2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above. An account without a service has a day of its own, so it gets no task (see "Accounts without a service" below).
 3. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
-   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states, rate-limit rows and the jobs of Scrape Studio (they are read again) are left out.
+   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states, rate-limit rows, what somebody said to the ApplyJet app and the jobs of Scrape Studio (they are read again) are left out.
    - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
    - Database exports are kept 30 days. A file deleted from the uploads bucket (a CV replaced, a customer deleted) has its copy deleted 30 days later, so a backup never keeps erased data longer than 30 days.
    - Without the binding the run is recorded as skipped and the owners get a red alert.
@@ -378,6 +378,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job runs, error counts and resolved alerts: 90 days.
 - Accounts that never had a service: 28 days after an owner deleted them on the Database page, or after the person did in their dashboard. Both get an email that says the day. No account goes because of its age.
 - What the team asked the tool that finds roles, and its runs: 90 days after they ended (one that never ended: after its last sign of life). The report of a run stays with the customer.
+- What somebody said to the ApplyJet app on the website: one day at most, and as a rule a minute, because it goes when the answer was read ([APPLYJET-APP.md](APPLYJET-APP.md), "Wishes"). It is in no backup.
 - Backups: 30 days (above).
 
 **Accounts without a service** (`server/accounts.mjs`; what it means for the team is in [DATABASE-PAGE.md](DATABASE-PAGE.md), "Accounts without a service"). The team keeps, churns or deletes them; nothing goes by itself. Two hours of the night belong to those that were deleted, inside the 5-minute job. At 04:05 UTC it notes when older accounts were last used, and gives a new day to an account whose email could not be sent. That run is recorded as "Accounts that leave" and is missed when it does not come. From 04:15 to 05:55, every ten minutes, one account whose day has come is deleted, whoever asked for it first. The automations keep every second run in these two hours.

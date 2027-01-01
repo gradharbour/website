@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { openBrowser } from './browser-probe.mjs';
 import { gmailFinds } from './gmail-search.mjs';
+import { fiveMinutes } from './five-minutes.mjs';
 
 const root = new URL('../', import.meta.url);
 const probe = new URL('dist/server/_apply-path.mjs', root);
@@ -80,7 +81,7 @@ async function call(who, path, options = {}, status = 200) {
 // The check that runs every 5 minutes. minutes: how much later than now it says it is.
 async function tick(minutes = 0) {
   const jobs = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() + minutes * 60000 }, env, { waitUntil: (job) => jobs.push(job) });
+  await worker.scheduled(fiveMinutes(Date.now() + minutes * 60000), env, { waitUntil: (job) => jobs.push(job) });
   for (const { reason } of await Promise.allSettled(jobs)) if (reason) throw reason;
 }
 

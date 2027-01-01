@@ -55,7 +55,7 @@ export async function draw(app, one, box) {
     app.wake(); mine.key = ''; toast(said + (goesOn ? ' The computer goes on with ' + first + ' now.' : '')); await app.changed();
   };
   const change = () => {
-    const area = el('textarea', { rows: 20, maxlength: 60000, value: text }), window = sheet('The facts of ' + one.name, el('p', { class: 'small', text: 'One fact on each line. Only what is true: every CV is written from this text and from nothing else.' }), field('Facts', area),
+    const area = el('textarea', { rows: 20, maxlength: 60000, value: text, 'data-kind': 'facts', 'data-list': 'lines' }), window = sheet('The facts of ' + one.name, el('p', { class: 'small', text: 'One fact on each line. Only what is true: every CV is written from this text and from nothing else.' }), field('Facts', area),
       el('div', { class: 'acts' }, button('Save and confirm', 'main', async () => { await save(area.value, true, 'Confirmed.'); window.close(); }), button('Save as a draft', 'soft', async () => { await save(area.value, false, 'Saved as the draft.'); window.close(); })));
     window.classList.add('tall-sheet');
   };

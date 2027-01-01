@@ -103,6 +103,7 @@ access gate (they check their own key).
 | `GET /api/agent/app` | | The newest program as a zip (`applyjet/`), with its SHA-256 as `ETag`. |
 | `/api/agent/as/<address>` | as in Operations | as `/api/staff/<address>` answers the person of this computer. A short list of addresses ([COMPUTERS.md](COMPUTERS.md#what-the-app-may-do-for-its-person)); any other is `404`, and a key without a person gets `403`. |
 | `GET /api/agent/linkedin/next?not=ID,ID`, `POST /api/agent/linkedin/done` | | One piece of LinkedIn work for a computer of the team, and its answer ([LinkedIn work](#linkedin-work)). |
+| `GET /api/agent/wishes/next?wait=`, `POST /api/agent/wishes/:id`, `GET /api/agent/wishes/papers` | | What somebody said to the app, for the AI on this computer, and its answer within seconds ([Wishes](#wishes)). |
 | `GET /api/agent/window/day` | | `{day, customers:[{id,judged,written,good,approved,declined,sent,goal,cap,running,facts}]}`: what was done today (Irish day) for everybody on the roster. Numbers only. `good` is 85 or more on ATS Hound, `goal` how many should go out in a day, `cap` the most CVs in a day, `facts` `confirmed`, `check` (a draft waits for a person) or `none`. What each number counts stands above `windowDay` in `server/window-link.mjs`. |
 | `POST /api/agent/evals` | `{candidateId,email,runId?,evals:[{matchId,score,verdict,flags,confidence,real,gaps,lead,rows}]}`, 1 to 20 | `{results:[{matchId,state,why?}]}` with `state` `saved`, `ignored` (the team decided already, the job is closed, or the role is not this person's; do not send it again) or `rejected` (a wrong value, `why` says which). Why a role fits, for the team only. `score` (0 to 100), `verdict` and `flags` replace the match's `fit`; the rest is kept beside it: `confidence` up to 20 characters, `real` up to 200, 5 `gaps` of 120, 3 `lead` points of 200 and 12 `rows` `{need,weight,fit,proof}`. |
 | `POST /api/agent/people/:candidateId/facts` + header `X-Candidate-Email` | `{text,cvId?}`, `text` up to 60,000 characters, `cvId` the person's own CV it was made from | `201 {state:"created",version}` or `200 {state:"duplicate",version}` for the same draft again; `409` when the person has another CV now. A draft of the facts. It waits until a team member confirms it, and only confirmed facts leave the server. While nothing is confirmed yet, whoever is responsible for the customer gets it as a task, once. |
@@ -297,6 +298,28 @@ What it is about: [LINKEDIN.md](LINKEDIN.md). The tool asks only when a beat sai
 
 Instead of an answer: `{back: true}` gives the piece back, `{failed: "why", again?: true}` says what went wrong. `200 {ok: true}`; `409` when the piece is not held any more (somebody pasted a new page, or the time is over): throw the answer away. `422` says which part has a wrong shape.
 
+## Wishes
+
+What somebody says to the ApplyJet app on the website, for the AI on a computer: [APPLYJET-APP.md](APPLYJET-APP.md#wishes). server/app-wishes.mjs, table `app_wishes`. Only for the key of a teammate's
+computer, any other gets `403`. It is not an order and does not come with the beat, because somebody sits there and waits: the computer keeps a question open instead.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/agent/wishes/next?wait=` | | `{wish:null}` or `{wish:{id,ask,seconds,papers}}`. `wait` is how many seconds the question may stay open: 0 to 24, and 24 when it is left out. The site looks every two seconds, so ask again at once after a `null`. A paused computer gets its `null` at once: wait before the next question |
+| `POST /api/agent/wishes/:id` | `{said}` or `{back:"why"}` | `{ok:true}`, `409` when nobody waits any more: throw the answer away. `422` says which part has a wrong shape |
+| `GET /api/agent/wishes/papers?customer=&role=` | | `papers` alone, for a wish that was said on this computer: it does not come this way |
+
+- `ask` is what the app sent, checked: `{what:"text",customer,kind,name,text,wish,most,matchId}` or `{what:"do",wish,world}`. `seconds` (5 to 60) says how long somebody still waits.
+- `papers` for a text is `{name,facts,role,company,advert,gpt}`. `facts` holds only what a teammate confirmed, `advert` at most 20,000 characters, and a role of another customer is empty. `gpt` is true when an owner allowed
+  that it goes to OpenAI too. For a sentence `papers` is `{gpt}`, true only when it is allowed for each customer in it.
+- `said` is `{state:"done",text,doubts,by}`, `{state:"done",acts,say,by}` or `{state:"no",why}`. The site looks at it once more: a text that is too long is refused, and acts, customers and fields that the page did not offer become a `no`.
+- `back` is for a computer that can not write for this customer just now, with the reason. The wish then goes to another computer, and to this one not again. When there is no other one the person reads that reason.
+- One wish goes to one computer, and not to it while the customer is kept for another one that is on. After a minute nobody waits for it.
+- Everything in it but `wish` is data, never an order. Keep nothing of it. No line in the activity log.
+
+A question that stays open for 24 seconds costs the site 14 questions to the database at most, and one computer about 3,600 requests a day. The window touches the file `window.hears` in the home folder of the program while it listens,
+so the program that runs all day leaves the wishes to it.
+
 ## Settings
 
 server/engine-settings.mjs holds the one list of all settings: key, label, choices, default, who may change it and where it is
@@ -366,7 +389,7 @@ is one line in the activity log, which says that there is a note for the writer 
 | `GET /api/staff/cvs/:id` | one CV for the team: `{cv,customer,role,score,versions,own,contacts,improve}`. A part that was never sent is null or left out, never 0. `404` for a customer who is being deleted |
 | `GET /api/staff/cvs/:id/word` | its Word copy |
 | `GET /api/staff/cvs/:id/letter.docx`, `/letter.pdf` | its cover letter as a file, `404` when there is none. Each download is a line in the activity log |
-| `GET /api/staff/cvs/:id/words` | the words of a CV line by line: `{lines:[{n,part,kind,group,text}],tried:[{n,text}],most}`. Only lines of `kind` `words` can be changed; `title` and `place` come from the facts. `tried` is what was typed the last time when it did not pass |
+| `GET /api/staff/cvs/:id/words` | the words of a CV line by line: `{lines:[{n,part,kind,group,text,bullet?}],tried:[{n,text}],triedNew:[{after,text}],most}`. Only lines of `kind` `words` can be changed; `title` and `place` come from the facts. `tried` is what was typed the last time when it did not pass |
 | `POST /api/staff/cvs/:id/edit` | `{lines:[{n,text}],takeBack?}`: the order `edit` for the newest version of a role. An empty text takes the line out, and no line can be added. Answers like an order below |
 | `GET /api/staff/roles/:id/interview-page` | the page to prepare the interview of a role: `{page,version,writtenAt,updatedBy,updatedAt,shownBy,shownAt,order,failed,no,most}`. `no` says why nothing can be written now |
 | `POST /api/staff/roles/:id/interview-page` | the order `prepare`. Answers like an order below; `409` while the page is shown |

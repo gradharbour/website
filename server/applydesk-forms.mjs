@@ -416,19 +416,22 @@ function applydeskFormPlan(questions, bank = {}, { own = new Map(), kept = new M
   }
   return { answers, asks: [...asks.values()].slice(0, 30), byHand: [...byHand].slice(0, 10) };
 }
-// The question as a person reads it. kind: choice, choices, tick, consent, text, long, number or date. null: a list that shows nothing to choose from.
+// The question as a person reads it. kind: choice, choices, tick, consent, text, long, number or date. null: a list that shows nothing to choose from. With missed (from
+// applydesk-browser.mjs): what was typed into the list of the page and is not in it.
 function formAsk(q, read) {
   const options = [...new Set((q.options || []).map(formClean).filter((option) => option && !FORM_NOTHING.test(option)))].slice(0, 400).map((option) => option.slice(0, 200));
   const kind = read.consent ? 'consent' : q.kind === 'checkbox' ? 'tick' : FORM_LISTS.includes(q.kind) && options.length ? (q.kind === 'checkboxes' ? 'choices' : 'choice')
     : ['checkboxes', 'radio', 'select', 'buttons'].includes(q.kind) ? null : q.long ? 'long' : q.kind === 'combobox' ? 'text' : q.kind;
   return kind && { key: read.key, question: read.label, kind, options: ['choice', 'choices'].includes(kind) ? options : [], keep: !read.own };
 }
+// What is typed into a list to find an answer in it.
+const formSearch = (words) => words.split('\n')[0].slice(0, 80);
 // Whether a list that opens on a click is worth opening, and the words to search it for.
 function applydeskFormOpens(q, bank = {}, { own = new Map(), kept = new Map(), company = '' } = {}) {
   const read = formReading(q, bank, company);
   const said = own.get(read.key) ?? (read.own ? undefined : kept.get(read.key)), want = read.want || {};
   const words = said ?? want.text ?? want.country ?? (want.place ? String(want.place).split(',')[0].trim() : want.year ? String(want.year) : null);
-  return { open: q.required === true || said !== undefined || formSays(want), search: typeof words === 'string' ? words.split('\n')[0].slice(0, 80) : null };
+  return { open: q.required === true || said !== undefined || formSays(want), search: typeof words === 'string' ? formSearch(words) : null };
 }
 
 // ---------- What the AI may answer (form-ai.mjs, and the ApplyJet window) ----------

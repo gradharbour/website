@@ -175,6 +175,8 @@ function securityHeaders(response, url) {
   const add = (name, value) => { if (!headers.has(name)) headers.set(name, value); };
   const type = (headers.get('Content-Type') || '').toLowerCase();
   const page = type.startsWith('text/html');
+  // The ApplyJet app can be spoken to (docs/VOICE.md). It asks for the microphone when somebody switches that on; no other page of this site may.
+  if (page && url.pathname === '/staff/app') add('Permissions-Policy', SECURITY_PERMISSIONS.replace('microphone=()', 'microphone=(self), on-device-speech-recognition=(self)'));
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) add(name, value);
   // Public images may be shown by other sites, for example in an email. Everything else stays on this site.
   add('Cross-Origin-Resource-Policy', type.startsWith('image/') && !url.pathname.startsWith('/api/') ? 'cross-origin' : 'same-origin');

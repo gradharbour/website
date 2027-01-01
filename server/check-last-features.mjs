@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Applications from before as a list (the customer's window > Pipeline > Add several) and the search for roles and employers (Ctrl K): server/role-lists.mjs. Who may, a double
 // press, 200 rows, a row with HTML and one with a formula, no email about them; then both in a real Chrome at 1280 and at 390. Synthetic people only. SLOW=900 slows the answers, WIDE=1 makes the letters wider.
@@ -95,7 +96,7 @@ const HTML = '<img src=x onerror=alert(1)>', FORMULA = '=HYPERLINK("https://bad.
   put('matches', { id: 'hand', candidate_id: 'ben', company: 'By hand', role: 'Clerk', location: 'Cork', url: 'https://hand.example/1', notes: '', decision: 'approved', created_at: now });
   put('applications', { id: 'hand', match_id: 'hand', status: 'submitted', notes: '', evidence_url: '', submitted_on: today, created_at: now, updated_at: now });
   const works = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (work) => works.push(work) });
+  await worker.scheduled(fiveMinutes(), env, { waitUntil: (work) => works.push(work) });
   await Promise.all(works);
   assert.equal(count('mail_drafts'), 0, 'an application that was sent makes no email to approve');
   sql.exec("DELETE FROM applications WHERE id = 'hand'; DELETE FROM matches WHERE id = 'hand'");

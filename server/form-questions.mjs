@@ -23,20 +23,20 @@ function formAnswerFits(row, answer) {
 
 // What the browser met on this role's form, instead of what it met before. A question it does not ask any more goes, as long as nobody answered it.
 async function formQuestionsSave(db, row, asks, at = now()) {
-  const list = JSON.stringify(asks.map((ask) => ({ id: crypto.randomUUID(), key: ask.key, question: ask.question, kind: ask.kind, options: ask.options, keep: ask.keep ? 1 : 0 })));
+  const list = JSON.stringify(asks.map((ask) => ({ id: crypto.randomUUID(), key: ask.key, question: ask.question, kind: ask.kind, options: ask.options, keep: ask.keep ? 1 : 0, missed: ask.missed || null })));
   await batch(db, [
     stmt(db, "DELETE FROM form_questions WHERE match_id = ?1 AND answered_at IS NULL AND ask_key NOT IN (SELECT j.value ->> 'key' FROM json_each(?2) j)", row.match_id, list),
-    ...(asks.length ? [stmt(db, `INSERT INTO form_questions (id, candidate_id, match_id, ask_key, question, kind, options_json, keep, asked_at)
-      SELECT j.value ->> 'id', ?2, ?1, j.value ->> 'key', j.value ->> 'question', j.value ->> 'kind', j.value -> 'options', j.value ->> 'keep', ?4 FROM json_each(?3) j WHERE true
-      ON CONFLICT(match_id, ask_key) DO UPDATE SET question = excluded.question, kind = excluded.kind, options_json = excluded.options_json, keep = excluded.keep,
+    ...(asks.length ? [stmt(db, `INSERT INTO form_questions (id, candidate_id, match_id, ask_key, question, kind, options_json, keep, missed, asked_at)
+      SELECT j.value ->> 'id', ?2, ?1, j.value ->> 'key', j.value ->> 'question', j.value ->> 'kind', j.value -> 'options', j.value ->> 'keep', j.value ->> 'missed', ?4 FROM json_each(?3) j WHERE true
+      ON CONFLICT(match_id, ask_key) DO UPDATE SET question = excluded.question, kind = excluded.kind, options_json = excluded.options_json, keep = excluded.keep, missed = excluded.missed,
         asked_at = excluded.asked_at, answer = NULL, answered_by = NULL, answered_at = NULL`, row.match_id, row.candidate_id, list, at)] : []),
   ]);
 }
 
 // A form asks what somebody answered on another form of this customer while this one was on its way: it has that answer too. Not a second time for the same form:
-// if the answer did not help there, a person looks at it. -> how many of its questions have their answer now
+// if the answer did not help there, or its list does not know it, a person looks at it. -> how many of its questions have their answer now
 async function formQuestionsKnown(db, row, asks, { own, kept }) {
-  const known = asks.filter((ask) => ask.keep && !own.has(ask.key) && kept.has(ask.key) && formAnswerFits({ kind: ask.kind, options_json: JSON.stringify(ask.options) }, kept.get(ask.key))).map(({ key }) => key);
+  const known = asks.filter((ask) => ask.keep && !own.has(ask.key) && kept.has(ask.key) && ask.missed !== formSearch(kept.get(ask.key)) && formAnswerFits({ kind: ask.kind, options_json: JSON.stringify(ask.options) }, kept.get(ask.key))).map(({ key }) => key);
   if (known.length) await run(stmt(db, `UPDATE form_questions SET answer = k.answer, answered_by = k.answered_by, answered_at = k.answered_at FROM (SELECT ask_key, answer, answered_by, answered_at, MAX(answered_at) FROM form_questions
       WHERE candidate_id = ?2 AND match_id <> ?1 AND keep = 1 AND answered_at IS NOT NULL AND ask_key IN (SELECT value FROM json_each(?3)) GROUP BY ask_key) k
     WHERE form_questions.match_id = ?1 AND form_questions.ask_key = k.ask_key AND form_questions.answered_at IS NULL`, row.match_id, row.candidate_id, JSON.stringify(known)));
@@ -61,7 +61,7 @@ async function formQuestionsGiven(db, row) {
 
 async function formQuestionsList(env, user) {
   const db = env.DB, scope = await applyScopeOf(env, user), cut = takeCutoff();
-  const rows = await all(stmt(db, `SELECT f.id, f.ask_key AS key, f.question, f.kind, f.options_json, f.keep, f.asked_at AS askedAt, f.candidate_id AS customerId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer,
+  const rows = await all(stmt(db, `SELECT f.id, f.ask_key AS key, f.question, f.kind, f.options_json, f.keep, f.missed, f.asked_at AS askedAt, f.candidate_id AS customerId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer,
       f.match_id AS matchId, m.company, m.role, q.state, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy
     FROM form_questions f JOIN applydesk_queue q ON q.match_id = f.match_id JOIN matches m ON m.id = f.match_id JOIN candidates c ON c.id = f.candidate_id ${CUSTOMER_NAME_JOINS}
     WHERE ${FORM_QUESTION_OPEN} AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND ${QUEUE_SHOWN}${queueWithin(scope, 2)}
@@ -75,8 +75,8 @@ async function formQuestionsList(env, user) {
     const { questions } = customers.get(row.customerId), role = { matchId: row.matchId, role: row.role, company: row.company };
     // The same thing on several forms is asked once; what is about one employer stands by itself.
     const same = row.keep && questions.find((one) => one.keep && one.key === row.key && one.kind === row.kind);
-    if (same) { same.roles.push(role); continue; }
-    questions.push({ id: row.id, key: row.key, question: row.question, kind: row.kind, options: formOptions(row), keep: Boolean(row.keep), askedAt: row.askedAt, roles: [role] });
+    if (same) { same.roles.push(role); same.missed ||= row.missed || undefined; continue; }
+    questions.push({ id: row.id, key: row.key, question: row.question, kind: row.kind, options: formOptions(row), keep: Boolean(row.keep), missed: row.missed || undefined, askedAt: row.askedAt, roles: [role] });
   }
   const list = [...customers.values()];
   return { customers: list, count: list.reduce((sum, one) => sum + one.questions.length, 0) };

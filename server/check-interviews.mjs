@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The interview of an application is said in one place (interviews.mjs): the customer's page, the calendar file, the emails and the reports name
 // the same day, time and place. 1 what the messages of an employer say together; 2 the team writes and corrects it; 3 who may; 4 the calendar
@@ -209,7 +210,7 @@ console.log('Passed the calendar file: the same time as the page, corrected in p
 // ---------- 5. The emails ----------
 async function tick() {
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 }
 const drafts = (id) => sql.prepare("SELECT id, state, subject, body FROM mail_drafts WHERE source_key LIKE 'update:' || ? || '%' ORDER BY created_at, rowid").all(id);

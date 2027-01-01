@@ -4,6 +4,7 @@
   start     work, and with the computer from now on          stop      no more work, until start
   status    what it does and what is wrong                   pause     no new work, until resume
   test      ask the AI about a made-up advert                update    the newest program, now
+  wishes    how fast the AI answers what somebody says to the app (wishes.py), about somebody made up
   open      the ApplyJet window: a browser for each customer that stays signed in (desk.py). --practice: with made-up customers
   login     log in to Claude in this terminal, for a computer without a screen. With one, the app does it ("This computer")
   get       what this computer still needs to write CVs: LibreOffice, Claude (needs.py). The app and the work start it by themselves
@@ -335,12 +336,13 @@ class Talk:
     """One conversation: one process for one customer. Nothing of it is kept by Claude Code."""
     who, name = "claude", "Claude"
 
-    def __init__(self, command, folder, stop=lambda: None, answer=None):
+    def __init__(self, command, folder, stop=lambda: None, answer=None, rules="PC", model=None):
+        """rules: the file in rules/ that says who it is here. model: another one than MODEL (wishes.py)."""
         self.folder, self.stop, self.limit, self.most = folder, stop, None, answer or ANSWER
         folder.mkdir(parents=True, exist_ok=True)
         self.child = subprocess.Popen(
-            [*command, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt-file", str(CODE / "gradharbour/rules/PC.md"),
-             "--model", MODEL, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            [*command, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt-file", str(CODE / f"gradharbour/rules/{rules}.md"),
+             "--model", model or MODEL, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
              "--permission-mode", "dontAsk", "--permission-prompts", "none"],
             cwd=folder, env=clean_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
             **(QUIET or {"start_new_session": True}))
@@ -788,6 +790,7 @@ class Computer(Work):
         self.works, self.newest, self.late, self.paused, self.held, self.parallel = "auto", None, {}, False, 0, 8
         self.out, self.word, self.written = {}, "", 0            # out: who of the two that write can't go on (Rests). word: who waits for that
         self.lines, self.halt, self.ages = [], None, False       # halt: makes the reason why every line has to end. ages: the key has to be a new one
+        self.wishes = None                                       # what somebody says to the app on the website (wishes.py), while no window is open here
 
     # ---- what we remember
     def load(self):
@@ -926,6 +929,8 @@ class Computer(Work):
         try:
             yield
         finally:
+            if self.wishes:
+                self.wishes.close()
             if self.shows:
                 drop(self.home / "now.json")
 
@@ -964,18 +969,18 @@ class Computer(Work):
         kept = ours("needs").read(self.home)
         return kind in kept["agreed"] or not self.state.get("asks") and kind not in kept["asks"]
 
-    def writers(self):
-        """How the two that write stand here: on, asks (WHY), out or missing."""
-        return {k: "asks" if v == "on" and not self.agreed(k) else v for k, v in ours("minds").signed(self.claude).items()}
+    def writers(self, old=0):
+        """How the two that write stand here: on, asks (WHY), out or missing. old: as in minds.signed."""
+        return {k: "asks" if v == "on" and not self.agreed(k) else v for k, v in ours("minds").signed(self.claude, old).items()}
 
     def logged_in(self):
         """Is one of the two that write ready here?"""
         return "on" in self.writers().values()
 
-    def who(self, gpt=False, first="claude"):
+    def who(self, gpt=False, first="claude", old=0):
         """Who writes now: Claude, or ChatGPT, which reads only about a customer whom an owner switched it on for (gpt). Failed: this customer has to wait, the
-        others go on. Trouble, which names both: nobody can."""
-        now, there = time.time(), self.writers()
+        others go on. Trouble, which names both: nobody can. old: so many seconds old may be what we know of who is signed in (minds.signed)."""
+        now, there = time.time(), self.writers(old)
         with self.guard:
             for k in [k for k, e in self.out.items() if e.until <= now]:
                 del self.out[k]
@@ -1174,6 +1179,7 @@ class Computer(Work):
                 self.note(filled=None)
             self.leftovers()
             icon(True)
+            self.wishes = ours("wishes").all_day(self)
             ours("needs").care(self.home)
             pause = 60
             while not self.leave_now():
@@ -1269,7 +1275,7 @@ class Computer(Work):
         sentence for whoever looks."""
         window().end(self.home)
         ours("needs").end(self.home)
-        for path in (self.work, *(self.home / x for x in ("lines", "shared", "people", "desk.json", "mind.json", "minds.key", "needs.json")), *self.home.glob("office*"), *self.home.glob("codex*")):
+        for path in (self.work, *(self.home / x for x in ("lines", "shared", "people", "wish-work", "window.hears", "desk.json", "mind.json", "minds.key", "needs.json")), *self.home.glob("office*"), *self.home.glob("codex*")):
             drop(path)
         for path in (self.key_file(), self.key_file().with_suffix(".next")):
             drop(path)
@@ -1721,7 +1727,7 @@ def main(argv=None):
     p = sub.add_parser("run", help="the work itself, started by the system")
     p.add_argument("--wait", type=int, default=0)
     for name, what in (("start", "work, and with the computer from now on"), ("stop", "no more work until start"), ("status", "what it does and what is wrong"), ("pause", "no new work until resume"),
-                       ("resume", "work again"), ("test", "ask the AI about a made-up advert"), ("login", "log in to Claude in this terminal, where there is no screen"),
+                       ("resume", "work again"), ("test", "ask the AI about a made-up advert"), ("wishes", "how fast the AI answers a wish in the app, about somebody made up"), ("login", "log in to Claude in this terminal, where there is no screen"),
                        ("get", "what is missing to write CVs: LibreOffice, Claude"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
         sub.add_parser(name, help=what)
     for name, what in (("open", "the ApplyJet window: a browser for each customer that stays signed in"), ("window", "the same, in this process")):
@@ -1769,6 +1775,8 @@ def main(argv=None):
         return test(pc)
     elif a.cmd == "login":
         return login(pc)
+    elif a.cmd == "wishes":
+        ours("wishes").trial()
     elif a.cmd == "update":
         try:
             print("The newest program is there. It is used from the next start on." if pc.update() else "The update did not work. The program stays as it is.")

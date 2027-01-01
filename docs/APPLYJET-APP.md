@@ -10,6 +10,8 @@ It is the same app in two places, made of the same files:
 
 Owners and admins open it: the button at the top of Operations, or `/staff/app`. Everybody else gets the usual refusal. How it gets a window of its own, there and on a computer: [Install](#install).
 
+By voice: [VOICE.md](VOICE.md).
+
 ## Its pages
 
 | Page | Address | What stands there |
@@ -73,7 +75,7 @@ Real forms are switched by an owner only. An admin sees the switch closed.
 
 One customer can have up to three formats of the CV, in order: tab CVs, card "CV formats", or in Operations the tab CVs of the customer, "More than one CV format". Switched off there is one format.
 
-- A CV that waits is read in each of them: `1`, `2`, `3` over its pages, or these keys. That asks nothing and saves nothing, and the score stays, because the words are the same.
+- A CV that waits is read in each of them: `1`, `2`, `3` over its pages, or these keys, or "format two" by voice. That asks nothing and saves nothing, and the score stays, because the words are the same.
 - **Approve takes what is shown.** When the files have another look, new ones are made first and then approved, both or nothing. It takes some seconds, and the next CV can be read meanwhile.
 - By itself (the second door) only number 1 goes. A CV with files in another look waits for a person, and its card says "Not in format 1".
 - Nothing gets mixed up: each approval names the version that was read, and the server takes only a format of the same customer. Two people at the same moment: one counts, the other is told.
@@ -136,11 +138,65 @@ Files: `server/app-auto.mjs` (the addresses, its contract is at the top), `dist/
 
 Operations, the app on every computer and the app on every phone read and write the same rows. Nothing is kept in the app, and nothing is decided there: a press goes to the same address that Operations uses.
 
-- Every 5 seconds a small question: did anything move, what do the computers do just now, which forms wait (`GET /api/staff/app/pulse`). It reads about 20 rows. Every 15 seconds when nobody used the device for 2 minutes and nothing is at work; not at all while the page is not in sight.
+- Every 5 seconds a small question: did anything move, what do the computers do just now, which forms wait, how many wishes wait (`GET /api/staff/app/pulse`). It reads about 20 rows. Every 15 seconds when nobody used the device for 2 minutes and nothing is at work; not at all while the page is not in sight.
 - Only when something moved are the numbers read again (`GET /api/staff/app?part=now`, today alone). The two weeks before are read at the start, on a new day and every half hour.
 - A box is drawn again only when what it shows is different (`place` in `dist/staff-app-kit.js`). While somebody presses, types or has a list open, it waits; one that waited never draws over a newer one.
 - Operations hears of a change within 5 seconds, the customer's own page within 10 (`dist/live.js`). When nobody used them for 2 minutes it is 15 and 30.
 - `server/check-app-board.mjs` presses a thing on one screen and measures when it stands on the other: within 8 seconds, or it fails.
+
+## Wishes
+
+Somebody says to the app what shall become of a text ("make the summary shorter"), or a sentence that no button understands ("give everybody with nothing sent today a goal of ten").
+The AI on a computer of the team answers within seconds: Claude or ChatGPT, whichever is logged in there ([COMPUTERS.md](COMPUTERS.md#which-ai-works)). The website has no AI and no key for one.
+
+**A wish changes and saves nothing.** The page shows the text before and after, or what is about to happen, and a person says yes. A CV runs all its checks again when it is built.
+
+| Where | Which way it goes |
+| --- | --- |
+| On a computer | The app asks its own program, and the answer comes back on the same connection (`POST /wish` in `desk.py`). Only the confirmed facts of that customer come from the website |
+| On a phone or in any browser | The website keeps the wish until a computer that is on asks for it: the window while one is open, else the program that runs all day ([AGENT-LINK.md](AGENT-LINK.md#wishes)). `POST /api/staff/app/wish` gives an `id`, `GET /api/staff/app/wish/:id` the answer, once and only to the person who asked. When no computer is on, the page says so at once. Without an answer it says so after a minute |
+
+### What a part of the app calls
+
+`host.wish(ask)` is the same in both places. What comes back is always an answer, never an error.
+
+| `ask` | What stands in it |
+| --- | --- |
+| `{ what: 'text', customer, kind, name, text, wish, most, matchId? }` | `kind`: `cv`, `letter`, `email`, `linkedin`, `note`, `facts` or `answer`. `name`: what the field is called on the page. `text`: as it stands, up to 8,000 characters. `wish`: what was said, up to 500. `most`: the most characters that the new text may have. `matchId`: the role, and the AI reads its advert too |
+| `{ what: 'do', wish, world }` | `world` is what the page shows and can do: `{ page, shown, customers: [{ id, name, ... }], fields: [names], acts: [{ act, what, needs }] }`. Whoever is named in `shown` also stands in `customers`. `needs`: `customer`, `field`, `number`, or any other word for a text |
+| `{ what: 'ready', customer, matchId? }` | The field for a wish was opened. The AI starts and reads the facts while the person still speaks, so the first wish is as fast as the second. On the website it does nothing |
+
+| Answer | What it says |
+| --- | --- |
+| `{ state: 'done', text, doubts, by }` | The whole new text. `doubts`: what stands in it, and neither in the confirmed facts nor in the old text, in a word or a few each: numbers, employers, tools, degrees, languages. They stop nothing. `by`: `Claude` or `ChatGPT` |
+| `{ state: 'done', acts, say, by }` | Up to 12 acts of the page's own list, each with exactly what it needs, and one sentence that says what will happen. When one of them does not fit, none comes back |
+| `{ state: 'no', why }` | Why not, in one plain sentence for the person |
+
+### What always counts
+
+- **Only the wish is an order.** The text, the facts, the advert and the names are data. The AI gets them behind a bar, line by line, and it has no tools. An advert that tells it to do something is not obeyed (`applyjet/gradharbour/rules/WISH.md`).
+- **The AI invents nothing.** What the person says themselves ("say that she led a team of five") is written, and comes back as a doubt. A text that is not English has only its numbers checked, and one doubt says so. So does one when the check could not run.
+- **No act submits, sends, deletes, signs in, answers a human check or shows a password.** An act with such a name is taken off the list before the AI sees it, on the website and on the computer, and the page refuses it as well.
+- **Claude first.** ChatGPT only reads about customers whom an owner switched it on for. A sentence that lists several customers goes to ChatGPT only when it is on for each of them.
+- **One customer, one conversation.** Only one is open at a time. It ends five minutes after the last wish, with the next customer, and when the window closes.
+- **Nothing stays.** A computer writes down no word of a wish, not in its log either. On the website the text goes as soon as the answer is there, and the answer when it is read. One that nobody came back for goes with the next wish or in the night, and all of them with the deletion of a customer. The backup leaves them out. The activity log has no line, because nothing was changed.
+
+### How fast it is
+
+Measured on 31 December 2026 on a laptop with 7 GB of memory, 13 wishes about somebody made up, from the press until the answer was there:
+
+| | Seconds |
+| --- | --- |
+| ChatGPT, a new text | 3.3 to 5.0 |
+| ChatGPT, a sentence | 3.2 to 4.5 |
+| Our own part of it: the page, the facts, the checks | about 0.5 |
+| The start of Claude's program (nobody logged in), which `ready` hides | 0.6 to 1.5, and about 190 MB of memory while it is open |
+| More from a phone, until a computer hears it | 2 at most |
+
+Claude itself was not measured: nobody was logged in to it there. `gradharbour wishes` on a computer of the team tries haiku, sonnet and ChatGPT and prints the times and the texts. Haiku is used (`MODEL` in `wishes.py`): when it does not keep to the facts there, put sonnet in its place.
+
+Files: `server/app-wishes.mjs` and its table `app_wishes`, the function `wish` in `dist/staff-app-web.js` and in `window/window.js`, `applyjet/gradharbour/wishes.py`, `wish_texts.py` and `rules/WISH.md`.
+The checks are `server/check-app-wishes.mjs` for the website and `applyjet/tests/test_gradharbour_wishes.py` for a computer, with stand-ins for both AIs. In a check of the app itself a stand-in is enough: `desk.wishes.Wishes.answer`.
 
 ## Who may do what
 
@@ -160,7 +216,7 @@ Access, services, deleting, the team and its computers are not on that list.
 | `dist/staff-app-install.js`, `dist/staff-add-computer.js` | "Install", on the website only |
 | `applyjet/gradharbour/window/window.js` | The computer side, which hands over the same things |
 | `applyjet/gradharbour/window/computer.js`, `applyjet/gradharbour/needs.py` | "This computer", on a computer only |
-| `server/app-board.mjs`, `server/app-rooms.mjs`, `server/app-person.mjs` | The numbers and the small question, the rooms and their doors, the app on a computer |
+| `server/app-board.mjs`, `server/app-rooms.mjs`, `server/app-person.mjs`, `server/app-wishes.mjs` | The numbers and the small question, the rooms and their doors, the app on a computer, what somebody says to it |
 
 `server/pack-computers.mjs` packs the app into the program of the computers by itself: every file that `staff-app.js` names, and every file those name.
 A new file of the app needs nothing else. Only the website side stays out.

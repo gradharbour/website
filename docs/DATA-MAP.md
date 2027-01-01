@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 130 tables with 1,447 columns, after the migration `0079_customer_vaults`.
+State: 131 tables with 1,457 columns, after the migration `0081_missed_answers`.
 
 ## How to read this page
 
@@ -26,7 +26,7 @@ State: 130 tables with 1,447 columns, after the migration `0079_customer_vaults`
 - **Team** (9). Who works here, their tasks and notices, and the log of everything that was done. [staff_tasks](#staff_tasks), [staff_task_comments](#staff_task_comments), [staff_projects](#staff_projects), [staff_activity](#staff_activity), [staff_people](#staff_people), [staff_notices](#staff_notices), [push_devices](#push_devices), [staff_alerts](#staff_alerts), [booking_access](#booking_access)
 - **Log-in** (5). Who is logged in, and the passwords. [account_sessions](#account_sessions), [account_login_attempts](#account_login_attempts), [account_email_codes](#account_email_codes), [account_passwords](#account_passwords), [account_password_failures](#account_password_failures)
 - **Services** (3). What a customer bought, and what we owe them for it. [customer_services](#customer_services), [service_deliverables](#service_deliverables), [linkedin_work](#linkedin_work)
-- **ApplyJet** (23). The work of applying: the queue of the team, the computers and agents that help, and the rules they follow. [applydesk_queue](#applydesk_queue), [applydesk_autopilot](#applydesk_autopilot), [applydesk_cloud_sessions](#applydesk_cloud_sessions), [applydesk_form_entries](#applydesk_form_entries), [applydesk_portal_accounts](#applydesk_portal_accounts), [customer_vaults](#customer_vaults), [applydesk_collect_links](#applydesk_collect_links), [applydesk_runs](#applydesk_runs), [agent_keys](#agent_keys), [agent_invites](#agent_invites), [agent_leases](#agent_leases), [agent_records](#agent_records), [agent_records_extra](#agent_records_extra), [engine_settings](#engine_settings), [engine_orders](#engine_orders), [engine_order_papers](#engine_order_papers), [engine_runs](#engine_runs), [window_forms](#window_forms), [window_looks](#window_looks), [writer_rules](#writer_rules), [writer_rules_versions](#writer_rules_versions), [writer_texts](#writer_texts), [writer_texts_versions](#writer_texts_versions)
+- **ApplyJet** (24). The work of applying: the queue of the team, the computers and agents that help, and the rules they follow. [applydesk_queue](#applydesk_queue), [applydesk_autopilot](#applydesk_autopilot), [applydesk_cloud_sessions](#applydesk_cloud_sessions), [applydesk_form_entries](#applydesk_form_entries), [applydesk_portal_accounts](#applydesk_portal_accounts), [customer_vaults](#customer_vaults), [applydesk_collect_links](#applydesk_collect_links), [applydesk_runs](#applydesk_runs), [agent_keys](#agent_keys), [agent_invites](#agent_invites), [agent_leases](#agent_leases), [agent_records](#agent_records), [agent_records_extra](#agent_records_extra), [engine_settings](#engine_settings), [engine_orders](#engine_orders), [engine_order_papers](#engine_order_papers), [engine_runs](#engine_runs), [window_forms](#window_forms), [window_looks](#window_looks), [app_wishes](#app_wishes), [writer_rules](#writer_rules), [writer_rules_versions](#writer_rules_versions), [writer_texts](#writer_texts), [writer_texts_versions](#writer_texts_versions)
 - **Settings** (8). What an owner can change without a programmer: settings, automations, and the library of answers. [crm_settings](#crm_settings), [automation_rules](#automation_rules), [automation_runs](#automation_runs), [automation_state](#automation_state), [automation_keys](#automation_keys), [kb_entries](#kb_entries), [kb_versions](#kb_versions), [kb_meta](#kb_meta)
 - **Running the site** (9). Alerts, backups, counts and the switches of the site itself. [ops_alerts](#ops_alerts), [ops_runs](#ops_runs), [ops_error_counts](#ops_error_counts), [ops_usage](#ops_usage), [ops_backup_files](#ops_backup_files), [service_control](#service_control), [funnel_events](#funnel_events), [crm_daily_counts](#crm_daily_counts), [signup_rate_limits](#signup_rate_limits)
 - **Older application service** (7). Tables of the first way of applying, from before ApplyJet. Some are still used, others only keep what happened then. [delegated_work](#delegated_work), [job_feedback](#job_feedback), [job_mail_events](#job_mail_events), [availability_replies](#availability_replies), [vacancy_send_claims](#vacancy_send_claims), [recruiter_message_claims](#recruiter_message_claims), [pilot_notice_deliveries](#pilot_notice_deliveries)
@@ -1420,6 +1420,7 @@ Questions of an employer’s form that no saved answer covers, and the answers. 
 | `answer` | text | no | The answer. Several choices stand on lines of their own. Empty: still open. |
 | `answered_by` | text | no | The teammate who answered. AI: the AI found it in the confirmed facts. |
 | `answered_at` | text | no | When it was answered. |
+| `missed` | text | no | What was typed into the list of the page and is not in it, such as a town. Empty: nothing was. |
 
 ### job_finds
 
@@ -2546,6 +2547,27 @@ Two browsers that want to talk to each other directly, so that somebody can watc
 | `offer` | text | yes | The address of their browser. |
 | `answer` | text | no | The address of the computer. |
 | `refused` | text | no | Why the computer said no. |
+
+### app_wishes
+
+What somebody says to the ApplyJet app on the website and no button understands. A computer of the team takes it, and the AI there answers.
+
+- One row: one wish on its way there and back.
+- Personal data: yes.
+- Kept: Until the answer was read, a minute as a rule. What nobody came back for goes with the next wish, or in the next night.
+- On the Database page: not shown.
+
+| Column | Type | Must be filled | What it holds |
+| --- | --- | --- | --- |
+| `id` | text, key | yes | A random number, so nobody can guess it. |
+| `candidate_id` | text | no | The customer whose text it is. Empty: a sentence about the app, which may name several. Points to [candidates](#candidates).id. |
+| `asked_by` | text | yes | The teammate who said it. Nobody else gets the answer. |
+| `asked_at` | text | yes | When. A minute later nobody waits for it any more. |
+| `ask_json` | text | yes | What was said. Holds: what (text or do) and wish. text: customer, kind, name, text, most, matchId. do: world, what the app shows and can do. Empty again as soon as there is an answer. |
+| `taken_by` | text | no | The computer that has it. Empty: it waits for one. Points to [agent_keys](#agent_keys).name. |
+| `taken_at` | text | no | Since when. |
+| `tried_json` | text | yes, else `[]` | The computers that could not do it. Holds: A list of names. It does not go to them again. |
+| `answer_json` | text | no | What came back. Holds: state done with text and doubts, or with acts and say, and by, the AI. State no with why. |
 
 ### writer_rules
 

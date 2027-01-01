@@ -89,6 +89,7 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM job_inbox_ids WHERE heard_at < ?', before(RETENTION.mailIdDays)),
     stmt(db, 'DELETE FROM connect_links WHERE COALESCE(used_at, ended_at) < ?1 OR (COALESCE(used_at, ended_at) IS NULL AND asked_at < ?2)', before(RETENTION.connectLinkDays), before(RETENTION.connectLinkDays + CONNECT_DAYS)),
     stmt(db, 'DELETE FROM job_mailbox_states WHERE created_at < ?', before(1)),
+    wishesOver(db, at), // what somebody said to the app and never came back for (app-wishes.mjs), so nothing of it lives longer than a day. An answer that was read is gone already
     stmt(db, 'DELETE FROM staff_notices WHERE created_at < ?', before(RETENTION.noticeDays)),
     stmt(db, 'DELETE FROM agent_invites WHERE expires_at < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM mailing_sends WHERE mailing_id IN (SELECT id FROM mailings WHERE COALESCE(over_at, created_at) < ?)', before(MAILING_KEEP_DAYS)), // who got which marketing email. Its numbers stay
@@ -102,7 +103,7 @@ async function retentionRun(env, at = now()) {
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
   const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks, connectStates, notices, , mailings, ...outreach] = results.slice(0, -2).map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks, connectStates, wishes, notices, , mailings, ...outreach] = results.slice(0, -2).map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   const removed = [];
   for (const row of oldProofs) {
@@ -121,7 +122,7 @@ async function retentionRun(env, at = now()) {
   const [jobsFound, scrapeRequests] = (await batch(db, jobsNightly(db, await srKept(db, Date.parse(at)), at))).map(retentionChanges);
   return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, deleted,
     proofs: removed.length, logins: oldLogins.length,
-    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks: connectLinks + connectStates, notices, mailings, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
+    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks: connectLinks + connectStates, wishes, notices, mailings, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
 }
 
 // Day 21 of a deletion request that waits for an owner (without a day of its own, accounts.mjs): one task for the first owner, due at day 28, naming no customer. Made once per request (the

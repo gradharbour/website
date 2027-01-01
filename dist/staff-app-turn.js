@@ -60,11 +60,11 @@ export function turn(app) {
     const title = window.querySelector('h2'), body = window.querySelector('.body');
     let one = first;
     window.classList.add('wide'); body.replaceChildren(pages, words); window.append(foot);
-    const looks = el('div', { class: 'tabs only-narrow' }, ['cv', 'advert'].map((what) => el('button', { type: 'button', 'aria-selected': String(what === 'cv'), on: (event) => {
+    const looks = el('div', { class: 'tabs' }, ['cv', 'advert'].map((what) => el('button', { type: 'button', 'aria-selected': String(what === 'cv'), on: (event) => {
       for (const part of body.children) part.classList.toggle('here', part.dataset.show === what);
       for (const tab of looks.children) tab.setAttribute('aria-selected', String(tab === event.currentTarget));
     }, text: what === 'cv' ? 'CV' : 'Advert' })));
-    window.querySelector('header').after(looks);
+    window.querySelector('header').after(el('div', { class: 'read-tabs only-narrow' }, looks, button('Change the CV', 'link', () => edit(one))));
     const rest = () => list().filter((other) => other.kind === 'decide'), next = () => { const others = rest().filter((other) => other.id !== one.id); return others[0]; };
     const go = (other, said = 'No more CVs to approve.') => { if (other) { one = other; open(); } else { window.close(); if (said) toast(said); } };
     async function open() {
@@ -87,7 +87,7 @@ export function turn(app) {
       const [cv, advert] = await Promise.allSettled([app.api('GET', 'cvs/' + encodeURIComponent(mine.cv)), app.api('GET', `roles/${id}/advert`)]);
       if (mine !== one || !window.open) return;
       const url = cv.value?.role.jobUrl, missing = cv.value?.score.missing || [], found = cv.value?.score.matched || [];
-      words.replaceChildren(el('div', { class: 'acts' }, url ? button('Open the job page', 'soft', () => app.open(url, mine.customer), { sign: 'open' }) : null, button('Change the CV', 'link', () => app.operations('cv', mine.customer, mine.id))),
+      words.replaceChildren(el('div', { class: 'acts' }, url ? button('Open the job page', 'soft', () => app.open(url, mine.customer), { sign: 'open' }) : null, button('Change the CV', 'link', () => edit(mine))),
         ...(found.length || missing.length ? [el('p', { class: 'small' }, el('b', { text: 'Words of the advert in the CV: ' }), found.length + ' of ' + (found.length + missing.length) + (missing.length ? '. Not in it: ' + missing.slice(0, 12).join(', ') : ''))] : []),
         advert.value?.body ? el('div', { class: 'advert', text: advert.value.body }) : note(advert.reason?.message || 'The text of this advert was not kept.'));
     }
@@ -160,5 +160,10 @@ export function turn(app) {
       shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => to(index) }, each.kind === 'decide' ? score(each.score, 'little') : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
         el('span', { class: 'grow' }, el('b', { text: headOf(each) + (['decide', 'person', 'ask', 'submit'].includes(each.kind) ? ', ' + each.role : '') }), el('span', { class: 'small', text: nameOf(each) })), icon('next'))))) : null]);
   }
-  return { node, draw, count, read, decline, approve, paste, gone, answer, format };
+  // The words of the CV, line by line, in this app. The version that is open to be read is the one that is changed.
+  async function edit(one) {
+    const { cvEditor } = await import('/staff-app-edit.js'), { id, approved = false } = await app.api('GET', 'apply-queue/' + encodeURIComponent(one.id)).then(({ item }) => ({ id: item.cvId, approved: item.state !== 'ready-to-decide' }), () => ({ id: one.cv }));
+    return cvEditor(app, { ...one, cvId: id, approved });
+  }
+  return { node, draw, count, read, decline, approve, paste, gone, answer, edit, format };
 }

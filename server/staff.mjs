@@ -733,7 +733,7 @@ async function staffRoute(request, env, url, user) {
   if (servicesResponse) return servicesResponse;
   const boardResponse = await customerBoardRoute(request, env, url);
   if (boardResponse) return boardResponse;
-  const appResponse = await appBoardRoute(request, env, url, user) || await appRoomsRoute(request, env, url, user) || await appAutoRoute(request, env, url, user);
+  const appResponse = await appBoardRoute(request, env, url, user) || await appWishRoute(request, env, url, user) || await appRoomsRoute(request, env, url, user) || await appAutoRoute(request, env, url, user);
   if (appResponse) return appResponse;
   const listsResponse = await roleListsRoute(request, env, url, user);
   if (listsResponse) return listsResponse;
