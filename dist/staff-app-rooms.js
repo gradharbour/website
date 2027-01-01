@@ -288,7 +288,7 @@ export function rooms(app) {
     if (one?.facts === 'check') return row('Waits for confirmed facts', facts(card, 'Read them'));
     if (one?.facts === 'none') return row('Waits for the facts', facts(card, 'Add them'));
     if (kind === 'form' || kind === 'login') return row('No program can read its page', paste(card, 'soft'), page(card, 'link'));
-    if (kind === 'cv') return row('No version passed our checks', write(card, 'Write it again'));
+    if (kind === 'cv') return row(/did not take/.test(text) ? text : 'No version passed our checks', write(card, 'Write it again')); // run.py, not_taken
     if (kind === 'fact') return row(reach ? 'The facts reach ' + reach + ' of ' + data.floor : 'The facts are too thin for it', facts(card));
     return text ? row((kind === 'full' ? 'Waits: ' : '') + text) : row('Its CV comes next', write(card, 'Write it now', 'link'));
   }

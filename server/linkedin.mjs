@@ -393,7 +393,7 @@ async function liNext(env, url, agent) {
   const [row, people] = [results[3].results?.[0], results[4].results || []];
   if (!row) return json({ work: null });
   const { customer, what, until, facts } = row;
-  return json({ work: { customer, claim, what, until, name: row.name || '', facts, targets: outreachList(row.roles).slice(0, 20),
+  return json({ work: { customer, claim, what, until, name: row.name || '', facts: factJobs(facts).text, targets: outreachList(row.roles).slice(0, 20),
     ...(what === 'profile' ? { pasted: row.pasted || '' } : what === 'check' ? { texts: jsonOr(row.texts, []).map(({ id, role, text }) => ({ id, role: role || '', text })) }
       : { people: people.map((one) => ({ ...one, title: one.title || '', role: one.role || '', applied: one.applied === 1 })) }) } });
 }

@@ -274,6 +274,8 @@ class Words(unittest.TestCase):
     def test_what_to_correct(self):
         """every fault says what to do, also the gate that has only the words, and nothing else of the CV changes"""
         rows = [{"gate": "facts", "status": "FAIL", "detail": "blog writing"}, {"gate": "ats_hound", "status": "PASS", "detail": "90%"}, {"gate": "length", "status": "FAIL", "detail": "3 pages"}]
+        words = one_role.to_fix("a", {"role": "Clerk", "company": "Sample"}, ME, [{"gate": "keywords", "status": "FAIL", "detail": "score 90%  missing: ['project management']"}], 1)
+        self.assertIn("\n- keywords: score 90%  missing: ['project management']. The facts prove these words: put each one into Key Skills or into a true line. They are not missing from the customer\n", words)
         page = one_role.to_fix("a", {"role": "Clerk", "company": "Sample"}, ME, rows, truth.TRIES - 2)
         self.assertIn("\n- facts: the facts do not say this. Take it out, or say it in the words of the facts: blog writing\n- length: 3 pages\n"
                       "Keep every other line and skill as it is. Only true facts. 2 more versions, then a person takes it.\n", page)
@@ -281,6 +283,24 @@ class Words(unittest.TestCase):
         rows = [{"gate": "red_flags", "status": "FAIL", "detail": "Old-format heading 'BSc | Sample College | 2018 -': put the designation on its own line."}]
         self.assertIn("on its own line. But a line of Education or Certifications is one line with a dash and three parts at most: - degree, grade | school | dates\n",
                       one_role.to_fix("a", {"role": "Clerk", "company": "Sample"}, ME, rows, 1))
+
+    def test_proven_skills_come_in_by_themselves(self):
+        """the advert asks for it, the facts name it under Skills and the CV leaves it out: our program puts it into the group of Key Skills that fits, and nothing else changes. What the
+        facts do not name stays out, a full group stays as it is, and what the writer called missing although the facts have it is not asked of the customer"""
+        facts = FACTS.replace("## Education", "## Skills\n\n- Project management, stakeholder communication, Budget management, SEO\n- **Tools:** Canva; Jira\n\n## Education")
+        rec, jd = truth.record(facts), "You know SEO, project management, budget management, Canva and Salesforce. Strong communication and Kubernetes."
+        cv = TRUE.replace("- Tools: Zendesk, Salesforce, Excel\n", "**Campaigns:** budget management, campaign management\n**Tools:** Zendesk, Salesforce, Excel.\n") + \
+            "## Key Optimizations Summary\nMissing from the customer: project management, stakeholder communication, the size of the budget\n"
+        new, added = truth.with_skills(cv, jd, "project management,stakeholder communication,seo,kubernetes", rec)
+        self.assertEqual(added, ["project management", "stakeholder communication", "SEO", "Canva"])
+        self.assertIn("**Campaigns:** budget management, campaign management, project management, SEO\n**Tools:** Zendesk, Salesforce, Excel, stakeholder communication, Canva\n", new)
+        self.assertEqual([x for x in new.splitlines() if x not in cv.splitlines()], [x for x in new.splitlines() if x.startswith(("**Campaigns:", "**Tools:"))])
+        self.assertEqual((truth.missing(new, jd, rec), truth.with_skills(new, jd, "project management", rec)), ([], (new, [])), "the second time nothing is left to do")
+        self.assertEqual(truth.asked_for(new, rec), "the size of the budget")
+        full = cv.replace("campaign management\n", "campaign management, a, b, c, d, e, f, g\n").replace("Excel.\n", "Excel, h, i, j, k, l\n")
+        self.assertEqual(truth.with_skills(full, jd, "project management", rec)[1], ["project management"], "one place is left, and the words of the role come first")
+        self.assertEqual(truth.with_skills(TRUE.replace("## Key Skills", "## Notes"), jd, "project management", rec)[1], [], "without groups there is no place")
+        self.assertEqual(truth.with_skills(cv, jd, "project management", self.rec)[1], [], "the facts have no list of skills")
 
     def test_a_word_in_another_form(self):
         """the facts say "forecasts" and "advertisers", the advert "forecasting" and "advertising": the same work. Two words from two lines are no skill"""
@@ -439,9 +459,9 @@ class Words(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(said, " ".join(truth.wording([line])))
         self.assertEqual(truth.wording(["Kept a robust process."], ["robust design"]), [])
-        threes = ["Took calls, emails and chats all day.", "Planned, ran and reviewed the shifts."]
-        self.assertEqual(truth.wording(threes[:1]), [])
-        self.assertIn("lists of three in 2 lines", truth.wording(threes)[0])
+        threes = ["Took calls, emails and chats all day.", "Planned, ran and reviewed the shifts.", "Counted the stock, the till and the keys."]
+        self.assertEqual(truth.wording(threes[:2]), [])          # one is asked for, and nobody goes without a CV for the second one
+        self.assertIn("lists of three in 3 lines, one is the most", truth.wording(threes)[0])
         self.assertIn("Took calls", truth.wording(threes)[0])    # it names all of them, so one correction is enough
         self.assertIn("Planned, ran", truth.wording(threes)[0])
         self.assertIn("so keep one of them and name two things in every other line", truth.wording(threes)[0])
@@ -671,6 +691,24 @@ class Files(unittest.TestCase):
             self.assertEqual(truth.details(str(path), "Somebody Else"), ["the author of the Word file is not the customer"] * 2)
         with zipfile.ZipFile(path) as z:
             self.assertNotIn("docProps/app.xml", z.namelist())
+
+    def test_skills_that_the_writer_left_out(self):
+        """they stand in the file before it is built, and a file that says everything is not touched"""
+        facts, path = self.home / "profile" / "facts.md", self.home / "resumes_md" / "Fernway_DigitalMarketingExecutive_v8.md"
+        before = facts.read_text(encoding="utf-8")
+        d = {**self.job(), "company": "Fernway", "role": ROLE, "keywords": "email marketing,canva,hospitality"}
+        try:
+            facts.write_text(before + "\n## Skills\n\n- Canva, Mailchimp\n", encoding="utf-8")
+            with ws.acting(ME):
+                for text, added in ((CV.replace(" Canva,", ""), ["Canva"]), (CV, [])):
+                    path.write_text(text, encoding="utf-8", newline="\n")
+                    was = path.stat().st_mtime_ns
+                    self.assertEqual(one_role.name_skills(d), added)
+                    self.assertEqual(path.stat().st_mtime_ns == was, not added)
+                    self.assertEqual(path.read_text(encoding="utf-8"), CV.replace(" Canva, communication skills, attention to detail", " communication skills, attention to detail, Canva") if added else CV)
+        finally:
+            facts.write_text(before, encoding="utf-8")
+            path.unlink(missing_ok=True)
 
     def test_headline(self):
         """the line under the name is the present title; with the bracket of its heading only when the team allows that"""
@@ -934,7 +972,7 @@ class Files(unittest.TestCase):
         self.job(handoff=None)
         (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", "Hospitality,"), encoding="utf-8")
         self.assertEqual(self.gates(code=1)["words"]["detail"], "in the CV and not in the facts, so take them out: hospitality; "
-                         "the advert asks for them, the facts prove them and the CV does not say them, so write each one into a true line: canva")
+                         "the advert asks for them, the facts prove them and the CV does not say them, so write each one into Key Skills or into a true line: canva")
         self.assertNotIn("handoff", self.job())
 
     def test_the_same_words_again(self):

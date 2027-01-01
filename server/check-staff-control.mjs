@@ -515,6 +515,20 @@ try {
     await call(owner, '/api/staff/candidates/c001/engine', { method: 'PUT', data: { version, change: { dailyCap: 20 } } });
     await news(many);
     await many.until(`document.querySelector('${line('c001')} ${at('dailyCap')}').selectedOptions[0].text === '20'`, 'the value of the other window');
+    // So many changes that the whole list is read again, and a menu is opened before the answer: it stays open, and the list follows once it is closed.
+    browser.late('owner', 'GET /api/staff/engine', 900);
+    for (const who of ['c002', 'c003', 'c004', 'c005', 'c006', 'c007']) await own(who, { dailyCap: 15 });
+    const since = many.requests.length;
+    await look(many);
+    for (let left = 200; left && !asks(many, since).includes('GET /api/staff/engine'); left -= 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
+    assert.ok(asks(many, since).includes('GET /api/staff/engine'), 'the whole list is read');
+    await many.click(line('c002') + ' .ctl-more button', 'More');
+    await many.quiet();
+    await many.sees('.cd-pop-item', 'Settings');
+    assert.notEqual(await many.run(`document.querySelector('${line('c002')} ${at('dailyCap')}').selectedOptions[0].text`), '15', 'nothing is drawn anew under an open menu');
+    await many.press('Escape');
+    await many.until(`document.querySelector('${line('c002')} ${at('dailyCap')}').selectedOptions[0].text === '15'`, 'the list follows once the menu is closed');
+    browser.late('owner', 'GET /api/staff/engine');
     // A setting without a value for everybody: taking the own value away says what counts then.
     await many.click('.ctl-table thead .ctl-box');
     await many.click('.ctl-bulk button', 'Change');

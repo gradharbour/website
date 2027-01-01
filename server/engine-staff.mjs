@@ -443,10 +443,11 @@ async function engineFactsPage(env, id) {
       json_each(e.waits_json) w JOIN matches m ON m.id = w.value ->> 'matchId' AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.review_cv_id IS NULL AND m.decision <> 'declined'
       WHERE w.value ->> 'kind' = 'fact' GROUP BY m.id`, id)]);
   if (!person) fail(404, 'No customer has this ID.');
-  const drafted = engineFactsRead(row?.draft_text), newer = Boolean(row?.draft_at && (!row.confirmed_at || row.draft_at > row.confirmed_at) && row.draft_text !== row.confirmed_text);
+  const drafted = factJobs(engineFactsRead(row?.draft_text)).text, newer = Boolean(row?.draft_at && (!row.confirmed_at || row.draft_at > row.confirmed_at) && row.draft_text !== row.confirmed_text);
+  const confirmed = factJobs(row?.confirmed_text), shown = newer ? factJobs(drafted) : confirmed; // jobs: as they are read, ask: what a person has to write in another way first
   return { deleting: Boolean(person.deleting), view: { state: newer ? 'check' : row?.confirmed_text ? 'confirmed' : 'none', version: row?.version ?? 0, cv, open: engineOpenFacts(newer ? drafted : row?.confirmed_text), asked: engineFactsAsked(thin, (newer ? drafted : row?.confirmed_text) || ''),
-    draft: row?.draft_text ? { text: drafted, cvId: row.draft_cv_id, at: row.draft_at } : null,
-    confirmed: row?.confirmed_text ? { text: row.confirmed_text, cvId: row.confirmed_cv_id, by: row.confirmed_by, at: row.confirmed_at } : null } };
+    jobs: shown.jobs, ask: factJobsSay(shown), draft: row?.draft_text ? { text: drafted, cvId: row.draft_cv_id, at: row.draft_at } : null,
+    confirmed: row?.confirmed_text ? { text: confirmed.text, cvId: row.confirmed_cv_id, by: row.confirmed_by, at: row.confirmed_at } : null } };
 }
 
 // Confirmed: the task about it is done (engineFactsTask, engine-link.mjs). waited: a draft was there and nothing was confirmed yet, or roles waited for a skill that is confirmed now, so the work had stopped to
@@ -460,16 +461,18 @@ function engineFactsGoOn(db, id, user, at, waited) {
   ];
 }
 
-// Without confirm the text is kept as the draft. With confirm it becomes the only text a CV may use, and the tool's draft stays beside it.
+// Without confirm the text is kept as the draft. With confirm it becomes the only text a CV may use, and the tool's draft stays beside it. Each job in it gets the one form that the
+// checks read (fact-jobs.mjs); facts with a job that cannot be read are not confirmed, for the computers would write CV after CV and refuse them all.
 async function engineFactsSave(request, env, user, id) {
   const db = env.DB;
   const data = await readJson(request, 262144);
-  const text = engineFactsRead(engineFactsText(data.text));
+  const read = factJobs(engineFactsRead(engineFactsText(data.text))), { text } = read;
   if (!text || text.length > ENGINE_FACTS_MAX) fail(422, 'Write the facts, up to ' + ENGINE_FACTS_MAX + ' characters.');
   if (!Number.isSafeInteger(data.version) || data.version < 0) fail(422, 'Send the version you last saw.');
   if (data.confirm !== undefined && typeof data.confirm !== 'boolean') fail(422, 'Send confirm as true or false.');
   const open = engineOpenFacts(text);
   if (data.confirm && open.length) fail(422, 'Clear this line first: "' + open[0] + '".' + (open.length > 1 ? ' ' + (open.length - 1) + ' more wait as well.' : ''));
+  if (data.confirm && read.unread.length) fail(422, factJobsSay(read));
   const { deleting, view } = await engineFactsPage(env, id);
   if (deleting) fail(409, BLOCK_DELETING);
   const stale = async () => json({ error: 'The facts changed in the meantime. Look at the new text first.', current: (await engineFactsPage(env, id)).view }, 409);

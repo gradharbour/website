@@ -195,6 +195,20 @@ class Alone(unittest.TestCase):
             box.run()
         self.assertEqual(len(turns), 2)
 
+    def test_old_problem(self):
+        """the program starts again, with a newer version too: what was wrong before is not said any more, until it is wrong again"""
+        self.box.wrong("claude-signed-out", "Claude waits for the answer about learning")
+        box, seen = pc.Computer(), []
+        self.assertIn("waits for the answer", box.state["problem"])
+
+        def turn():
+            seen.append(box.load().get("problem"))
+            box.quitting = True
+            return 0
+        with unittest.mock.patch.multiple(box, turn=turn, wait=lambda s: None):
+            box.run()
+        self.assertEqual(seen, [None])
+
     def test_no_loop(self):
         """what shows itself only at work (LibreOffice that is there and broken) is not tried again the next minute: each time costs a customer's CV"""
         box, rounds = self.box, []

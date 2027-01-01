@@ -2,7 +2,7 @@
 // this week and this month so far, every report with what became of its email, and "send now" for both. A line opens the report as the
 // customer sees it. The customer has the same list in the Reports tab of their dashboard (customer-reports.js).
 import { api } from '/portal-shared.js';
-import { chip, el, line, note, part, person, plural, shortList, when } from '/staff-customer-kit.js';
+import { chip, coming, el, line, note, part, person, plural, shortList, when } from '/staff-customer-kit.js';
 
 const KIND = { weekly: 'Weekly', monthly: 'Monthly' };
 const SAID = { sent: 'report emailed.', handed: 'report is on its way through the company Gmail. It goes out within a few minutes.',
@@ -54,6 +54,5 @@ export function reportsPart(id) {
   const load = () => api(person(id, 'reports')).then((answer) => paint(answer), (error) => body.replaceChildren(
     el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The reports did not load: ' + error.message }),
     el('button', { type: 'button', class: 'button secondary compact', text: 'Try again', onclick: load })));
-  load();
-  return part('Weekly and monthly reports', body);
+  return part('Weekly and monthly reports', coming(body, load()));
 }

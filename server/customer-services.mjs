@@ -355,14 +355,15 @@ async function progressFor(env, candidateId) {
   const db = env.DB, { one, list } = readTogether(db);
   const [applications, deliverables, sessions, permission, services, limits, who, team] = await Promise.all([
     customerProgress(db, candidateId, { staff: true }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
-    serviceAccessFor(db, candidateId, { staff: true }), cvLimitsFor(list, [candidateId]),
+    serviceAccessFor(db, candidateId, { staff: true }), engineSavedFor(list, [candidateId], (shared, own) => ({ cvLimits: cvLimits(shared, own), cvFormats: cvFormatsOn(shared, engineParse(own)) })),
     one('SELECT lead_email AS lead FROM candidates WHERE id = ?', candidateId), workTeam(env)]);
   // Who does each role today (team-work.mjs).
   for (const role of applications) Object.assign(role, { lead: who?.lead ?? null, person: workPerson(role.own, who?.lead, 'role', team) });
   // week: this week as the dashboard's Week view counts it (customerWeek), Monday 00:00 Irish time to the next Monday.
   const { start, end } = customerWeek(todayInDublin());
-  // cvLimits: the goal and the lowest ATS Hound score of this customer, for the scores of their CVs.
-  return { permission, applications, deliverables, sessions, services, cvLimits: limits.get(candidateId), week: { start, end } };
+  // cvLimits: the goal and the lowest ATS Hound score of this customer, for the scores of their CVs. cvFormats: more than one CV format is switched on, so their window knows how much room that card takes before
+  // the formats themselves are there.
+  return { permission, applications, deliverables, sessions, services, ...limits.get(candidateId), week: { start, end } };
 }
 
 // 1-on-1 sessions use the intro-call slot engine and the same one-booking-per-slot index.

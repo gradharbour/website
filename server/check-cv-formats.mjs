@@ -509,7 +509,7 @@ try {
 
     // The window of the customer, tab CVs: the same choice beside the template, and the panel of a CV that waits.
     await page.goto('/staff#customers?customer=c3&tab=resume');
-    await page.sees('.cvs-template', 'More than one CV format'); await page.quiet();
+    await page.sees('.cvs-template:not([inert])', 'More than one CV format'); await page.quiet();
     const shows = () => page.run("[...document.querySelectorAll('.cvs-template select')].map((each) => each.value)"), kept = () => { const each = settingsOf(id); return [each['gh.formats'], each['resume.template'], each['gh.format_2'], each['gh.format_3']]; }, [a, b, c] = chosen[id].places;
     assert.deepEqual(await shows(), [a, b, c]);
     await show(page, 'ops-card', '.cvs-template', EVERY, /BUTTON\. (?:Overview|Pipeline|Timeline|Details|Services|CVs|Emails & reports|Account) stands out/); // the tabs of that window are a row that a finger moves
@@ -534,6 +534,52 @@ try {
     await page.click('.cvs-open .cvf-row button', 'As it is'); await page.until("Boolean(document.querySelector('.cvs-open .cvf-place > :not([hidden]) canvas'))", 'the files as they are');
     if (process.env.PICTURES) await show(page, 'ops-panel', '.cvs-open .cvf-place', ['computer', 'phone'], /./);
     console.log('Passed Operations: the queue reads and approves in each format, nothing moves, and the window of the customer has the same choice.');
+  }
+  // ---------- That window while its answers are under way: the card of the formats stands above the list of the CVs, and the list has its place from its first picture on ----------
+  {
+    const id = 'c3', places = chosen[id].places, name = 'GET ' + FORMATS(id).replace('formats', ''), first = '#cvs-list [data-cv]', card = '.cvs-template', ready = `Boolean(document.querySelector('${card}:not([inert])'))`;
+    // Every picture of the page, once it is painted: where the first CV stands in the tab, and whether the card still waited for its answer then.
+    const WATCH = `globalThis.stood = []; (function look() { const one = document.querySelector('${first}'); if (one?.getClientRects().length) { const now = Math.round(one.getBoundingClientRect().top + one.closest('.cd-ws-body').scrollTop) + (document.querySelector('${card}[inert]') ? ' waits' : ' ready'); if (stood.at(-1) !== now) stood.push(now); } requestAnimationFrame(() => setTimeout(look)); })();`;
+    let visit = 0;
+    for (const size of ['phone', 'tablet', 'computer']) {
+      const page = await open('owner', '/staff', size), goes = () => page.goto(`/staff?${visit += 1}#customers?customer=${id}&tab=resume`);
+      await page.ask('Page.addScriptToEvaluateOnNewDocument', { source: WATCH });
+      for (const on of size === 'phone' ? [true, false] : [true]) {
+        await choose(id, { on, places });
+        for (const part of ['formats', 'engine']) {
+          let stood = [];
+          // The answer has to come after the list. A computer that is busy with other work gets more time for that.
+          for (const ms of [500, 3000]) {
+            browser.late('owner', name + part, ms);
+            await goes(); await page.until(ready, 'the card'); await page.quiet();
+            stood = await page.run('stood');
+            if (stood[0].endsWith('waits')) break;
+          }
+          browser.late('owner', name + part);
+          assert.match(stood.join(', '), /^(\d+) waits, \1 ready$/, `where the first CV stood, ${part} late, the switch ${on ? 'on' : 'off'}, ${size}`);
+        }
+        // No answer at all: the card says it in the place it has, and "Try again" brings what is missing.
+        for (const [part, words] of size === 'phone' ? [['formats', 'Formats did not load.'], ['engine', 'The template did not load:']] : []) {
+          browser.answer('owner', name + part, 503, { error: 'Try again in a moment.' });
+          await goes(); await page.sees(card, words);
+          browser.answer('owner', name + part);
+          await page.click(card + ' button', 'Try again'); await page.sees(card, 'More than one CV format');
+          await page.until(ready, 'the card after "Try again"'); await page.quiet();
+          assert.equal(new Set((await page.run('stood')).map((one) => one.split(' ')[0])).size, 1, `${part} did not come, the switch ${on ? 'on' : 'off'}: the list stays where it is`);
+        }
+      }
+      assert.deepEqual(page.problems.splice(0).filter((problem) => !/status of 503/.test(problem)), []); // only the answers that were not to come
+      // A press in that time opens the CV it is meant for.
+      if (size !== 'phone') continue;
+      browser.late('owner', name + 'formats', 6000);
+      await goes(); await page.sees(first);
+      const company = await page.run(`document.querySelector('${first} .cvs-what span').textContent.split(' \u00b7 ')[0]`);
+      await page.click(first);
+      assert.equal(await page.run(ready), false, 'the press came before the answer');
+      await page.sees('.cvs-open .cvp', company);
+      browser.late('owner', name + 'formats');
+    }
+    console.log('Passed the list of the CVs under the card of the formats: it stands still on a phone, a tablet and a computer, however late the card gets its answer, and also when it gets none.');
   }
   for (const page of seen) assert.deepEqual(page.problems.filter((problem) => !/409|the server answered/i.test(problem)), []);
 } finally { await browser.close(); }

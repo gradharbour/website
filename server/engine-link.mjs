@@ -401,9 +401,10 @@ async function engineFacts(request, env, agent, candidateId) {
 }
 
 // ---------- What a customer's file adds for the tool ----------
-// The draft stays here: only whether there is one is read.
+// The draft stays here: only whether there is one is read. Each job leaves in the one form that the checks on the computer read (fact-jobs.mjs), also in facts that were confirmed before
+// the website wrote them so.
 const ENGINE_FACTS_SENT = 'version, confirmed_text, confirmed_cv_id, draft_cv_id, draft_text IS NOT NULL AS draft_text';
-const engineFactsView = (row) => ({ state: row?.confirmed_text ? 'confirmed' : row?.draft_text ? 'draft' : 'none', version: row?.version ?? 0, text: row?.confirmed_text || '',
+const engineFactsView = (row) => ({ state: row?.confirmed_text ? 'confirmed' : row?.draft_text ? 'draft' : 'none', version: row?.version ?? 0, text: factJobs(row?.confirmed_text).text,
   cvId: row?.confirmed_cv_id || null, draftCvId: row?.draft_cv_id || null });
 
 // The interview an employer's message announces, with the keys job_mail_events.meeting_json uses (pilotMeeting), plus with (whom) and state.

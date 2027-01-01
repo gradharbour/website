@@ -249,8 +249,8 @@ body.staff-page .cvs-template label { width: 100%; }
 body.staff-page .cvs-template select { width: 100%; min-height: 40px; padding: 8px 12px; font: 500 15px/1.4 var(--font); }
 body.staff-page .cvs-template .crm-check { min-height: 40px; }
 body.staff-page .cvs-template .cd-said:empty { display: none; }
-/* Its formats: a picture of the first page, the choice, and its place in the order. */
-body.staff-page .cvs-format { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; }
+/* Its formats: a picture of the first page, the choice, and its place in the order. A line is as high without its picture, and with one of any paper. */
+body.staff-page .cvs-format { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 66px; }
 body.staff-page .cvs-look { display: block; width: 46px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
 body.staff-page span.cvs-look { aspect-ratio: 210 / 297; border: 1px dashed var(--d-line); cursor: default; }
 body.staff-page .cvs-moves { display: grid; gap: 4px; }

@@ -310,14 +310,14 @@ said('at the same moment two computers, two people, and three people with two co
 // ---------- 4. Every button, in a real browser ----------
 {
   const site = await makeWorld(['use']), { env, call, row, rows, put, add } = site;
-  await fill(site, [...PEOPLE.map((one) => (one.id === 'maria' ? { ...one, next: 1 } : one)), { ...applying, id: 'nora', name: 'Nora Reasons', goal: 5, real: true, decide: [95, 88], low: [70], next: 4, found: 2, person: 'captcha', sent: [1] },
+  await fill(site, [...PEOPLE.map((one) => (one.id === 'maria' ? { ...one, next: 1 } : one)), { ...applying, id: 'nora', name: 'Nora Reasons', goal: 5, real: true, decide: [95, 88], low: [70], next: 5, found: 2, person: 'captcha', sent: [1] },
     { ...applying, id: 'omar', name: 'Omar Byhand', goal: 5, decide: [94, 91, 89], fill: 2, person: 'sign-in', sent: [0, 1] }]);
   const NAMES = Object.fromEntries(rows('SELECT candidate_id AS id, name FROM candidate_profiles').map((one) => [one.id, one.name]));
   const roles = (customer, state, cv = true) => rows(`SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
     WHERE q.candidate_id = ? AND q.state = ? AND (v.id IS NOT NULL) = ? ORDER BY v.ats_score DESC, m.rowid`, customer, state, Number(cv)).map(({ id }) => id);
-  // Nora: why three of her roles have no CV yet, as the last run said it.
-  const [byHand, noCv, thin, plain] = roles('nora', 'ready-to-decide', false), [linked, over, unmeasured] = roles('omar', 'ready-to-decide'), [without, off] = roles('omar', 'ready-to-apply');
-  add('engine_runs', { id: 'run-nora', candidate_id: 'nora', agent: 'pc-made-up', state: 'done', step: 'send', started_at: iso(-0.01), beat_at: iso(-0.01), finished_at: iso(-0.01), waits_json: JSON.stringify([{ matchId: byHand, kind: 'form', text: 'The page did not open.' }, { matchId: noCv, kind: 'cv', text: 'No version passed.' },
+  // Nora: why four of her roles have no CV yet, as the last run said it.
+  const [byHand, noCv, thin, plain, refused] = roles('nora', 'ready-to-decide', false), [linked, over, unmeasured] = roles('omar', 'ready-to-decide'), [without, off] = roles('omar', 'ready-to-apply');
+  add('engine_runs', { id: 'run-nora', candidate_id: 'nora', agent: 'pc-made-up', state: 'done', step: 'send', started_at: iso(-0.01), beat_at: iso(-0.01), finished_at: iso(-0.01), waits_json: JSON.stringify([{ matchId: byHand, kind: 'form', text: 'The page did not open.' }, { matchId: noCv, kind: 'cv', text: 'No version passed.' }, { matchId: refused, kind: 'cv', text: 'GradHarbour did not take the finished CV: The CV is larger than 5 MB.' },
     { matchId: thin, kind: 'fact', text: 'The facts are too thin for this advert: it can reach 78 on ATS Hound, 85 is the lowest. Confirm what is true: Tableau' }]) });
   // Omar: a role on LinkedIn, one whose advert was seen closed, a CV that ATS Hound did not measure, and an approved role without a CV.
   put('UPDATE matches SET url = ? WHERE id = ?', 'https://www.linkedin.com/jobs/view/4000', linked);
@@ -389,7 +389,7 @@ said('at the same moment two computers, two people, and three people with two co
     assert.deepEqual(page.requests.filter((one) => one.includes('app/rooms')), ['GET /api/staff/app/rooms', 'GET /api/staff/app/rooms?words=1'], 'the rooms are read once, and once with the words why a CV is missing');
     said(`${(await compared(page)).length} cards on the page, each with its own customer, job and score`);
     const maria = roles('maria', 'ready-to-decide', false)[0];
-    for (const [id, text] of [[byHand, 'No program can read its page'], [noCv, 'No version passed our checks'], [thin, 'The facts reach 78 of 85'], [plain, 'Its CV comes next'], ['ada-m2', 'Waits for the facts'], [maria, 'Waits for confirmed facts'], [linked, '12 of 12 keywords'], [unmeasured, 'Not measured on ATS Hound'], [without, 'Approved, but without a CV'], [off, 'Real forms are off']])
+    for (const [id, text] of [[byHand, 'No program can read its page'], [noCv, 'No version passed our checks'], [refused, 'GradHarbour did not take the finished CV: The CV is larger than 5 MB.'], [thin, 'The facts reach 78 of 85'], [plain, 'Its CV comes next'], ['ada-m2', 'Waits for the facts'], [maria, 'Waits for confirmed facts'], [linked, '12 of 12 keywords'], [unmeasured, 'Not measured on ATS Hound'], [without, 'Approved, but without a CV'], [off, 'Real forms are off']])
       assert.ok((await page.run(`document.querySelector('.slot[data-job="${id}"]').innerText`)).includes(text), id + ' says "' + text + '"');
     await page.fine('all');
 

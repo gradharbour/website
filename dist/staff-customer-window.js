@@ -60,6 +60,8 @@ function makePane(id, row) {
 
 // ---------- The window ----------
 const at = (name) => win.box.querySelector('.cd-ws-' + name);
+// The head is glass and lies over the body: the body begins under it, however many lines a name takes.
+const under = () => win.box.style.setProperty('--top', at('top').offsetHeight + 'px');
 function frame() {
   if (win.box) return win.box;
   const box = el('dialog', { class: 'cd-ws dash', 'aria-labelledby': 'cd-ws-title' },
@@ -74,8 +76,8 @@ function frame() {
   document.body.append(box);
   win.box = box;
   for (const name of ['pointerdown', 'keydown', 'input']) at('body').addEventListener(name, () => { win.used = true; }, true);
-  // The head is glass and lies over the body: the body begins under it, however many lines a name takes.
-  new ResizeObserver(([head]) => box.style.setProperty('--top', head.target.offsetHeight + 'px')).observe(at('top'));
+  at('body').addEventListener('gh:part-there', allThere);
+  new ResizeObserver(under).observe(at('top'));
   return box;
 }
 let read = 0;
@@ -175,9 +177,15 @@ function go(tab, options = {}, focus = false) {
   if (focus) selected.focus({ preventScroll: true });
   paintBody();
 }
+// A tab opens from the top down: what stands after a part that still loads is shown when that part is there (coming in staff-customer-kit.js). So nothing that can be pressed ever moves by itself, however late an
+// answer is. Once all parts are there it is over: what a press loads later hides nothing.
+function allThere() { if (!at('body').querySelector('[data-loading]')) delete at('body').dataset.opens; }
 function paintBody() {
   win.pane.given = null;
+  under(); // the new head is measured first, so the tab is drawn in its place and not moved there
+  at('body').dataset.opens = '';
   at('body').replaceChildren(...TABS.find(([id]) => id === win.tab)[2](win.pane).flat().filter(Boolean));
+  allThere();
   at('body').scrollTop = 0;
   at('body').toggleAttribute('data-room', Boolean(at('status').textContent));
   win.used = false;
@@ -213,6 +221,7 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
     at('head').replaceChildren(el('h2', { id: 'cd-ws-title', text: 'Loading…' }), act('Close', () => box.close(), { class: 'button secondary compact cd-ws-close' }));
     at('tabs').replaceChildren();
     at('body').replaceChildren(note('Loading this customer…'));
+    under();
     say('');
     try { pane.row = (await api('/api/staff/progress?customer=' + encodeURIComponent(who))).customers[0]; }
     catch (error) {

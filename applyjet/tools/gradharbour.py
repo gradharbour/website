@@ -95,9 +95,10 @@ NEWS = {"received": ("Acknowledgement", "neutral"), "assessment": ("Assessment",
         "offer": ("Offer", "positive"), "rejection": ("Rejection", "negative"), "info": ("Action", "neutral")}      # as tools/gmail_scan.py
 NEEDS_PERSON = (("unreadable", r"^unreadable"), ("captcha", r"captcha"), ("code", r"\b(code|otp)\b"), ("sign-in", r"\b(sign|log)[ -]?in\b"), ("account", r"\baccount\b"),
                 ("unreadable", r"unreadable|can.?not (read|open)|blocked"))
-# What our program could not do for a role, and not what a person has to do at the employer: a CV that the checks refused, facts that are too thin, an advert it
-# could not read. A newer program tries such a role once more, and GradHarbour itself forgets the first two when the customer's facts or settings change.
-OUR_LIMIT = (("fact", re.compile(re.escape(truth.THIN))), ("cv", re.compile(r"The CV failed our checks")), ("form", re.compile(r"unreadable")))
+NOT_TAKEN = "GradHarbour did not take the finished CV"        # and why: the words of GradHarbour itself
+# What our program could not do for a role, and not what a person has to do at the employer: a CV that the checks or GradHarbour refused, facts that are too thin, an
+# advert it could not read. A newer program tries such a role once more, and GradHarbour itself forgets the first two when the customer's facts or settings change.
+OUR_LIMIT = (("fact", re.compile(re.escape(truth.THIN))), ("cv", re.compile("The CV failed our checks|" + NOT_TAKEN)), ("form", re.compile(r"unreadable")))
 COMPANY_WORDS = re.compile(r"\b(the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b")
 EMPTY = (None, "", [], {})
 WITH_TEAM = batch.READY + ": with GradHarbour's team now"       # so no worker opens the form, and tools/batch.py counts the job as ready

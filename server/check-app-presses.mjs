@@ -55,7 +55,7 @@ try {
   await again(['Aldermoor', 'Everleigh']); await page.click(row('Everleigh'), 'Approve'); assert.deepEqual(await heard(), ['approved Everleigh']);
   // A question over the page: the second half of a double click never says yes.
   await calm(); await page.run("sure('Send 12 emails?', 'They go out at once.', 'Send').then((yes) => heard.push(yes ? 'yes' : 'no')); 1"); await wait(60);
-  const yes = await spotOf('dialog button', 'Send'); await press(yes, null, 2); await wait(60); assert.deepEqual(await heard(), []); await press(yes); await wait(60); assert.deepEqual(await heard(), ['yes']);
+  const yes = await spotOf('dialog button', 'Send'); await press(yes, null, 2); await wait(60); assert.deepEqual(await heard(), []); await calm(); await press(yes); await wait(60); assert.deepEqual(await heard(), ['yes']); // calm: the question has to stand there for 0.3 s as well
   await page.run("document.getElementById('try').remove(); 1");
 
   // ---------- "Your turn": what somebody reads stays, whatever comes in front of it ----------

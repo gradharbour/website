@@ -7,7 +7,7 @@ import { chart } from '/staff-charts.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { RUN_STEPS, act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, openMailbox,
+import { RUN_STEPS, act, applyStatus, average, chip, coming, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, openMailbox,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
@@ -154,8 +154,8 @@ function engine(pane, redraw) {
         row.serviceMode === 'active' ? null : act('Details', () => pane.go('details'))));
   };
   const load = () => Promise.all([pane.ask('autopilot'), pane.ask('board').catch(() => null)]).then(([auto, board]) => { next = board?.customers[0]?.nextRun; follow(board); show(auto); }, (error) => press.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The switch did not load: ' + error.message }), act('Try again', load)));
-  load();
-  return { press, box, again };
+  const loads = load();
+  return { press: coming(press, loads), box: coming(box, loads), again };
 }
 
 // ---------- The dashboard ----------

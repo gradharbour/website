@@ -568,6 +568,57 @@ def missing(cv, jd, rec):
     return sorted((t for t, forms in terms(clean_advert(jd)).items() if _any(forms, rec.raw) and not _any(forms, cv)), key=str.lower)
 
 
+LISTED = re.compile(r"\b(?:skills?|tools|technolog(?:y|ies)|software|competenc(?:y|ies)|systems)\b", re.I)
+flat = lambda text: ats_hound.norm(text).replace("-", " ")
+
+
+def skills_named(rec):
+    """{as it is compared: as it is written} of the skills that the facts name in a list of their own ("## Skills"). They are proven without a line about work."""
+    out, depth = {}, 0
+    for line in rec.lines:
+        h = HEADING.match(line)
+        if h:
+            if not (depth and len(h[1]) > depth):                # a heading inside of the list changes nothing
+                depth = len(h[1]) if LISTED.search(h[2]) else 0
+        elif depth and not line.startswith("|"):
+            for one in re.split(r"[,;|\u2022\u00b7]", re.sub(r"\([^()]*\)", "", re.sub(r"^[-*\u2022\s]+", "", line).replace("**", "").split(":", 1)[-1])):
+                one = one.strip(" .")
+                if one and len(one.split()) < 5:
+                    out.setdefault(flat(one), one)
+    return out
+
+
+def with_skills(md, jd, keywords="", rec=None):
+    """A CV with the skills that the advert asks for, that the facts name as skills and that it leaves out: (md, [the skills that came in]). Each one goes into the group of Key Skills that it
+    fits best, while a group has room, and no other line changes. The big test of 1 January 2027 had a writer that called two such skills "missing from the customer" in five versions, for every
+    page also said "keep every other skill as it is": nobody got a CV."""
+    rec = rec or record()
+    named, lines, groups, here, added = skills_named(rec), md.split("\n"), [], False, []
+    for n, line in enumerate(lines):
+        h = HEADING.match(line.strip())
+        if h:
+            here = "skills" in docstyle.keys_of(h[2])
+        elif here and line.partition(":")[2].strip(" *"):
+            groups.append(n)
+    skills = lambda n: [x for x in lines[n].split(":", 1)[1].replace("**", "").split(",") if x.strip(" .")]
+    text = keyword_score.resume_text(md)
+    for word in [*keyword_score.score(text, [k for k in proven(keywords, rec).split(",") if k])[1], *missing(text, jd, rec)] if named and groups else []:
+        forms = {flat(word), flat(word) + "s", flat(word).removesuffix("s")}
+        if any(ats_hound.count(f, flat(x)) for x in added for f in forms):
+            continue
+        fits = [x for k, x in named.items() if any(ats_hound.count(f, k) for f in forms)]
+        room = [n for n in groups if len(skills(n)) < MOST_IN_GROUP]
+        if fits and room:
+            skill = min(fits, key=len)
+            if skill[1:].islower() and skill.lower() in jd and not tools_in("x " + skill):
+                skill = skill.lower()                            # "Project management" in a list of the facts, "project management" in a line
+            own = {w for w in flat(skill).split() if len(w) > 3}
+            n = max(room, key=lambda n: (bool(own & set(re.findall(r"\w+", flat(lines[n])))), -len(skills(n)), n))
+            lines[n] = lines[n].rstrip(" .,;") + ", " + skill
+            added.append(skill)
+    return ("\n".join(lines), added) if added else (md, [])
+
+
 CONTACT = re.compile(r"^\s*(?:#\s|[-*]\s*(?:name|phone|email|e-mail|linkedin|website|location|address)\s*:)", re.I)
 
 
@@ -802,7 +853,7 @@ def wording(lines, allowed=(), jobs=None):
     ends = [[w for w in TAIL.findall(x) if w.lower() not in NO_TAIL] for x in lines]
     out += [f"\"not this, but that\": {x[:50]}" for x in lines if REVEAL.search(x)][:1]
     threes = [m[0] for x in lines for m in [TRIPLE.search(PLAIN_LIST.sub(r"\1:", x))] if m]
-    if len(threes) > 1:
+    if len(threes) > 2:                                          # one is asked for, two are allowed: on 1 January 2027 a CV with nothing else wrong failed five times for the second one
         out.append(f"lists of three in {len(threes)} lines, one is the most, so keep one of them and name two things in every other line: " + " / ".join(x[:60] for x in threes[:4]))
     out += [f"two endings with -ing in one line: {x[:50]}" for x, w in zip(lines, ends) if len(w) > 1][:1]
     if sum(bool(w and re.search(r",\s+\w+ing\b[^,]*$", x)) for x, w in zip(lines, ends)) > 2:
@@ -991,11 +1042,12 @@ def details(path, author=None):
 
 
 def make_pdf(docx):
-    """The PDF beside the Word file, made with LibreOffice and cleaned. Returns (path, the text of each page)."""
+    """The PDF beside the Word file, made with LibreOffice and cleaned. Returns (path, the text of each page). LibreOffice works for one customer at a time: it needs a lot of memory."""
+    import few
     import pagecount
     path = os.path.splitext(docx)[0] + ".pdf"
     if not os.path.isfile(path) or os.path.getmtime(path) < os.path.getmtime(docx):
-        with tempfile.TemporaryDirectory() as tmp:
+        with few.one_by_one("office", 600), tempfile.TemporaryDirectory() as tmp:
             shutil.copyfile(pagecount.to_pdf(os.path.abspath(docx), tmp), path)
     if details(path):
         tidy(path)
@@ -1038,11 +1090,14 @@ def score(x):
 FULL = {"truth": 20, "field": 15, "advert": 15, "specific": 15, "human": 15, "layout": 10, "file": 10}
 
 
-def asked_for(md):
-    """What only the customer can still tell us: the line "Missing from the customer: ..." in the notes under the CV, which are never printed."""
+def asked_for(md, rec=None):
+    """What only the customer can still tell us: the line "Missing from the customer: ..." in the notes under the CV, which are never printed. With the facts of the customer: without the
+    skills that stand there."""
     m = re.search(r"^\W*missing from the customer\W*:\W*(.+)$", re.split(r"^##\s+key optimi[sz]ations summary.*$", md, maxsplit=1, flags=re.I | re.M)[-1], re.I | re.M) \
         if re.search(r"^##\s+key optimi[sz]ations summary", md, re.I | re.M) else None
-    return re.sub(r"[*_]", "", m[1]).strip() if m and not re.match(r"(?:nothing|none|no|-)\W*$", m[1], re.I) else ""
+    text = re.sub(r"[*_]", "", m[1]).strip() if m and not re.match(r"(?:nothing|none|no|-)\W*$", m[1], re.I) else ""
+    parts, known = [x.strip(" .") for x in re.split("[,;]", text)], skills_named(rec) if rec and text else {}
+    return ", ".join(x for x in parts if x and flat(x) not in known) if any(flat(x) in known for x in parts) else text
 
 
 def enough(points, asks, least):
@@ -1062,7 +1117,7 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     allowed = [k for k in keywords.split(",") if k.strip()]
     bad = {"facts": private(text.splitlines()) + unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"), role)}
     bad["words"] = [f"in the CV and not in the facts, so take them out: {', '.join(x)}" for x in [unproven(text, jd, rec)] if x] + \
-                   [f"the advert asks for them, the facts prove them and the CV does not say them, so write each one into a true line: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
+                   [f"the advert asks for them, the facts prove them and the CV does not say them, so write each one into Key Skills or into a true line: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
     more = []
     for r in rows:                                               # the number alone helps nobody: say which true words lift it
         if r["gate"] == "ats_hound" and r["status"] == "FAIL":
@@ -1080,7 +1135,7 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     x = SimpleNamespace(sections=printed, rec=rec, docx=docx, jd=clean_advert(jd), keywords=proven(keywords, rec), bad=bad, ats=ats,
                         least_ats=config.limits()["ats"], human=[i for i in humanize_check.check(md, allowed) if 'uses "I"' not in i])
     points, parts = score(x)
-    least, asks = setting("gh.audit"), asked_for(md)
+    least, asks = setting("gh.audit"), asked_for(md, rec)
     fine = {"facts": "every fact is confirmed", "titles": "the official titles", "words": "every skill of the advert that the facts prove, and no other",
             "read_back": "the file reads back whole", "wording": "reads as a person wrote it", "format": "summary, skills and bullets as set",
             "length": "as set", "details": "only the customer is named"}

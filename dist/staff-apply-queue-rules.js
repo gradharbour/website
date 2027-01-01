@@ -20,7 +20,7 @@ export function cvMissing(item) {
   if (item.factsWait) return { why: 'the facts are not confirmed', step: 'facts' };
   if (item.employerFull) return { why: item.employerFull, step: '' };
   if (kind === 'fact') { const reach = /it can reach (\d+)/.exec(text)?.[1]; return { why: reach ? 'the confirmed facts reach ' + reach + ' of 85' : 'the confirmed facts are too thin for this advert', step: 'facts' }; }
-  if (kind === 'cv') return { why: 'no version passed our checks', step: 'again', said: text };
+  if (kind === 'cv') return { why: /did not take/.test(text) ? 'it was written, and the website did not take it' : 'no version passed our checks', step: 'again', said: text };
   if (kind === 'form' || kind === 'login' || item.reason === 'unreadable') return { why: 'no program can read the advert', step: 'paste', said: text };
   return { why: '', step: '' };
 }

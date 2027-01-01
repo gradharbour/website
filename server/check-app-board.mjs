@@ -235,7 +235,7 @@ try {
   await shows(() => phone.until(`document.querySelector(${JSON.stringify(card('Aoife Byrne') + ' [role=switch]')}).getAttribute('aria-checked') === 'true'`, 'what the computer switched on shows on the phone', SOON));
   // Approved in Operations by somebody else: gone from "Your turn" here.
   const other = row("SELECT m.id, m.company FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id JOIN applydesk_queue q ON q.match_id = m.id WHERE v.ats_score = 90 AND m.candidate_id = 'conor' AND q.state = 'ready-to-decide'");
-  await page.quiet(); const before = await turns(); // the switch of Aoife, who has a CV to approve, is read to its end first
+  await page.sees('[aria-label="Your turn"]', 'Aoife Byrne'); await page.quiet(); const before = await turns(); // her switch puts a CV there, and this page hears of it a moment after the press
   await call(`/api/staff/apply-queue/${other.id}/decide`, { who: 'admin', data: { decision: 'approve' } });
   await shows(() => page.until(`Number(document.querySelector('[aria-label="Your turn"] .count')?.textContent || 0) === ${before - 1}`, 'what was approved in Operations', SOON));
   // What a computer does just now moves on the screen without all the numbers being read again.

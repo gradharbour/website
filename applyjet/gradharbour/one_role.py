@@ -1,7 +1,7 @@
 """one_role.py: everything that the model needs for one role, on one page, and the reading of what it wrote. For gradharbour/run.py.
 
 A role takes two commands: `run.py fit` after the advert was read, and `run.py check` after the CV was written. Each one prints the next page.
-Nothing here writes anything, and nothing decides: the settings, the facts and the checks are those of gradharbour/truth.py.
+Nothing here decides: the settings, the facts and the checks are those of gradharbour/truth.py. Only name_skills writes, into the CV that the model gave.
 """
 import os
 import re
@@ -142,8 +142,8 @@ def judged(text):
 # ------------------------------------------------------------------ the page to write -------
 def shape(rec, jd):
     """The CV as it has to look, with the official titles, employers and dates of this customer in their places."""
-    now, recent, old = truth.BULLETS[truth.setting("gh.bullets")]
-    out = ["## Professional Summary", "<2 or 3 sentences>", "", "## Key Skills", *["**<Group>:** <skill>, <skill>, <skill>, <skill>, <skill>"] * int(truth.setting("gh.skills")), "", "## Professional Experience"]
+    (now, recent, old), words = truth.BULLETS[truth.setting("gh.bullets")], int(truth.setting("gh.summary"))       # a few words fewer than the checks allow are asked for: a writer does not count to the word
+    out = ["## Professional Summary", f"<2 or 3 sentences, {words - 12} to {words - 5} words in all>", "", "## Key Skills", *["**<Group>:** <skill>, <skill>, <skill>, <skill>, <skill>"] * int(truth.setting("gh.skills")), "", "## Professional Experience"]
     jobs = sorted(rec.jobs, key=lambda j: ((9999, 0) if j["end"] == "now" else j["end"] or (0, 0), j["start"] or (0, 0)), reverse=True)
     today = truth.dt.date.today()
     for n, j in enumerate(jobs):
@@ -176,7 +176,8 @@ def to_write(id, d, cid, note="", asked="", new=False, had=False, told=False):
             f"Write {ws.path(f['cv'])}, in this shape. The titles, employers and dates stay as they are here. The order of the parts, the name and the contact line are made by the builder:", "", shape(rec, jd), ""]
     if also:
         out += letter_page(d, truth.how("resume"))
-    out += ["Before the command, read each number, tool and skill beside the line of the facts that it comes from. The checks compare words, they do not understand them.", "", f"Then: {RUN} check {cid} {id}"]
+    out += ["Before the command, read each number, tool and skill beside the line of the facts that it comes from. The checks compare words, they do not understand them. "
+            "Then the two things that fail most often: count the words of the summary, and look for \"A, B and C\". One line of the whole CV may have such a list, every other line names two things.", "", f"Then: {RUN} check {cid} {id}"]
     return "\n".join(x for n, x in enumerate(out) if x or n and out[n - 1])
 
 
@@ -210,9 +211,20 @@ def not_in_facts(d):
     return out[:12]
 
 
+def name_skills(d):
+    """Before a CV is built: the skills that the advert asks for and the facts name, and that the writer left out, come in by themselves (truth.with_skills)."""
+    path = names(d)["cv"]
+    text, added = truth.with_skills(read(path), read(d.get("jd_file") or ""), d.get("keywords") or "")
+    if added:
+        with open(ws.path(path), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    return added
+
+
 def to_fix(id, d, cid, rows, tries):
     """What did not pass, and nothing else. The gate "facts" gives only the words, and "red_flags" takes a line of the education for a job: here stands what to do."""
     says = lambda r: f"the facts do not say this. Take it out, or say it in the words of the facts: {r['detail']}" if r["gate"] == "facts" else \
+        f"{r['detail']}. The facts prove these words: put each one into Key Skills or into a true line. They are not missing from the customer" if r["gate"] == "keywords" and "missing:" in r["detail"] else \
         r["detail"] + (" But a line of Education or Certifications is one line with a dash and three parts at most: - degree, grade | school | dates" if "Old-format heading" in r["detail"] else "")
     bad = [{**r, "detail": says(r)} for r in rows if r["status"] == "FAIL"]
     left = truth.TRIES - tries

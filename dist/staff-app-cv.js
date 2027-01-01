@@ -13,8 +13,9 @@ export function withWords(text, words) {
   while (end > start + 1 && !lines[end - 1].trim()) end -= 1;
   return [...lines.slice(0, end), line, ...lines.slice(end)].join('\n');
 }
-// The facts as a person reads them: headings, jobs, points.
-const paper = (text) => text.split('\n').filter((one) => one.trim()).map((one) => (/^##\s/.test(one) ? el('h3', { text: one.replace(/^#+\s*/, '') }) : /^#/.test(one) ? el('b', { text: one.replace(/^#+\s*/, '') }) : el('p', { class: /^\s*[-*]/.test(one) ? 'point' : null, text: one.replace(/^\s*[-*]\s*/, '') })));
+// The facts as a person reads them: headings, jobs, points. A job stands there as the program reads it, title, employer and dates, so that somebody sees when a word is in the wrong place.
+const paper = (text, jobs = []) => text.split('\n').filter((one) => one.trim()).map((one) => ({ one, job: jobs.find(({ line }) => line === one) })).map(({ one, job }) => (job ? el('p', { class: 'job' }, el('b', { text: job.title }), el('span', { class: 'small', text: job.company + ', ' + job.dates }))
+  : /^##\s/.test(one) ? el('h3', { text: one.replace(/^#+\s*/, '') }) : /^#/.test(one) ? el('b', { text: one.replace(/^#+\s*/, '') }) : el('p', { class: /^\s*[-*]/.test(one) ? 'point' : null, text: one.replace(/^\s*[-*]\s*/, '') })));
 
 // "CV formats": the switch, and under it up to three looks in their order (server/cv-formats.mjs), each with a picture of the first page of this customer's newest CV.
 const PLACE = ['1. Goes out by itself', '2. Second choice', '3. Third choice'];
@@ -48,7 +49,7 @@ export async function draw(app, one, box) {
   if (!box.isConnected) return;
   formatsBox.hidden = !mine.choice;
   if (mine.choice) place(formatsBox, [mine.choice.on, mine.choice.places, mine.choice.model.looks, mine.choice.model.cv], () => formatsCard(mine.choice, mine.pages));
-  const { facts } = mine, { state, version, open = [], asked = [], draft, confirmed } = facts, check = state === 'check', text = (check ? draft : confirmed)?.text || '';
+  const { facts } = mine, { state, version, open = [], asked = [], jobs, ask = '', draft, confirmed } = facts, check = state === 'check', text = (check ? draft : confirmed)?.text || '';
   const save = async (words, confirm, said) => {
     const { goesOn } = await app.api('PUT', `candidates/${id}/facts`, { version, text: words, ...(confirm ? { confirm: true } : {}) });
     app.wake(); mine.key = ''; toast(said + (goesOn ? ' The computer goes on with ' + first + ' now.' : '')); await app.changed();
@@ -60,9 +61,9 @@ export async function draw(app, one, box) {
   };
   place(factsBox, [facts], () => [
     el('div', { class: 'card-head' }, el('h2', { text: 'Facts' }), chip(check ? 'To confirm' : state === 'confirmed' ? 'Confirmed ' + when(confirmed.at) : 'None yet', check ? 'warn' : state === 'confirmed' ? 'good' : ''), el('span', { class: 'grow' }), text ? button('Change', 'soft', change) : null,
-      check ? button('Confirm', 'main', () => save(draft.text, true, 'Confirmed.'), { sign: 'check', disabled: open.length > 0 }) : null),
-    check ? note(open.length ? 'Settle these lines first, under "Change": ' + open.join(' · ') : 'Read this once. Every CV is written from it, and from nothing else.', open.length ? 'warn' : '') : null,
-    text ? el('div', { class: 'facts', 'data-rolls': 'facts' }, paper(text)) : empty('No facts yet', 'The computer makes them from the CV of ' + first + ' with the first run. Or write them yourself.', button('Write them', 'soft', change))]);
+      check ? button('Confirm', 'main', () => save(draft.text, true, 'Confirmed.'), { sign: 'check', disabled: open.length > 0 || Boolean(ask) }) : null),
+    open.length && check || ask ? note(open.length && check ? 'Settle these lines first, under "Change": ' + open.join(' · ') : ask, 'warn') : check ? note('Read this once. Every CV is written from it, and from nothing else.') : null,
+    text ? el('div', { class: 'facts', 'data-rolls': 'facts' }, paper(text, jobs)) : empty('No facts yet', 'The computer makes them from the CV of ' + first + ' with the first run. Or write them yourself.', button('Write them', 'soft', change))]);
   // Skills that adverts ask for and no fact proves. A person presses the ones that are true; nothing else goes in.
   askedBox.hidden = !asked.length || !text;
   if (!askedBox.hidden) place(askedBox, [asked, [...mine.chosen]], () => [el('h3', { text: 'Adverts ask for this. Is it true of ' + first + '?' }), el('div', { class: 'acts words' }, asked.map(({ word, roles }) => el('button', { type: 'button', class: 'btn soft', 'aria-pressed': String(mine.chosen.has(word)), 'aria-label': word + ', asked for by ' + many(roles, 'job'),

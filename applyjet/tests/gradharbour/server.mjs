@@ -130,6 +130,8 @@ const OPS = {
     const { version } = await site('GET', path, owner);
     return site('PUT', path, owner, { version, text, confirm });
   },
+  // Facts that somebody confirmed before the website wrote each job in the one form that the checks read.
+  oldFacts({ id, text }) { sql.prepare("UPDATE customer_facts SET confirmed_text = ?1, version = version + 1, confirmed_at = ?2, updated_at = ?2 WHERE candidate_id = ?3").run(text, now(), id); },
   async readFacts({ id }) { return site('GET', `/api/staff/candidates/${encodeURIComponent(id)}/facts`, owner); },
   async order(order) { return site('POST', '/api/staff/engine/orders', owner, order); },
   // The advert of a role that no program can read, pasted by a person of the team.

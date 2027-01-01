@@ -1,5 +1,5 @@
 // How a page of the ApplyJet app looks, for its checks: on a computer, a tablet and a phone, light and dark, with the letters of this computer and with wider ones (GitHub's are).
-// Nothing stands out at the side, no word is cut, every word can be read, nothing that is pressed on a phone is smaller than a finger, and no word of the program is shown.
+// Nothing stands out at the side, no word is cut or lies on another one, every word can be read, nothing that is pressed on a phone is smaller than a finger, and no word of the program is shown.
 //   await look(page, 'start');                  every size; look(page, 'start', ['phone']) one of them. Afterwards the page is as wide as on a computer again
 //   PICTURES=<folder>                           keeps a picture of each
 import assert from 'node:assert/strict';
@@ -24,6 +24,19 @@ export const MEASURE = `(phone, within) => {
       if ((x + 0.05) / (y + 0.05) < 4.5) faults.push(what + ' is hard to read: ' + ((x + 0.05) / (y + 0.05)).toFixed(2));
     }
   }
+  // Words that lie on other words of the same card, line by line, and only the part of them that is seen. What stays in its place while the rest slides under it covers that.
+  const stays = (one, other) => { for (let box = one.text.parentElement; box && !box.contains(other.text); box = box.parentElement) if (/sticky|fixed/.test(getComputedStyle(box).position)) return true; return false; };
+  const lines = [], texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let text; (text = texts.nextNode());) {
+    const holder = text.parentElement;
+    if (!text.data.trim() || !holder.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || holder.closest('svg, .paper, .screen, .toast, option, script, style')) continue;
+    let [left, top, right, bottom] = [0, 0, innerWidth, innerHeight];
+    for (let box = holder; box && box !== document.documentElement; box = box.parentElement) { const style = getComputedStyle(box), at = box.getBoundingClientRect(); if (style.overflowX !== 'visible') [left, right] = [Math.max(left, at.left), Math.min(right, at.right)]; if (style.overflowY !== 'visible') [top, bottom] = [Math.max(top, at.top), Math.min(bottom, at.bottom)]; }
+    const range = document.createRange(); range.selectNodeContents(text);
+    for (const at of range.getClientRects()) { const one = { text, home: holder.closest('.card, dialog, header, nav'), left: Math.max(left, at.left), right: Math.min(right, at.right), top: Math.max(top, at.top), bottom: Math.min(bottom, at.bottom) }; if (one.right - one.left > 3 && one.bottom - one.top > 6) lines.push(one); }
+  }
+  for (const [n, a] of lines.entries()) for (const b of lines.slice(n + 1)) if (a.text !== b.text && a.home === b.home && !stays(a, b) && !stays(b, a) && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 3 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.4 * Math.min(a.bottom - a.top, b.bottom - b.top))
+    faults.push('"' + a.text.data.trim().slice(0, 40) + '" and "' + b.text.data.trim().slice(0, 40) + '" lie on each other');
   if (/\\b(?:undefined|null|NaN)\\b|\\[object/.test(root.innerText)) faults.push('a word of the program: ' + root.innerText.slice(0, 400));
   if (root.querySelector('[placeholder]')) faults.push('a box with an example in it');
   return [...new Set(faults)].slice(0, 25);
