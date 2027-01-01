@@ -1,6 +1,6 @@
 // The ApplyJet app (docs/APPLYJET-APP.md): every customer with the five services on one screen, what waits for a person, and the forms live. The same files run in two places:
 // on the website at /staff/app, for a phone, a tablet or any browser (staff-app-web.js), and in the window on a computer of the team (applyjet/gradharbour/window). What differs
-// stands in the host: { here, logo, api(method, path, body), file(path), open(url, customer), operations(place), engine, forms, tools, mark?, notes?, person?, signIn? }.
+// stands in the host: { here, logo, api(method, path, body), file(path), open(url, customer), operations(place), engine, forms, tools, mark?, notes?, person?, install?, signIn? }.
 import { button, calm, copy, el, firstName, icon, moves, place, sheet, timeWords, toast } from '/staff-app-kit.js';
 import { board, canWork, doing, factsWait, SERVICES } from '/staff-app-board.js';
 import { live } from '/staff-app-live.js';
@@ -29,6 +29,7 @@ export function startApp(host, born = () => {}) {
     // A form that is open on a computer. What it asks is answered here when it stands somewhere else, all the rest is done in the form itself.
     // Two windows that are opened now and then, so they are loaded then.
     gmail: async () => (await import('/staff-app-gmail.js')).gmailWindow(app, host.mail), auto: async () => (await import('/staff-app-auto.js')).autoWindow(app, app),
+    install: host.install && (() => { host.install(app); }), // on the website alone: on a computer the app is installed
     form: (form) => (form.state === 'ask' && app.here !== 'computer' ? parts.turn.answer({ id: form.match, customer: form.customer, company: form.company, role: form.role, kind: 'ask', form }) : app.forms.show(form)),
     presses: 0, wake: () => host.engine.wake?.(), badge: () => drawDock(),
     look: () => read(), changed: () => { app.presses += 1; return read(); }, // changed: somebody pressed something, and what a tab has read is old

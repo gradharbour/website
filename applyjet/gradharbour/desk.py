@@ -32,6 +32,7 @@ import queue
 import re
 import secrets
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -41,11 +42,13 @@ import webbrowser
 
 import mails
 import minds
+import needs
 import pc
 import practice_accounts
 import screen
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window"
+BEGUN = time.monotonic()
 KEEP = 14 * pc.DAY              # how long the browser of a customer stays who is not on GradHarbour's list any more
 SLOTS = 3                       # customers whose forms are filled in at the same time. The page reads it
 SOON = 60                       # seconds between two looks for a role that was approved
@@ -57,6 +60,8 @@ SITES = [{"key": "linkedin", "label": "LinkedIn", "url": "https://www.linkedin.c
          {"key": "irishjobs", "label": "IrishJobs", "url": "https://www.irishjobs.ie/"}, {"key": "jobs-ie", "label": "Jobs.ie", "url": "https://www.jobs.ie/"}]
 CODES = {"everleigh": "482913", "fennimore": "730164", "merrowdale": "615208", "osprey-quay": "094731"}          # what the made-up employers email
 DOORS = {"login": ("login", "want"), "said": ("login/said", "how"), "code": ("code", "since")}         # what the window asks about an account -> the address at GradHarbour, and the word that goes along
+WAITS = "An owner of GradHarbour has to allow this computer first. After that it goes on by itself."
+NO_CHROME = "There is no Google Chrome on this computer. Install it from google.com/chrome."
 PROMPTS = {"advert": "Reading an advert", "cv": "CV", "letter": "Letter", "words": "Human wording", "form": "Answers in forms"}
 USES = ("hand", "work")                                         # the two browsers of a customer
 # At work a browser starts without a window, and without what nobody needs there: half the memory. Its pages go on at full speed though nobody sees them.
@@ -73,16 +78,52 @@ class Busy(Exception):
         self.status, self.code = status, code
 
 
-def find_chrome():
-    """Chrome itself, never another browser: people know it, and Google lets them sign in there."""
+def log(home, text):
+    """home/log/window.log: how each start of the window went, and after how many seconds, for whoever has to find out why none came. It names no customer."""
+    path = home / "log" / "window.log"
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w" if path.exists() and path.stat().st_size > 100_000 else "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {time.monotonic() - BEGUN:6.1f} s  {text}\n")
+
+
+def find_chrome(folder=None):
+    """Chrome itself: people know it, and Google lets them sign in there. A Windows without it has Edge, which is made of the same parts and does the same work. Never
+    another browser. folder: that of a customer. One that began in Edge stays there, because each of the two locks up in its own way who is signed in."""
     places = [os.environ.get("CHROME_PATH")]
     if pc.WINDOWS:
-        places += [os.path.join(os.environ[x], "Google/Chrome/Application/chrome.exe") for x in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(x)]
+        roots = [os.environ[x] for x in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(x)]
+        chrome, edge = ([os.path.join(root, x) for root in roots] for x in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"))
+        places += edge + chrome if folder and (folder / "edge.txt").exists() else chrome + edge
     elif pc.MAC:
         places += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", str(pathlib.Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
     else:
-        places += [shutil.which(x) for x in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")]
+        places += [x for x in map(shutil.which, ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")) if x and not boxed(x)]
     return next((x for x in places if x and os.path.exists(x)), None)
+
+
+def boxed(path):
+    """Ubuntu's own Chromium comes in a box (snap) that can not write into our folder."""
+    real = os.path.realpath(path)
+    with contextlib.suppress(OSError), open(real, "rb") as f:
+        return os.path.basename(real) == "snap" or f.read(2) == b"#!" and b"/snap/bin/" in f.read(4000)
+    return True
+
+
+def brand(path):
+    """What a browser calls itself, "" when there is none."""
+    name = pathlib.PurePath(path or "").name.lower()
+    return "" if not name else "Microsoft Edge" if name == "msedge.exe" else "Chromium" if name.startswith("chromium") else "Google Chrome"
+
+
+def started(program, words):
+    """The command that starts a browser. Edge has to be told more: that it ends with its last window, that nobody of this Windows is signed in to it by itself, and that it
+    does not start itself a second time, because the pipe would end there."""
+    if brand(program) == "Microsoft Edge":
+        off = "msImplicitSignin,msForceBrowserSignIn,msStartupBoost"
+        rest = [f"{x},{off}" if x.startswith("--disable-features=") else x for x in words]
+        words = ["--disable-background-mode", "--edge-skip-compat-layer-relaunch", *([] if rest != words else [f"--disable-features={off}"]), *rest]
+    return [program, *words]
 
 
 def is_chrome(pid):
@@ -94,7 +135,7 @@ def is_chrome(pid):
     if not handle.value:
         return False
     try:
-        return bool(kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))) and pathlib.PurePath(name.value).name.lower() == "chrome.exe"
+        return bool(kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))) and pathlib.PurePath(name.value).name.lower() in ("chrome.exe", "msedge.exe")
     finally:
         kernel.CloseHandle(handle)
 
@@ -128,10 +169,22 @@ class Here(pc.Computer):
             raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} works with made-up customers only. Choose Claude, or a model on this computer")
         return minds.talk(self, self.choice, d) or super().talk()
 
+    def agreed(self, kind):
+        """Made-up people have nothing to hide: practice, and an AI that is examined."""
+        return self.practice or bool(self.trying) or super().agreed(kind)
+
+    def waits(self):
+        """An owner has not allowed this computer yet. The program that runs all day hears of it and writes it down."""
+        if self.state.get("state") == "waiting":
+            self.state = self.load()
+        return self.state.get("state") == "waiting"
+
     def call(self, method, path, body=None, raw=False):
         """To GradHarbour with this computer's key. When it says no, in its own words."""
         if not self.state.get("name") or not self.state.get("url"):
             raise Busy("This computer is not connected to GradHarbour. Add it in Operations, Team, Computers.")
+        if self.waits():
+            raise Busy(WAITS, 403)
         # A yes to a CV in another of its formats makes the PDF first, and there a browser may have to wait for its turn. Everything else answers in a moment.
         slow = re.search(r"/(?:decide|files/\w+)$", path)
         status, said = self.http(method, path, body, self.read_key(self.key_file()), raw, timeout=100 if slow else 30)
@@ -216,21 +269,24 @@ class Chrome:
         keep passwords either: they have their place at GradHarbour."""
         path = self.folder / "Default" / "Preferences"
         if not path.exists():
+            if brand(find_chrome()) == "Microsoft Edge":
+                pc.write(self.folder / "edge.txt", "It began in Edge\n")
+                pc.write(self.folder / "Local State", json.dumps({"background_mode": {"enabled": False}}))
             pc.write(path, json.dumps({"profile": {"name": self.name, **({"password_manager_enabled": False} if work else {})}, "signin": {"allowed": False, "allowed_on_next_startup": False},
                                        **({"credentials_enable_service": False} if work else {})}), secret=True)
             if not pc.WINDOWS:                                   # on Windows the folder is in the person's own part of the disk already
                 os.chmod(self.folder, 0o700)
 
     def program(self):
-        found = find_chrome()
+        found = find_chrome(self.folder)
         if not found:
-            raise Busy("Chrome is not installed on this computer. Install it from google.com/chrome.")
+            raise Busy(NO_CHROME)
         return found
 
     def hand(self, url, box, alone=False):
         with self.lock:
             self.first()
-            child = subprocess.Popen([self.program(), *self.flags(box, alone), url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+            child = subprocess.Popen(started(self.program(), [*self.flags(box, alone), url]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             if self.now():                                       # it is open: this one hands the page over to it as a new tab, and ends
                 return
             pc.write(self.folder / "gradharbour.pid", str(child.pid))
@@ -245,7 +301,7 @@ class Chrome:
             if not self.shut(hard=True):                         # one that an earlier window left behind
                 raise Busy(f"An older browser of {self.name} is still open. Close it and try again.")
             self.first(True)
-            words = [self.program(), *self.flags(), "--remote-debugging-pipe"]
+            words = started(self.program(), [*self.flags(), "--remote-debugging-pipe"])
             into, self.to = os.pipe()                            # what Chrome reads, and what we write into it
             back, out = os.pipe()
             quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
@@ -349,7 +405,7 @@ class Shelf:
 
     def read(self):
         with contextlib.suppress(OSError, ValueError):
-            return json.loads(self.path.read_text(encoding="utf-8"))
+            return json.loads(pc.read(self.path))
         return {}
 
     def change(self, key, **what):
@@ -504,6 +560,10 @@ class Server(http.server.ThreadingHTTPServer):
     allow_reuse_address = False
     request_queue_size = 128                                     # with the usual 5, several browsers that begin at once are turned away
 
+    def server_bind(self):
+        """Not the one of HTTPServer: it asks for the name that belongs to our own address, and where the network does not answer the window would wait for that."""
+        socketserver.TCPServer.server_bind(self)
+
     def handle_error(self, *_):
         """A page that closed in the middle of an answer. A name may stand in the address: nothing is written down."""
 
@@ -538,7 +598,7 @@ class Quiet(http.server.BaseHTTPRequestHandler):
 class Desk:
     def __init__(self, computer, practice=False):
         self.computer, self.home = computer, computer.home / "practice" if practice else computer.home
-        computer.practice = bool(practice)
+        computer.practice, self.sign = bool(practice), self.home / "window.on"
         self.shelf, self.browsers, self.listeners, self.lock = Shelf(self.home), {}, set(), threading.Lock()
         self.key, self.codes = secrets.token_urlsafe(32), set()
         self.practice = Practice(self.say) if practice else None
@@ -549,10 +609,12 @@ class Desk:
         self.up_till = 0                                         # until when the computer stays awake for a form
         self.shown = None                                        # the app's own Chrome
         self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
+        self.panel = needs.MadeUp(self.say, computer.version()) if practice else needs.Panel(computer, self.say, self.asking, lambda: brand(find_chrome()))     # "This computer"
         self.mails = mails.Mails(self, short)                    # who is signed in to Gmail
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.panel.watch, args=(self.over,), daemon=True).start()
         if not practice:
             threading.Thread(target=self.watch, daemon=True).start()
             threading.Thread(target=self.pulse, daemon=True).start()
@@ -568,11 +630,13 @@ class Desk:
 
     def watch(self):
         """Once a minute: was a role approved, or is one gone? The window hears of it when there is something, and begins the form (window.js)."""
+        def seen():
+            return self.trouble, [(p["id"], p["roles"], p.get("next")) for p in self.people]
         while not self.over.wait(SOON):
-            before = [(p["id"], p["roles"], p.get("next")) for p in self.people]
+            before = seen()
             with contextlib.suppress(Exception):                 # whatever it is: the next look comes in a minute
                 self.look()
-                if before != [(p["id"], p["roles"], p.get("next")) for p in self.people]:
+                if before != seen():
                     self.changed()
 
     def pulse(self):
@@ -590,7 +654,7 @@ class Desk:
             return None
         home, now = self.computer.home, {}
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            now = json.loads((home / "now.json").read_text(encoding="utf-8"))
+            now = json.loads(pc.read(home / "now.json"))
             if time.time() - pc.dt.datetime.fromisoformat(now["at"].replace("Z", "+00:00")).timestamp() > 150:
                 now = {}
         state = "paused" if (home / "paused").exists() else now.get("state") or "off"
@@ -656,6 +720,8 @@ class Desk:
         """Who the customers are: the made-up ones, or everybody on GradHarbour's list."""
         if self.practice:
             self.people = [{"id": p["id"], "name": p["name"], "email": p["email"], "roles": self.practice.roles(p["id"])} for p in self.practice.people]
+        elif self.computer.waits():
+            self.trouble = WAITS
         elif now or time.monotonic() - self.asked > SOON * 0.9 or not self.asked:
             self.asked = time.monotonic()
             try:
@@ -693,7 +759,7 @@ class Desk:
         people = [{**p, "open": {use: self.browser(p["id"], use).now() is not None for use in USES}, "sites": kept.get(short(p["id"]), {}).get("sites", {}), "mail": self.mails.told(p["id"], kept),
                    "kept": any(self.shelf.where(short(p["id"]), use).is_dir() for use in USES)} for p in self.look(now)]
         return {"practice": bool(self.practice), "people": people, "mailing": bool(self.mails.now or self.mails.line), "sites": self.practice.sites() if self.practice else SITES, "slots": min(SLOTS, most), "most": most, "aside": screen.aside(), "trouble": self.trouble,
-                "chrome": bool(find_chrome()), "newer": self.newer(), "mind": self.mind(), "day": self.day(), "name": self.computer.state.get("name"), "url": (self.computer.state.get("url") or "").rstrip("/")}
+                "chrome": bool(find_chrome()), "newer": self.newer(), "mind": self.mind(), "day": self.day(), "computer": self.panel.last, "name": self.computer.state.get("name"), "url": (self.computer.state.get("url") or "").rstrip("/")}
 
     def mind(self):
         d = self.computer.choice.now()
@@ -740,6 +806,32 @@ class Desk:
             raise Busy(f"{label}: {e}.".replace("..", ".")) from None
         self.changed()
         return {"ok": True}
+
+    def opened(self):
+        """The page is there and asks for the first time: whoever pasted the line sees the app now (pc.opens), and so does the window in Operations."""
+        if not (self.over.is_set() or self.sign.exists()):       # over: a page may ask once more while everything closes
+            log(self.home, "the app is there")
+            with contextlib.suppress(OSError):
+                self.sign.touch()
+            if not self.practice and needs.read(self.computer.home)["welcome"]:
+                if self.shown:                                   # in front of the terminal that the line was pasted into
+                    screen.whole(self.shown.pid)
+                threading.Thread(target=needs.tell, args=(self.computer.home, "window"), daemon=True).start()
+
+    def this_computer(self, d):
+        """What its buttons do (needs.py). The newest program comes in here, because it is this window that starts again with it."""
+        try:
+            if d.get("what") != "update" or self.practice:
+                return self.panel.do(d)
+            if self.computer.call("GET", "/api/agent/me")["app"]["version"] == pc.installed(self.computer.home):
+                return {"newer": self.newer()}
+            if not self.computer.update():
+                raise Busy("The update did not work. The program stays as it is, and tries it again by itself.")
+        except (pc.Trouble, pc.Failed, pc.Gone) as e:
+            raise Busy(f"{e or 'GradHarbour does not know this computer any more'}.".replace("..", ".")) from None
+        (self.computer.home / "wake").touch()                    # the program that runs all day begins anew with it as well
+        self.changed()
+        return {"newer": True}
 
     def newer(self):
         """The program that runs all day brought a new version in (pc.py). This window still is the one before."""
@@ -845,6 +937,8 @@ class Desk:
             self.operations(d.get("place"))
         elif what == "minds":
             return self.minds(d)
+        elif what == "computer":
+            return self.this_computer(d)
         elif what == "link":
             return self.link(d)
         elif what in DOORS:
@@ -913,12 +1007,15 @@ class Desk:
                 asked = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 if url.path == "/start" and self.headers.get("Host") == desk.host and asked.get("code") in desk.codes:
                     desk.codes.discard(asked["code"])            # it opens the window once
+                    log(desk.home, "the browser asks for the app")
                     return self.give(303, b"", more={"Location": "/", "Set-Cookie": f"desk={desk.key}; HttpOnly; SameSite=Strict; Path=/"})
                 if not self.mine():
                     return self.give(403, b"Open this window with: gradharbour open", "text/plain")
                 try:
                     if url.path == "/state":
-                        return self.say(desk.state())
+                        said = desk.state()
+                        desk.opened()
+                        return self.say(said)
                     if url.path == "/as":                        # a file of GradHarbour, such as a CV
                         return self.give(200, desk.computer.call("GET", "/api/agent/as/" + desk.path_of(asked.get("path")), raw=True), "application/octet-stream")
                     if url.path == "/role":
@@ -991,13 +1088,19 @@ class Desk:
         """The app itself: a Chrome without tabs, in a folder of its own, as large as the screen."""
         found = find_chrome()
         if not found:
-            raise Busy("Chrome is not installed on this computer. Install it from google.com/chrome.")
-        return subprocess.Popen([found, f"--app={self.address()}", f"--user-data-dir={self.home / 'window'}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--start-maximized",
-                                 *[f"{flag},WebRtcHideLocalIpsWithMdns" if flag.startswith("--disable-features") else flag for flag in LIGHT if flag != "--no-startup-window"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # the last one: a phone in the same Wi-Fi finds this window (look.js)
+            raise Busy(NO_CHROME)
+        log(self.home, f"the browser starts: {found}")
+        folder = self.home / ("window-edge" if brand(found) == "Microsoft Edge" else "window")
+        words = [f"--app={self.address()}", f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--start-maximized",
+                 *[f"{flag},WebRtcHideLocalIpsWithMdns" if flag.startswith("--disable-features") else flag for flag in LIGHT if flag != "--no-startup-window"],     # the last one: a phone in the same Wi-Fi finds this window (look.js)
+                 *(["--headless=new"] if os.environ.get("GRADHARBOUR_HEADLESS") else []), *(["--no-sandbox"] if sys.platform == "linux" and os.environ.get("CI") else [])]
+        return subprocess.Popen(started(found, words), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def close(self, all_=False):
         """The browsers at work close. One that is open by hand stays, because somebody may be in the middle of something, unless all of it has to go."""
         self.over.set()
+        self.panel.close()
+        pc.drop(self.sign)
         ends = [threading.Thread(target=one.shut, kwargs={"hard": True}) for one in list(self.browsers.values()) if all_ or one.mode == "work"]
         for one in ends:
             one.start()
@@ -1026,8 +1129,9 @@ def main(practice=False, show=True):
         if not mine:                                             # it is open already, and shows itself
             again.touch()
             return 0
-        for path in (again, over):
+        for path in (again, over, folder / "window.on"):
             pc.drop(path)
+        log(folder, f"version {computer.version()} starts")
         desk, shown = Desk(computer, practice), None
         try:
             if show:
@@ -1043,7 +1147,12 @@ def main(practice=False, show=True):
                 print(json.dumps({"url": desk.address()}), flush=True)
                 while sys.stdin.readline():
                     print(json.dumps({"url": desk.address()}), flush=True)
+        except Exception as e:
+            log(folder, f"it can not open: {e if isinstance(e, Busy) else pc.fault(e)}")
+            raise
         finally:
+            if shown:
+                log(folder, "closed" if desk.sign.exists() else f"the browser ended before the app was there (code {shown.poll()})")
             desk.close(over.exists())
             if shown and shown.poll() is None:                   # our own window goes too: its folder is free before anybody else goes on
                 shown.terminate()

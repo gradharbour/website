@@ -32,6 +32,7 @@ from test_gradharbour_run import AD, FOUND, base, db, run  # noqa: E402
 import few  # noqa: E402
 import form_answers  # noqa: E402
 import minds  # noqa: E402
+import needs  # noqa: E402
 import pc  # noqa: E402
 
 FAKE = base.HERE / "gradharbour" / "claude.py"
@@ -65,7 +66,7 @@ class Shapes(unittest.TestCase):
     def test_scripts(self):
         """the two programs that a line starts can be read by PowerShell 5.1 and by bash, and hold nothing but the two places for the server"""
         folder = pathlib.Path(pc.__file__).parent / "join"
-        for name in ("windows.ps1", "mac.sh"):
+        for name in ("windows.ps1", "mac-linux.sh"):
             text = (folder / name).read_text(encoding="utf-8")
             self.assertEqual(sorted(set(re.findall(r"\{\{\w+\}\}", text))), ["{{TICKET}}", "{{URL}}"])
             text.encode("ascii")
@@ -74,7 +75,7 @@ class Shapes(unittest.TestCase):
                                   capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(said.stdout.strip(), "0", said.stdout + said.stderr)
         elif shutil.which("bash"):
-            self.assertEqual(subprocess.run(["bash", "-n", str(folder / "mac.sh")]).returncode, 0)
+            self.assertEqual(subprocess.run(["bash", "-n", str(folder / "mac-linux.sh")]).returncode, 0)
 
     @unittest.skipUnless(os.name == "nt", "PowerShell 5.1")
     def test_finds_python(self):
@@ -86,8 +87,8 @@ class Shapes(unittest.TestCase):
             (empty / "py.cmd").write_text("@echo No suitable Python runtime found 1>&2\n@exit /b 103\n")
             script = pathlib.Path(root, "try.ps1")
             text = (pathlib.Path(pc.__file__).parent / "join" / "windows.ps1").read_text(encoding="utf-8")
-            script.write_text("$ErrorActionPreference = 'Stop'\n" + text[text.index("  function FindPython"):text.index("  function Get-Program")]
-                              + "\n$p = FindPython\nif ($p) { & $p -c 'print(41 + 1)' } else { 'none' }\n", encoding="ascii")
+            script.write_text("$ErrorActionPreference = 'Stop'\n" + text[text.index("  function Works"):text.index("  function Sum-Of")]
+                              + text[text.index("  function Find-Python"):text.index("\n  try {\n")] + "\n$p = Find-Python\nif ($p) { & $p -c 'print(41 + 1)' } else { 'none' }\n", encoding="ascii")
             for path, want in ((there / "Scripts", "42"), (empty, "none")):
                 said = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], capture_output=True, text=True, errors="replace",
                                       env={**os.environ, "PATH": f"{path};C:\\Windows\\System32"}, **pc.QUIET)
@@ -231,8 +232,8 @@ class Alone(unittest.TestCase):
     def test_opens_the_window(self):
         """A role was approved whose form is filled in by itself: the window opens once for it, and not again for whoever closed it"""
         desk = pc.window()
-        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, {"GRADHARBOUR_HOME": folder}), unittest.mock.patch.object(pc, "launch") as opened, \
-                unittest.mock.patch.object(desk, "find_chrome", lambda: "chrome"):
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, {"GRADHARBOUR_HOME": folder, "GRADHARBOUR_HEADLESS": "1"}), \
+                unittest.mock.patch.object(pc, "launch") as opened, unittest.mock.patch.object(desk, "find_chrome", lambda: "chrome"):      # HEADLESS: GitHub's Linux has no screen
             box, said = pc.Computer(), {}
             box.note(url="http://127.0.0.1:9", name="desk")
             box.ask = lambda method, path, body=None, **k: {"at": "x", "orders": [], **said}
@@ -296,16 +297,17 @@ class Alone(unittest.TestCase):
         def turn():
             seen.append(json.loads(path.read_text(encoding="utf-8")))
             if len(seen) == 1:
-                box.wrong("claude-limit", "Claude's limit is reached, and nobody is logged in to ChatGPT (codex login)", time.time() + 60)
+                box.wrong("claude-limit", "Claude's limit is reached, and nobody is logged in to ChatGPT", time.time() + 60)
             elif len(seen) == 2:
                 (box.home / "paused").touch()
             else:
                 box.quitting = True
             return 2
-        with unittest.mock.patch.object(box, "turn", turn), unittest.mock.patch.object(pc, "icon"), unittest.mock.patch.object(box, "wait", lambda seconds: box.show(True)):
+        with unittest.mock.patch.object(box, "turn", turn), unittest.mock.patch.object(pc, "icon") as icon, unittest.mock.patch.object(box, "wait", lambda seconds: box.show(True)):
             box.run()
+        icon.assert_called_once_with(True)
         self.assertEqual([(x["state"], x["problem"], x["text"], x["customer"], x["step"]) for x in seen],
-                         [("waits", None, "", None, None), ("waits", "claude-limit", "Claude's limit is reached, and nobody is logged in to ChatGPT (codex login)", None, None), ("paused", None, "", None, None)])
+                         [("waits", None, "", None, None), ("waits", "claude-limit", "Claude's limit is reached, and nobody is logged in to ChatGPT", None, None), ("paused", None, "", None, None)])
         self.assertLess(abs(time.time() - pc.dt.datetime.fromisoformat(seen[0]["at"].replace("Z", "+00:00")).timestamp()), 60)
         self.assertFalse(path.exists(), "and it ends with the program")
 
@@ -519,7 +521,8 @@ class Computers(day.Day):
             self.op("facts", id=id, text=base.theirs((base.DEMO / "profile" / "facts.md").read_bytes(), id).decode())
             self.op("settings", id=id, settings={"schedule.slots": [{"start": "00:00", "end": "24:00"}], "schedule.max_per_run": 1})
 
-    def computer(self, name="Desk", person="owner"):
+    def computer(self, name="Desk", person="owner", agreed=("claude", "chatgpt")):
+        """agreed: for whom its person said in the app that this AI does not learn from customers' texts."""
         test, folder, newest = self, self.root / f"{person}-{name}", self.op("computers")["newest"]
 
         class Box(pc.Computer):
@@ -540,6 +543,8 @@ class Computers(day.Day):
             box.folder, box.calls = folder, []
             box.note(url=self.url)
             pc.join(box, self.op("line", person=person)["ticket"], "0")
+            for kind in agreed:
+                needs.agrees(box.home, kind)
         return box
 
     @contextlib.contextmanager
@@ -716,6 +721,25 @@ class Computers(day.Day):
         self.assertIn("must not have", str(self.raises(pc.Trouble, a)))
         self.assertEqual([x for x in self.texts() if "ADVERT" in x][2:], [], "no page went out")
 
+    def test_asks_first(self):
+        """a new computer where nobody said yet that the AI does not learn: nothing about a customer goes there, a form waits for a person, and the tick in the app begins the work"""
+        self.board[:] = self.board[:1]
+        self.ready("p-nora")
+        a = self.computer(agreed=())
+        self.op("order", customers=["p-nora"], kind="run")
+        self.turn(a)
+        self.assertEqual((self.op("state")["orders"][0]["state"], self.built("p-nora"), self.texts()), ("waiting", [0], []))
+        self.assertIn("Claude waits for the answer about learning", self.of(a)["problem"]["text"])
+        with self.at(a.folder):
+            needs.agrees(a.home, "claude")
+        a.due, a.out = 0, {}
+        self.turn(a)
+        self.assertEqual((self.op("state")["orders"][0]["state"], self.built("p-nora"), self.of(a)["problem"]), ("done", [1], None))
+        # A log-in through the app may be another account: it is asked again.
+        with self.at(a.folder):
+            needs.logged_in(a.home, "claude")
+            self.assertEqual(a.writers()["claude"], "asks")
+
     def raises(self, kind, box):
         with self.at(box.folder), self.assertRaises(kind) as got, box.talk():
             pass
@@ -806,7 +830,7 @@ class Computers(day.Day):
         self.says("limit")
         self.turn(a)
         problem = self.of(a)["problem"]
-        self.assertEqual((problem["code"], problem["stops"], problem["text"]), ("claude-limit", True, "Claude's limit is reached, and nobody is logged in to ChatGPT (codex login)"))
+        self.assertEqual((problem["code"], problem["stops"], problem["text"]), ("claude-limit", True, "Claude's limit is reached, and nobody is logged in to ChatGPT"))
         self.assertAlmostEqual(pc.dt.datetime.fromisoformat(problem["until"].replace("Z", "+00:00")).timestamp(), time.time() + 7200, delta=60)
         self.assertEqual((self.op("state")["orders"][0]["state"], self.op("state")["leases"], self.built("p-nora")), ("waiting", [], [0]))
         self.assertEqual((self.turn(a), self.built("p-nora")), (pc.BEAT, [0]))
@@ -817,7 +841,7 @@ class Computers(day.Day):
         a.out = {"chatgpt": pc.Rests("gpt-limit", pc.WHY["chatgpt"]["limit"], time.time() + 7200)}
         with self.at(a.folder), self.assertRaises(pc.Trouble) as got:
             a.able()
-        self.assertEqual((got.exception.code, str(got.exception)), ("gpt-limit", "Nobody is logged in to Claude (claude auth login), and ChatGPT's limit is reached"))
+        self.assertEqual((got.exception.code, str(got.exception)), ("gpt-limit", "Nobody is logged in to Claude, and ChatGPT's limit is reached"))
         a.out = {}
         gpt(**{"in": False})
         with self.at(a.folder), self.assertRaises(pc.Trouble) as got:

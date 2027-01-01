@@ -398,7 +398,7 @@ class Window(unittest.TestCase):
 
             def wait(self, *_):
                 over.wait(60)
-        with unittest.mock.patch.object(desk.subprocess, "Popen", Started), unittest.mock.patch.object(desk, "find_chrome", lambda: "chrome"), unittest.mock.patch.dict(os.environ):
+        with unittest.mock.patch.object(desk.subprocess, "Popen", Started), unittest.mock.patch.object(desk, "find_chrome", lambda *_: "chrome"), unittest.mock.patch.dict(os.environ):
             os.environ.pop("GRADHARBOUR_HEADLESS", None)
             window.do("hand", {"person": "c-nora", "site": "linkedin", "box": [413, 0, 1100, 860]})
             window.do("hand", {"person": "c-nora", "url": "https://jobs.example.com/1"})
@@ -669,6 +669,26 @@ class Window(unittest.TestCase):
             runs.join(20)
         self.assertFalse(runs.is_alive())
         self.assertFalse((self.home / "window.end").exists())
+
+    def test_log(self):
+        """how each start of the window went is written down with its seconds, for whoever has to find out why none came. It names no customer"""
+        def said():
+            return [x[30:] for x in (self.home / "log" / "window.log").read_text(encoding="utf-8").splitlines()]
+        with unittest.mock.patch.object(desk, "find_chrome", lambda *_: None):
+            self.assertRaises(desk.Busy, desk.main)
+        self.assertEqual((said()[0][:8], said()[1:]), ("version ", ["it can not open: " + desk.NO_CHROME]))
+        with unittest.mock.patch.object(desk, "find_chrome", lambda *_: sys.executable):          # it ends at once, because it is no browser
+            self.assertEqual(desk.main(), 0)
+        self.assertEqual(said()[3:], ["the browser starts: " + sys.executable, "the browser ended before the app was there (code 2)"])
+        window = self.desk()
+        line = http.client.HTTPConnection(*window.server.server_address, timeout=20)
+        self.addCleanup(line.close)
+        for path in (window.address().partition(window.host)[2], "/state", "/state"):
+            line.request("GET", path, headers={"Cookie": "desk=" + window.key})
+            self.assertIn((answer := line.getresponse()).status, (200, 303))
+            answer.read()
+        self.assertEqual(said()[5:], ["the browser asks for the app", "the app is there"])
+        self.assertNotIn("Nora", "".join(said()))
 
     def test_icon(self):
         """ApplyJet stands in the menu of the computer, once, and goes with the program"""

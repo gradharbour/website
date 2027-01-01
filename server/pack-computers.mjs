@@ -69,7 +69,7 @@ export function packComputers() {
     const bytes = readFileSync(join(ROOT, 'applyjet', name));
     return [name, TEXT.test(name) ? Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n')) : bytes];
   });
-  files.push(...appFiles().map(([name, bytes]) => ['gradharbour/window/' + name, bytes]), ['gradharbour/window/engine.js', Buffer.from(formEngine())], ['gradharbour/window/logo.png', readFileSync(join(ROOT, 'dist', 'favicon-192.png'))], ...readdirSync(PRACTICE).filter((name) => /\.(?:html|js|css)$/.test(name)).sort()
+  files.push(...appFiles().map(([name, bytes]) => ['gradharbour/window/' + name, bytes]), ['gradharbour/window/engine.js', Buffer.from(formEngine())], ...[['logo', 192], ['logo-512', 512]].map(([name, size]) => ['gradharbour/window/' + name + '.png', readFileSync(join(ROOT, 'dist', 'favicon-' + size + '.png'))]), ...readdirSync(PRACTICE).filter((name) => /\.(?:html|js|css)$/.test(name)).sort()
     .map((name) => ['gradharbour/window/practice/' + name, Buffer.from(readFileSync(join(PRACTICE, name), 'utf8').replaceAll('\r\n', '\n'))]));
   const hash = createHash('sha256');
   for (const [name, bytes] of files) hash.update(name + '\0' + bytes.length + '\0').update(bytes);
@@ -77,8 +77,8 @@ export function packComputers() {
   return { zip, about: { path: '/staff-computer.zip', version, sha256: createHash('sha256').update(zip).digest('hex'), bytes: zip.length } };
 }
 
-// The two short programs that a line starts. The server puts the address and the ticket in (computers.mjs).
-export const joinScripts = () => Object.fromEntries([['windows', 'windows.ps1', '\r\n'], ['mac', 'mac.sh', '\n']].map(([system, name, end]) => {
+// The two short programs that a line starts: one for Windows, one for Mac and Linux. The server puts the address and the ticket in (computers.mjs).
+export const joinScripts = () => Object.fromEntries([['windows', 'windows.ps1', '\r\n'], ['mac', 'mac-linux.sh', '\n'], ['linux', 'mac-linux.sh', '\n']].map(([system, name, end]) => {
   const path = join(ROOT, 'applyjet', 'gradharbour', 'join', name);
   return [system, existsSync(path) ? readFileSync(path, 'utf8').replace(/\r?\n/g, end) : ''];
 }));

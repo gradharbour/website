@@ -8,7 +8,7 @@ It is the same app in two places, made of the same files:
 | **On a computer of the team**, in its own window ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)) | Everything. It has a browser for each customer: the forms are filled in there, and "Open the form" puts the real page beside the app |
 | **On the website**, at `/staff/app`: a phone, a tablet, any browser | Everything but filling in. It sees the forms on the computers live and lends them a hand ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)) |
 
-Owners and admins open it: the button at the top of Operations, or `/staff/app`. On a phone put it on the home screen from the menu of the browser. Everybody else gets the usual refusal.
+Owners and admins open it: the button at the top of Operations, or `/staff/app`. Everybody else gets the usual refusal. How it gets a window of its own, there and on a computer: [Install](#install).
 
 ## Its pages
 
@@ -20,7 +20,7 @@ Owners and admins open it: the button at the top of Operations, or `/staff/app`.
 | Your turn | `#turn` | Everything that waits for a person, one thing at a time: forms, facts, answers from HR, CVs, LinkedIn. On a wide screen it stands at the right of every page |
 | Live | `#live` | The forms on the computers |
 | One form | `#form/<id>` | The link of an alert. It opens that form at once, after the log-in if need be, and is used up by that |
-| What runs by itself; Gmail accounts | the round button with the three dots | Two windows over every page, described below |
+| Install; What runs by itself; Gmail accounts | the round button with the three dots | Windows over every page, described below. In the app on a computer **This computer** stands there in place of Install |
 
 Everything that is set once for a customer (services, details, templates, access, deleting) stays in Operations. The app leads there: `PLACES` in `dist/staff-app.js`.
 One part of the details stands here too, because every form goes by it: **Where they look for work**, at the end of the tab Jobs (below).
@@ -94,6 +94,18 @@ Nothing moves away from under a finger or the mouse: news waits until it rests. 
 
 Files: `server/app-rooms.mjs` (the address `/api/staff/app/rooms`, its contract is at the top), `dist/staff-app-rooms.js`, the block "Rooms" in `dist/staff-app.css`. The check is `server/check-app-rooms.mjs`: made-up customers, first the server, then every button in a real browser.
 
+## Install
+
+The first row under the three dots, on the website only. While no computer of the team is on, the first room that is empty offers it too. Two parts:
+
+- **On this device.** The app gets a window of its own and an icon, and stays the online app. Chrome and Edge do it with one press, when they offer it (`beforeinstallprompt`). For Safari, Firefox, an iPhone,
+  an iPad and Android there is one sentence, as the menu of that browser names it. What is installed already says so.
+- **Let a computer work.** The app on a computer writes CVs and fills in forms. The system of this device is chosen already; **Make the line** makes a line that is good once, with **Copy** and three short
+  steps, and each step on that computer is seen live ([COMPUTERS.md](COMPUTERS.md#add-a-computer)). On a phone it says where to do that. The computer of an admin waits for an owner, as in Operations.
+
+Files: `dist/staff-app-install.js`. The words, the steps and the asking are in `dist/staff-add-computer.js`, which Operations uses too. The check is `server/check-app-install.mjs`: this window and **This computer**
+([COMPUTERS.md](COMPUTERS.md#this-computer)), every button in a real Chrome.
+
 ## What runs by itself
 
 Every automation in one window, each with the time it ran last and how that went: the job pages of all employers, the best jobs for each customer, the CVs and forms of every computer, the Gmail accounts, the emails to HR,
@@ -145,7 +157,9 @@ Access, services, deleting, the team and its computers are not on that list.
 | `dist/staff-app-jobs.js`, `-cv.js`, `-linkedin.js`, `-hr.js`, `-people.js` | The tabs of a customer. Each has one function, `draw(app, one, box)`. How the LinkedIn work goes: [LINKEDIN.md](LINKEDIN.md) |
 | `dist/staff-app.html`, `dist/staff-app-web.js` | The website side: the page, and what it hands to `startApp` |
 | `dist/staff-app-auto.js`, `dist/staff-app-gmail.js`, `server/app-auto.mjs` | "What runs by itself" and "Gmail accounts" |
+| `dist/staff-app-install.js`, `dist/staff-add-computer.js` | "Install", on the website only |
 | `applyjet/gradharbour/window/window.js` | The computer side, which hands over the same things |
+| `applyjet/gradharbour/window/computer.js`, `applyjet/gradharbour/needs.py` | "This computer", on a computer only |
 | `server/app-board.mjs`, `server/app-rooms.mjs`, `server/app-person.mjs` | The numbers and the small question, the rooms and their doors, the app on a computer |
 
 `server/pack-computers.mjs` packs the app into the program of the computers by itself: every file that `staff-app.js` names, and every file those name.
@@ -160,4 +174,4 @@ node --no-warnings scripts/app-show.mjs
 
 Then open http://localhost:8874/staff/app. The customers are made up, and nothing leaves the computer.
 
-The checks press every button in a real Chrome and look into the database afterwards: `check-app-board.mjs`, `check-app-rooms.mjs`, `check-app-linkedin.mjs`, `check-app-hr.mjs`, and `check-app-person.mjs` for the computers. `PICTURES=<folder>` keeps a picture of each page at four sizes.
+The checks press every button in a real Chrome and look into the database afterwards: `check-app-board.mjs`, `check-app-rooms.mjs`, `check-app-linkedin.mjs`, `check-app-hr.mjs`, `check-app-install.mjs`, and `check-app-person.mjs` for the computers. `PICTURES=<folder>` keeps a picture of each page at four sizes.

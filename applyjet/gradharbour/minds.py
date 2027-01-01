@@ -73,7 +73,7 @@ def web(base, path, key=None, data=None, timeout=20):
     """One question to an AI's address. Returns its JSON. Raises pc.Failed with a sentence for the person who reads it."""
     local = base.startswith("http://127.0.0.1:")
     opener = urllib.request.build_opener(NoRedirect(), *([urllib.request.ProxyHandler({})] if local else []))
-    headers = {"Content-Type": "application/json", "User-Agent": "ApplyJet", **({"Authorization": "Bearer " + key} if key else {})}
+    headers = {"Content-Type": "application/json", "User-Agent": pc.OUTSIDE, **({"Authorization": "Bearer " + key} if key else {})}
     request = urllib.request.Request(base + path, None if data is None else json.dumps(data, ensure_ascii=False).encode(), headers)
     try:
         with opener.open(request, timeout=timeout) as answer:
@@ -132,9 +132,9 @@ class Mind:
 
 # ------------------------------------------------------------------ ChatGPT, with the person's own log-in -------
 def find_codex():
-    """The command that starts Codex, None when it is not here. Before it npm puts a script for the old command line of Windows, which stumbles over signs like
-    & in the name of a folder: there node starts the program behind it."""
-    there = [pathlib.Path(x) for x in (os.path.expandvars(r"%APPDATA%\npm") if pc.WINDOWS else "~/.npm-global/bin", "~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")]
+    """The command that starts Codex, None when it is not here. What the person has comes first, then the one that needs.py put into our folder. Before it npm puts a
+    script for the old command line of Windows, which stumbles over signs like & in the name of a folder: there node starts the program behind it."""
+    there = [pathlib.Path(x) for x in (os.path.expandvars(r"%APPDATA%\npm") if pc.WINDOWS else "~/.npm-global/bin", "~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", pc.home() / "codex")]
     places = os.pathsep.join([os.environ.get("PATH", ""), *(str(x.expanduser()) for x in there)])
     path = next(filter(None, (shutil.which(x, path=places) for x in (("codex.exe", "codex.cmd") if pc.WINDOWS else ("codex",)))), None)
     if path and path.lower().endswith(".cmd"):
@@ -237,7 +237,7 @@ class ChatGPT(pc.Talk):
             self.said.append((text, answer))
             return answer
         if re.search(r"unknown (feature|configuration)|unexpected argument|newer version", wrong, re.I):
-            raise pc.Rests("other", "ChatGPT's program does not fit our settings (npm install -g @openai/codex@latest)")
+            raise pc.Rests("other", "ChatGPT's program on this computer is another version than ApplyJet knows. Update it in the way you installed it")
         if re.search(r"usage limit|hit your|out of credits|quota|upgrade to", wrong, re.I):
             raise pc.Rests("gpt-limit", pc.WHY["chatgpt"]["limit"], self.ends(wrong))
         if re.search(r"\b40[13]\b|sign in|log ?in|logged out", wrong, re.I):
@@ -281,7 +281,7 @@ class Choice:
 
     def now(self):
         with contextlib.suppress(OSError, ValueError):
-            d = json.loads(self.path.read_text(encoding="utf-8"))
+            d = json.loads(pc.read(self.path))
             if d.get("kind") in MINDS and isinstance(d.get("model"), str):
                 return d
         return {"kind": "claude", "model": ""}

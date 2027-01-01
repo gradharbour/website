@@ -87,7 +87,7 @@ Each needs a founder's written OK in the pull request, and a line in the change 
 
 | What | Where |
 | --- | --- |
-| The steps of adding a computer | `COMPUTER_STEPS` in `server/computers.mjs`, `tell` in `applyjet/gradharbour/pc.py`, `Tell` in `join/windows.ps1` and `join/mac.sh`, the words in `dist/staff-computers.js` |
+| The steps of adding a computer | `COMPUTER_STEPS` in `server/computers.mjs`, `tell` in `applyjet/gradharbour/pc.py`, `Tell` in `join/windows.ps1` and `tell` in `join/mac-linux.sh`, the words in `dist/staff-add-computer.js` |
 | The window of Start | `dist/staff-start.js`; saved by `autopilotSave` in `server/applydesk-autopilot.mjs` |
 | A customer kept for one computer | `applydesk_autopilot.computer`, `computerKept` in `server/computers.mjs` |
 | The live line in a customer's window | `liveText` in `dist/staff-customer-overview.js`, `work` in `server/customer-board.mjs` |

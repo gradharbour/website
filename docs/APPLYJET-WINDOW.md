@@ -10,7 +10,7 @@ and at most two questions for a person. The forms of eight more job sites were r
 
 ## Open it
 
-`gradharbour open`, or **ApplyJet** in the Start menu of Windows. It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install. It also opens by itself, once, when a
+**ApplyJet** in the Start menu of Windows, in the Applications of a Mac or among the programs of a Linux, or `gradharbour open`. It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)). It also opens by itself, once, when a
 role is approved whose form begins here (`fill` in `pc.py`). Whoever closes it is left alone until the next role is approved.
 
 | At the top | What it is |
@@ -131,7 +131,7 @@ terms. What Workday shows behind "Sign in with email" was not seen, because a hu
 | AI | How it is connected | Real customers |
 | --- | --- | --- |
 | Claude | The log-in of Claude on this computer | Yes |
-| ChatGPT | The log-in of ChatGPT on this computer: `npm install -g @openai/codex`, then `codex login`. No key ([Which AI works](COMPUTERS.md#which-ai-works)) | Only those whom an owner switched on |
+| ChatGPT | The log-in of ChatGPT on this computer, under the three dots in **This computer**. No key ([Which AI works](COMPUTERS.md#which-ai-works)) | Only those whom an owner switched on |
 | A model on this computer | Ollama, LM Studio or llama.cpp. The window finds it by itself. Nothing leaves the computer | Yes |
 | GPT, Grok, Gemini | A key from the maker. A person puts it in; it is locked with the account of that person and goes to that maker only | Not yet. The maker's name has to stand on the privacy notice first, and a founder says yes in writing (`MINDS` in `minds.py`) |
 

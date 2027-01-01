@@ -8,6 +8,7 @@ import { doing } from '/staff-app-board.js';
 import { formView } from '/form.js';
 import { link } from '/link.js';
 import { mindSheet } from '/mind.js';
+import { thisComputer } from '/computer.js';
 import { qr } from '/qr.js';
 import { rehearsal } from '/practice.js';
 import { ask, heard, office } from '/work.js';
@@ -21,11 +22,14 @@ const desk = office({ changed, slots: () => now.slots, most: () => now.most, asi
 const operations = link(desk, { names: nameOf, practice: () => Boolean(now.practice), changed });
 const made = rehearsal(desk, () => now.people, changed, () => rests);
 const paused = () => rests || far || now.day?.state === 'paused';
+const here = thisComputer({ state: () => now, heard: (computer) => { now.computer = computer; changed(); } });
+let greeted = false; // whoever pasted the line sees "This computer" first, once
+const greet = () => { here.draw(); if (now.computer?.welcome && !greeted) { greeted = true; here.open(); } };
 const matchOf = (job) => (now.practice ? job.id : job.role);
 
 async function load(path = 'state', data) {
   now = await ask(path, data);
-  hearMail(); signedIn().catch(() => {});
+  greet(); hearMail(); signedIn().catch(() => {});
   desk.roles(now.people); desk.hold(paused());
   if (now.practice) made.flow(); else if (!now.newer && !paused()) desk.itself(now.people); // the new version begins it, and after Pause it begins with Start
   // The browser that somebody opened by hand is closed again: the app has the whole screen.
@@ -107,11 +111,12 @@ const engine = {
 function notes() {
   return [
     over && [over, 'stop'],
-    now.chrome === false && ['Chrome is not installed on this computer. Install it from google.com/chrome.', 'stop'],
+    now.chrome === false && ['There is no Google Chrome on this computer. Install it from google.com/chrome.', 'stop'],
     now.trouble && [now.trouble, 'warn'],
     operations.state().on === false && ['Operations does not see these forms just now: ' + operations.state().why, 'warn'],
     // Whoever sits here always sees that somebody looks, whichever customer is open.
     ...desk.all().flatMap((job) => [...job.watch].map(([by, end]) => [by + ' looks at the form of ' + job.company + ' live', 'seen', button('End it', 'soft', () => end(), { 'aria-label': 'End the live look of ' + by })])),
+    here.strip(),
     now.newer && ['A new version is here. It starts by itself when no form is under way.', 'news', button('Start it now', 'main', () => ask('renew', {}))],
     ...mails.map((mail) => ['Practice email from ' + mail.company + ': your code is ' + mail.code, 'news', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); changed(); })]),
     ...mailNotes(),
@@ -169,7 +174,7 @@ const phone = () => sheet('On your phone', el('div', { class: 'on-phone' }, qr(a
   el('p', { class: 'small', text: address().replace(/^https?:\/\//, '') }), el('p', { class: 'small', text: 'Tip: put it on the home screen, and switch on "Your alerts" there.' })))).classList.add('small-sheet');
 function more() {
   const go = (work) => async () => { box.close(); await work(); };
-  const rows = [...MORE(app).filter(([title]) => !now.practice || title === 'Gmail accounts'), ['Operations', 'Everything else: services, access, settings', () => app.operations('home')], ['Your alerts', 'Email, phone, Telegram: how you hear that a form waits', () => app.operations('alerts')], ['Computers', 'Add a computer of the team', () => app.operations('computers')],
+  const rows = [['This computer', now.computer?.stops ? 'No CVs yet: ' + now.computer.stops : 'What it has, its log-ins and its version', here.open], ...MORE(app).filter(([title]) => !now.practice || title === 'Gmail accounts'), ['Operations', 'Everything else: services, access, settings', () => app.operations('home')], ['Your alerts', 'Email, phone, Telegram: how you hear that a form waits', () => app.operations('alerts')], ['Computers', 'Add a computer of the team', () => app.operations('computers')],
     ['AI for the forms', 'Answers what a form asks. In use: ' + (now.mind?.label || 'Claude'), () => mindSheet(now.mind, now.practice, changed)], !now.practice && ['Practice', 'Made-up customers and employers. Nothing is sent to anybody.', async () => { await ask('practice', {}); toast('Practice opens in a window of its own.'); }]].filter(Boolean);
   const box = sheet('More', rows.map(([title, text, work]) => line(title, text, button('Open', 'soft', go(work), { 'aria-label': 'Open ' + title }))));
 }
@@ -197,6 +202,7 @@ async function listen() {
             if (rested !== paused()) load().catch(() => {});
             if (other) app?.look();
           }
+          else if (said.t === 'computer') { now.computer = said.computer; greet(); changed(); }
           else if (said.t === 'moved') { over = 'ApplyJet is open in another window. Close this one.'; changed(); return; }
           else if (said.t === 'state') load().catch((error) => toast(error.message, 'stop'));
         }

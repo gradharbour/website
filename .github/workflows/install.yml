@@ -1,0 +1,168 @@
+# ApplyJet on computers that have nothing of ours, as a teammate adds one (docs/COMPUTERS.md): the line from Operations in a real shell until the app is open, and all that comes after it.
+# The website is a made-up one inside the test (scripts/try-install.mjs), so no key, no log-in and nobody's name is needed here. Only when something of it changes, and by hand.
+name: Install
+
+on:
+  pull_request:
+    paths:
+      - 'applyjet/gradharbour/join/**'
+      - 'applyjet/gradharbour/pc.py'
+      - 'applyjet/gradharbour/desk.py'
+      - 'applyjet/gradharbour/needs.py'
+      - 'applyjet/requirements.txt'
+      - 'scripts/try-install.mjs'
+      - '.github/workflows/install.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false # each computer says everything that is wrong there
+      matrix:
+        include:
+          - { name: Windows Server 2025, os: windows-2025 }
+          - { name: 'Windows, somebody without the rights of an administrator', os: windows-2025, as: person }
+          - { name: 'Windows, with Edge only', os: windows-2025, as: edge }
+          - { name: Windows Server 2022, os: windows-2022 }
+          - { name: Windows 11 on ARM, os: windows-11-arm }
+          - { name: Mac with Apple's chip, os: macos-latest }
+          - { name: Mac with an Intel chip, os: macos-15-intel }
+          - { name: 'Ubuntu, the newest', os: ubuntu-latest }
+          - { name: Ubuntu 22.04, os: ubuntu-22.04 }
+    env:
+      CLEAN: '1' # this computer is there for this test alone
+    steps:
+      # The same pinned commits as in checks.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # with main: the program that is live now
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # Only for the part with a computer that was added before. The line itself never sees it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: '3.12'
+          update-environment: false
+      - name: Build the website, and the one that is live now
+        shell: bash
+        run: |
+          node server/build.mjs
+          git worktree add --detach ../live origin/main
+          (cd ../live && node server/build.mjs)
+          echo "PICTURES=$(node -p 'require("path").resolve(process.env.RUNNER_TEMP, "seen")')" >> "$GITHUB_ENV"
+
+      # A PC that never saw a Python, and has not got the parts of Microsoft that other programs bring along.
+      - name: Take away what an ordinary Windows has not got
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($one in 'C:\Windows\py.exe', 'C:\Windows\pyw.exe', 'C:\Windows\System32\vcruntime140.dll', 'C:\Windows\System32\vcruntime140_1.dll', 'C:\Windows\System32\msvcp140.dll', 'C:\Windows\System32\msvcp140_1.dll', 'C:\Windows\System32\msvcp140_2.dll') {
+            if (Test-Path $one) { try { Rename-Item $one "$(Split-Path -Leaf $one).off" -ErrorAction Stop; "gone: $one" } catch { "still there: $one, $($_.Exception.Message)" } }
+          }
+      - name: Take Chrome away
+        if: matrix.as == 'edge'
+        shell: pwsh
+        run: |
+          Rename-Item 'C:\Program Files\Google\Chrome' 'Chrome.off'
+          "CHROME_PATH=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" >> $env:GITHUB_ENV # the browser of the test itself
+      - name: A screen, and a system for this person
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb x11-utils imagemagick > /dev/null
+          sudo loginctl enable-linger "$USER"
+          for n in $(seq 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+
+      - name: The whole way
+        if: matrix.as != 'person'
+        shell: bash
+        env:
+          TOOL_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1536x864x24"' || '' }} node --no-warnings scripts/try-install.mjs ../live
+      # Somebody new, with a space and an umlaut in the name, who may use this Windows and nothing more.
+      - name: The whole way, as somebody without the rights of an administrator
+        if: matrix.as == 'person'
+        shell: powershell
+        env:
+          TOOL_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          $name = "Zo$([char]0xEB) Test"
+          $word = ConvertTo-SecureString ('aA1!' + [guid]::NewGuid()) -AsPlainText -Force
+          New-LocalUser -Name $name -Password $word | Out-Null
+          Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
+          $temp = Join-Path $env:RUNNER_TEMP 'theirs'; $said = "$env:PICTURES\said.txt"; $go = "$temp\go.cmd"
+          New-Item -ItemType Directory $temp, $env:PICTURES | Out-Null
+          foreach ($one in $temp, $env:PICTURES, $env:GITHUB_WORKSPACE, "$env:GITHUB_WORKSPACE\..\live") { icacls $one /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null }
+          Set-Content -Encoding ascii $go "@set CLEAN=1`r`n@set SECOND=1`r`n@set TOOL_PYTHON=$env:TOOL_PYTHON`r`n@set PICTURES=$env:PICTURES`r`n@set TEMP=$temp`r`n@set TMP=$temp`r`n@cd /d `"$env:GITHUB_WORKSPACE`"`r`n@`"$((Get-Command node).Source)`" --no-warnings scripts\try-install.mjs ..\live > `"$said`" 2>&1"
+          $run = Start-Process cmd.exe -ArgumentList '/c', $go -Credential (New-Object Management.Automation.PSCredential $name, $word) -LoadUserProfile -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru
+          $null = $run.Handle; $run.WaitForExit()
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 $said
+          exit $run.ExitCode
+
+      - name: The times and the sizes
+        if: always()
+        shell: bash
+        run: if [ -f "$PICTURES/result.md" ]; then cat "$PICTURES/result.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.os }}${{ matrix.as && '-' }}${{ matrix.as }}
+          path: ${{ env.PICTURES }}
+          retention-days: 7
+
+  # A server: no screen, so no window. And two families of Linux that GitHub has no computers of.
+  server:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian without a screen
+            image: debian:stable
+            get: >-
+              apt-get update -qq && apt-get install -y -qq git curl ca-certificates procps > /dev/null &&
+              curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq /tmp/chrome.deb > /dev/null
+          - name: Fedora without a screen
+            image: fedora:latest
+            get: dnf install -y -q git-core curl tar gzip procps-ng /usr/bin/script https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm
+    env:
+      CLEAN: '1'
+    steps:
+      - name: What the test itself needs, with Chrome for its made-up website
+        run: |
+          grep PRETTY_NAME /etc/os-release
+          ${{ matrix.get }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: The whole way, in the terminal
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          node server/build.mjs
+          PICTURES="$RUNNER_TEMP/seen" node --no-warnings scripts/try-install.mjs
+      - name: The times and the sizes
+        if: always()
+        shell: bash
+        run: if [ -f "$RUNNER_TEMP/seen/result.md" ]; then cat "$RUNNER_TEMP/seen/result.md" >> "$GITHUB_STEP_SUMMARY"; fi

@@ -68,7 +68,7 @@ for (const [email, role] of [['mate', 'admin'], ['other', 'admin'], ['desk', 'ap
 // ---------- The line ----------
 const LIST = '/api/staff/computers';
 const line = async (who, system = 'windows', status = 201) => { const answer = await post(LIST + '/invites', who, { system }, status); return { ...answer, ticket: answer.line?.match(/join\/([A-Za-z0-9_-]{43})\//)[1] }; };
-const join = (ticket, key, label, status = 201) => call('/api/agent/join/' + ticket, { method: 'POST', data: { code: sha(key), label, app: 'v1' } }, status);
+const join = (ticket, key, label, status = 201, more = {}) => call('/api/agent/join/' + ticket, { method: 'POST', data: { code: sha(key), label, app: 'v1', ...more } }, status);
 for (const who of [desk, booker, customer]) {
   await call(LIST, { headers: who }, 403);
   await line(who, 'windows', 403);
@@ -76,7 +76,7 @@ for (const who of [desk, booker, customer]) {
 const first = await line(owner);
 assert.equal(first.line, 'irm ' + origin + '/api/agent/join/' + first.ticket + '/windows | iex');
 assert.match((await line(owner, 'mac')).line, /^curl -fsSL https:\/\/\S+\/mac \| bash$/);
-await line(owner, 'linux', 422);
+await line(owner, 'amiga', 422);
 assert.equal((await raw('/api/agent/join/' + first.ticket + '/app')).status, 200);
 assert(!JSON.stringify(sql.prepare('SELECT * FROM agent_invites').all()).includes(first.ticket), 'the ticket is not stored');
 const script = await raw('/api/agent/join/' + first.ticket + '/windows');
@@ -96,6 +96,7 @@ await tell(first.ticket, 'office', { stuck: 'LibreOffice is missing. ' + 'x'.rep
 assert.deepEqual([(await joining())[0].stuck.step, (await joining())[0].stuck.asks, (await joining())[0].stuck.text.length], ['office', false, 200]);
 await tell(first.ticket, 'office');
 assert.deepEqual([(await joining())[0].stuck, Object.keys((await joining())[0].steps)], [null, ['opened', 'python', 'office']], 'a step that is finished takes away what stopped it');
+await tell(first.ticket, 'system', {}, 422); // that is where the computer says what it is, and no step
 await tell(first.ticket, 'root', {}, 422);
 await tell('x'.repeat(43), 'python', {}, 404);
 await call('/api/agent/join/' + first.ticket + '/step', {}, 405);
@@ -127,6 +128,18 @@ assert.deepEqual(raced.map((answer) => answer.status).sort(), [201, 409], 'two c
 const late = await line(owner);
 put('UPDATE agent_invites SET expires_at = ? WHERE id = ?', minutes(-1), late.id);
 await join(late.ticket, newKey(), 'Late', 404);
+
+// ---------- Mac and Linux: one script, and the computer says which of the two it is ----------
+{
+  const { id, ticket, line: there } = await line(owner, 'linux'), script = async (system) => (await raw('/api/agent/join/' + ticket + '/' + system)).text(), seen = async () => (await joining()).find((one) => one.id === id), key = newKey();
+  assert.match(there, /^u=https:\/\/\S+\/linux; \(command -v curl >\/dev\/null && curl -fsSL \$u \|\| wget -qO- \$u\) \| bash$/, 'a Linux without curl has wget');
+  assert.equal(await script('mac'), await script('linux'));
+  assert(!(await script('linux')).includes('\r'), 'a bash reads no Windows line ends');
+  assert.deepEqual([(await seen()).system, Object.keys((await seen()).steps)], ['linux', ['opened']]);
+  await join(ticket, key, 'Büro', 201, { system: 'linux' });
+  assert.deepEqual([(await seen()).system, (await agent('me', key)).system, (await call(LIST, { headers: owner })).computers.find((one) => one.label === 'Büro').system], ['linux', 'linux', 'linux']);
+  await agent('me', key, { method: 'DELETE' });
+}
 
 // ---------- The program: the team's alone ----------
 const zip = await raw('/api/agent/app', { headers: { authorization: 'Bearer ' + key1 } });
@@ -192,9 +205,9 @@ await beat(key1); // an older tool says nothing about problems, and nothing chan
 assert((await row('owner-desk-pc')).problem);
 await agent('beat', key1, { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', problem: { code: 'nonsense' } } }, 422);
 // ChatGPT writes too: its codes stop a computer like Claude's, and the computer's own sentence says which of the two can not go on.
-const both = 'Claude’s limit is reached, and nobody is logged in to ChatGPT (codex login)', stood = async (problem) => { await beat(key1, { problem }); const { code, text, stops } = (await row('owner-desk-pc')).problem; return [code, text, stops]; };
+const both = 'Claude’s limit is reached, and nobody is logged in to ChatGPT', stood = async (problem) => { await beat(key1, { problem }); const { code, text, stops } = (await row('owner-desk-pc')).problem; return [code, text, stops]; };
 assert.deepEqual(await stood({ code: 'gpt-limit', until: minutes(90) }), ['gpt-limit', 'ChatGPT’s limit is reached', true]);
-assert.deepEqual(await stood({ code: 'gpt-signed-out' }), ['gpt-signed-out', 'ChatGPT is not logged in on this computer: run codex login there', true]);
+assert.deepEqual(await stood({ code: 'gpt-signed-out' }), ['gpt-signed-out', 'ChatGPT is not logged in on this computer: open ApplyJet there, then More, This computer', true]);
 assert.deepEqual(await stood({ ...limit, text: both }), ['claude-limit', both, true]);
 await beat(key1, { problem: null });
 assert.equal((await row('owner-desk-pc')).problem, null);
@@ -256,7 +269,7 @@ assert.equal((await row('mate-macbook-von-mate', other)).may, false);
   assert.equal(sent.length, 0);
   assert.equal((await access('fresh', 'admin')).steps, 'sent');
   assert.deepEqual([last().to, last().subject, last().from], [['fresh@example.com'], 'Connect your computer to GradHarbour', 'GradHarbour <noreply@gradharbour.example>']);
-  assert.match(last().text, /open https:\/\/gradharbour\.example\/staff#team and sign in.*Add a computer.*Log in to Claude.*An owner allows a new computer/s);
+  assert.match(last().text, /open https:\/\/gradharbour\.example\/staff#team and sign in.*Add a computer.*Windows, Mac or Linux.*ApplyJet opens.*Log in to Claude.*An owner allows a new computer/s);
   assert.doesNotMatch(last().text, /api\/agent|gha_|iex|curl/, 'no line and no key');
   assert.equal((await access('fresh', 'admin')).steps, undefined, 'once');
   const none = (await list()).without;
@@ -313,7 +326,7 @@ assert.equal((await row('mate-macbook-von-mate', other)).may, false);
   stands(day, { code: 'claude-signed-out', at: before(1) });
   const [needs] = await tick();
   assert.equal(needs.subject, 'Your computer ' + label + ' needs you');
-  assert.match(needs.text, /Claude is not logged in on this computer: open Claude there and log in\./);
+  assert.match(needs.text, /Claude is not logged in on this computer: open ApplyJet there, then More, This computer\./);
   stands(day, { code: 'other', text: 'C:/Users/Mia/secret', at: before(1) });
   put("DELETE FROM automation_state WHERE key LIKE 'computer-mail:%'");
   assert.doesNotMatch((await tick())[0].text, /Mia/, 'the words of the computer stay in Operations');
@@ -404,21 +417,25 @@ await page.until(() => page.document.querySelector('.cp-code'), 'the line');
 const shown = page.document.querySelector('.cp-code').value;
 assert.match(shown, /^irm https:\/\/gradharbour\.example\/api\/agent\/join\/[^/]+\/windows \| iex$/);
 const newest = shown.match(/join\/([^/]+)/)[1], office = newKey(), stepsNow = () => page.document.querySelector('.ck-list').children.map((row) => row.getAttribute('data-tone')).join(' ');
-assert.equal(stepsNow(), 'wait wait wait wait wait wait wait wait wait');
+const says = async (words, what) => { await new Promise((resolve) => setTimeout(resolve, 3500)); await page.until(() => words.test(page.document.body.textContent), what); }; // the window looks every four seconds
+assert.equal(stepsNow(), 'wait wait wait wait wait wait wait wait wait wait');
 await raw('/api/agent/join/' + newest + '/windows');
-await tell(newest, 'python');
-await tell(newest, 'office', { stuck: 'LibreOffice is missing.' });
-await new Promise((resolve) => setTimeout(resolve, 3500)); // the window looks every four seconds
-await page.until(() => /It stopped\./.test(page.document.body.textContent), 'the window says that it stopped');
-assert.equal(stepsNow(), 'good good bad wait wait wait wait wait wait');
-assert.match(at$('computer-list').textContent, /New Windows computer Stopped.*LibreOffice: LibreOffice is missing\./s, 'and so does the list');
-for (const step of ['office', 'claude', 'program']) await tell(newest, step);
+await tell(newest, 'python', { stuck: 'Python can not be loaded.' });
+await says(/It stopped\./, 'the window says that it stopped');
+assert.equal(stepsNow(), 'good bad wait wait wait wait wait wait wait wait');
+assert.match(at$('computer-list').textContent, /New Windows computer Stopped.*Python: Python can not be loaded\./s, 'and so does the list');
+for (const step of ['python', 'program']) await tell(newest, step);
 await join(newest, office, 'Office');
-for (const step of ['login', 'test']) await tell(newest, step);
-await agent('me', office);
-await new Promise((resolve) => setTimeout(resolve, 3500));
-await page.until(() => /Office is added and works/.test(page.document.body.textContent), 'the window says that the computer is there');
-assert.equal(stepsNow(), 'good good good good good good good good good');
+await tell(newest, 'window');
+// The app is open there. The rest goes on inside it, and what is only on its way is nobody's work.
+await beat(office, { problem: { code: 'office-missing', text: 'LibreOffice and Claude are on their way' } });
+await says(/Office has ApplyJet now\. The rest goes on there: More, This computer\./, 'the window says where it goes on');
+assert.equal(stepsNow(), 'good good good good good now wait wait wait good');
+assert.match(at$('computer-list').textContent, /Office.*Being added.*LibreOffice and Claude are on their way\./s);
+for (const step of ['office', 'claude', 'login', 'test']) await tell(newest, step);
+await beat(office, { problem: null });
+await says(/Office is added and works/, 'the window says that the computer is there');
+assert.equal(stepsNow(), 'good good good good good good good good good good');
 assert(!at$('computer-list').textContent.includes('New Windows computer'));
 assert.match(at$('computer-list').textContent, /Office.*It waits for work.*Yours · Windows/s);
 page.button('Remove', menuOf('Office')).click();

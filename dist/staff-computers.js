@@ -7,14 +7,11 @@ import { inUse, keepFocus, onScreen, shortWhen } from '/staff-desk.js';
 import { act, checkLine, chip, drop, labelled, plural } from '/staff-customer-kit.js';
 import { workName } from '/staff-give.js';
 import { stepText } from '/staff-control-runs.js';
+import { follow, HOW, joins, progress, SYSTEM } from '/staff-add-computer.js';
 
 const COMPUTERS = '/api/staff/computers';
-const SYSTEM = { windows: 'Windows', mac: 'Mac' };
 const LIMITS = { 'claude-limit': 'Waits for Claude', 'gpt-limit': 'Waits for ChatGPT' }; // these end by themselves
 const WORKS = [['auto', 'By itself'], ['asked', 'Only when asked'], ['paused', 'Paused']];
-// The steps of adding a computer, in the order of the server (COMPUTER_STEPS, server/computers.mjs).
-const STEPS = [['opened', 'The line was started there'], ['python', 'Python'], ['office', 'LibreOffice'], ['claude', 'Claude is installed'], ['program', 'The program of GradHarbour'], ['joined', 'The computer is on the team'],
-  ['login', 'Logged in to Claude'], ['test', 'Test with a made-up advert']];
 const byId = (id) => document.getElementById(id);
 const panel = byId('computers'), list = byId('computer-list'), said = byId('computer-feedback'), told = byId('computer-now'), add = byId('computer-add');
 const at = (name) => COMPUTERS + '/' + encodeURIComponent(name);
@@ -24,7 +21,9 @@ let answer = null;
 
 // One sentence for what a computer does now. What stops it comes first, then its work.
 function stateOf(row) {
-  if (row.problem?.stops) return [LIMITS[row.problem.code] ? chip(LIMITS[row.problem.code], 'warn') : chip('Needs you', 'bad'), row.problem.text.replace(/\.?$/, '.') + (row.problem.until ? ' It goes on by itself ' + clock(row.problem.until) + '.' : '')];
+  // On a new computer what is missing is on its way (applyjet/gradharbour/needs.py): nobody has to do anything.
+  const comes = /-missing$/.test(row.problem?.code) && answer.joining.some((one) => one.name === row.name && !one.steps.test && !one.stuck);
+  if (row.problem?.stops) return [LIMITS[row.problem.code] ? chip(LIMITS[row.problem.code], 'warn') : comes ? chip('Being added', 'info') : chip('Needs you', 'bad'), row.problem.text.replace(/\.?$/, '.') + (row.problem.until ? ' It goes on by itself ' + clock(row.problem.until) + '.' : '')];
   if (row.works === 'paused') return [chip('Paused', 'muted'), 'It takes no work until somebody changes that.'];
   if (row.now && row.on) return [chip('At work', 'info'), ['For ', el('button', { type: 'button', class: 'crm-link', text: row.now.name, onclick: () => openCustomer({ id: row.now.customer }) }), ': ' + stepText(row.now).replace(/^./, (first) => first.toLowerCase()) + '.']];
   if (!row.lastSeenAt) return [chip('Not seen yet', 'muted'), 'It shows here as soon as it looks for the first time.'];
@@ -127,11 +126,9 @@ function requestRow(row) {
 
 // A computer that somebody began to add and that does not work yet, so that a stop is seen without the window. The one on the list tells it itself.
 function joiningRow(row) {
-  if (row.steps.test || answer.computers.some((one) => one.name === row.name && one.lastSeenAt)) return null;
-  const next = STEPS.find(([step]) => !row.steps[step]) || STEPS.at(-1), stuck = row.stuck, stopped = stuck && !stuck.asks;
-  return el('li', { class: 's-member', 'data-joining': row.id }, el('h3', {}, 'New ' + SYSTEM[row.system] + ' computer ', stopped ? chip('Stopped', 'bad') : stuck ? chip('Waits for you', 'warn') : chip('Being added', 'info')),
-    el('p', { text: stuck?.asks ? stuck.text : stuck ? (STEPS.find(([step]) => step === stuck.step)?.[1] || 'Setting up') + ': ' + stuck.text : 'Now: ' + next[1] + '.' }),
-    el('p', { class: 'gh-small', text: who(row) + (stuck ? ' · ' + clock(stuck.at) : '') }));
+  const now = joins(row, answer.computers);
+  return now && el('li', { class: 's-member', 'data-joining': row.id }, el('h3', {}, 'New ' + SYSTEM[row.system] + ' computer ', chip(now.word, now.tone)), el('p', { text: now.text }),
+    el('p', { class: 'gh-small', text: who(row) + (row.stuck ? ' · ' + clock(row.stuck.at) : '') }));
 }
 function paint() {
   const { computers, requests, waiting, held } = answer, on = computers.filter((row) => row.on && row.works !== 'paused' && !row.problem?.stops).length;
@@ -147,57 +144,29 @@ async function read() {
 }
 
 // ---------- Add a computer ----------
-// The line is good once and for half an hour. While the window is open it looks every four seconds whether the computer is there.
+// The line is good once and for half an hour. While the window is open every step of that computer is seen here (staff-add-computer.js).
 function addComputer() {
   const wrong = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), place = el('div', { class: 'cp-line' });
-  let timer = 0, open = true, asked = 0;
-  const stop = () => { clearTimeout(timer); timer = 0; };
-  // Each step as the computer tells it, and what has to be done there.
-  function drawSteps(steps, id) {
-    const row = answer.joining.find((one) => one.id === id), waits = answer.requests.some((one) => one.id === id), here = answer.computers.find((one) => one.name === row?.name);
-    const next = row?.stuck ? null : STEPS.find(([step]) => !row?.steps[step])?.[0]; // nothing goes on while it is stopped or waits
-    steps.replaceChildren(...STEPS.map(([step, text]) => {
-      const at = row?.steps[step], stuck = row?.stuck?.step === step ? row.stuck : null;
-      if (stuck) return checkLine(stuck.asks ? 'warn' : 'bad', text, { small: stuck.text });
-      if (at && step === 'joined' && waits) return checkLine('warn', text, { small: 'An owner has to allow it. The rest goes on meanwhile.' });
-      return checkLine(at ? 'good' : row && step === next ? 'now' : 'wait', text, { side: at ? el('time', { datetime: at, text: shortWhen(at) }) : null });
-    }), checkLine(here?.lastSeenAt ? 'good' : row?.steps.test ? 'now' : 'wait', 'First sync with GradHarbour', { side: here?.lastSeenAt ? el('time', { datetime: here.lastSeenAt, text: shortWhen(here.lastSeenAt) }) : null }));
-    return { row, waits, here };
-  }
-  async function look(id, until, now, steps) {
-    stop();
-    if (!open) return;
-    try {
-      if (!document.hidden) await read();
-      if (id !== asked) return;
-      const { row, waits, here } = drawSteps(steps, id), stuck = row?.stuck, tell = (text, bad = false) => { if (now.textContent !== text) say(now, text, bad); };
-      if (here?.lastSeenAt && row.steps.test) { now.className = 'cd-said'; tell(here.label + ' is added and works. You can close this window. Its name can be changed in the list.'); return; }
-      if (stuck && !stuck.asks) tell('It stopped. Put that right on the computer, then make a new line here and paste it there.', true);
-      else if (stuck) tell('The window on that computer waits for you.');
-      else if (waits && row?.steps.test) { now.className = 'cd-said'; tell('Everything is ready. An owner has to allow it, then it begins by itself. You can close this window.'); return; }
-      else if (here) tell(here.label + ' is added. The last steps go on by themselves.');
-      else if (row) tell('It goes on by itself. This takes a few minutes.');
-      else if (Date.now() > Date.parse(until)) { now.className = 'cd-said'; tell('This line is over. Make a new one.', true); return; }
-    } catch { /* the next look tells */ }
-    if (open && id === asked) timer = setTimeout(() => look(id, until, now, steps), 4000);
-  }
+  let stop = () => {}, open = true;
   async function make(system, button) {
     stop();
     for (const other of button.parentNode.children) other.disabled = true;
     wrong.textContent = '';
     try {
       const { id, line, expiresAt } = await api(COMPUTERS + '/invites', { method: 'POST', data: { system } });
-      asked = id;
+      if (!open) return;
       const box = el('textarea', { class: 'cp-code', readonly: true, rows: '4', spellcheck: 'false', 'aria-label': 'Line for ' + SYSTEM[system] }), now = el('p', { class: 'cd-ws-sub', role: 'status', text: 'Waiting for the computer.' }), steps = el('ul', { class: 'ck-list', 'aria-label': 'Steps' });
       box.value = line;
       const copied = el('button', { type: 'button', class: 'button primary compact', text: 'Copy line', onclick: async () => { copied.textContent = await copy(line) ? 'Copied' : 'Select and copy'; setTimeout(() => { copied.textContent = 'Copy line'; }, 1600); } });
-      place.replaceChildren(el('ol', { class: 'cp-steps' },
-        el('li', { text: system === 'windows' ? 'On that computer, press the Windows key, type PowerShell and open it.' : 'On that Mac, open Terminal. You find it with Cmd and Space.' }),
-        el('li', { text: 'Paste this line and press Enter. It is good once, until ' + shortWhen(expiresAt) + '.' }),
-        el('li', { text: 'What is missing is installed by itself. Log in to Claude with your own account when the window asks. That is needed once.' })), box, el('div', { class: 'cd-actions' }, copied), now, steps);
+      place.replaceChildren(el('ol', { class: 'cp-steps' }, HOW(system, shortWhen(expiresAt)).map((text) => el('li', { text }))), box, el('div', { class: 'cd-actions' }, copied), now, steps);
       copied.focus();
-      drawSteps(steps, id);
-      look(id, expiresAt, now, steps);
+      const seen = (state) => {
+        steps.replaceChildren(...state.steps.map(({ text, tone, small, at }) => checkLine(tone, text, { small, side: at ? el('time', { datetime: at, text: shortWhen(at) }) : null })));
+        if (now.textContent !== state.text) say(now, state.text, state.bad);
+        if (state.done) now.className = 'cd-said';
+      };
+      seen(progress(answer, id, expiresAt));
+      stop = follow(read, id, expiresAt, seen);
     } catch (error) {
       say(wrong, error.message, true);
       wrong.focus();
