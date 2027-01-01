@@ -153,6 +153,9 @@ const OPS = {
     const [{ order }] = rows("INSERT INTO engine_orders (candidate_id, kind, match_id, asked_by, asked_at, expires_at) VALUES (?, 'answers', ?, 'owner@example.com', ?, ?) RETURNING id AS 'order'", id, match, now(), new Date(Date.now() + 360000).toISOString());
     sql.prepare('INSERT INTO engine_order_papers (order_id, candidate_id, ask_json) VALUES (?, ?, ?)').run(order, id, JSON.stringify({ ids: questions.map((_, n) => match + '-q' + (n + 1)) }));
   },
+  // A wish on the website (server/app-wishes.mjs), as the browser of the owner sends it, and with { id } as it looks for the answer. wishes: what is kept of them.
+  async wish({ id, ...ask }) { return id ? site('GET', '/api/staff/app/wish/' + id + '?wait=0', owner) : site('POST', '/api/staff/app/wish', owner, ask); },
+  wishes() { return rows('SELECT * FROM app_wishes'); },
   // LinkedIn for a customer (server/linkedin.mjs), as a person of the team uses it: the path behind /api/staff/linkedin/.
   async linkedin({ method, path, data }) { return site(method, '/api/staff/linkedin/' + path, owner, data); },
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
@@ -195,7 +198,8 @@ const OPS = {
   async check() {
     sql.prepare('UPDATE job_finds SET updated_at = ?').run(new Date(Date.now() - 120000).toISOString()); // a job is looked at when it is a minute old
     const jobs = [];
-    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => jobs.push(promise) });
+    // At the start of these ten minutes: in the quiet hours of the night every second run is for accounts that leave (server/accounts.mjs).
+    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Math.floor(Date.now() / 600000) * 600000 }, env, { waitUntil: (promise) => jobs.push(promise) });
     await Promise.allSettled(jobs);
     return rows('SELECT f.candidate_id AS who, j.company, f.state FROM job_fits f JOIN job_finds j ON j.id = f.job_id ORDER BY f.candidate_id, j.company');
   },

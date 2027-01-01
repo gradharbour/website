@@ -188,7 +188,7 @@ function paint(app, one, box, mine) {
       open ? button('Change', 'link', () => change(text), { disabled: writes, ...about('Change') }) : null, text.was ? button('As it was', 'link', () => sheet(text.title + ', as it was', el('div', { class: 'ln-words', text: text.was })), about('As it was')) : null));
   }
   function change(text) {
-    const size = el('span', { class: 'small num' }), count = () => { size.textContent = area.value.length.toLocaleString('en-IE') + ' of ' + text.max.toLocaleString('en-IE') + ' characters'; }, area = el('textarea', { rows: text.max > 300 ? 14 : 4, maxlength: text.max, value: text.text, oninput: count });
+    const size = el('span', { class: 'small num' }), count = () => { size.textContent = area.value.length.toLocaleString('en-IE') + ' of ' + text.max.toLocaleString('en-IE') + ' characters'; }, area = el('textarea', { rows: text.max > 300 ? 14 : 4, maxlength: text.max, value: text.text, oninput: count, 'data-kind': 'linkedin', 'data-list': text.id === 'skills' ? 'lines' : null });
     const window = sheet(text.title, el('p', { class: 'small', text: 'Only what the facts say' + (text.id === 'skills' ? ', and one skill on each line' : '') + '. A computer checks it before it goes into LinkedIn.' }), field('Text', area), size,
       el('div', { class: 'acts' }, button('Save', 'main', async () => { await send('PUT', '/texts/' + encodeURIComponent(text.id), { text: area.value }, 'Saved. A computer checks it.', window); app.wake(); })));
     count();

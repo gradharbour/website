@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 import { staffReads } from '../scripts/staff-reads.mjs';
 import { plainText } from '../dist/portal-shared.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The site runs on Cloudflare's Free plan: 50 database calls per request or scheduled run (a db.batch() counts as one), and D1 refuses a
 // LIKE pattern over 50 bytes. This check opens every staff page's data with many customers and fails on the call that would fail live.
@@ -185,7 +186,7 @@ const later = (minutes) => new Date(Date.now() + minutes * 60000);
 async function tick() {
   calls = 0;
   const waits = [];
-  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: later(0).getTime() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await worker.scheduled(fiveMinutes(later(0).getTime()), env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
   assert.ok(calls <= CALLS_ALLOWED, 'the 5-minute job used ' + calls + ' database calls');
 }

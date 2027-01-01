@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { gmailFinds } from '../scripts/gmail-search.mjs';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // An employer's email moves the job by itself (employer-mail.mjs, and the mail part of applydesk-autopilot.mjs), and what is not clear waits for the person who has the
 // customer. 1 what each answer does, once; 2 what never acts by itself; 3 one press for each answer; 4 taking it back; 5 who may, and what a customer sees;
@@ -518,7 +519,7 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   const stamp = (id) => one("SELECT value FROM automation_state WHERE key = 'applydesk-mail:' || ?", id)?.value, clock = Date.now, SLOT = 300000, even = (Math.floor(clock() / SLOT / 2) + 4) * 2 * SLOT + 1000;
   const boxes = list("SELECT candidate_id AS id FROM job_mailboxes WHERE disconnected_at IS NULL AND encrypted_token <> '' ORDER BY 1").map(({ id }) => id);
   const set = (at, minutes, id) => { for (const one of id ? [id] : boxes) write("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('applydesk-mail:' || ?1, ?2, ?2)", one, new Date(at - minutes * 60000).toISOString()); };
-  const five = async (at, work = async (waits) => worker.scheduled({ cron: '*/5 * * * *' }, env, { waitUntil: (one) => waits.push(one) })) => {
+  const five = async (at, work = async (waits) => worker.scheduled(fiveMinutes(), env, { waitUntil: (one) => waits.push(one) })) => {
     const waits = [], real = globalThis.fetch;
     let asked = 0;
     globalThis.fetch = (...args) => { asked += 1; return real(...args); };

@@ -23,6 +23,8 @@ own tests/test_gradharbour_window.py
 own tests/test_gradharbour_desk.py
 own tests/test_gradharbour_minds.py
 own tests/test_gradharbour_linkedin.py
+own tests/test_gradharbour_wishes.py
+own tests/test_voice_program.py
 own tests/linkedin_seen.json
 own tests/test_form_answers.py
 own tests/test_linkedin_profile.py

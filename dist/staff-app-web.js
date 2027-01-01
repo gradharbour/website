@@ -11,12 +11,30 @@ async function api(method, path, body) {
   if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status, code: said.code });
   return said;
 }
-const operations = (place) => window.open('/staff' + (place && '#' + place), '_blank', 'noopener');
+// A browser opens a new tab only after a press. After a word (staff-app-voice.js) a button for it appears instead.
+const outside = (url) => { if (navigator.userActivation?.isActive === false) dispatchEvent(new CustomEvent('gh:outside', { detail: url })); else window.open(url, '_blank', 'noopener'); };
+const operations = (place) => outside('/staff' + (place && '#' + place));
 
 let list = [], tell = () => {};
 const readForms = () => api('GET', 'window').then(({ forms }) => { list = forms.map(({ form, ...rest }) => ({ ...rest, customer: rest.customerId, match: rest.matchId })); tell(); }, () => {}); // without its number on that computer (form)
 const forms = { list: () => list.filter((form) => form.on), read: readForms, changed: (hear) => { tell = hear; }, // read: the app hears that a form changed (staff-app.js, news)
   show: async (form) => { const known = list.find((one) => [form.form, form.id].includes(one.id)); if (!known) throw new Error('This form is not open any more.'); (await import('/staff-live-look.js')).liveLook(known, readForms); } };
+
+// What somebody says to the app ("make the summary shorter"): a computer of the team answers (server/app-wishes.mjs). It always ends with an answer: a fault is a reason too.
+// The server keeps each question open for a moment, so it is heard as soon as it is there.
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+async function wish(one) {
+  if (one.what === 'ready') return { state: 'done' }; // on a computer it starts the AI while the person still speaks. From here nobody knows yet which computer it will be
+  try {
+    const { id, ...no } = await api('POST', 'app/wish', one);
+    for (const end = Date.now() + 75000; id;) {
+      const said = await api('GET', 'app/wish/' + id).catch((error) => { if (error.status && error.status < 500 || Date.now() > end) throw error; });
+      if (said && said.state !== 'waits') return said;
+      await pause(said ? 100 : 700); // no answer at all: the connection was gone for a moment
+    }
+    return no;
+  } catch (error) { return { state: 'no', why: error.message }; }
+}
 
 // The computers of the team, from here: every one that this person may change.
 const works = (app, value) => Promise.all(app.data.computers.filter((one) => one.on).map((one) => api('PATCH', 'computers/' + encodeURIComponent(one.name), { works: value })));
@@ -32,4 +50,4 @@ try {
 } catch { /* this browser keeps nothing: the first page opens */ }
 
 readForms();
-startApp({ here: 'web', logo: '/apple-touch-icon.png', api, file: (path) => '/api/staff/' + path, open: (url) => window.open(url, '_blank', 'noopener'), operations, engine, forms, tools, install: installWindow, signIn: () => { location.href = '/login?area=app' + location.hash; } });
+startApp({ here: 'web', logo: '/apple-touch-icon.png', api, file: (path) => '/api/staff/' + path, open: outside, operations, engine, forms, tools, wish, install: installWindow, signIn: () => { location.href = '/login?area=app' + location.hash; } });

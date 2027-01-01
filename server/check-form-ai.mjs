@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The AI of a team computer answers what a form asks before a person does (server/form-ai.mjs): what it is asked and what never, that nobody is told
 // while it works, which answers count, how the form goes on, and what happens when no computer comes. The cloud browser and the computer are stand-ins;
@@ -223,7 +224,7 @@ await start('b-1');
 assert.deepEqual([order('b-1'), queue('b-1').state], [undefined, 'needs-person']);
 
 // ---------- The computer never comes back: the 5-minute check asks a person ----------
-const tick = async () => { let ticking = null; calls = 0; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil(promise) { ticking = promise; } }); await ticking; assert.ok(calls <= 50, 'the check took ' + calls + ' calls'); };
+const tick = async () => { let ticking = null; calls = 0; await worker.scheduled(fiveMinutes(), env, { waitUntil(promise) { ticking = promise; } }); await ticking; assert.ok(calls <= 50, 'the check took ' + calls + ' calls'); };
 run("UPDATE applydesk_cloud_sessions SET state = 'closed', closed_at = ?1 WHERE match_id <> 'a-5'", at);
 await start('a-5');
 await tick();

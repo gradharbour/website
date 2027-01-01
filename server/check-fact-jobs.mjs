@@ -79,6 +79,6 @@ const good = await save({ version: draft.version, text: odd.replace('Manager, Cu
 // Facts from before, confirmed as they were typed: the page shows each job as it is read, and the computers get it in the form that they read.
 add('customer_facts', { candidate_id: 'ben', confirmed_text: typed, confirmed_by: 'owner@example.com', confirmed_at: iso(-1), version: 3, updated_at: iso(-1) });
 const before = await call('/api/staff/candidates/ben/facts', { who: 'owner' }); assert.match(before.confirmed.text, /\n### Data Analyst \| Example Logistik GmbH, Berlin \| May 2021 to today\n/); assert.equal(before.jobs[0].title, 'Data Analyst');
-for (const [file, way] of [['engine-link', 'text: factJobs(row?.confirmed_text).text'], ['form-ai', 'facts: factJobs(role?.facts).text'], ['linkedin', 'facts: factJobs(facts).text']])
+for (const [file, way] of [['engine-link', 'text: factJobs(row?.confirmed_text).text'], ['app-wishes', 'facts: factJobs(row.facts).text'], ['form-ai', 'facts: factJobs(role?.facts).text'], ['linkedin', 'facts: factJobs(facts).text']])
   assert((await readFile(new URL(file + '.mjs', import.meta.url), 'utf8')).includes(way), 'every door by which the facts leave for a computer: ' + file);
 console.log('Jobs in the facts passed: 20 ways to write a job become the one form that our checks read, without a word more or less, and a job that can be read in two ways is asked.');

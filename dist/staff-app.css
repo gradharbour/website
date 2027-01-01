@@ -201,10 +201,10 @@ button { border: 0; background: none; cursor: pointer; text-align: inherit; padd
 .empty p { max-width: 44ch; margin: 4px auto 0; color: var(--soft); font-size: 14px; }
 .empty .acts { justify-content: center; margin-top: 12px; }
 .field { display: grid; gap: 5px; font-size: 14px; font-weight: 600; }
-.field input, .field textarea, .field select, select.pick { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 11px; background: var(--bg); font-weight: 400; font-size: 15px; }
+.field input, .field textarea, .field select, .ed-row textarea, select.pick { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 11px; background: var(--bg); font-weight: 400; font-size: 15px; }
 select.pick { width: auto; min-height: 34px; padding: 4px 10px; font-size: 14px; }
 textarea { resize: vertical; line-height: 1.5; }
-@media (pointer: coarse) { .field input, .field textarea, .field select { font-size: 16px; } .btn, select.pick { min-height: 40px; } select.pick { font-size: 16px; } .btn.round { width: 40px; } .btn.large { min-height: 48px; } .filter .btn { min-height: 38px; } .top .btn { min-height: 40px; } }
+@media (pointer: coarse) { .field input, .field textarea, .field select, .ed-row textarea { font-size: 16px; } .btn, select.pick { min-height: 40px; } select.pick { font-size: 16px; } .btn.round { width: 40px; } .btn.large { min-height: 48px; } .filter .btn { min-height: 38px; } .top .btn { min-height: 40px; } }
 
 /* ---------- Your turn: one at a time ---------- */
 .turn { border-radius: 14px; background: var(--fill-2); padding: 13px 14px; display: grid; gap: 10px; }
@@ -493,6 +493,7 @@ dialog.wide .pages > .paper { flex: 1; min-height: 0; }
 .cvf-said { color: var(--soft); font-size: 14px; }
 dialog.wide .words { overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px; border-left: 1px solid var(--hair); display: grid; gap: 12px; align-content: start; }
 .advert { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.read-tabs { align-items: center; justify-content: space-between; gap: 10px; padding-right: 14px; }
 .only-narrow { display: none; }
 @media (max-width: 859px) {
   dialog { margin: auto auto 0; width: 100vw; max-width: 100vw; border-radius: 20px 20px 0 0; max-height: calc(100dvh - 34px); }
@@ -578,6 +579,7 @@ blockquote { margin: 0; padding: 1px 0 1px 12px; border-left: 3px solid var(--k)
   .top .btn:has(.icon) { width: 40px; padding: 0; }
   .top .btn:has(.icon) > span { display: none; }
 }
+@media (max-width: 359px) { .top { gap: 5px; padding-inline: 10px; } .top > img { display: none; } .top .acts { gap: 5px; } .top .btn:not(.round) { padding-inline: 10px; gap: 5px; } } /* the microphone, the three dots and the large button come first */
 @media (max-height: 460px) { /* a phone held sideways */
   .top { min-height: 44px; padding-block: 3px; }
   .dock button { min-height: 38px; grid-template-columns: auto auto; align-items: center; gap: 6px; justify-content: center; padding: 3px; }
@@ -686,6 +688,62 @@ dialog.gmail-sheet:has([data-here]) { width: min(1000px, calc(100vw - 24px)); }
 }
 @media (max-width: 559px) { .auto .line:has(select) { flex-wrap: wrap; } .auto .line:has(select) > .grow { flex: 1 1 100%; } .gmail-top .field { flex: 1 1 100%; } }
 @media (pointer: coarse) { .gmail-top .field input { min-height: 40px; font-size: 16px; } }
+
+/* ---------- A CV, changed line by line ---------- */
+.ed { display: grid; gap: 6px; }
+.ed h3 { margin: 12px 0 0; font-size: 14px; color: var(--soft); }
+.ed-fixed { margin: 6px 0 0; font-weight: 600; } .ed-fixed.place { margin: 0; font-weight: 400; font-size: 14px; color: var(--soft); }
+.ed-block { display: grid; gap: 6px; } .ed-group { display: grid; grid-template-columns: minmax(90px, 150px) 1fr; gap: 10px; align-items: start; } .ed-group > b { padding-top: 9px; font-size: 14px; }
+.ed-row { display: grid; border-radius: 12px; } .ed-row.is-here textarea { border-color: var(--k); }
+.ed-row textarea { field-sizing: content; resize: none; line-height: 1.45; }
+.ed-tools { display: flex; gap: 6px; }
+dialog.tall-sheet > footer { display: flex; align-items: center; gap: 10px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--hair); background: var(--bar); }
+@media (max-width: 599px) { .ed-group { grid-template-columns: 1fr; gap: 4px; } .ed-group > b { padding: 0; } }
+
+/* ---------- Voice control ---------- */
+.btn.ear[aria-pressed=true] { background: var(--k); color: #fff; }
+.btn.ear[data-state=talks] { box-shadow: 0 0 0 4px var(--k-tint), 0 0 0 1px var(--k); }
+.voice { position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 9; display: flex; align-items: center; gap: 12px; width: min(560px, calc(100vw - 24px)); padding: 10px 10px 10px 16px; border-radius: 20px; background: var(--card); color: var(--ink); box-shadow: 0 18px 50px -16px rgb(0 0 0 / .5), 0 0 0 1px var(--hair); font-size: 15px; font-weight: 400; text-align: left; }
+.voice > .grow { display: grid; }
+.voice-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-said:empty { display: none; }
+.voice-done { font-size: 13.5px; line-height: 1.35; color: var(--soft); overflow-wrap: anywhere; }
+.voice-done.stop { color: var(--bad); } .voice-done.warn { color: var(--warn); }
+.voice[data-state=asks] .voice-done { color: var(--ink); font-weight: 600; }
+.voice-wave { flex: none; display: flex; align-items: center; justify-content: center; gap: 3px; width: 22px; height: 24px; }
+.voice-wave i { width: 4px; height: 6px; border-radius: 4px; background: var(--k); transition: height .15s; }
+.voice[data-state=talks] .voice-wave i { height: 20px; animation: voice .7s ease-in-out infinite alternate; }
+.voice[data-state=talks] .voice-wave i:nth-child(2) { animation-delay: -.35s; }
+.voice[data-state=talks] .voice-wave i:nth-child(3) { animation-delay: -.55s; }
+.voice[data-state=works] .voice-wave i { background: #34c759; height: 12px; }
+.voice[data-state=asks] .voice-wave i { background: var(--dot); height: 12px; }
+@keyframes voice { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+.voice-choices:empty { display: none; }
+.voice .btn { max-width: 100%; }
+@media (min-width: 1100px) { .voice { bottom: 22px; } }
+dialog.tall-sheet:has(> footer) .voice { bottom: calc(82px + env(safe-area-inset-bottom)); } /* above the foot of the window */
+@media (max-width: 599px) { .voice { flex-wrap: wrap; } .voice > .grow { flex-basis: calc(100% - 100px); } .voice-choices { order: 9; flex-basis: 100%; } }
+body:has(.voice:not([hidden])) .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
+/* What somebody speaks about stands free above that line: the page scrolls on by its height. */
+dialog:has(> .voice:not([hidden])) > .body { padding-bottom: 108px; scroll-padding-bottom: 108px; }
+body:has(> .voice:not([hidden])) :is(.part, .side) { scroll-padding-bottom: 150px; }
+@media (min-width: 1100px) { body:has(.voice:not([hidden])) .toast { bottom: 96px; } }
+/* What an AI changed in a text: what went, what came, and whether it stays. */
+.voice-diff { display: grid; gap: 8px; margin: 2px 0 4px; padding: 12px 14px; border-radius: 12px; background: var(--fill-2); font-size: 14px; }
+.voice-diff p { max-height: 240px; overflow: auto; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.voice-diff del { color: var(--bad); text-decoration-thickness: 1.5px; } .voice-diff ins { color: var(--good); font-weight: 600; text-decoration: none; }
+/* The numbers on the buttons. */
+.voice-tags { position: fixed; inset: 0; z-index: 8; pointer-events: none; }
+.voice-tags i { position: absolute; left: var(--x); top: var(--y); min-width: 19px; padding: 1px 5px; border-radius: 7px; background: #1c1c1e; color: #fff; font: 700 12px/16px -apple-system, "Segoe UI", system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 1px rgb(255 255 255 / .5), 0 3px 8px -2px rgb(0 0 0 / .5); }
+.voice-hit { outline: 3px solid var(--k); outline-offset: 2px; }
+/* The window that explains it. */
+.voice-help { display: grid; gap: 12px; }
+.voice-says { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; }
+.voice-says h3 { margin-bottom: 4px; }
+.voice-says li { padding: 2px 0; font-size: 14px; color: var(--soft); }
+.voice-set { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.voice-set .say { display: flex; align-items: center; gap: 10px; min-height: 38px; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .voice[data-state=talks] .voice-wave i { animation: none; } }
 
 /* ---------- "Install" on the website (staff-app-install.js) ---------- */
 .install { display: grid; gap: 12px; }

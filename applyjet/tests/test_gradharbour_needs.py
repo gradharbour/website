@@ -460,6 +460,28 @@ class Panels(Home):
         needs.agrees(self.home, "chatgpt")
         self.assertEqual(self.now()["stops"], "", "one that writes is enough")
 
+    def test_nothing_older_comes_back(self):
+        """To ask who is logged in takes seconds. What came meanwhile is in the answer, and an older answer that reaches the window late is put right a moment later"""
+        needs.wants(self.home, "claude")
+        pc.write(self.home / "get.json", json.dumps({"what": "claude", "step": "loads", "done": 329, "size": 349, "at": time.time()}))
+
+        def slow(*_):                                            # while that is asked, the program that gets Claude is done and ends
+            pc.drop(self.home / "get.json")
+            needs.change(self.home, lambda kept: kept.update(gets=[]))
+            return {"claude": "out", "chatgpt": "missing"}
+        self.set(minds, "signed", slow)
+        state = self.panel.do({"what": "look"})
+        self.assertEqual((state["claude"]["is"], state["stops"]), ("out", "LibreOffice is missing and " + pc.WHY["claude"]["out"]), "not what stood there when it began to ask")
+        self.panel.tells()
+        self.heard.clear()
+        old = {**state, "claude": {"is": "comes", "step": "loads", "done": 329, "size": 349}}
+        with unittest.mock.patch.object(self.panel, "state", lambda: old):
+            self.assertEqual(self.panel.do({"what": "look"}), old)
+        self.panel.tells()
+        self.assertEqual([one["computer"]["claude"]["is"] for one in self.heard], ["out"], "the window hears again how it is")
+        self.panel.tells()
+        self.assertEqual(len(self.heard), 1, "once")
+
     def test_log_in(self):
         """Log in starts the maker's own program and asks it whether somebody is there. After it comes the question about learning, then the test, each by itself"""
         plan = self.home / "claude.json"

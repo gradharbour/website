@@ -214,7 +214,10 @@ async function listen() {
 }
 await load();
 app = await startApp({ here: 'computer', logo: '/logo.png', mark: now.practice ? chip('Practice', 'work') : null, api, file: (path) => (now.practice ? made.file(path) : '/as?path=' + encodeURIComponent(path)), open: (url, customer) => (customer ? byHand(customer, { url }) : ask('open', { url })),
-  operations: async (place) => { await ask('operations', { place }); toast('It is open in your browser.'); }, engine, forms, tools, notes, mail, person: (_, one) => (now.people.some((person) => person.id === one.id) ? [button('Browser', 'soft', () => browser(one), { sign: 'browser', 'aria-label': 'The browser of ' + one.name })] : []) }, (it) => { app = it; });
+  operations: async (place) => { await ask('operations', { place }); toast('It is open in your browser.'); }, engine, forms, tools, notes, mail,
+  // What somebody says to the app (wishes.py). It always has an answer: a fault is a reason too.
+  whole: (one) => ask('whole', one), // "computer, open Word" (whole.py): not for all of GradHarbour, only for the computer somebody sits at
+  wish: (one) => ask('wish', one).catch((error) => ({ state: 'no', why: error.status ? error.message : 'The program behind this window has ended. Open ApplyJet again.' })), person: (_, one) => (now.people.some((person) => person.id === one.id) ? [button('Browser', 'soft', () => browser(one), { sign: 'browser', 'aria-label': 'The browser of ' + one.name })] : []) }, (it) => { app = it; });
 document.querySelector('.halls').before(view.node);
 // The names of the pages in the bar lead away from a form, also to the page that stands behind it: then the address stays the same, and nothing else would tell the form.
 document.querySelector('.views').addEventListener('click', (event) => { if (event.target.closest('button')) view.close(); });

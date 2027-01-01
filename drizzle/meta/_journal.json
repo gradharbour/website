@@ -540,6 +540,20 @@
       "when": 1802793600000,
       "tag": "0079_customer_vaults",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1802880000000,
+      "tag": "0080_wishes",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1802966400000,
+      "tag": "0081_missed_answers",
+      "breakpoints": true
     }
   ]
 }

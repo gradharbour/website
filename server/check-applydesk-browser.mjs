@@ -102,6 +102,12 @@ const pages = {
   '/closed-list': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
     <div><span>*</span><span id="q">Which of our shops is next to you?</span><div><label><input role="combobox" aria-haspopup="listbox" aria-labelledby="q" placeholder="Select an option…" readonly></label>
     <input name="shop" required aria-hidden="true" tabindex="-1" style="position:absolute;opacity:0;width:1px;height:1px"></div></div><button type="submit">Submit application</button></form>`,
+  // A list that asks its own server while somebody types, as the towns of Greenhouse: what it does not know, it does not show.
+  '/towns': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
+    <label for="town">Location (City) *</label><div id="box"><span id="chosen"></span><input id="town" role="combobox" aria-autocomplete="list" aria-required="true"></div><button type="submit">Submit application</button></form>
+    <script>const town = document.getElementById('town'), box = document.getElementById('box'); let list = null; const shut = () => { list?.remove(); list = null; };
+    town.addEventListener('input', () => setTimeout(() => { shut(); const said = town.value.toLowerCase(), found = said ? ['Cork, Ireland', 'Dublin, Ireland'].filter((one) => one.toLowerCase().startsWith(said)) : []; list = Object.assign(document.createElement('div'), { id: 'list' }); list.setAttribute('role', 'listbox'); town.setAttribute('aria-controls', 'list');
+      for (const one of found) { const row = Object.assign(document.createElement('div'), { textContent: one }); row.setAttribute('role', 'option'); row.onclick = () => { document.getElementById('chosen').className = 'select__single-value'; document.getElementById('chosen').textContent = one; town.value = ''; shut(); }; list.append(row); } box.append(list); }, 120)); town.addEventListener('blur', shut);</script>`,
   '/accept-outside': `<!doctype html><title>Apply</title><button type="button" onclick="window.__c='bad'">Accept</button>
     <form onsubmit="return false"><label>Email <input name="email" required></label><label>Phone <input name="phone" required></label>
     <button type="button" onclick="window.__c='bad'">Accept</button><button type="submit">Submit application</button></form>`,
@@ -270,6 +276,16 @@ try {
   const closed = await local.open({ url: origin + '/closed-list' }), left = await local.fill(closed.sessionId, input);
   assert.equal((await local.look(closed.sessionId)).atReview, false, 'a needed list without an answer: never "filled in"');
   assert.deepEqual([...left.byHand, ...left.unanswered.map((one) => one.question)], ['Which of our shops is next to you?'], 'and a person hears of it');
+  // What somebody answered and the list does not show is asked again, with the words that it does not know: nobody writes the same a second time.
+  const town = await local.open({ url: origin + '/towns' }), where = async (own) => (await local.fill(town.sessionId, { ...input, given: { own: new Map(own) } }));
+  const [first] = (await where([])).unanswered;
+  assert.deepEqual([first.question, first.kind, first.missed], ['Location (City)', 'text', undefined], 'nobody said anything yet');
+  const [again] = (await where([[first.key, 'Pune']])).unanswered;
+  assert.deepEqual([again.key, again.kind, again.missed], [first.key, 'text', 'Pune'], 'the list has no such town');
+  const [some] = (await where([[first.key, 'Dublin']])).unanswered;
+  assert.deepEqual([some.kind, some.options], ['choice', ['Dublin, Ireland']], 'what the list shows for these words is offered, and nothing is taken that only looks like it');
+  const went = await where([[first.key, 'Dublin, Ireland']]);
+  assert.deepEqual([went.unanswered, went.typed.find((one) => one.key === first.key)?.value], [[], 'Dublin, Ireland']);
   const outside = await local.open({ url: origin + '/accept-outside' });
   await local.look(outside.sessionId);
   await local.fill(outside.sessionId, input);

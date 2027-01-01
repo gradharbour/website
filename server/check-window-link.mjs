@@ -222,6 +222,18 @@ await call('/api/staff/apply-queue/questions', post({ answers: asked.map(({ id, 
 const back = (await tell([])).answers;
 assert.deepEqual(back[0].answers.toSorted((a, b) => (a.key < b.key ? -1 : 1)), [{ key: 'w:car', answer: 'No', keep: true }, { key: 'w:why', answer: 'I like it.', keep: false }]);
 assert.equal((await tell(real({ state: 'ask', asks: ASKS }))).answers.length, 1, 'told a second time after a lost answer: what somebody said stays');
+// The list of the page does not show what was typed into it: the question says so wherever it is read, so nobody writes the same again.
+const TOWN = { key: 'city', question: 'Location (City)', kind: 'text', options: [], keep: true }, asksFor = async () => (await call('/api/staff/apply-queue/questions')).customers[0].questions.map(({ key, missed }) => [key, missed]);
+await tell(real({ state: 'ask', asks: [{ ...TOWN, missed: 'Pune' }] }));
+assert.deepEqual(await asksFor(), [['city', 'Pune']]);
+await tell(real({ state: 'ask', asks: [{ ...TOWN, missed: 'x'.repeat(90) }] }));
+assert.equal((await asksFor())[0][1].length, 80, 'so much is typed to search for it, and no more');
+await tell(real({ state: 'ask', asks: [TOWN] }));
+assert.deepEqual(await asksFor(), [['city', undefined]], 'and it goes with the next time it is asked');
+await tell([form({ state: 'ask', note: 'One question for you', asks: [{ ...TOWN, missed: 'Pune' }] })]);
+assert.equal((await forms()).forms.find((item) => item.id === eva).asks[0].missed, 'Pune', 'for practice as well');
+await tell(real({ state: 'ask', asks: ASKS }));
+await call('/api/staff/apply-queue/questions', post({ answers: (await call('/api/staff/apply-queue/questions')).customers[0].questions.map(({ id, kind, keep }) => ({ id, answer: kind === 'choice' ? 'No' : 'I like it.', ...(keep ? { keep: true } : {}) })) }));
 await agent('/roles/a-2/open', {});
 assert.deepEqual((await agent('/roles/a-2/open', {})).given.kept, [['w:car', 'No']], 'the next form of this customer does not ask it again');
 // It was on its way already when that was answered, and asks all the same: it gets the answer at once, and nobody is asked a second time.

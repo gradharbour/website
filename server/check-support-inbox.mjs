@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Mail sent to support@gradharbour.com (server/support-inbox.mjs): customer threads, public enquiries, the spam and loop
 // guards and deletion. Synthetic people only; no real addresses.
@@ -355,7 +356,7 @@ await send(mail({ id: '<nofrom@example.com>', raw: 'Subject: nothing\r\n\r\nbody
   assert.deepEqual(queued().filter((item) => !item.sent_at).map((item) => JSON.parse(item.payload_json).reply), ['Dear Aoife, second try.'], 'only the newest answer waits');
   refuse = false;
   sql.prepare("UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL AND substr(id, 1, 14) = 'support-reply-'").run(new Date(Date.now() - 1000).toISOString());
-  const cron = async () => { const jobs = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (job) => jobs.push(job) }); await Promise.all(jobs); };
+  const cron = async () => { const jobs = []; await worker.scheduled(fiveMinutes(), mailEnv, { waitUntil: (job) => jobs.push(job) }); await Promise.all(jobs); };
   await cron();
   await cron();
   const second = outbox.filter((message) => message.text.includes('second try'));

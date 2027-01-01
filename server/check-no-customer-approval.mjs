@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // The team takes every decision (Deepak, 23 Dec 2026: "dont keep this login code", "remove approval from customer for applying
 // job or approval for resume all decisions are taken from our team", "no approval taken from customer").
@@ -163,7 +164,7 @@ const waited30 = ['code', 'captcha'].map((reason) => role('waiting-customer', re
 const waited80 = ['code', 'captcha'].map((reason) => role('waiting-customer', reason, { hours: 80, takenBy: null }));
 sql.prepare("DELETE FROM automation_state WHERE key LIKE 'applydesk-remind%'").run();
 const jobs = [];
-await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil(job) { jobs.push(job); } });
+await worker.scheduled(fiveMinutes(), env, { waitUntil(job) { jobs.push(job); } });
 await Promise.all(jobs);
 assert.deepEqual(toCustomer(), [], 'no reminder asks the customer for a code or a CAPTCHA');
 for (const id of waited30) assert.equal(queue(id).state, 'waiting-customer');

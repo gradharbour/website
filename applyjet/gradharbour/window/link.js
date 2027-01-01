@@ -7,7 +7,7 @@ const UNDER_WAY = ['work', 'ask', 'you', 'ready'], MOST = 60, STILL = 3 * 360000
 export function link(desk, { names, practice, changed }) {
   const told = new Map(), answers = [];
   let last = 0, late = 0, going = false, moved = 0, before = '', state = { on: null, why: '' };
-  const question = ({ key, question: text, kind, options, keep, answer }) => ({ key, question: text, kind, options: options || [], keep: Boolean(keep), ...(answer === undefined ? {} : { answer }) });
+  const question = ({ key, question: text, kind, options, keep, missed, answer }) => ({ key, question: text, kind, options: options || [], keep: Boolean(keep), ...(missed ? { missed } : {}), ...(answer === undefined ? {} : { answer }) });
   // While the program fills a form in, its small steps are nobody's news.
   const report = (job) => ({ form: practice() ? job.id.replace('/', ':') : job.role, person: names(job.person), company: job.company, role: job.title, state: job.state, reason: job.reason || null,
     note: ['work', 'queue'].includes(job.state) ? '' : job.note, asks: job.asks.map(question) });

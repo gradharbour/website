@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // ApplyJet autopilot switch (spec 2026-12-13): per customer Start / Pause, a daily cap, and a plain state that says why
 // it cannot start. Operations only (permission 'ops'). Synthetic people only.
@@ -1341,7 +1342,7 @@ assert.equal(waiting('c-busy').length, 13);
 // The 5-minute tick runs it inside its call budget, and logs when it has no room.
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
 const waits = [];
-await worker.scheduled({ cron: '*/5 * * * *' }, env, { waitUntil: (promise) => waits.push(promise) });
+await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => waits.push(promise) });
 await Promise.all(waits);
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:%'").get().n > 0, 'the automation tick runs the mail tick');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:%'").get().n < 25, true, 'the tick stops at its call budget, not at 25 mailboxes');

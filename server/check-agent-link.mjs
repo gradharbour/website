@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import worker from '../dist/server/index.js';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 // Agent link and activity log (docs/AGENT-LINK.md): agent keys are owner-made and stored hashed; every agent call names
 // one person by id AND email; one agent per person per step; record keys make syncs safe to repeat; jobs are compared
@@ -1279,7 +1280,7 @@ console.log('Passed autopilot agent link: roster fields and parallel, base CV re
   const waiting = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE status = 'queued'").get().n;
   for (let turn = 0; turn < 20 && (turn === 0 || waiting()); turn += 1) {
     const jobs = [];
-    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => jobs.push(promise) });
+    await worker.scheduled(fiveMinutes(), env, { waitUntil: (promise) => jobs.push(promise) });
     await Promise.all(jobs);
   }
   assert.equal(waiting(), 0);

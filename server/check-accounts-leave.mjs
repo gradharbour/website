@@ -2,7 +2,9 @@
 // A deleted one has a day, 28 days later, and until then it stays when somebody wants that. A customer's request still waits for an owner.
 // On a made-up site with a clock that this check sets. Nobody in it is real.
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import { inside, makeWorld, worker } from '../scripts/data-world.mjs';
+import { fiveMinutes } from '../scripts/five-minutes.mjs';
 
 const RealDate = Date, DAY = 86400000;
 let clock = RealDate.UTC(2026, 11, 30, 10);
@@ -37,6 +39,21 @@ async function run(hour, minute, cron = '*/5 * * * *') {
   return site.count.calls;
 }
 const later = (days) => { clock += days * DAY; };
+
+// ---------- The other checks ask for the five-minute job's own work at any time of the day ----------
+{
+  for (let minute = 0; minute < 1440; minute += 1) {
+    const { cron, scheduledTime } = fiveMinutes(RealDate.UTC(2027, 0, 1, 0, minute, 30)), at = new RealDate(scheduledTime);
+    assert.ok(cron === '*/5 * * * *' && at.getUTCMinutes() % 10 < 5, at.toISOString() + ' can be a turn of the accounts that leave');
+  }
+  // Nobody writes the clock as it stands into that job again: such a check fails from 04:05 to 04:09 UTC, and only then.
+  const own = new Set(['server/check-accounts-leave.mjs', 'scripts/five-minutes.mjs']), seen = [];
+  for (const folder of ['server/', 'scripts/', 'applyjet/tests/gradharbour/']) for (const name of readdirSync(folder)) {
+    if (!name.endsWith('.mjs') || own.has(folder + name) || (folder === 'server/' && !name.startsWith('check-'))) continue;
+    if (/cron: '\*\/5 \* \* \* \*'(?: \}|, scheduledTime: Date\.now\(\))/.test(readFileSync(folder + name, 'utf8'))) seen.push(folder + name);
+  }
+  assert.deepEqual(seen, [], 'these take fiveMinutes() of scripts/five-minutes.mjs');
+}
 const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'), warned = (id) => mailsTo(id).filter(({ subject }) => /^We will delete/.test(subject));
 
 // ---------- They delete their own account ----------

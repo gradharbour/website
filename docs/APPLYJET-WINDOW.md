@@ -274,6 +274,8 @@ where the ApplyJet window is closed. We build nothing for it.
 | `applyjet/gradharbour/window/practice.js` | What GradHarbour would answer, for the made-up customers of Practice |
 | `applyjet/gradharbour/screen.py` | Where the windows stand, and how much memory is free |
 | `applyjet/gradharbour/minds.py`, `window/mind.js` | The AIs, their test, the keys, the choice |
+| `applyjet/gradharbour/wishes.py`, `wish_texts.py` | What somebody says to the app, and the checks of a new text ([APPLYJET-APP.md](APPLYJET-APP.md#wishes)) |
+| `applyjet/gradharbour/whole.py` | "Computer, open Word": the bridge to the voice program for all windows of this computer ([VOICE.md](VOICE.md#the-whole-computer)) |
 | `server/window-link.mjs` | The server's half of the link. Tables `window_forms`, `window_looks`. `GET /api/agent/window/writing?person=` gives the card CV and prompts, read only and without drafts |
 | `server/push.mjs`, `dist/staff-worker.js` | Alerts on phones, tablets and computers. Table `push_devices` |
 | `server/telegram.mjs` | Alerts on Telegram and by email, and what each person hears of. Table `staff_alerts` |
@@ -293,7 +295,8 @@ Checks, each of them with made-up people and without the internet:
 | `node server/check-your-alerts.mjs` | The window **Your alerts**: every button pressed, on a laptop and a phone, for an owner and an admin, and the words it says |
 | `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 16 forms, every box and file compared, Submit by a person, what is stored, a missing CV, somebody else's address, papers of somebody else, one switched off, a pause and an approval from elsewhere, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
-| `python applyjet/tests/test_gradharbour_desk.py` and `test_gradharbour_minds.py` | The program behind the window, and the AIs |
+| `node server/check-window-voice.mjs` | Voice in the packed program: orders for the whole computer, a wish for a text, the same address at every start |
+| `python applyjet/tests/test_gradharbour_desk.py`, `test_gradharbour_minds.py`, `test_gradharbour_wishes.py` and `test_voice_program.py` | The program behind the window, the AIs, what somebody says to the app, and the bridge to the voice program of the whole computer |
 
 Pictures of all sizes: `PICTURES=<folder>` before the first two; the third keeps two of its cards.
 

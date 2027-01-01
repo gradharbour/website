@@ -1229,6 +1229,7 @@
         "kind": { "about": "How it is answered.", "values": { "choice": "Choose one.", "choices": "Choose one or more.", "tick": "One box to tick or leave.", "consent": "A consent. It can only be given.", "text": "A short text.", "long": "A long text.", "number": "A number.", "date": "A day.", "live": "Not used: no code writes it." } },
         "options_json": { "about": "What can be chosen.", "json": "A list of the answers the form offers." },
         "keep": { "about": "Is the answer used for later forms of this customer? While it is open: may it be?", "values": { "0": "No, only for this role.", "1": "Yes." } },
+        "missed": "What was typed into the list of the page and is not in it, such as a town. Empty: nothing was.",
         "asked_at": "When the form asked it.",
         "answer": "The answer. Several choices stand on lines of their own. Empty: still open.",
         "answered_by": "The teammate who answered. AI: the AI found it in the confirmed facts.",
@@ -2214,6 +2215,24 @@
         "offer": "The address of their browser.",
         "answer": "The address of the computer.",
         "refused": "Why the computer said no."
+      }
+    },
+    "app_wishes": {
+      "group": "applyjet",
+      "about": "What somebody says to the ApplyJet app on the website and no button understands. A computer of the team takes it, and the AI there answers.",
+      "row": "one wish on its way there and back",
+      "personal": "yes",
+      "kept": "Until the answer was read, a minute as a rule. What nobody came back for goes with the next wish, or in the next night.",
+      "columns": {
+        "id": "A random number, so nobody can guess it.",
+        "candidate_id": { "about": "The customer whose text it is. Empty: a sentence about the app, which may name several.", "link": "candidates.id" },
+        "asked_by": "The teammate who said it. Nobody else gets the answer.",
+        "asked_at": "When. A minute later nobody waits for it any more.",
+        "ask_json": { "about": "What was said.", "json": "what (text or do) and wish. text: customer, kind, name, text, most, matchId. do: world, what the app shows and can do. Empty again as soon as there is an answer." },
+        "taken_by": { "about": "The computer that has it. Empty: it waits for one.", "link": "agent_keys.name" },
+        "taken_at": "Since when.",
+        "tried_json": { "about": "The computers that could not do it.", "json": "A list of names. It does not go to them again." },
+        "answer_json": { "about": "What came back.", "json": "state done with text and doubts, or with acts and say, and by, the AI. State no with why." }
       }
     },
     "writer_rules": {

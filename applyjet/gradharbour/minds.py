@@ -168,12 +168,12 @@ def state(kind, command):
     return "on" if on else "out"
 
 
-def signed(claude=None):
+def signed(claude=None, old=0):
     """Who can work on this computer: {"claude": "on", "chatgpt": "out"} (state). It costs nothing, is kept for a minute and never raises. SEEN.clear(): ask
-    again now. claude: the command, for a test."""
+    again now. claude: the command, for a test. old: more than a minute is fine too, for somebody who waits (wishes.py)."""
     commands = {"claude": claude or pc.find_claude(), "chatgpt": find_codex()}
     kept = SEEN.get(str(commands))
-    if not kept or time.monotonic() - kept[0] >= KEPT:
+    if not kept or time.monotonic() - kept[0] >= max(KEPT, old):
         with concurrent.futures.ThreadPoolExecutor() as both:
             said = dict(zip(commands, both.map(state, commands, commands.values())))
         SEEN[str(commands)] = kept = (time.monotonic(), said)
@@ -185,23 +185,36 @@ class ChatGPT(pc.Talk):
     said before. Its words are the last message; an answer that came with a tool is not used."""
     who, name = "chatgpt", "ChatGPT"
 
-    def __init__(self, folder, stop=lambda: None, answer=None):
-        self.folder, self.stop, self.most, self.said = folder, stop, answer or pc.ANSWER, []
+    def __init__(self, folder, stop=lambda: None, answer=None, rules="PC"):
+        self.folder, self.stop, self.most, self.said, self.rules = folder, stop, answer or pc.ANSWER, [], pc.CODE / f"gradharbour/rules/{rules}.md"
+        self.child = None                                        # it is started already, for the next question (warm)
         folder.mkdir(parents=True, exist_ok=True)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        self.said = []
+        self.said, child, self.child = [], self.child, None
+        if child:
+            pc.kill(child)
+
+    def start(self):
+        command = find_codex() or ["codex"]
+        return subprocess.Popen(
+            [*command, "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--strict-config", "-s", "read-only", "--json",
+             *(x for one in OFF for x in ("--disable", one)), *(x for one in (*SET, f"model_instructions_file={self.rules}") for x in ("-c", one)), "-"],
+            cwd=self.folder, env=surroundings(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **(pc.QUIET or {"start_new_session": True}))
+
+    def warm(self):
+        """Codex starts now and waits for the next question. That is most of a second, which matters when somebody waits (wishes.py)."""
+        if not self.child or self.child.poll() is not None:
+            self.child = self.start()
 
     def run(self, text):
         """(exit code, what it said, what went wrong). The text goes in through a pipe: what stands in a command every program on this computer can read."""
-        command = find_codex() or ["codex"]
-        child = subprocess.Popen(
-            [*command, "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--strict-config", "-s", "read-only", "--json",
-             *(x for one in OFF for x in ("--disable", one)), *(x for one in (*SET, f"model_instructions_file={pc.CODE / 'gradharbour/rules/PC.md'}") for x in ("-c", one)), "-"],
-            cwd=self.folder, env=surroundings(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **(pc.QUIET or {"start_new_session": True}))
+        child, self.child = self.child, None
+        if not child or child.poll() is not None:
+            child = self.start()
         out, end = [], time.monotonic() + self.most
         asked = threading.Thread(target=lambda: out.extend(child.communicate(text.encode("utf-8", "replace"))), daemon=True)
         asked.start()

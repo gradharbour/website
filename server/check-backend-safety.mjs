@@ -559,6 +559,8 @@ order('ended long ago', 'done', daysAgo(91)); order('ended lately', 'done', days
 const toolRun = (id, state, beat, finished) => ins('engine_runs', { id, candidate_id: kept, agent: 'desk', state, started_at: daysAgo(120), beat_at: beat, finished_at: finished });
 toolRun('tool-old-done', 'done', daysAgo(120), daysAgo(91)); toolRun('tool-new-done', 'done', daysAgo(120), daysAgo(89));
 toolRun('tool-old-stuck', 'stopped', daysAgo(91), null); toolRun('tool-new-working', 'working', daysAgo(1), null);
+// What somebody said to the app on the website, and never came back for: this night takes all of it, except one that somebody may still wait for.
+for (const [id, minutes] of [['wish-old', 60], ['wish-new', 1]]) ins('app_wishes', { id: id.padEnd(36, '0'), candidate_id: kept, asked_by: 'owner@example.com', asked_at: new Date(nightly - minutes * 60000).toISOString(), ask_json: '{}', answer_json: '{"state":"done","text":"Old words"}' });
 ins('applydesk_runs', { id: 'tool-report', candidate_id: kept, agent: 'desk', started_at: daysAgo(120), finished_at: daysAgo(120), run_id: 'tool-old-done' });
 ins('engine_settings', { candidate_id: kept, updated_by: 'owner@example.com', updated_at: daysAgo(400) });
 
@@ -581,17 +583,18 @@ assert.equal(count('SELECT COUNT(*) AS n FROM hiring_contact_optouts WHERE email
 assert.deepEqual(ids('ops_runs', "id = 'run-old'"), []);
 assert.deepEqual(rows('SELECT note FROM engine_orders').map((row) => row.note), ['ended lately']);
 assert.deepEqual(ids('engine_runs'), ['tool-new-done', 'tool-new-working']);
+assert.deepEqual(ids('app_wishes').map((id) => id.slice(0, 8)), ['wish-new'], 'a wish that nobody came back for goes in the night, with the texts in it');
 assert.deepEqual([ids('applydesk_runs', "id = 'tool-report'").length, count('SELECT COUNT(*) AS n FROM engine_settings WHERE candidate_id = ?', kept)], [1, 1]);
 const retentionRun = rows("SELECT status, detail FROM ops_runs WHERE job = 'retention' ORDER BY started_at DESC LIMIT 1")[0];
 assert.equal(retentionRun.status, 'ok');
 assert.equal(JSON.parse(retentionRun.detail).whatsappMessages, 2);
 assert.equal(JSON.parse(retentionRun.detail).hiringContacts, 1);
-assert.deepEqual([JSON.parse(retentionRun.detail).toolOrders, JSON.parse(retentionRun.detail).toolRuns, JSON.parse(retentionRun.detail).logins], [2, 2, 1]);
+assert.deepEqual([JSON.parse(retentionRun.detail).toolOrders, JSON.parse(retentionRun.detail).toolRuns, JSON.parse(retentionRun.detail).logins, JSON.parse(retentionRun.detail).wishes], [2, 2, 1, 1]);
 // The limits are written in one place and in docs/OPERATIONS.md.
 const operations = await readFile(new URL('../docs/OPERATIONS.md', import.meta.url), 'utf8');
 for (const line of ['WhatsApp messages: 90 days', 'Activity log: 12 months', 'Contacts imports: 12 months', 'Confirmation screenshots: 12 months',
   'Mail to support@ that was refused or a duplicate: 30 days', 'Job-site logins of a customer with no paid service: 30 days',
-  'Hiring contacts at employers: 24 months', 'What the team asked the tool that finds roles, and its runs: 90 days after they ended']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
+  'Hiring contacts at employers: 24 months', 'What somebody said to the ApplyJet app on the website: one day at most', 'What the team asked the tool that finds roles, and its runs: 90 days after they ended']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
 console.log('PASS 84: retention limits');
 
 // ---------- Item 85: deletion requests get a staff task at day 21 and an alert at day 28 ----------

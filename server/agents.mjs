@@ -1070,6 +1070,8 @@ async function agentRoute(request, env, url) {
   if (personResponse) return personResponse;
   const linkResponse = engineLinkRoute(request, env, url, agent);
   if (linkResponse) return linkResponse;
+  const wishResponse = await wishAgentRoute(request, env, url, agent); // what somebody said to the app, for the AI on this computer (app-wishes.mjs)
+  if (wishResponse) return wishResponse;
   const linkedinResponse = await linkedinAgentRoute(request, env, url, agent); // texts for a LinkedIn profile, notes for people there (linkedin.mjs)
   if (linkedinResponse) return linkedinResponse;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env, agent);

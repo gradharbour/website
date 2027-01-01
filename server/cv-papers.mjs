@@ -93,8 +93,9 @@ function cvLines(source) {
   });
   return out;
 }
-// The text with the changed lines. An empty line is left out. No line is added, and none becomes another kind of line.
-function cvChanged(source, changes) {
+// The text with the changed lines. An empty line is left out. added: new lines, each behind a line of the CV and with the sign that stands before that one. No line becomes another kind of line.
+const CV_LINES_NEW = 20;
+function cvChanged(source, changes, added = []) {
   const lines = new Map(cvLines(source).filter((line) => line.kind === 'words').map((line) => [line.n, line])), text = source.split('\n'), kept = [];
   if (!Array.isArray(changes) || changes.length > lines.size) fail(422, 'Send the changed lines of this CV.');
   for (const change of changes) {
@@ -107,8 +108,19 @@ function cvChanged(source, changes) {
     text[line.n] = now ? line.start + now : null;
     kept.push({ n: line.n, text: now });
   }
-  if (!kept.length) fail(422, 'Nothing was changed.');
-  return { text: text.filter((line) => line !== null).join('\n'), lines: kept };
+  if (!Array.isArray(added) || added.length > CV_LINES_NEW) fail(422, 'Add up to ' + CV_LINES_NEW + ' lines at once.');
+  const extra = [];
+  for (const one of added) {
+    const line = lines.get(one?.after);
+    if (!line || typeof one.text !== 'string') fail(422, 'A new line stands behind a line of this CV.');
+    const now = cvBare(engineLine(one.text, CV_LINE_MAX + 1));
+    if (now.length > CV_LINE_MAX) fail(422, 'Use up to ' + CV_LINE_MAX + ' characters in a line.');
+    if (now.includes('|')) fail(422, 'Leave out the sign | in "' + now.slice(0, 60) + '".');
+    if (now) extra.push({ after: line.n, text: now, line: (/^\s*[-*•]\s+/.exec(line.start)?.[0] || '') + now });
+  }
+  if (!kept.length && !extra.length) fail(422, 'Nothing was changed.');
+  const all = text.flatMap((line, n) => [line, ...extra.filter(({ after }) => after === n).map((one) => one.line)]);
+  return { text: all.filter((line) => line !== null).join('\n'), lines: kept, added: extra.map(({ after, text: words }) => ({ after, text: words })) };
 }
 const CV_WORDS_OF = `SELECT v.candidate_id AS candidateId, v.match_id AS matchId, p.source_text AS source, m.review_cv_id AS newest FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
   LEFT JOIN cv_papers p ON p.version_id = v.id WHERE v.id = ?1`;
@@ -127,7 +139,7 @@ async function cvWords(env, id) {
   const [row, failed] = await Promise.all([one(CV_WORDS_OF + ' AND ' + CV_PANEL_KEPT, id), one(CV_NOT_KEPT, id, now())]);
   if (!row) fail(404, 'This CV was not found.');
   if (!row.source) fail(409, CV_NO_WORDS);
-  return json({ lines: cvLines(row.source).map(({ start, ...line }) => line), tried: jsonOr(failed?.ask, {}).lines || [], most: CV_LINE_MAX });
+  return json({ lines: cvLines(row.source).map(({ start, ...line }) => (/^\s*[-*•]\s/.test(start) ? { ...line, bullet: true } : line)), tried: jsonOr(failed?.ask, {}).lines || [], triedNew: jsonOr(failed?.ask, {}).added || [], most: CV_LINE_MAX });
 }
 
 async function cvEdit(request, env, user, id) {
@@ -136,7 +148,7 @@ async function cvEdit(request, env, user, id) {
   if (!row) fail(404, 'This CV was not found.');
   if (row.newest !== id) fail(409, 'There is a newer version of this CV. Open it and change that one.');
   if (!row.source) fail(409, CV_NO_WORDS);
-  const { text, lines } = cvChanged(row.source, data.lines), paper = { cvId: id, text, lines };
+  const { text, lines, added } = cvChanged(row.source, data.lines ?? [], data.added), paper = { cvId: id, text, lines, ...(added.length ? { added } : {}) };
   if (JSON.stringify(paper).length > 60000) fail(422, 'These are too many words for one CV.');
   return engineOrder(null, env, user, { kind: 'edit', customers: [row.candidateId], matchId: row.matchId, takeBack: data.takeBack }, paper);
 }

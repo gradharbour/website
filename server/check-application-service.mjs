@@ -826,6 +826,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('cv_papers',{version_id:tailored,candidate_id:c,letter_docx_name:name+'.docx',source_text:name,gains_json:'[{"what":"Kubernetes","points":4}]'});
     put('interview_pages',{match_id:m,candidate_id:c,page_json:JSON.stringify({questions:'Draft: why '+name}),written_at:at});
     put('engine_runs',{id:'run-'+tag+'-0001',candidate_id:c,note:name});
+    put('app_wishes',{id:crypto.randomUUID(),candidate_id:c,asked_by:'owner@example.com',ask_json:JSON.stringify({what:'text',text:'I am '+name}),answer_json:JSON.stringify({state:'done',text:'I, '+name})});
     put('job_fits',{candidate_id:c,job_id:finds,score:81,why_json:'["Title fits"]',state:'added',match_id:m,batch_id:'batch-'+tag,changed_by:'owner@example.com'});
     put('customer_facts',{candidate_id:c,draft_text:'Draft: '+name,confirmed_text:name+' led a team of five.',confirmed_at:at});
     const work='work-'+tag;
@@ -884,6 +885,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   // An order and the notes for the writer of another customer may name this one: the text stays, without the person.
   put('engine_orders',{candidate_id:kept.id,kind:'letter',note:'As for Zenobia Quillfeather, person.91c7e2@example.com',message:'Like Zenobia Quillfeather'});
   put('staff_notices',{email:'',kind:'news',ref_kind:'',title:'Call Zenobia Quillfeather',body:'person.91c7e2@example.com waits'});
+  // A sentence that somebody said to the app about several customers has no customer of its own, and names this one.
+  put('app_wishes',{id:crypto.randomUUID(),ask_json:JSON.stringify({what:'do',wish:'Ten for Zenobia Quillfeather',world:{customers:[{id:gone.id,name:gone.name}]}})});
   sql.prepare("UPDATE engine_settings SET settings_json=json_set(settings_json,'$.\"gh.note\"','Not like Zenobia Quillfeather: \"short\"') WHERE candidate_id=?").run(kept.id);
   // Both have their real forms filled in in the ApplyJet window: the list keeps the other one.
   sql.prepare("INSERT OR REPLACE INTO crm_settings (key,value,updated_by,updated_at) VALUES ('applydesk',?,'owner@example.com',?)").run(JSON.stringify({parallel:4,windowFor:[gone.id,kept.id],gptFor:[gone.id]}),at);
