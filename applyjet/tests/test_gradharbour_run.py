@@ -78,10 +78,15 @@ class Repairs(Engine):
                 ways[x["key"]] = {"switch": [True, False], "choice": choices, "list": [*([c] for c in choices), choices], "order": [choices, choices[::-1]], "text": ["Say \"email\", never \"e-mail\"", ""],
                                   "hours": [[{"start": "00:00", "end": "24:00"}], [{"start": "08:30", "end": "17:00"}]]}[x["kind"]]
         self.assertGreaterEqual(len(ways), 40)
+        ways["gh.format_3"].reverse()
         own = lambda name: json.loads((self.home / "clients" / cid / "data" / "settings" / name).read_text(encoding="utf-8"))
         for n in range(max(map(len, ways.values()))):
             want = {key: values[n % len(values)] for key, values in ways.items()}
             want["resume.limits.aim"] = max(want["resume.limits.aim"], want["resume.limits.ats"])        # the server's own rule
+            taken = [want["resume.template"]]
+            for place in ("gh.format_2", "gh.format_3"):                                                 # and another one: no look stands in two places
+                want[place] = "none" if want[place] in taken else want[place]
+                taken.append(want[place])
             self.op("settings", id="p-nora", settings=want)
             row, = self.tool("pull", cid)["clients"]
             self.assertEqual([x for x in row["waits"] if x["kind"] == "settings"], [], want)

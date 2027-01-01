@@ -19,6 +19,9 @@ const CHECKS = { title: 'Job title', titles: 'Official job titles', degree: 'Deg
   pages: 'Pages', details: 'Personal details', lint: 'Layout', audit: 'Audit', ats_hound: 'ATS Hound', where: 'Place of the job',
   clean_text: 'No hidden characters', metadata: 'File details', red_flags: 'Warning signs', projects: 'Projects', humanise: 'Reads naturally', keywords: 'Keywords', people: 'Nobody else named', claims: 'Promises' };
 const OWN = 'own';
+const formatIn = new WeakMap(); // panel -> the format in which its CV is read
+// What is shown is what Approve takes (staff-apply-queue.js): { name, makes, sends } of staff-cv-formats.js. null: the files as they are.
+export const shownFormat = (panel) => formatIn.get(panel)?.() ?? null;
 const cvHref = (customer, id) => person(customer, 'cv/' + encodeURIComponent(id));
 
 // The score as a ring with its number, and beside it the word and who gave it: the colour is never the only sign.
@@ -152,6 +155,8 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
   let folded = true; // the parts of the score, in the CVs tab
   let turn = 0; // an answer that comes after somebody chose another version is dropped
   let shown = null, waiting = false;
+  let flip = null; // a CV that waits and has more than one format: the row 1, 2, 3 and its pages
+  formatIn.set(root, () => (flip?.row.isConnected ? flip.chosen() : null)); // while two versions are compared the files are shown
   waits.set(root, (detail) => { if (waiting && shown && (detail.all || detail.id === shown.customer.id)) look(shown.cv.id); });
   // It is drawn again only when the new version or the reason is there: until then somebody may read the letter or compare in it.
   async function look(id) {
@@ -168,10 +173,10 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
     if (!root.childElementCount) root.replaceChildren(note('Loading the CV and its score…'));
     root.setAttribute('aria-busy', 'true');
     try {
-      const cv = await api('/api/staff/cvs/' + encodeURIComponent(id));
+      const cv = await api('/api/staff/cvs/' + encodeURIComponent(id)), { cvFormats } = cv.formats ? await import('/staff-cv-formats.js').catch(() => ({})) : {};
       if (mine !== turn) return;
       [shown, waiting] = [cv, Boolean(cv.improve?.order)];
-      root.replaceChildren(...paint(cv));
+      root.replaceChildren(...paint(cv, cvFormats));
       if (focus) root.querySelector(focus)?.focus({ preventScroll: true });
     } catch (error) {
       if (mine === turn) root.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The CV did not load: ' + error.message }), act('Try again', () => { root.replaceChildren(); load(id); }));
@@ -179,7 +184,7 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
     if (mine === turn) root.removeAttribute('aria-busy');
   };
 
-  function paint(cv) {
+  function paint(cv, cvFormats) {
     const nameOf = (id) => 'Version ' + (cv.versions.length - cv.versions.findIndex((item) => item.id === id));
     const label = (item) => nameOf(item.id) + ' · ' + when(item.createdAt);
     const href = cvHref(cv.customer.id, cv.cv.id);
@@ -188,7 +193,13 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
 
     // The pages. While two are compared a phone shows one at a time, and two buttons say which.
     const sheet = (address, name) => { const box = el('div', { class: 'cv-view-pages', tabindex: '0', role: 'group', 'aria-label': 'Pages of ' + name }); requestAnimationFrame(() => cvPages(address, box, name)); return box; };
-    const pages = el('div', { class: 'cvp-pages' }, sheet(href, cv.cv.filename));
+    const stand = el('div', { class: 'cvf-place' });
+    flip = cvFormats ? cvFormats({ names: cv.formats.list, files: cv.formats.files, place: stand, look: 'cd-seg', ask: () => api('/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/layout'),
+      box: () => el('div', { class: 'cv-view-pages', tabindex: '0', role: 'group', 'aria-label': 'Pages of ' + cv.cv.filename }), real: (box) => new Promise(requestAnimationFrame).then(() => cvPages(href, box, cv.cv.filename)) }) : null;
+    flip?.begin();
+    const own = () => (flip ? [flip.row, stand] : [sheet(href, cv.cv.filename)]), pages = el('div', { class: 'cvp-pages' }, own());
+    // With the keyboard on the row or in the pages, 1, 2 and 3 flip as in the app.
+    if (flip) pages.addEventListener('keydown', (event) => { if (/^[1-4]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && flip.row.isConnected) flip.number(Number(event.key)); });
     const side = el('div', { class: 'cvp-side' });
     const plain = () => (standing ? details({ ...cv.score, gains: null, missing: null }) : [scoreHead(cv.score), madeLines(cv.made), ...details(cv.score)]);
     side.replaceChildren(...plain());
@@ -197,7 +208,7 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
     const compare = others.length ? el('label', { class: 'cvp-pick' }, 'Compare with', el('select', { onchange: async (event) => {
       const chosen = event.target.value, mine = ++compared;
       root.toggleAttribute('data-compare', Boolean(chosen));
-      if (!chosen) { pages.replaceChildren(sheet(href, cv.cv.filename)); side.replaceChildren(...plain()); return; }
+      if (!chosen) { pages.replaceChildren(...own()); side.replaceChildren(...plain()); return; }
       const names = [nameOf(cv.cv.id), chosen === OWN ? 'Their own CV' : nameOf(chosen)];
       side.replaceChildren(note('Comparing…'));
       const seg = el('div', { class: 'cd-seg cvp-seg', role: 'group', 'aria-label': 'Which CV to see' });
@@ -211,7 +222,7 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
       if (mine === compared) side.replaceChildren(...told.filter(Boolean));
     } }, el('option', { value: '', text: 'Nothing' }), others.map(([id, text]) => el('option', { value: id, text })))) : null;
 
-    if (standing) return whole(cv, { href, versions, compare, pages, side, sheet });
+    if (standing) return whole(cv, { href, versions, compare, pages, side, own });
 
     // The files, the letter and the order for a new CV. One thing at a time opens under the buttons.
     const { place, opens, letter } = under(cv);
@@ -241,7 +252,7 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
   }
 
   // The same CV as the right side of the CVs tab.
-  function whole(cv, { href, versions, compare, pages, side, sheet }) {
+  function whole(cv, { href, versions, compare, pages, side, own }) {
     const { place, opens, letter } = under(cv);
     const file = (first, more, text) => el('a', { class: 'button compact ' + (first ? 'primary' : 'secondary'), ...more, text });
     // A button, or the words why there is none: those come behind the buttons.
@@ -258,7 +269,7 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
     const seg = el('div', { class: 'cd-seg cvp-view', role: 'group', 'aria-label': 'How to see the CV' }, ['Text', cv.cv.word ? 'Word page' : 'Page'].map((text, at) => el('button', { type: 'button', text, 'aria-pressed': String(at === 1), onclick: async ({ currentTarget }) => {
       if (currentTarget.getAttribute('aria-pressed') === 'true') return;
       [...seg.children].forEach((button) => button.setAttribute('aria-pressed', String(button === currentTarget)));
-      if (at) { pages.replaceChildren(sheet(href, cv.cv.filename)); return; }
+      if (at) { pages.replaceChildren(...own()); return; }
       const box = el('div', { class: 'cvp-text', tabindex: '0', role: 'group', 'aria-label': 'The words of ' + cv.cv.filename }, note('Loading the words…'));
       pages.replaceChildren(box);
       try { box.textContent = await cvText(href); } catch { box.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The words did not load. Try again in a moment.' })); }

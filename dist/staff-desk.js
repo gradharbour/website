@@ -1,7 +1,7 @@
 // Shared pieces of the desk screens of Operations: Messages (staff-inbox.js, staff-crm.js, staff-support.js, staff-mail-drafts.js),
 // Contacts, Tasks, WhatsApp and Hiring contacts. When a list asks the server, the way from a person to their customer window and
 // dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
-import { api, button } from '/portal-shared.js';
+import { api, button, farOff } from '/portal-shared.js';
 import { closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, say, when, whenStaffReady } from '/staff-crm-kit.js';
 
@@ -265,17 +265,15 @@ export function panelCount(panel, count, more = false) {
 }
 
 // ---------- Short dates ----------
-// As few letters as a row in a list needs: the time today, else the day ("14:05", "8 Dec", "8 Dec 2025"). The whole date is its title.
+// As few letters as a row in a list needs: the time today, else the day ("14:05", "8 Dec", and "8 Dec 2025" half a year later). The whole date is its title.
 // A day without a time ("2026-12-08") stays that day, and is "today" today.
 const justDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 const clock = new Intl.DateTimeFormat('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 export function shortWhen(value) {
   const date = new Date(justDay(value) ? value + 'T12:00:00Z' : value || '');
   if (Number.isNaN(date.valueOf())) return '';
-  const day = dublinDay(date);
-  const today = dublinDay();
-  if (day === today) return justDay(value) ? 'today' : clock.format(date);
-  return date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'Europe/Dublin' });
+  if (dublinDay(date) === dublinDay()) return justDay(value) ? 'today' : clock.format(date);
+  return date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(farOff(date) ? { year: 'numeric' } : {}), timeZone: 'Europe/Dublin' });
 }
 export const time = (value) => (value ? el('time', { datetime: value, title: justDay(value) ? null : when(value), text: shortWhen(value) }) : null);
 // The time of day, and the day with it, for a call: "14:00", "today, 14:00", "8 Dec, 14:00".
@@ -339,10 +337,17 @@ export function keepTyped(box, key) {
 // afterwards: the same element when it was only moved, the box with the same reply, or the new card in its place (data-id). So somebody
 // goes on from there and not from the top of the page, and what they type does not end up in the console's shortcuts (QA 23 Dec 2026).
 export const cardOf = (box, id) => [...box.querySelectorAll('[data-id]')].find((card) => card.dataset.id === id);
+// A fold that somebody opened stays open as well: the one at the same place in the same card.
+const foldsIn = (box) => [...box.querySelectorAll('[data-id] details')].map((fold) => {
+  const card = fold.closest('[data-id]');
+  return [fold, [...card.querySelectorAll('details')].indexOf(fold) + ' ' + card.dataset.id];
+});
 export function keepFocus(box, draw) {
   const at = box.contains(document.activeElement) ? document.activeElement : null;
   const cursor = at?.dataset.typed && [at.selectionStart, at.selectionEnd];
+  const open = new Set(foldsIn(box).filter(([fold]) => fold.open).map(([, name]) => name));
   draw();
+  if (open.size) for (const [fold, name] of foldsIn(box)) if (open.has(name)) fold.open = true;
   if (!at || document.activeElement === at) return;
   const now = box.contains(at) ? at : cursor ? boxesOf(box, at.dataset.typed)[0] : cardOf(box, at.dataset.id);
   now?.focus({ preventScroll: true });

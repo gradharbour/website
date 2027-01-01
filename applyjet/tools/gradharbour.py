@@ -822,7 +822,7 @@ OUR_SITES = {"sources.sites.workable.on", "sources.sites.personio.on"}      # sw
 
 # The settings that our own code reads (gradharbour/), and those that only the website reads. A new one is added here with the code that uses it.
 OUR_SETTINGS = {"gh." + k for k in ("at_employer", "titles", "headline", "length", "order", "summary", "skills", "bullets", "audit", "letter", "note", "sections",
-                                    "jobs", "jobs_most", "day_goal", "pass", "follow_days")} | {f"schedule.{k}" for k in RHYTHM} | OUR_SITES
+                                    "jobs", "jobs_most", "day_goal", "pass", "follow_days", "formats", "format_2", "format_3")} | {f"schedule.{k}" for k in RHYTHM} | OUR_SITES
 # The settings of ApplyJet that GradHarbour has, or leaves out on purpose. Every other one is new (it does not send those without a value).
 SEEN = re.compile(r"resume\.(template|font|size\.\w+|page|margin\.\w+|space|name_align|heading_caps|heading_line|color2?|layout|sections\.(summary|skills|experience|projects|education|certifications)\.\w+"
                   r"|contact|contact_sep|file_name|letter_name|limits\.(pages|ats|aim|keywords))|sources\.sites\.(indeed|linkedin|greenhouse|ashby|lever|boards|workday|irishjobs|jobsie|himalayas|jobicy|weworkremotely)\.on")

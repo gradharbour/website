@@ -48,11 +48,11 @@ const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 export const dublinDay = (value) => (isDay(value) ? value : new Date(value).toLocaleDateString('en-CA', { timeZone: ZONE }));
 const dayOf = (entry) => entry.day || dublinDay(entry.at);
 
-// "23 Dec", with the year when it is another one, the day of the week for what is to come, and the time when it is known.
+// "23 Dec", with the year when it is half a year away or more, the day of the week for what is to come, and the time when it is known.
 export function whenText(entry, now = Date.now()) {
   const day = dayOf(entry);
   const words = new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { timeZone: 'UTC', day: 'numeric', month: 'short',
-    ...(entry.next ? { weekday: 'short' } : {}), ...(day.slice(0, 4) === dublinDay(now).slice(0, 4) ? {} : { year: 'numeric' }) });
+    ...(entry.next ? { weekday: 'short' } : {}), ...(Math.abs(Date.parse(day) - now) > 182 * 86400000 ? { year: 'numeric' } : {}) });
   return entry.timed ? words + ', ' + new Date(entry.at).toLocaleTimeString('en-IE', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : words;
 }
 // "Today", "Yesterday" or "Wed 23 Dec", over the entries of that day.

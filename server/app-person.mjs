@@ -5,7 +5,7 @@
 //   - The key opens the addresses below and nothing else of Operations: every other address, and every other method, is a 404.
 //   - Everything that changes who may do what stays in Operations, with the person's own log-in: the team, its computers and keys, what a customer has bought,
 //     deleting a customer, who may never be written to, whether HR emails may go out at all, and the settings, but for the two lists of customers at the end and what the
-//     pages "Rooms" and "Passwords" set for a customer.
+//     pages "Rooms" and "Passwords" and the card "CV formats" set for a customer.
 //   - Only the key of somebody's computer does this. The key of a tool has no person: 403.
 // server/check-app-person.mjs asks for every line of it, once here and once in Operations.
 const APP_PERSON_MAY = [
@@ -53,6 +53,8 @@ const APP_PERSON_MAY = [
   'POST cvs/:id/files/pdf',
   'POST cvs/:id/files/word',
   'GET candidates/:id/cv/:id',
+  // The CV formats of a customer: the switch and the three places.
+  'GET PUT candidates/:id/formats',
   // LinkedIn.
   'GET PUT candidates/:id/linkedin',
   'GET POST PUT PATCH DELETE linkedin/*',

@@ -602,7 +602,7 @@ await qa('Approve and take, when the posting was seen open today: the page goes 
   assert.equal(row('today').querySelectorAll('.primary').length, 1, 'one main button');
   sentToServer = [];
   await press('today', 'Approve and take');
-  assert.equal(sentToServer[0], 'POST /api/staff/apply-queue/today/decide {"decision":"approve","take":true}');
+  assert.equal(sentToServer[0], 'POST /api/staff/apply-queue/today/decide {"decision":"approve","take":true,"cv":"cv-9"}');
   assert.equal(chipFor('ready-to-apply').getAttribute('aria-pressed'), 'true');
   assert.ok(row('today').querySelector('.aq-inside'), 'opened, for the pack');
   assert.equal(status(), 'Approved. You took this role for 2 hours.');

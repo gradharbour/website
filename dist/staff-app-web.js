@@ -7,7 +7,7 @@ async function api(method, path, body) {
   let answer;
   try { answer = await fetch('/api/staff/' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' }); } catch { throw new Error('No connection. Is this device online?'); }
   const said = await answer.json().catch(() => ({}));
-  if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status });
+  if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status, code: said.code });
   return said;
 }
 const operations = (place) => window.open('/staff' + (place && '#' + place), '_blank', 'noopener');

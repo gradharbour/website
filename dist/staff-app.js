@@ -33,7 +33,8 @@ export function startApp(host, born = () => {}) {
     presses: 0, wake: () => host.engine.wake?.(), badge: () => drawDock(),
     look: () => read(), changed: () => { app.presses += 1; return read(); }, // changed: somebody pressed something, and what a tab has read is old
     // What still stands in the way is said in full, with the way to it. told: the caller says it (the tab "HR emails").
-    async turnOn(one, on, told = false) {
+    // shown(): the same for a part that has numbers of its own (the rooms).
+    async turnOn(one, on, told = false, shown = () => {}) {
       const path = `candidates/${encodeURIComponent(one.id)}/autopilot`, { autopilot } = await api('GET', path);
       if (on && !told && autopilot.state !== 'running' && autopilot.missing.length) {
         const [first] = autopilot.missing, box = sheet(firstName(one.name) + ' cannot start yet', autopilot.missing.map((text) => el('p', { text })), el('div', { class: 'acts' },
@@ -41,6 +42,10 @@ export function startApp(host, born = () => {}) {
         return box.classList.add('small-sheet');
       }
       await api('PUT', path, { version: autopilot.version, action: on ? 'start' : 'pause' });
+      // The switch shows its new place in the moment in which that is said. The one that was pressed is closed until everything is read again, and a press on it would be lost without a word.
+      const now = app.customer(one.id)?.jobs;
+      if (now) { Object.assign(now, { on, paused: on ? null : now.paused }); draw(); }
+      shown();
       toast(!on ? 'Off. Nothing more is done for ' + firstName(one.name) + '.' : factsWait((app.customer(one.id) || one).cv || {}) ? 'On. It begins as soon as the facts of their CV are confirmed.' : 'On. The computer works for ' + firstName(one.name) + ' now.');
       await read();
     },

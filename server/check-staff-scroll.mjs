@@ -34,6 +34,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
 const olga = { 'oai-authenticated-user-id': 'olga', 'oai-authenticated-user-email': 'olga@example.com' };
 const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row));
 const iso = (hours = 0) => new Date(Date.now() - hours * 3600000).toISOString();
+const long = (n) => iso(n === 1 ? 6000 : n); // one of them waits since 250 days: its day is written with the year, and that needs more room
 const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 
 // ---------- Something on every page, with names as long as real ones ----------
@@ -50,10 +51,10 @@ NAMES.forEach((name, n) => {
     put('matches', { id: match, candidate_id: id, company: role ? 'Company ' + role : 'The International Sample Company of Examples', role: role ? 'Analyst' : 'Senior Associate for Data, Reporting and Analytics', location: 'Dublin', url: 'https://jobs.example/' + match, notes: '', decision: 'pending', created_at: iso(50) });
     put('applydesk_queue', { match_id: match, candidate_id: id, state: ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer'][role], state_at: iso(30), updated_at: iso(30), due_on: day(role - 2) });
   }
-  put('support_messages', { id: 'message-' + n, candidate_id: id, message: 'When do you send the next one? I have changed my telephone number.', created_at: iso(n) });
+  put('support_messages', { id: 'message-' + n, candidate_id: id, message: 'When do you send the next one? I have changed my telephone number.', created_at: long(n) });
   put('public_enquiries', { id: 'visitor-' + n, reply_email: 'visitor' + n + '@example.com', customer_name: 'Vera Visitor ' + n, message: 'Hello, what do you offer?', created_at: iso(n) });
-  put('wa_chats', { id: 'chat-' + n, wa_id: '35387000000' + n, name, state: ['waiting', 'human', 'bot'][n % 3], assigned_to: n % 3 === 1 ? 'anna.with-a-long-name@example.com' : null, handoff_reason: n % 3 ? '' : 'Asked for a person', last_in_at: iso(n), created_at: iso(90), updated_at: iso(n) });
-  put('wa_messages', { id: 'chat-line-' + n, chat_id: 'chat-' + n, direction: 'in', author: 'customer', body: 'I want to talk to a person about my application.', created_at: iso(n) });
+  put('wa_chats', { id: 'chat-' + n, wa_id: '35387000000' + n, name, state: ['waiting', 'human', 'bot'][n % 3], assigned_to: n % 3 === 1 ? 'anna.with-a-long-name@example.com' : null, handoff_reason: n % 3 ? '' : 'Asked for a person', last_in_at: long(n), created_at: iso(6100), updated_at: long(n) });
+  put('wa_messages', { id: 'chat-line-' + n, chat_id: 'chat-' + n, direction: 'in', author: 'customer', body: 'I want to talk to a person about my application.', created_at: long(n) });
   put('staff_tasks', { id: 'task-' + n, title: 'Call the college about the letter of ' + name, status: ['todo', 'doing', 'waiting', 'done'][n % 4], priority: 'normal', assignee_email: n % 2 ? 'olga@example.com' : null, due_on: day(n - 3), created_by: 'olga@example.com', created_at: iso(9), updated_at: iso(9) });
 });
 let turn = 0;

@@ -68,6 +68,7 @@ export function rooms(app) {
         try {
           const news = await app.api('GET', 'app/rooms' + (ask && '?' + ask));
           wrong = '';
+          if (again && stale) continue; // asked before the last press here: older than what the page shows, and read again right now
           if (news.words) { whyAt.set(id, Date.now()); for (const { id: role } of news.rooms.found.cards) if (id || reasons[role]?.kind !== 'full') delete reasons[role]; Object.assign(reasons, news.words); }
           if (news.same) further(news.now); else {
             const full = { ...news, customer: id };
@@ -163,7 +164,14 @@ export function rooms(app) {
     if (count && !all) it.setAttribute('aria-checked', 'mixed');
     return it;
   }
-  const real = async (one, on) => { await app.api('PUT', 'applydesk/window', { customer: one.id, on }); toast(on ? 'Real forms are on for ' + firstName(one.name) + '. You press Submit.' : 'Real forms are off for ' + firstName(one.name) + '.'); await fresh(); };
+  // A switch shows its new place in the moment in which that is said: the one that was pressed is closed until everything is read again, and a press on it would be lost without a word.
+  const shift = (id, change) => { for (const part of new Set([data, whole])) Object.assign(part?.customers.find((one) => one.id === id) || {}, change); draw(); };
+  async function real(one, on) {
+    await app.api('PUT', 'applydesk/window', { customer: one.id, on });
+    shift(one.id, { real: on });
+    toast(on ? 'Real forms are on for ' + firstName(one.name) + '. You press Submit.' : 'Real forms are off for ' + firstName(one.name) + '.');
+    await fresh();
+  }
   const realSwitch = (one) => toggle('Real forms for ' + one.name, one.real, (on) => real(one, on), { disabled: !owner() });
   // Goals and rules of everybody, in one window.
   function rules() {
@@ -206,7 +214,7 @@ export function rooms(app) {
   // The one customer that is chosen: is the computer at work for them, and may it fill in real forms? It stands in their tile, which grows for it.
   function drawOwn(one) {
     place(own, [one.id, one.name, one.on, one.paused, one.real, one.facts, owner()], () => [one.facts !== 'confirmed' ? button(one.facts === 'check' ? 'Confirm the facts' : 'Facts are missing', 'main', () => toFacts(one.id)) : null,
-      el('label', { class: 'say' }, 'Works for them', toggle('Work for ' + one.name, !restOf(one), async (on) => { await app.turnOn(one, on); await fresh(); })),
+      el('label', { class: 'say' }, 'Works for them', toggle('Work for ' + one.name, !restOf(one), async (on) => { await app.turnOn(one, on, false, () => shift(one.id, { on, ...(on ? { paused: null } : {}) })); await fresh(); })),
       el('label', { class: 'say', title: owner() ? null : 'An owner of GradHarbour switches this' }, 'Real forms', realSwitch(one)),
       button('Open', 'soft', () => app.go(one.id), { 'aria-label': 'Open the page of ' + one.name })]);
   }
@@ -291,7 +299,7 @@ export function rooms(app) {
     now: (card) => [steps(card)],
     good: (card) => {
       const one = who(card.customer), rest = restOf(one), auto = one?.pass === 'auto', full = one && one.sent + one.line >= goalOf(one);
-      const why = card.asked ? 'A new CV comes next' : rest ? 'Waits: ' + rest : card.waits === 'held' ? 'A teammate has it in hand' : card.waits === 'twice' ? card.note : card.waits ? 'Needs your decision' : !auto ? '' : full ? 'The goal is covered' : 'Goes by itself';
+      const why = card.asked ? 'A new CV comes next' : rest ? 'Waits: ' + rest : card.waits === 'held' ? 'A teammate has it in hand' : card.waits === 'twice' ? card.note : card.waits === 'format' ? 'Not in format 1: read it and choose' : card.waits ? 'Needs your decision' : !auto ? '' : full ? 'The goal is covered' : 'Goes by itself';
       return [aside(card, why), row('', rest ? null : approve(card, auto && !card.waits ? 'soft' : 'main'), reading(card))];
     },
     low: (card) => [el('span', { class: 'small warn', text: 'Under ' + data.floor + ': it does not go out' }), card.missing ? el('span', { class: 'small', text: 'Not in the facts: ' + card.missing.slice(0, 3).join(', ') }) : null, card.asked ? row('A new CV comes next', reading(card, 'link')) : row('', facts(card), write(card, 'Write again', 'link'), reading(card, 'link'))],

@@ -985,7 +985,10 @@ try {
   await fill('Address of the log-in page', 'not an address'); await fill('Password', FIVE); await app.click(inSheet + ' button', 'Save'); await app.says('Paste the address of the page where this customer signs in.'); await app.refusal(422);
   assert.equal(await app.run(`document.querySelector('${await box('Address of the log-in page')}').value`), 'not an address');
   await fill('Address of the log-in page', SALT + '/login?next=1'); assert.equal(await veiled(), true); await app.button('Show or hide what is typed', inSheet); assert.equal(await veiled(), false);
+  // The browser takes a closed window off the page a moment later. The password is gone before that.
+  await app.run("(() => { const { close } = HTMLDialogElement.prototype; window.left = []; HTMLDialogElement.prototype.close = function () { window.left.push([...this.querySelectorAll('input[type=password], input[type=text]')].map((one) => one.value).join('|')); return close.call(this); }; })()");
   assert.deepEqual(await noted(async () => { await app.click(inSheet + ' button', 'Save'); await app.says(SALT + ' is saved.'); await app.gone(inSheet); }), [view('Portal password saved') + ', ' + SALT]);
+  assert.deepEqual(await app.run('window.left.map((one) => one.includes(' + JSON.stringify(FIVE) + '))'), [false], 'a saved password leaves the page with its window');
   await app.sees(rowOf(SALT), 'New'); assert.deepEqual([account('conor', SALT).login_email, await opensWith('conor', 'portal-accounts/' + account('conor', SALT).id)], [mails.conor, FIVE]); await app.clean();
   await app.button('Open ' + SALT); assert.deepEqual(await app.taken('opened'), ['https://careers.saltmarsh.example/login']);
   // A job site: its own email, and no address to paste. Too short a password does not leave the window, and Escape or Cancel saves nothing.
@@ -1017,9 +1020,9 @@ try {
 
   // ---------- Somebody else was faster ----------
   part('the tab: two people at once');
-  await site.call(base + 'conor/vault', { method: 'PUT', data: { version: chosen('conor').version, acceptsTerms: false } });
+  browser.hush('owner', true); await site.call(base + 'conor/vault', { method: 'PUT', data: { version: chosen('conor').version, acceptsTerms: false } });
   was = JSON.stringify(chosen('conor'));
-  await app.button("Sign in and make accounts by itself for Conor O'Brien"); await app.says('Somebody else changed this meanwhile. Look at it again, then save.'); await app.refusal(409);
+  await app.button("Sign in and make accounts by itself for Conor O'Brien"); await app.says('Somebody else changed this meanwhile. Look at it again, then save.'); await app.refusal(409); browser.hush('owner');
   assert.equal(JSON.stringify(chosen('conor')), was); await app.until("document.querySelector('[aria-label^=\"Accept the terms\"]').getAttribute('aria-checked') === 'false'", 'what the other one chose'); await app.quiet();
   await app.button("Accept the terms of career pages for Conor O'Brien"); await app.click(inSheet + ' button', 'Switch it on'); await app.says('On. New accounts are made without a stop at the terms.');
 
@@ -1104,8 +1107,8 @@ try {
   }
   assert.deepEqual([...there].filter((name) => !pressed.has(name)), [], 'every button of the card was pressed');
   // Somebody else was faster: its words, and what the other one chose.
-  await site.call(base + 'conor/vault', { method: 'PUT', data: { version: chosen('conor').version, acceptsTerms: false } });
-  await ops.click(tick('signsIn')); await ops.says('Somebody else changed this meanwhile. Look at it again, then save.'); await ops.refusal(409); await ops.until(`document.querySelector('${tick('acceptsTerms')}').checked === false`, 'what the other one chose'); assert.equal(chosen('conor').signs_in, 1);
+  browser.hush('owner', true); await site.call(base + 'conor/vault', { method: 'PUT', data: { version: chosen('conor').version, acceptsTerms: false } });
+  await ops.click(tick('signsIn')); await ops.says('Somebody else changed this meanwhile. Look at it again, then save.'); await ops.refusal(409); browser.hush('owner'); await ops.until(`document.querySelector('${tick('acceptsTerms')}').checked === false`, 'what the other one chose'); assert.equal(chosen('conor').signs_in, 1);
   // A log-in of a career page and of Gmail among the job accounts.
   await ops.click('.cd-fold > summary', 'Add another website'); const OTHER = '.cd-fold:has([name=page])'; assert.equal(await ops.run(`document.querySelector('${OTHER} [name=loginEmail]').value`), mails.conor, 'the job email stands there already');
   await ops.type(OTHER + ' [name=page]', SALT + '/login'); await ops.type(OTHER + ' [name=password]', FIVE); await ops.click(OTHER + ' button', 'Save'); await ops.says('Saved.'); assert.deepEqual([await opensWith('conor', 'portal-accounts/' + account('conor', SALT).id), account('conor', SALT).page], [FIVE, 'https://careers.saltmarsh.example/login']); await ops.clean();

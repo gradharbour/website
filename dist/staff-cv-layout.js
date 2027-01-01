@@ -1,85 +1,16 @@
 // "Layout" of a CV (staff-cv-panel.js): the space around the page, the font, sizes, colours and gaps, on its real pages. Loaded when somebody opens it.
 //   layoutWindow(id, { saved })     the window for the CV with this id. saved(id, takenBack): a new version was made, and the approval was taken back
-//   pageStarts(lines, heights, spaces, room)   where each page begins. Tested against the printed PDF in server/check-cv-layout.mjs
-// The pages here and the files (server/cv-files.mjs) come from the same lines and measures: staff-cv-draw.js. The words never change in this window.
+// The pages here (staff-cv-pages.js) and the files (server/cv-files.mjs) come from the same lines and measures: staff-cv-draw.js. The words never change in this window.
 import { api, own } from '/portal-shared.js';
-import { CV_FIELDS, CV_LAYOUT, cvBefore, cvCss, cvDraw, cvHeight, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
-import { drawn, lettersOf, sampleDialog } from '/staff-cv-sample.js';
+import { CV_FIELDS, CV_LAYOUT, layoutClean } from '/staff-cv-draw.js';
+import { lettersOf, pagesView } from '/staff-cv-pages.js';
+import { sampleDialog } from '/staff-cv-sample.js';
 import { download } from '/staff-export.js';
 import { act, el, fold, note, plural } from '/staff-customer-kit.js';
 
-const PX = 96 / 72; // a point on the screen
-// The PDF is printed three times as large (CV_PRINT_ZOOM, server/cv-files.mjs), and there a browser counts the paper in whole pixels and what stands on it in
-// 64ths of one, always the smaller one. Counted the same here, a page that is full to a hair ends where it ends in the PDF. The pages of the window are as large and
-// are shown smaller: the same words in a smaller size can need a row more, and then every line after them stands somewhere else.
-const PRINTED = 3, HAIR = .03; // HAIR: what the roundings of a full page can come to, in pixels (measured in all fonts)
-const onPaper = (points) => Math.floor(Math.round(points * 1000) / 1000 * PX * PRINTED * 64 + 1e-6) / 64 / PRINTED;
-const whole = (points) => Math.ceil(points * PX * PRINTED - 1e-6); // the paper: a part of a pixel counts as one
-const sides = (paper) => [paper.top, paper.right, paper.bottom, paper.left].map((side) => side * PX * PRINTED + 'px').join(' ');
 const WAIT = 90000; // a browser is started to print the PDF
 const TURN = 5000; // longer than this only when another PDF was first (cvPrint, cv-files.mjs)
 const same = (one, two) => CV_FIELDS.every(({ key }) => one[key] === two[key]);
-
-// ---------- The pages ----------
-// A line is never cut in two, a line marked "keep" stays with the next one, between two lines stands the larger of their two spaces, and none at the top of a page.
-export function pageStarts(lines, heights, spaces, room) {
-  const starts = [0];
-  let first = 0, used = 0;
-  for (let at = 0; at < lines.length; at += 1) {
-    const gap = at === first ? 0 : Math.max(spaces[at - 1].after, spaces[at].before);
-    if (at > first && used + gap + heights[at] > room - HAIR) {
-      let cut = at;
-      while (cut > first && lines[cut - 1].keep) cut -= 1;
-      if (cut === first) cut = at; // longer than a page: it is cut here all the same
-      starts.push(cut);
-      [first, used, at] = [cut, 0, cut - 1];
-    } else used += gap + heights[at];
-  }
-  return { starts, full: Math.min(1, used / room) };
-}
-
-const SHEETS = `:host { display: grid; justify-items: center; gap: 16px; position: relative; }
-.aside { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
-.measure { box-sizing: border-box; }
-.sheet { position: relative; width: 100%; overflow: hidden; border-radius: 3px; background: #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 24%); }
-.sheet > .cv { position: absolute; top: 0; left: 0; box-sizing: border-box; transform-origin: 0 0; }`;
-function pagesView(page) {
-  const host = el('div', { class: 'cvl-sheets' }), root = host.attachShadow({ mode: 'open' }), [fixed, look] = [new CSSStyleSheet(), new CSSStyleSheet()], measure = el('div', { class: 'measure cv' }), sheets = [];
-  fixed.replaceSync(SHEETS);
-  root.adoptedStyleSheets = [look, fixed];
-  root.append(el('div', { class: 'aside', 'aria-hidden': 'true' }, measure));
-  const scale = () => { for (const sheet of sheets) { const [cv, { width, height }] = [sheet.firstChild, sheet.paper], by = sheet.clientWidth / whole(width); sheet.style.height = whole(height) * by + 'px'; cv.style.transform = 'scale(' + by + ')'; } };
-  new ResizeObserver(scale).observe(host);
-  // How many pages a layout gives, and how full the last one is.
-  function count(layout) {
-    const lines = cvDraw(page, layout), styles = cvStyles(layout), paper = cvPaper(layout), nodes = cvTree(lines, layout, false).map(drawn);
-    look.replaceSync(cvCss(layout, PRINTED));
-    Object.assign(measure.style, { width: whole(paper.width) + 'px', padding: sides(paper) });
-    measure.replaceChildren(...nodes);
-    // The page says how many rows the words of a line take, and the measures say how high that is. A screen rounds heights and thin rules, each in its own way.
-    const heights = lines.map((line, at) => {
-      const words = nodes[at].matches('.l') ? nodes[at] : nodes[at].querySelector('.l'), rules = cvHeight(line, styles[line.t], layout, 0), one = cvHeight(line, styles[line.t], layout) - rules;
-      return Math.max(1, Math.round((words.getBoundingClientRect().height / PRINTED - rules * PX) / (one * PX))) * onPaper(one) + onPaper(rules);
-    });
-    const spaces = lines.map((line) => ({ before: onPaper(cvBefore(line, styles[line.t], layout)), after: onPaper(styles[line.t].after) })), room = whole(paper.height) / PRINTED - onPaper(paper.top) - onPaper(paper.bottom);
-    return { ...pageStarts(lines, heights, spaces, room), nodes, paper };
-  }
-  function show(layout) {
-    const { starts, full, nodes, paper } = count(layout);
-    sheets.splice(0).forEach((sheet) => sheet.remove());
-    for (const [at, start] of starts.entries()) {
-      const words = nodes.slice(start, starts[at + 1]), cv = el('div', { class: 'cv' }, words), sheet = el('div', { class: 'sheet', role: 'group', 'aria-label': 'Page ' + (at + 1) }, cv), top = words[0]?.matches('.l') ? words[0] : words[0]?.querySelector('.l');
-      if (at && top) top.style.marginTop = '0';
-      Object.assign(cv.style, { width: whole(paper.width) + 'px', height: whole(paper.height) + 'px', padding: sides(paper) });
-      sheet.paper = paper;
-      sheets.push(sheet);
-    }
-    root.append(...sheets);
-    scale();
-    return { pages: starts.length, full };
-  }
-  return { host, show, count: (layout) => count(layout).starts.length };
-}
 
 // ---------- Fewer pages ----------
 // What goes first is what nobody misses: the spaces, then the line spacing, then the margins, and the letters last. Never under what a person reads with ease.

@@ -38,7 +38,9 @@ assert.equal(dublinDay('2026-12-01'), '2026-12-01');
 assert.equal(whenText({ at: '2026-07-01T23:30:00Z', timed: true }, now), '2 Jul, 00:30');
 assert.equal(whenText({ at: '2026-12-01T10:00:00Z' }, now), '1 Dec', 'no time is made up');
 assert.equal(whenText({ at: '2025-12-01' }, now), '1 Dec 2025', 'another year is named');
-assert.match(whenText({ at: '2027-01-05T14:00:00Z', timed: true, next: true }, now), /^Tue,? 5 Jan 2027, 14:00$/);
+assert.match(whenText({ at: '2027-01-05T14:00:00Z', timed: true, next: true }, now), /^Tue,? 5 Jan, 14:00$/, 'the next 5 January needs no year');
+assert.equal(whenText({ at: '2026-12-31' }, Date.parse('2027-01-01T00:10:00Z')), '31 Dec', 'nor does yesterday on New Year’s Day');
+assert.deepEqual(['2027-06-24', '2027-06-27', '2026-06-27', '2026-06-20'].map((at) => whenText({ at }, now)), ['24 Jun', '27 Jun 2027', '27 Jun', '20 Jun 2026'], 'from half a year on it is named');
 
 // ---------- The order ----------
 const entry = (title, at, extra = {}) => ({ title, at, timed: at.length > 10, ...extra });

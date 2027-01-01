@@ -158,6 +158,9 @@ export function showList(container, rows, empty) {
 const BARE = { 'ł': 'l', 'ø': 'o', 'đ': 'd', 'ı': 'i', 'ß': 'ss' };
 export const plainText = (text) => String(text ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[łøđıß]/g, (letter) => BARE[letter]);
 
+// A short day names its year only when it has to. Less than half a year away "31 Dec" can be one day only, also on 1 January; further away it could be two.
+export const farOff = (at, now = Date.now()) => Math.abs(new Date(at) - now) > 182 * 86400000;
+
 export function dateLabel(value) {
   if (!value) return '';
   const date = new Date(value);

@@ -15,6 +15,8 @@
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
 //   browser.answer('ada', 'GET /api/progress', 500, { error: 'Try again.' });   an answer in place of the Worker's; with no status, the Worker's again
 //   browser.late('ada', 'GET /api/progress', 700);    the answer comes 700 ms later; with no time, at once again. '*' in place of the address: every answer of /api/
+//   browser.hush('ada', true);                        ada's pages hear no news until hush('ada'): somebody else is faster, and her page does not know it yet. Without it the page's
+//                                                     clock wins that race now and then, and a check is red for nothing
 //   env.BROWSER = browser.binding();                  this Chrome as the browser that Cloudflare gives a Worker (server/cv-files.mjs prints a CV with it). It sees a tab of its own only,
 //                                                     the same one for every connection with its number
 //   openBrowser('…', { …, flags: ['--disable-features=…'] })   more words for the command line of Chrome
@@ -120,7 +122,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
   const send = (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
     const id = count += 1;
     const wait = setTimeout(() => { asked.delete(id); reject(new Error('no answer to ' + method + ' ' + JSON.stringify(params).slice(0, 300))); }, 3 * PATIENCE);
-    asked.set(id, (message) => { clearTimeout(wait); if (message.error) reject(new Error(method + ': ' + message.error.message)); else resolve(message.result); });
+    asked.set(id, Object.assign((message) => { clearTimeout(wait); if (message.error) reject(new Error(method + ': ' + message.error.message)); else resolve(message.result); }, { sessionId }));
     socket.send(JSON.stringify({ id, method, params, sessionId }));
   });
 
@@ -136,6 +138,8 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
     const open = new Map(); // questions to /api/ without an answer yet
     let helper = null; // the number Chrome gives the service worker of this page
     listeners.set(sessionId, (method, params) => {
+      // Chrome ended the page, often because the computer has no memory left: whoever waits for an answer hears it now, and by its name.
+      if (method === 'Inspector.targetCrashed') for (const [id, answer] of [...asked]) if (answer.sessionId === sessionId) { asked.delete(id); answer({ error: { message: 'the page crashed' } }); }
       if (method === 'ServiceWorker.workerRegistrationUpdated') helper = params.registrations.find((one) => !one.isDeleted)?.registrationId ?? helper;
       if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
       if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((arg) => arg.description || arg.value).join(' '));
@@ -146,7 +150,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
       if (/^Network\.(responseReceived|loadingFinished|loadingFailed)$/.test(method)) open.delete(params.requestId); // a body nobody reads never finishes
       if (method === 'Page.javascriptDialogOpening') { dialogs.push(params.type); ask('Page.handleJavaScriptDialog', { accept: true }); } // "Leave this page?" and the like: yes
     });
-    for (const domain of ['Page', 'Runtime', 'Log', 'DOM', 'Network']) await ask(domain + '.enable');
+    for (const domain of ['Inspector', 'Page', 'Runtime', 'Log', 'DOM', 'Network']) await ask(domain + '.enable');
     await ask('Emulation.setFocusEmulationEnabled', { enabled: true }); // every open page counts as the one in front
     await ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone });
     await ask('Emulation.setTouchEmulationEnabled', { enabled: phone, maxTouchPoints: phone ? 5 : 1 });
@@ -175,7 +179,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
           if (!node) return { why: 'is not in sight' };
           node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
           const box = node.getClientRects()[0], x = box.left + box.width / 2, y = box.top + box.height / 2, top = document.elementFromPoint(x, y);
-          return node.matches(':disabled') ? { why: 'is switched off' } : node.contains(top) ? { x, y } : { why: 'is covered by ' + (top?.className || top?.tagName) };
+          return node.matches(':disabled') ? { why: 'is switched off' } : node.matches('[data-busy]') ? { why: 'is still at work on the press before' } : node.contains(top) ? { x, y } : { why: 'is covered by ' + (top?.className || top?.tagName) };
         })()`).catch((error) => ({ why: error.message }));
         const now = spot.why ? '' : spot.x + ' ' + spot.y;
         if (now && now === before) return spot; // twice at the same place: it does not move any more
@@ -279,6 +283,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
   }
   const answer = (who, request, status, data = {}) => { if (status) given.set(who + ' ' + request, { status, data }); else given.delete(who + ' ' + request); };
   const late = (who, request, ms = 0) => { waits.set(who + ' ' + request, ms); };
+  const hush = (who, on = false) => { for (const news of ['staff/app/pulse', 'staff/changes', 'changes']) late(who, 'GET /api/' + news, on ? 2500 : 0); };
   function binding() {
     let started = 0;
     const tabs = new Map();
@@ -298,5 +303,5 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
     };
     return { get started() { return started; }, async fetch(address, { method = 'GET' } = {}) { if (method === 'POST') { started += 1; return Response.json({ sessionId: 'local-' + started }); } return { status: 101, webSocket: link(address.split('/').pop()) }; } };
   }
-  return { open, answer, late, base, binding, close };
+  return { open, answer, late, hush, base, binding, close };
 }

@@ -79,6 +79,8 @@ async function cvPanel(env, id, some = false) {
   ]);
   if (!row) fail(404, 'This CV was not found.');
   const parts = cvPanelScore(row.atsScore, row.detail, row.missing), detail = jsonOr(row.detail, null);
+  // A customer with more than one format reads a CV that waits in each of them (cv-formats.mjs).
+  const shown = !some && row.hasWords && cvWaits(row) ? await cvFormatsShown(env.DB, engineShared(shared?.value), [{ id: row.candidateId, settingsJson: settings?.settingsJson }], [{ cv: row.id, customer: row.candidateId }]) : null, formats = shown?.names.get(row.candidateId);
   const limits = row.atsKind === 'ats-hound' ? cvLimits(engineShared(shared?.value), settings?.settingsJson) : {};
   const answer = {
     cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, letterFiles: letterFiles(row), runId: row.runId, rules: parts.rules },
@@ -90,6 +92,7 @@ async function cvPanel(env, id, some = false) {
       keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: [...cvPanelChecks(detail).filter((check) => check.name !== 'traces'), ...(row.filesChecked ? [{ name: 'traces', ok: true, note: null }] : [])], audit: detail?.audit ?? null, pages: parts.pages, gains: jsonOr(row.gains, null), weak: jsonOr(row.weak, null) },
     // What it was made with (cv-templates.mjs), null for one from before it was written down.
     made: cvMadeView(row.made, parts.writer, !some),
+    ...(formats ? { formats: { files: shown.lookOf(row.id) ?? '', list: formats } } : {}),
     versions, own: own?.id ?? null, contacts: hcRoleContacts(row, contacts).length,
     improve: { order: order && { ...order, said: 'Asked ' + engineWhen(order.askedAt) }, no: order ? null : cvPanelNo(row, enginePersonOf(person)), takeBack: row.decision === 'approved' },
     // Only the newest version is changed. older: one from before the words were kept.

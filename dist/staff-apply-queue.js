@@ -9,7 +9,7 @@ import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, daysAhead, dublinDay, remember, recall } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { foldFilters } from '/staff-desk.js';
-import { cvPanel } from '/staff-cv-panel.js';
+import { cvPanel, shownFormat } from '/staff-cv-panel.js';
 import { SCORERS, tooLow } from '/staff-scores.js';
 import { roleStory } from '/staff-timeline.js';
 import { letterLinks } from '/staff-cv-view.js';
@@ -164,7 +164,7 @@ async function act(item, verb, data, done, follow = true) {
   let fresh;
   try {
     // The cloud browser fills a whole form in one step, and may wait for an emailed code.
-    saved = typeof verb === 'function' ? await verb() : await api(path(item, verb), { method: 'POST', data: data ?? {}, ...(verb.startsWith('cloud/') ? { timeout: 150000 } : {}) });
+    saved = typeof verb === 'function' ? await verb() : await api(path(item, verb), { method: 'POST', data: data ?? {}, ...(verb.startsWith('cloud/') ? { timeout: 150000 } : data?.format ? { timeout: 100000 } : {}) }); // format: its files may be made first
     tell(saved.already ? 'Somebody decided this role before you. It was ' + saved.match.decision + '.' : done);
     stepTaken([item.candidateId]);
   } catch (error) {
@@ -340,9 +340,15 @@ const outside = (text, href, primary = false) =>
   el('a', { class: 'button ' + (primary ? 'primary' : 'secondary') + ' compact', href, target: '_blank', rel: 'noopener noreferrer', text });
 
 const take = (item) => act(item, 'take', {}, 'You took this role for 2 hours.');
+// The version of this row goes out, and in the format in which it is read when the role stands open (staff-cv-panel.js).
+function approveAs(item, more, done) {
+  const shown = cv.id === item.cvId && cv.panel ? shownFormat(cv.panel) : null;
+  if (shown?.makes) tell('The files are made in ' + shown.name + ' now. Then the role is approved.');
+  return act(item, 'decide', { decision: 'approve', ...more, cv: item.cvId, ...shown?.sends }, done);
+}
 // Approved and taken in one step, when its posting was seen open today. The role then waits in the next state, so the page goes there with it.
 async function approveTake(item) {
-  const saved = await act(item, 'decide', { decision: 'approve', take: true }, 'Approved. You took this role for 2 hours.');
+  const saved = await approveAs(item, { take: true }, 'Approved. You took this role for 2 hours.');
   if (!saved?.item || saved.already) return;
   if (saved.item.takenBy === me.email) await openRole(saved.item);
   else tell('Approved, but not taken: ' + (saved.item.takenBy ? saved.item.takenBy + ' has it.' : 'take it from ' + LABELS[saved.item.state] + '.'));
@@ -421,7 +427,7 @@ function stepsFor(item) {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
     const atOnce = !low && takesAtOnce(item, me.email);
     return [flagged ? markGone() : null, atOnce ? choice('Approve and take', () => approveTake(item), { main: true, primary: true }) : null,
-      low ? improve() : item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, FILLS[item.fills]?.[0] || 'Role approved.'), { main: true, primary: !flagged && !atOnce })
+      low ? improve() : item.cvId ? choice('Approve', () => approveAs(item, {}, FILLS[item.fills]?.[0] || 'Role approved.'), { main: true, primary: !flagged && !atOnce })
       : null, ...(item.cvId ? [] : cvSteps(item, !flagged)), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
       el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), [...Object.entries(DECLINE_REASONS), [JOB_GONE, 'The job is closed']].map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
       const reason = form.querySelector('select').value;

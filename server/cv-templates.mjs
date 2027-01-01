@@ -32,14 +32,19 @@ const CV_TEMPLATES_OF = `SELECT ${CV_TEMPLATE_COLUMNS} FROM cv_templates t WHERE
 // Those for everybody and those of this customer, never one of somebody else. No customer: only those for everybody.
 const cvTemplatesOf = async (db, customer = null) => (await all(stmt(db, CV_TEMPLATES_OF, customer))).map(cvTemplateRow);
 const cvTemplateRow = ({ valuesJson, ...row }) => ({ ...row, values: jsonOr(valuesJson, {}) });
-// The list of settings with our templates among the choices of "Template". An archived one stays a choice only where it is used (used: ids).
-const cvTemplateChoices = (catalogue, templates, used = []) => catalogue.map((entry) => (entry.key !== 'resume.template' ? entry : { ...entry, choices: [...entry.choices, ...templates.filter((item) => !item.archivedAt || used.includes(item.id))
+// The list of settings with our templates among the choices of "Template" and of the formats 2 and 3 (cv-formats.mjs). An archived one stays a choice only where it is used (used: ids).
+const cvTemplateChoices = (catalogue, templates, used = []) => catalogue.map((entry) => (!CV_PLACES.includes(entry.key) ? entry : { ...entry, choices: [...entry.choices, ...templates.filter((item) => !item.archivedAt || used.includes(item.id))
   .map((item) => ({ value: item.id, label: item.name + (item.archivedAt ? ' (archived)' : ''), ...(item.customer ? { own: true } : {}) }))] }));
-// Why this customer cannot have this template now, or null. customer: null for the values for everybody.
-function cvTemplateNo(template, customer) {
+// Why this customer cannot have this template now, or null. customer: null for the values for everybody. held: they have it already.
+function cvTemplateNo(template, customer, held = false) {
   if (!template) return 'This template is not there any more. Choose another one.';
   if (template.customer && template.customer !== customer) return 'This template belongs to one customer. Nobody else can use it.';
-  return template.archivedAt ? 'This template is archived. Use it again under CV templates first.' : null;
+  return template.archivedAt && !held ? 'This template is archived. Use it again under CV templates first.' : null;
+}
+// Is a look that this change puts in place 2 or 3 in another place already? A new number 1 takes it out of the others by itself (cvPlacesOf).
+function cvPlaceTwice(shared, own, change) {
+  const at = (key) => own[key] ?? shared.customer[key] ?? ENGINE_BY_KEY.get(key).standard;
+  return CV_PLACES.slice(1).some((key) => ![undefined, null, 'none'].includes(change?.[key]) && CV_PLACES.some((other) => other !== key && at(other) === at(key)));
 }
 const cvTemplateById = (db, id) => stmt(db, `SELECT ${CV_TEMPLATE_COLUMNS} FROM cv_templates t WHERE t.id = ?`, id).first();
 
@@ -72,7 +77,7 @@ async function cvTemplatesView(env) {
   const { one, list } = readTogether(env.DB);
   const [rows, shared, customers, more] = await Promise.all([
     list(`SELECT ${CV_TEMPLATE_COLUMNS}, t.updated_by AS updatedBy, t.updated_at AS updatedAt, COALESCE(${CUSTOMER_NAME}, c.email) AS customerName, COALESCE(u.n, 0) AS uses FROM cv_templates t LEFT JOIN candidates c ON c.id = t.candidate_id ${CUSTOMER_NAME_JOINS}
-      LEFT JOIN (SELECT json_extract(settings_json, '$."resume.template"') AS id, COUNT(*) AS n FROM engine_settings GROUP BY 1) u ON u.id = t.id ORDER BY t.archived_at IS NOT NULL, t.name COLLATE NOCASE, t.id LIMIT ${CV_TEMPLATES_MOST}`),
+      LEFT JOIN (SELECT j.value AS id, COUNT(DISTINCT e.candidate_id) AS n FROM engine_settings e, json_each(json_array(${CV_PLACES.map((key) => `e.settings_json ->> '$."${key}"'`).join(', ')})) j GROUP BY 1) u ON u.id = t.id ORDER BY t.archived_at IS NOT NULL, t.name COLLATE NOCASE, t.id LIMIT ${CV_TEMPLATES_MOST}`),
     one("SELECT value FROM crm_settings WHERE key = 'engine'"),
     list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = c.id AND s.removed_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`), engineNews(env.DB)]);
@@ -95,7 +100,8 @@ async function cvTemplatesRoute(request, env, url, user) {
   if (id && data.version !== old.version) return stale();
   // The name of a customer's own template stays out of the log: the log is kept when the customer is deleted.
   const log = (action, details = {}, subject = id) => trackActivity(db, 'staff', user, 'CV template: ' + action, subject, at, { candidateId: old.customer, afterWrite: true, details: { ...(old.customer ? {} : { name: data.name ?? old.name }), ...details } });
-  const used = "(EXISTS (SELECT 1 FROM engine_settings e WHERE json_extract(e.settings_json, '$.\"resume.template\"') = ?1) OR EXISTS (SELECT 1 FROM crm_settings g WHERE g.key = 'engine' AND json_extract(g.value, '$.customer.\"resume.template\"') = ?1))";
+  const placed = (column, from) => `?1 IN (${CV_PLACES.map((key) => `${column} ->> '${from}."${key}"'`).join(', ')})`;
+  const used = `(EXISTS (SELECT 1 FROM engine_settings e WHERE ${placed('e.settings_json', '$')}) OR EXISTS (SELECT 1 FROM crm_settings g WHERE g.key = 'engine' AND ${placed('g.value', '$.customer')}))`;
 
   if (what === 'delete') {
     const [gone] = await batch(db, [stmt(db, `DELETE FROM cv_templates WHERE id = ?1 AND version = ?2 AND NOT ${used} RETURNING id`, id, data.version), log('deleted')]);

@@ -57,9 +57,9 @@ export function busy({ add, put }) {
       consent_version: '1', marketing_opt_in: n % 2, status: of(['new', 'new', 'contacted', 'call_booked', 'closed'], n), source: n % 3 ? 'fit-check' : 'cv-check', cv_score: n % 3 ? null : 60 + n, created_at: iso(-n * 1.7 - 0.1), updated_at: iso(-n) });
     if (n < 4) add('intro_calls', { id: 'busy-i-' + n, enquiry_id: 'busy-e-' + n, lead_id: 'busy-l-' + n, name: nameOf(n + 16), email: mail(n + 16), starts_at: iso(n * 0.9 + 0.3), status: 'booked', created_at: iso(-1) });
   }
-  // Tasks of everybody, chats, and what employers wrote.
+  // Tasks of everybody, chats, and what employers wrote. The first task is long overdue: a day half a year away is written with its year, and that needs more room.
   for (let n = 0; n < 16; n += 1) add('staff_tasks', { id: 'busy-t-' + n, title: of(['Call about the interview', 'Ask for the new visa letter', 'Check the CV before it goes', 'Write the LinkedIn headline', 'Send the invoice again'], n), notes: '', status: of(['todo', 'todo', 'doing', 'waiting', 'done'], n), priority: of(['normal', 'high', 'normal', 'low', 'urgent'], n),
-    assignee_email: n % 4 ? of(team, n) : null, candidate_id: n % 3 ? 'busy-' + (n % 8) : null, due_on: day(n - 4), created_by: team[0], created_at: iso(-n / 2 - 1), updated_at: iso(-n / 3), ...(n % 5 === 4 ? { done_at: iso(-0.2), done_by: team[1] } : {}) });
+    assignee_email: n % 4 ? of(team, n) : null, candidate_id: n % 3 ? 'busy-' + (n % 8) : null, due_on: day(n ? n - 4 : -250), created_by: team[0], created_at: iso(-n / 2 - 1), updated_at: iso(-n / 3), ...(n % 5 === 4 ? { done_at: iso(-0.2), done_by: team[1] } : {}) });
   for (let n = 0; n < 5; n += 1) {
     add('wa_chats', { id: 'busy-w-' + n, wa_id: '35386555030' + n, name: nameOf(n + 18), state: of(['waiting', 'human', 'bot'], n), assigned_to: n % 3 === 1 ? team[1] : null, handoff_reason: n % 3 ? '' : 'Asked for a person', handoff_at: n % 3 ? null : iso(-0.1 * n - 0.1), last_in_at: iso(-0.1 * n - 0.1), created_at: iso(-3), updated_at: iso(-0.1 * n - 0.1) });
     add('wa_messages', { id: 'busy-wm-' + n, chat_id: 'busy-w-' + n, wa_message_id: 'busy-wam-' + n, direction: 'in', author: 'customer', body: 'Do you also help with interviews?', created_at: iso(-0.1 * n - 0.1) });

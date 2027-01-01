@@ -146,11 +146,11 @@ try {
 
       // Somebody else was faster: their value stands in the list, with who it was. Then the same choice works.
       const { version } = await call(mate, '/api/staff/candidates/c001/engine');
-      await call(mate, '/api/staff/candidates/c001/engine', { method: 'PUT', data: { version, change: { settings: { 'schedule.min_fit': 60 } } } });
+      browser.hush('owner', true); await call(mate, '/api/staff/candidates/c001/engine', { method: 'PUT', data: { version, change: { settings: { 'schedule.min_fit': 60 } } } });
       from = page.requests.length;
       await page.pick(line('c001') + ' ' + at('schedule.min_fit'), '1');
       await page.sees(line('c001') + ' [role=alert]', 'mate@example.com');
-      assert.equal(await field(page, line('c001') + ' ' + at('schedule.min_fit')), '60', 'the value of the other person');
+      assert.equal(await field(page, line('c001') + ' ' + at('schedule.min_fit')), '60', 'the value of the other person'); browser.hush('owner');
       assert.deepEqual(asks(page, from).filter((item) => item.startsWith('GET /api/staff/engine')), [], 'without the whole list');
       page.problems.splice(0, page.problems.length, ...page.problems.filter((item) => !/409/.test(item)));
       await page.pick(line('c001') + ' ' + at('schedule.min_fit'), '2');

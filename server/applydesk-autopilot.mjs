@@ -13,6 +13,7 @@
 //        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56).
 //        take: true with an approve also takes the role, when its posting was seen open in the last 24 hours
 //        An approve is refused for a CV under 85 (applydeskRequireScore)
+//        cv, format?, mark?: the version that was read, and the look it was read in. Its files are made in that look first when they have another one (cv-formats.mjs)
 //   POST /api/staff/apply-queue/decline         body { roles: [match ids, up to 100], reason } one no for many -> { declined: [ids], refused: [{ matchId, why }] }
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=&customer=&search=&sort=&from=&limit=  the first rows of every state, or the next ones of one state
@@ -385,8 +386,8 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const data = await readJson(request, 2000);
   if (data.decision !== 'approve' && data.decision !== 'decline') fail(422, 'Choose approve or decline.');
   if (data.decision === 'decline' && (typeof data.reason !== 'string' || !Object.hasOwn(APPLYDESK_DECLINE_REASONS, data.reason))) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
-  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason, q.taken_by, q.taken_at
-    FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?`, matchId).first();
+  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, m.decision, m.closed_at AS closedAt, v.made_json AS made, q.reason, q.taken_by, q.taken_at
+    FROM matches m JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
   const approve = data.decision === 'approve';
   const gate = user.isAgent ? { ok: true } : await applydeskEligible(db, row.candidateId);
@@ -400,15 +401,18 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     const seen = await applydeskQueueOne(db, matchId);
     if (!seen?.postingOpen || seen.advertClosedAt) fail(409, BLOCK_NOT_CHECKED);
   }
-  const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
-    (at) => [auditStaff(db, user, 'ApplyJet team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
+  const format = approve ? await cvFormatAsked(env, row, data) : null; // the look it was read in, when its files have another one
+  const written = (at) => [auditStaff(db, user, 'ApplyJet team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
       ...(gate.ok ? [] : [auditStaff(db, user, 'ApplyJet declined a role after the block: ' + gate.reason, row.candidateId, at, true, { role: matchId })]),
       ...(take ? [stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
         AND ${APPLYDESK_JOB_OPEN} AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND decision = 'approved' AND decided_at = ?2)`, user.email, at, matchId, takeCutoff()),
       auditStaff(db, user, 'ApplyJet took a role', row.candidateId, at, true, { role: matchId })] : []),
       // The reason stays with the match for the team and the cloud run only; the customer's pages never show it. It is saved with the
       // decision, after the log rows (each needs the row before it), because a declined role is never asked for its reason again.
-      ...(approve ? [] : [stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decided_at = ? AND decline_reason IS NULL", data.reason, matchId, at)])]);
+      ...(approve ? [] : [stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decided_at = ? AND decline_reason IS NULL", data.reason, matchId, at)])];
+  const { match, won, later } = format ? await cvFormatApprove(request, env, user, matchId, row, format, written)
+    : await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email, written);
+  if (later) return json({ error: later, code: 'later' }, 409);
   // A role that was blocked before its CV was replaced goes back to Needs a person: it needs a new task, the first one was finished.
   if (won && approve) {
     try {

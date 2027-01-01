@@ -132,6 +132,7 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/writer-rules\/[^/]+\/(publish|again)$/.test(pathname)) return 'settings';
   // The templates of a CV (cv-templates.mjs): owners and admins make, change and choose them.
   if (pathname === '/api/staff/cv-templates' || pathname.startsWith('/api/staff/cv-templates/')) return 'ops';
+  if (/^\/api\/staff\/candidates\/[^/]+\/formats$/.test(pathname)) return 'ops'; // up to three of them for one customer (cv-formats.mjs)
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
@@ -712,7 +713,7 @@ async function staffRoute(request, env, url, user) {
   if (automationsResponse) return automationsResponse;
   const rulesResponse = await writerRulesRoute(request, env, url, user);
   if (rulesResponse) return rulesResponse;
-  const templatesResponse = await cvTemplatesRoute(request, env, url, user);
+  const templatesResponse = await cvTemplatesRoute(request, env, url, user) || await cvFormatsRoute(request, env, url, user);
   if (templatesResponse) return templatesResponse;
   const knowledgeResponse = await knowledgeRoute(request, env, url, user);
   if (knowledgeResponse) return knowledgeResponse;

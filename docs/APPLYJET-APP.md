@@ -69,6 +69,17 @@ The door is tried at every sign of life of a computer, and whenever somebody cha
 
 Real forms are switched by an owner only. An admin sees the switch closed.
 
+### CV formats
+
+One customer can have up to three formats of the CV, in order: tab CVs, card "CV formats", or in Operations the tab CVs of the customer, "More than one CV format". Switched off there is one format.
+
+- A CV that waits is read in each of them: `1`, `2`, `3` over its pages, or these keys. That asks nothing and saves nothing, and the score stays, because the words are the same.
+- **Approve takes what is shown.** When the files have another look, new ones are made first and then approved, both or nothing. It takes some seconds, and the next CV can be read meanwhile.
+- By itself (the second door) only number 1 goes. A CV with files in another look waits for a person, and its card says "Not in format 1".
+- Nothing gets mixed up: each approval names the version that was read, and the server takes only a format of the same customer. Two people at the same moment: one counts, the other is told.
+
+Files: `server/cv-formats.mjs`, `dist/staff-cv-formats.js` (the row `1 2 3` and the choice, also for Operations), `dist/staff-cv-pages.js` (draws the pages). The check is `server/check-cv-formats.mjs`.
+
 ### When a form needs help
 
 - **A question** is answered on the card. After that the job stands in room 3 again: "the form goes on by itself".

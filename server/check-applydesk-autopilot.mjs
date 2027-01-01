@@ -2225,7 +2225,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.match(entry, /import '\/staff-apply-queue\.js'/, 'staff.js loads the view');
   assert.match(css, /\.s-count\.is-red/, 'red count style');
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(page)));
-  assert.match(page, /import \{ cvPanel \} from '\/staff-cv-panel\.js'/, 'a CV opens with its score (cvView until part 6)');
+  assert.match(page, /import \{ cvPanel, shownFormat \} from '\/staff-cv-panel\.js'/, 'a CV opens with its score (cvView until part 6)');
   assert.match(page, /\/api\/staff\/apply-queue/, 'reads the queue');
   for (const verb of ['take', 'release', 'open', 'move', 'decide']) assert.match(page, new RegExp("act\\(item, '" + verb + "'"), 'calls ' + verb);
   for (const label of ['Approve', 'Decline', 'Take', 'Open portal', 'Mark needs a person', 'Ask the customer', 'Mark applied', 'Close']) assert.ok(page.includes("'" + label + "'"), 'button ' + label);

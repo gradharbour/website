@@ -160,7 +160,7 @@ async function engineDefaults(env) {
     all(stmt(db, `SELECT j.key, COUNT(*) AS n FROM engine_settings e, json_each(e.settings_json) j WHERE json_valid(e.settings_json) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = e.candidate_id) GROUP BY j.key`)),
     engineToolReads(db), applydeskOwnerChoices(env), engineNews(db), cvTemplatesOf(db)]);
   const shared = engineShared(row?.value), saved = engineParse(row?.value), versionOf = (key) => versions.find((item) => item.key === key)?.version ?? '';
-  return { catalogue: cvTemplateChoices(engineListed(news), templates, [shared.customer['resume.template']]), groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
+  return { catalogue: cvTemplateChoices(engineListed(news), templates, CV_PLACES.map((key) => shared.customer[key])), groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
     odd: { ...engineOdd(engineParse(JSON.stringify(saved.customer ?? {})), engineCustomerKeys), ...engineOdd(engineParse(JSON.stringify(saved.team ?? {})), engineTeamKeys) },
     // own: how many customers have a value of their own. desk and spend: what the two other places need to be saved there (route in the list).
     own: Object.fromEntries(own.filter((item) => engineCustomerKeys.includes(ENGINE_BY_KEY.get(item.key))).map((item) => [item.key, item.n])), toolReads: agents,
@@ -177,9 +177,10 @@ async function engineDefaultsSave(request, env, user) {
   const row = await engineSharedRow(db);
   const stale = async () => json({ error: engineChangedBy(await engineSharedRow(db)), current: await engineDefaults(env) }, 409);
   if ((row?.updatedAt ?? '') !== data.version) return stale();
-  const next = engineShared(row?.value), look = change.customer?.['resume.template'];
-  if (CV_TEMPLATE_ID.test(look)) { const no = cvTemplateNo(await cvTemplateById(db, look), null); if (no) fail(422, no); }
+  const next = engineShared(row?.value), looks = CV_PLACES.map((key) => change.customer?.[key]).filter((look) => CV_TEMPLATE_ID.test(look)), held = CV_PLACES.map((key) => next.customer[key]);
+  for (const look of looks) { const no = cvTemplateNo(await cvTemplateById(db, look), null, held.includes(look)); if (no) fail(422, no); }
   if (change.customer !== undefined) next.customer = engineChange(next.customer, change.customer, engineCustomerKeys);
+  if (cvPlaceTwice(next, {}, change.customer)) fail(422, CV_PLACE_TWICE);
   if (change.team !== undefined) next.team = engineChange(next.team, change.team, engineTeamKeys);
   if (!engineScoresFit(next)) fail(422, ENGINE_GOAL_LOW);
   // The time is the version: two saves in one millisecond must not look alike.
@@ -229,10 +230,10 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
   const source = kind === 'copyFrom' ? byId.get(value) : null;
   if (kind === 'copyFrom' && !source) fail(404, 'The customer to copy from was not found.');
   // The note for the writer is about one person, so it is never copied.
-  const look = kind === 'settings' && value['resume.template'], template = CV_TEMPLATE_ID.test(look) ? await cvTemplateById(reads, look) : null;
+  const looks = kind === 'settings' ? [...new Set(CV_PLACES.map((key) => value[key]))].filter((look) => CV_TEMPLATE_ID.test(look)) : [], found = await Promise.all(looks.map((look) => cvTemplateById(reads, look)));
   const copied = source && Object.fromEntries(Object.entries(engineParse(source.settingsJson)).filter(([key, item]) => key !== 'gh.note' && engineCustomerKeys.includes(ENGINE_BY_KEY.get(key)) && engineValue(ENGINE_BY_KEY.get(key), item) !== undefined));
   // Nor is a template that is only for the other customer.
-  if (copied && CV_TEMPLATE_ID.test(copied['resume.template']) && (await cvTemplateById(reads, copied['resume.template']))?.customer !== null) delete copied['resume.template'];
+  for (const key of CV_PLACES) if (copied && CV_TEMPLATE_ID.test(copied[key]) && (await cvTemplateById(reads, copied[key]))?.customer !== null) delete copied[key];
   const starting = kind === 'running' && value ? rows.map((row) => ({ id: row.id, services: services.get(row.id) })) : [];
   const [states, may] = starting.length ? await Promise.all([autopilotStatesFor(reads, starting), applydeskEligibleFor(reads, starting.map((row) => row.id))]) : [];
 
@@ -271,7 +272,8 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
       if (scored && !engineScoresFit(forAll, next)) { no('scores', ENGINE_GOAL_LOW); continue; }
       const keys = (item) => JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
       if (keys(next) === keys(old)) { no('same', 'Nothing to change.'); continue; }
-      const wrong = CV_TEMPLATE_ID.test(look) && cvTemplateNo(template, asked.id);
+      // An archived template that this customer has already may change its place.
+      const wrong = looks.map((look, index) => cvTemplateNo(found[index], asked.id, CV_PLACES.some((key) => (old[key] ?? forAll.customer[key]) === look))).find(Boolean) || (kind === 'settings' && cvPlaceTwice(forAll, next, value) && CV_PLACE_TWICE);
       if (wrong) { no('template', wrong); continue; }
     }
     if (good.length < most) good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'pausedUntil' ? row.pausedUntil : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : engineLogged(old) });
@@ -287,7 +289,7 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
     settings: 'Changed the engine settings', clear: 'Changed the engine settings to the shared values', copyFrom: 'Changed the engine settings to those of another customer' }[kind];
   // The log says what was copied, not from whom.
   const change = kind === 'copyFrom' ? { settings: copied } : { [kind]: kind === 'settings' ? engineLogged(value) : value };
-  const line = "json_object('before', json_extract(r.value, '$.before'), 'change', json(?6))";
+  const line = `json_object('before', json_extract(r.value, '$.before'), 'change', json(?6)${user.computer ? ", 'computer', ?8" : ''})`; // which computer it was, as in trackActivity
   const [saved] = await batch(db, [
     onSwitch ? stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, paused_until, version, updated_by, updated_at)
         SELECT c.id, ?4, ?5, ?6, ?7, (r.value ->> 'expected') + 1, ?3, ?2 FROM json_each(?1) r JOIN candidates c ON c.id = r.value ->> 'id'
@@ -306,7 +308,7 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
     ...(switching ? applydeskSwitchMails(db, kind === 'running' && value ? won : won + " AND r.value ->> 'wasRunning' = 1", kind === 'running' && value, [sent, at, user.email]) : []),
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
       SELECT r.value ->> 'tracking', ?7, ?4, ?3, ?5, t.candidate_id, ?2, t.candidate_id, CASE WHEN json_type(r.value, '$.before') = 'null' THEN NULL WHEN length(${line}) > 4000 THEN '{"truncated":true}' ELSE ${line} END ${won}`,
-    sent, at, user.email, user.id, label, JSON.stringify(change), actor),
+    sent, at, user.email, user.id, label, JSON.stringify(change), actor, ...(user.computer ? [user.computer] : [])),
   ]);
   const changed = new Set((saved.results || []).map((row) => row.id));
   for (const item of good) if (!changed.has(item.id)) refused.push({ id: item.id, code: 'changed', why: 'Somebody else changed this just now.' });
@@ -390,10 +392,10 @@ async function engineCustomer(env, user, id) {
   const [states, used, toolReads, news, templates] = await Promise.all([autopilotStatesFor(db, [{ id, services }]), stmt(db, 'SELECT MIN(started_at) AS since FROM engine_runs WHERE candidate_id = ? AND settings_rev = ?', id, settingsRev).first(), engineToolReads(db), engineNews(db), cvTemplatesOf(db, id)]);
   const { state, missing } = states.get(id);
   const saved = engineParse(row.settingsJson), forAll = engineShared(shared?.value), own = engineChangeless(saved), chosen = engineTemplate(forAll, own, templates);
-  return { customer: { id, name: row.name, email: row.email }, catalogue: cvTemplateChoices(engineListed(news), templates, [own['resume.template'], forAll.customer['resume.template']]).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
+  return { customer: { id, name: row.name, email: row.email }, catalogue: cvTemplateChoices(engineListed(news), templates, CV_PLACES.flatMap((key) => [own[key], forAll.customer[key]])).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
     state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, started: Boolean(row.startedAt), pausedUntil: row.pausedUntil, dailyCap: row.dailyCap, goal: row.goal ?? null,
     template: chosen.template ? { id: chosen.id, name: chosen.template.name, values: chosen.template.values } : null, // one of ours: what it says counts before the values for everybody
-    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), 'resume.template': chosen.id }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row),
+    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), ...Object.fromEntries(CV_PLACES.map((key) => [key, key === 'resume.template' ? chosen.id : cvPlaceSaid(forAll, own, key)])) }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row),
     realForms: { on: desk.windowFor.includes(id), mayChange: Boolean(user.isOwner) } }; // may the ApplyJet window fill in the real forms of this customer (applydeskPutOn)?
 }
 // The own values that still fit the list, as the merge sees them.

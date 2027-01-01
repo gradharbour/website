@@ -12,7 +12,7 @@ import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydesk
 export async function ask(path, data) {
   const answer = await fetch('/' + path, data === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   const said = await answer.json().catch(() => ({ error: 'The program behind this window has ended. Open ApplyJet again.' }));
-  if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status });
+  if (!answer.ok) throw Object.assign(new Error(said.error || 'That did not work. Try again.'), { status: answer.status, code: said.code });
   return said;
 }
 

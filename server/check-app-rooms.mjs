@@ -533,10 +533,19 @@ said('at the same moment two computers, two people, and three people with two co
     page.requests.length = 0; await page.click(tile('conor') + ' .open'); await page.sees(tile('conor') + ' .own'); await page.quiet(); assert.equal(page.count('GET /api/staff/app/rooms?customer=conor'), 2, 'read once, and once with the words');
     await mine('conor'); await page.fine('one customer');
     const mode = (id) => { const { running, paused_until: until } = row('SELECT running, paused_until FROM applydesk_autopilot WHERE candidate_id = ?', id); return running === 1 && !until; }, press = (label) => page.click(`[aria-label="${label}"]`), stays = roles('conor', 'ready-to-decide', false).at(-1);
-    await press("Work for Conor O'Brien"); await page.said('Off. Nothing more is done for Conor.'); await page.sees(tile('conor'), 'Switched off'); assert.equal(mode('conor'), false);
+    // A switch shows its new place as soon as that is said, also while everything is still read again, which takes long here. The next press on it counts right then, and an answer that was asked
+    // for before it does not turn it back.
+    const shows = (label, on) => page.until(`(({ ariaChecked, dataset }) => ariaChecked === '${on}' && !dataset.busy)(document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)}))`, label + ': ' + on, 700);
+    const slowly = async (ms) => { for (const what of ['app', 'app/rooms']) browser.late('owner', 'GET /api/staff/' + what, ms); if (!ms) await page.quiet(); };
+    await slowly(1500);
+    await press("Work for Conor O'Brien"); await page.said('Off. Nothing more is done for Conor.'); await shows("Work for Conor O'Brien", false); await page.sees(tile('conor'), 'Switched off'); assert.equal(mode('conor'), false);
     await page.in('found', stays, 'Waits: switched off');
     await press("Work for Conor O'Brien"); await page.said('On. The computer works for Conor now.'); await page.sees(tile('conor'), ' of 15 sent'); assert.equal(mode('conor'), true);
-    await press("Real forms for Conor O'Brien"); await page.said('Real forms are off for Conor.'); assert.ok(!real().includes('conor')); await press("Real forms for Conor O'Brien"); await page.said('Real forms are on for Conor.'); assert.ok(real().includes('conor'));
+    await shows("Work for Conor O'Brien", true); await slowly(0); await shows("Work for Conor O'Brien", true); await slowly(1500);
+    await press("Real forms for Conor O'Brien"); await page.said('Real forms are off for Conor.'); assert.ok(!real().includes('conor')); await shows("Real forms for Conor O'Brien", false);
+    await press("Real forms for Conor O'Brien"); await page.said('Real forms are on for Conor.'); assert.ok(real().includes('conor')); await shows("Real forms for Conor O'Brien", true);
+    await page.run(`globalThis.turned = 0; globalThis.turning = setInterval(() => { if (document.querySelector('.own [aria-label^="Real forms for"]')?.ariaChecked !== 'true') turned += 1; }, 15); 0`);
+    await slowly(0); assert.equal(await page.run('clearInterval(turning), turned'), 0, 'an older answer does not turn it back');
     await press("Open the page of Conor O'Brien"); await page.goes('#c/conor/jobs'); await page.sees(tile('conor') + '.here');
     await page.click(tile('maria') + ' .open'); await page.click(tile('maria') + ' .own button', 'Confirm the facts'); await page.goes('#c/maria/cv');
     await page.click(tile('liam') + ' .open'); await page.click(tile('liam') + ' .own button', 'Facts are missing'); await page.goes('#c/liam/cv', '.none');

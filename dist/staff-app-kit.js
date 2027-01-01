@@ -1,6 +1,7 @@
 // Shared pieces of the ApplyJet app (staff-app.js, docs/APPLYJET-APP.md): building the page, buttons, small windows, words. The same files run on the website, for a phone, and in the
 // window on a computer of the team, so nothing here knows where it runs. Built with DOM calls only: no HTML strings, so the page's security rules hold everywhere.
 
+import { farOff } from '/portal-shared.js';
 export { plainText } from '/portal-shared.js'; // two names are compared without capitals and accents, by the one rule of all pages
 
 // ---------- Building ----------
@@ -76,10 +77,10 @@ export const many = (count, one, several = one + 's') => count.toLocaleString('e
 export const initials = (name) => name.replace(/[^\p{L}\s'-]/gu, '').split(/\s+/).filter(Boolean).map((word) => word[0]).slice(0, 2).join('').toUpperCase() || '?';
 export const face = (name, look = '') => el('span', { class: 'face ' + look, 'aria-hidden': 'true', text: initials(name) });
 export const firstName = (name) => name.split(/\s+/)[0];
-const clock = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), date = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'short' });
-export const dayWords = (day) => date.format(new Date(day.length === 10 ? day + 'T12:00:00Z' : day));
+const clock = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), [date, dated] = [{}, { year: 'numeric' }].map((year) => new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'short', ...year }));
+export const dayWords = (day) => (farOff(day) ? dated : date).format(new Date(day.length === 10 ? day + 'T12:00:00Z' : day));
 export const timeWords = (iso) => clock.format(new Date(iso));
-export const when = (iso) => (date.format(new Date(iso)) === date.format(new Date()) ? timeWords(iso) : dayWords(iso));
+export const when = (iso) => (dated.format(new Date(iso)) === dated.format(new Date()) ? timeWords(iso) : dayWords(iso));
 export function ago(iso) {
   const minutes = Math.round((Date.now() - Date.parse(iso)) / 60000);
   return minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : minutes < 1440 ? many(Math.round(minutes / 60), 'hour') + ' ago' : 'on ' + dayWords(iso);

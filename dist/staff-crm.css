@@ -142,6 +142,7 @@ body.staff-page .crm-chats .wa-chat:focus-visible { outline-offset: -2px; }
 body.staff-page .crm-chats .wa-chat-top { flex-wrap: nowrap; align-items: baseline; }
 body.staff-page .crm-chats .wa-chat-top > strong { min-width: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 body.staff-page .crm-chat-about { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--d-ink-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .crm-chat-about:not(:empty) { min-width: 72px; } /* beside a long name and a day with its year the name gives way, not the channel */
 body.staff-page .crm-chats time { flex: none; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .crm-chat-words { display: flex; align-items: center; gap: 8px; min-height: 26px; }
 body.staff-page .crm-chat-words > .wa-chat-last { flex: 1 1 0; min-width: 0; color: var(--d-ink-2); font-size: 14px; }
@@ -277,7 +278,7 @@ body.staff-page .crm-card .crm-meta { margin: 0; }
 /* Each fact of a card stays in one piece when the line breaks (oneLine in staff-desk.js). */
 body.staff-page .crm-whole { display: inline-block; max-width: 100%; }
 body.staff-page .crm-card > :is(.crm-chips, .d-chip) { margin-top: 6px; }
-body.staff-page .crm-card .d-chip { white-space: normal; }
+body.staff-page .crm-card .d-chip { border-radius: 12px; white-space: normal; } /* on a narrow card it may take two lines */
 body.staff-page .crm-none { padding: 10px; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .crm-cards > .crm-none { text-align: center; }
 /* "Show all N" at the end of a long column or timeline (shortList in staff-desk.js). */

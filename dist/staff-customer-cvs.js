@@ -17,32 +17,59 @@ export function cvsTab(pane) {
 const day = (value) => when(value).replace(/,[^,]*$/, '');
 const roleName = (cv) => cv.role || 'The role was removed';
 
-// Which template the next CVs of this customer get. It is their setting "Template", so it stands in their settings too.
-function template(pane) {
-  const box = el('section', { class: 'cd-ws-card cvs-template' }), said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
+// Which template the next CVs of this customer get. It is their setting "Template", so it stands in their settings too. With the switch on there are up to three, in their order (server/cv-formats.mjs), and that
+// template is number 1.
+const PLACE = ['1. Goes out by itself', '2. Second choice', '3. Third choice'];
+function template(pane, changed = () => {}) { // changed: other formats, for the CV that stands open beside it
+  const box = el('section', { class: 'cd-ws-card cvs-template' }), said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), formats = person(pane.id, 'formats');
+  let engine = null, choice = null, draws = null; // choice: the formats (staff-cv-formats.js), draws: their pictures (staff-cv-pages.js)
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
+  const start = (model, { formatChoice }) => formatChoice(model, { read: () => api(formats), changed: (error) => { if (error) tell(error.message, true); draw(engine); },
+    save: async (data) => { tell('Saving…'); const answer = await api(formats, { method: 'PUT', data }); engine = await pane.again('engine').catch(() => engine); customerChanged(pane.id, { engine }); tell('Saved. It counts for the next CV, and for those that wait.'); changed(); return answer; } });
   async function use(change, words) {
     let model;
     tell('Saving…');
     try { model = await api(person(pane.id, 'engine'), { method: 'PUT', data: { version: (await pane.ask('engine')).version, change } }); customerChanged(pane.id, { engine: model }); tell(words); }
     catch (error) { model = error.answer?.current; tell(error.message, true); }
     model = model ? (await pane.again('engine').catch(() => model)) : await pane.ask('engine');
+    engine = model;
+    if (choice) await choice.again().catch(() => {});
     draw(model);
     box.querySelector('select')?.focus({ preventScroll: true });
   }
+  const large = async (look) => { const { sampleDialog } = await import('/staff-cv-sample.js'); sampleDialog(look.name, el('div', { class: 'cvt-one' }, draws.firstPage(choice.model.page, look.layout), choice.model.page ? null : note('The words on this page are made up.'))); };
+  // One place: a small picture of the first page of their newest CV, the choice, and its place in the order. first: the select of the template itself.
+  function row(at, first) {
+    const number = at + 1, last = choice.places.length - 1, look = choice.look(choice.places[at]), offers = choice.offers(at), taken = (id) => offers.find((one) => one.id === id)?.taken;
+    const select = first ?? el('select', { disabled: at > last + 1, onchange: () => choice.pick(at, select.value) }, el('option', { value: '', text: 'None' }), offers.map((one) => el('option', { value: one.id, text: one.name })));
+    for (const option of select.options) if (taken(option.value)) { option.disabled = true; option.textContent += ' (number ' + taken(option.value) + ')'; }
+    if (!first) select.value = look?.id ?? '';
+    select.dataset.mark = 'pick-' + number;
+    const move = (sign, word, by, shut) => el('button', { type: 'button', class: 'button secondary compact', text: sign, 'aria-label': 'Move format ' + number + ' ' + word, 'data-mark': word + '-' + number, disabled: shut || !look, onclick: () => choice.move(at, by) });
+    return el('div', { class: 'cvs-format', 'data-place': number }, look ? el('button', { type: 'button', class: 'cvs-look', 'aria-label': 'See format ' + number + ' large', title: 'See it large', onclick: () => large(look) }, draws.firstPage(choice.model.page, look.layout)) : el('span', { class: 'cvs-look' }),
+      el('label', { class: 'cvs-search' }, PLACE[at], select), el('div', { class: 'cvs-moves' }, move('↑', 'up', -1, !at), move('↓', 'down', 1, at === last)));
+  }
   function draw(model) {
+    const mark = box.contains(document.activeElement) ? document.activeElement.dataset.mark : '';
     const entry = model.catalogue.find((one) => one.key === 'resume.template'), name = (id) => entry.choices.find((one) => one.value === id)?.label || 'Classic', now = model.own[entry.key] ?? '';
     const group = (label, keep) => { const list = entry.choices.filter(keep); return list.length ? el('optgroup', { label }, list.map((one) => el('option', { value: one.value, text: one.label }))) : null; };
     const ours = (one) => String(one.value).startsWith('own-');
     const select = el('select', { disabled: model.deleting, onchange: () => (select.value ? use({ settings: { [entry.key]: select.value } }, 'Saved. The next CV has this template.') : use({ clear: [entry.key] }, 'Saved. The template for everybody counts.')) },
       el('option', { value: '', text: 'As for everybody (' + name(model.shared[entry.key] ?? entry.standard) + ')' }), group('Looks of the tool', (one) => !ours(one)), group('Our templates', (one) => ours(one) && !one.own), group('Only for this customer', (one) => one.own));
-    select.value = now;
-    box.replaceChildren(el('label', { class: 'cvs-search' }, 'Template for the next CVs', select), ...(model.deleting ? [] : [...[['New template for this customer', false], ['Add an inspiration CV', true]].map(([text, file]) => el('button', { type: 'button', class: 'gh-link-button', text, onclick: async () => {
+    // A place that was moved just now is shown before it is saved.
+    select.value = choice?.on && choice.places[0] !== choice.model.places[0] ? choice.places[0] : now;
+    const more = choice && !model.deleting ? el('label', { class: 'crm-check' }, el('input', { type: 'checkbox', checked: choice.on, 'data-mark': 'on', onchange: (event) => choice.turn(event.target.checked) }), el('span', { text: 'More than one CV format' })) : null;
+    box.replaceChildren(...(more && choice.on ? [el('h3', { text: 'Templates for the next CVs' }), ...PLACE.map((_, at) => row(at, at ? null : select))] : [el('label', { class: 'cvs-search' }, 'Template for the next CVs', select)]), ...(more ? [more] : []), ...(model.deleting ? [] : [...[['New template for this customer', false], ['Add an inspiration CV', true]].map(([text, file]) => el('button', { type: 'button', class: 'gh-link-button', text, onclick: async () => {
       try { await (await import('/staff-cv-templates.js')).newTemplate({ customer: { id: pane.id, name: model.customer.name }, file, saved: (id) => use({ settings: { [entry.key]: id } }, 'Saved. The next CV has this template.') }); }
       catch (error) { tell(error.message, true); }
     } }))]), said);
+    // The keyboard stays where it was. A button that is shut now leaves it to the choice beside it.
+    const same = mark && box.querySelector(`[data-mark="${mark}"]`);
+    if (same) (same.disabled ? same.closest('.cvs-format').querySelector('select') : same).focus({ preventScroll: true });
   }
-  return later(() => pane.ask('engine'), (model) => { draw(model); return box; }, 'the template');
+  // Without the formats the template stands there as before.
+  const chosen = () => Promise.all([api(formats), import('/staff-cv-formats.js'), import('/staff-cv-pages.js')]).catch(() => null);
+  return later(() => Promise.all([pane.ask('engine'), chosen()]), ([model, more]) => { engine = model; if (more) { draws = more[2]; choice = start(more[0], more[1]); } draw(model); return box; }, 'the template');
 }
 
 function cvs(pane, { uploaded, tailored }, { applications: roles, cvLimits }) {
@@ -92,11 +119,12 @@ function cvs(pane, { uploaded, tailored }, { applications: roles, cvLimits }) {
     pane.go('resume', { job: role, open: true });
     pane.say('The CV has its new layout.');
   }
+  const panelOf = (cv) => cvPanel(cv.id, { role: () => standing(cv), made: () => again(cv) });
   function see(cv, focus) {
     open = cv;
     list.querySelectorAll('[data-cv]').forEach((button) => button.setAttribute('aria-current', String(button.dataset.cv === cv.id)));
     const back = act('Back to the list', () => { box.removeAttribute('data-open'); list.querySelector('[data-cv="' + CSS.escape(cv.id) + '"]')?.focus(); }, { class: 'button secondary compact cvs-back' });
-    place.replaceChildren(back, cvPanel(cv.id, { role: () => standing(cv), made: () => again(cv) }));
+    place.replaceChildren(back, panelOf(cv));
     box.toggleAttribute('data-open', focus);
     if (focus && box.clientWidth < WIDE) { back.focus({ preventScroll: true }); box.scrollIntoView({ block: 'start' }); }
   }
@@ -111,7 +139,7 @@ function cvs(pane, { uploaded, tailored }, { applications: roles, cvLimits }) {
   if (!tailored.length) return [template(pane), part('CVs made for a role', note('None yet. They appear here as they are made.')), ...more];
 
   show();
-  box.append(el('div', { class: 'cvs-side' }, template(pane), el('section', { class: 'cd-ws-card' }, el('h3', { text: 'CVs made for a role' }), el('label', { class: 'cvs-search' }, 'Search', search), count, list), ...more), place);
+  box.append(el('div', { class: 'cvs-side' }, template(pane, () => { if (open) place.lastElementChild.replaceWith(panelOf(open)); }), el('section', { class: 'cd-ws-card' }, el('h3', { text: 'CVs made for a role' }), el('label', { class: 'cvs-search' }, 'Search', search), count, list), ...more), place);
   // Beside the list one CV is always open: the newest, or that of the role the address names. A phone begins with the list, except after a new layout (open).
   const first = tailored.find((cv) => pane.options.job && roleOf.get(cv.id)?.id === pane.options.job) || tailored[0];
   new ResizeObserver(() => { if (!open && (box.clientWidth >= WIDE || pane.options.open)) see(first, Boolean(pane.options.open)); }).observe(box);
