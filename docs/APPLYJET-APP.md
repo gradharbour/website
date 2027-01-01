@@ -68,6 +68,8 @@ With the second door open a CV goes on by itself only when all of this is true:
 
 - ATS Hound measured it, and it has 85 or more. A CV of 84, or one without a score, never goes, whoever asks.
 - The customer is switched on and not paused, the advert was not seen closed, nobody has the role in hand, it needs no person, and it does not look like a role we had before.
+- Its jobs are those of the confirmed facts. A CV that names another employer or other dates goes to nobody, and the card says which (docs/APPLYJET.md, "The facts and the CVs that wait"). One that nobody can compare, because its words are not kept and it is older than the facts, waits for a person.
+- No new version of it is ordered. Else the old one would be gone before the better one is there.
 - The goal of the day still needs it. Counted are the applications of today and what is on its way. The best CV goes first.
 
 The door is tried at every sign of life of a computer, and whenever somebody changes a goal or a rule. All of it is one statement in the database, so two calls at the same moment never let more through than the goal. The diary then names the rule and not a person. More than 20 a day cannot be set here, and a higher goal raises "CVs a day" of that customer too; a lower one does not lower it.

@@ -260,8 +260,9 @@ function factsView(pane, page) {
   const save = async (text, confirm, added = false) => {
     let told = added ? 'Added. The jobs that waited for it are tried again with the next run.' : confirm ? 'Confirmed. The next CV is written from these facts.' : 'Saved as the draft. Read it, then confirm it.', wrong = false;
     try {
-      const { goesOn } = await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } });
+      const { goesOn, cvsWrong: n } = await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } });
       if (goesOn) told = (added ? 'Added' : 'Confirmed') + '. The next free computer goes on with this customer now.';
+      if (n) told += ' ' + (n === 1 ? '1 waiting CV says' : n + ' waiting CVs say') + ' something else about the jobs now. Nobody gets ' + (n === 1 ? 'it' : 'them') + ': ask for a new one.';
     }
     catch (error) {
       if (error.status !== 409) throw error; // the text stays where it is, with the reason under it

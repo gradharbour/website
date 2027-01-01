@@ -62,7 +62,7 @@ async function cvPanel(env, id, some = false) {
   const mine = '(SELECT candidate_id FROM application_cv_versions WHERE id = ?1)', role = '(SELECT match_id FROM application_cv_versions WHERE id = ?1)';
   const [row, versions, own, order, failed, person, contacts, shared, settings] = await Promise.all([
     one(`SELECT v.id, v.filename, v.created_at AS createdAt, v.bytes, v.docx_filename AS wordName, v.docx_bytes AS wordBytes, v.cover_letter_text AS letter, ${LETTER_FILES}, papers.gains_json AS gains, papers.weak_json AS weak, papers.source_text IS NOT NULL AS hasWords, m.review_cv_id = v.id AS newest, v.files_checked AS filesChecked, v.run_id AS runId, v.candidate_id AS candidateId,
-        v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_detail_json AS detail, v.made_json AS made, v.ats_missing_json AS missing, COALESCE(${CUSTOMER_NAME}, c.email) AS customerName,
+        v.ats_score AS atsScore, v.facts_wrong AS wrong, ${cvAtsKind('v')} AS atsKind, v.ats_detail_json AS detail, v.made_json AS made, v.ats_missing_json AS missing, COALESCE(${CUSTOMER_NAME}, c.email) AS customerName,
         m.id AS matchId, m.company, m.role, m.url, m.decision, m.closed_at AS closedAt, q.state AS queue, q.taken_by, q.taken_at, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS sent
       FROM application_cv_versions v JOIN matches m ON m.id = v.match_id AND m.candidate_id = v.candidate_id JOIN candidates c ON c.id = v.candidate_id ${CUSTOMER_NAME_JOINS}
         LEFT JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN cv_papers papers ON papers.version_id = v.id WHERE v.id = ?1 AND ${CV_PANEL_KEPT}`, id),
@@ -83,7 +83,7 @@ async function cvPanel(env, id, some = false) {
   const shown = !some && row.hasWords && cvWaits(row) ? await cvFormatsShown(env.DB, engineShared(shared?.value), [{ id: row.candidateId, settingsJson: settings?.settingsJson }], [{ cv: row.id, customer: row.candidateId }]) : null, formats = shown?.names.get(row.candidateId);
   const limits = row.atsKind === 'ats-hound' ? cvLimits(engineShared(shared?.value), settings?.settingsJson) : {};
   const answer = {
-    cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, letterFiles: letterFiles(row), runId: row.runId, rules: parts.rules },
+    cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, letterFiles: letterFiles(row), runId: row.runId, rules: parts.rules, ...(row.wrong ? { wrong: row.wrong } : {}) },
     customer: { id: row.candidateId, name: row.customerName },
     role: { id: row.matchId, company: row.company, role: row.role, jobUrl: row.url, decision: row.decision, queue: row.queue },
     // The goal it was measured against when the tool said so, else the customer's of today. The other scorer has fixed limits (dist/staff-scores.js).

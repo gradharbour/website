@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 131 tables with 1,457 columns, after the migration `0081_missed_answers`.
+State: 131 tables with 1,458 columns, after the migration `0082_cv_facts`.
 
 ## How to read this page
 
@@ -1627,6 +1627,7 @@ The CVs that were written for one role. The file is candidate-cvs/ and the numbe
 | `order_id` | integer | no | The order it was written for. Empty: the daily work. Only that counts for the daily limit. Points to [engine_orders](#engine_orders).id. |
 | `made_json` | text | no | What it was made with. Empty: an older one. Only the team sees it. Holds: by (tool, person or site). For tool also app (its version), template (id, name), own (how many values are the customer’s), values, edited and layout. |
 | `files_checked` | integer | yes, else `0` | Did the site open its files and find no trace of a program in them? <br>`0`: Not checked, or something was found.<br>`1`: Yes. |
+| `facts_wrong` | text | no | What it says about a job that the confirmed facts do not say, in one sentence for the team. It goes to nobody then. Empty: nothing, or its words are not kept. |
 
 ### cv_papers
 

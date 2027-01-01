@@ -12,12 +12,12 @@
 //   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason?, take? } -> { match, item, already? }; a decline needs a reason
 //        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56).
 //        take: true with an approve also takes the role, when its posting was seen open in the last 24 hours
-//        An approve is refused for a CV under 85 (applydeskRequireScore)
+//        An approve is refused for a CV under 85 and for one that says something else about the jobs than the confirmed facts (applydeskRequireScore)
 //        cv, format?, mark?: the version that was read, and the look it was read in. Its files are made in that look first when they have another one (cv-formats.mjs)
 //   POST /api/staff/apply-queue/decline         body { roles: [match ids, up to 100], reason } one no for many -> { declined: [ids], refused: [{ matchId, why }] }
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=&customer=&search=&sort=&from=&limit=  the first rows of every state, or the next ones of one state
-//        -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, fitScore, atsScore, atsKind, atsLimits, waitedHours, takenBy, jobUrl?, advertClosedAt, own, lead, person, dueOn }], counts, hands, team, customers? };
+//        -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, fitScore, atsScore, factsWrong, atsKind, atsLimits, waitedHours, takenBy, jobUrl?, advertClosedAt, own, lead, person, dueOn }], counts, hands, team, customers? };
 //        jobUrl only while the role is still to do; counts follow the filter (finished roles up to 1001, QUEUE_COUNTED), hands (see below) does not; customers (for the filter) come without a state
 //   GET  /api/staff/apply-queue/count           -> { hands }: the roles that wait for a person and nobody holds, the number in the menu
 //   GET  /api/staff/apply-queue/:matchId        one row, as the list shows it -> { item }
@@ -512,7 +512,7 @@ const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE
 // out from these (person, workNamed in team-work.mjs). Both scores are null when nobody gave one. atsGoal: the goal this CV was measured against, when the tool said it (queueShown).
 // fills: a computer of the team begins its form by itself, now or once it is approved: 'on' when one is there, 'off' when none is on (WINDOW_FILLS in window-link.mjs).
 const QUEUE_ITEM = () => `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
-    m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, q.assignee_email AS own, c.lead_email AS lead, q.due_on AS dueOn, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
+    m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, v.facts_wrong AS factsWrong, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, q.assignee_email AS own, c.lead_email AS lead, q.due_on AS dueOn, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
     CASE WHEN q.state IN ('needs-person', 'waiting-customer') THEN (SELECT COUNT(*) FROM form_questions fq WHERE fq.match_id = q.match_id AND fq.answered_at IS NULL) END AS questions,
     CASE WHEN q.state = 'ready-to-apply' AND ${formAiOpen('q.match_id', 'q.candidate_id')} THEN 1 END AS answering,
@@ -696,10 +696,12 @@ async function applydeskRequireJobOpen(db, matchId) {
   if (job?.withdrawnAt) fail(409, APPLYDESK_STOPPED.customer);
   if (job?.decision === 'declined') fail(409, APPLYDESK_STOPPED.team);
 }
-// "minimum is of while applying job is 85+" (Deepak, 30 December 2026). Only ATS Hound's score says that; a CV without it, such as one a person uploaded, is for a person to judge.
-const cvTooLow = (v) => `(COALESCE(${cvAtsKind(v)}, '') = 'ats-hound' AND ${v}.ats_score < ${AGENT_ATS_FLOOR})`;
+// "minimum is of while applying job is 85+" (Deepak, 30 December 2026). Only ATS Hound's score says that; a CV without it, such as one a person uploaded, is for a person to judge. One that says something
+// else about the jobs than the confirmed facts goes to nobody either, whatever it scores (cvFactsMark, cv-papers.mjs).
+const cvTooLow = (v) => `(${v}.facts_wrong IS NOT NULL OR (COALESCE(${cvAtsKind(v)}, '') = 'ats-hound' AND ${v}.ats_score < ${AGENT_ATS_FLOOR}))`;
 async function applydeskRequireScore(db, matchId) {
-  const cv = await stmt(db, `SELECT v.ats_score AS score FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ? AND ${cvTooLow('v')}`, matchId).first();
+  const cv = await stmt(db, `SELECT v.ats_score AS score, v.facts_wrong AS wrong FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ? AND ${cvTooLow('v')}`, matchId).first();
+  if (cv?.wrong) fail(409, cv.wrong + ' Ask for a new CV first.');
   if (cv) fail(409, 'This CV scores ' + cv.score + ' on ATS Hound. Nothing goes to an employer under ' + AGENT_ATS_FLOOR + '. Ask for a better CV first.');
 }
 // The "needs a person" task is done once its role has left that state, however it left: goes into the same batch, after the queue
