@@ -74,7 +74,7 @@ if how == "tool":
     item("command_execution", "started", command="dir", aggregated_output="", status="in_progress")
 if how == "helper":
     item("collab_tool_call", tool="wait", status="completed")
-answer = how if how.startswith("===") else says.answer(text.split("=== NOW ANSWER THIS ===\n")[-1], plan, text)      # ===: the whole answer, word for word
+answer = how if how.startswith(("===", "{")) else says.answer(text.split("=== NOW ANSWER THIS ===\n")[-1], plan, text)      # the whole answer, word for word
 item("reasoning", text="Thinks about it")
 item("agent_message", text="I read the page first.")
 item("agent_message", text=answer[:-20] if how == "cut" else answer)

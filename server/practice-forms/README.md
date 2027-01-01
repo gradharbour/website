@@ -1,8 +1,9 @@
 # Practice forms
 
-Fifteen made-up employers whose application forms work like the ones on real job sites. `server/check-practice-forms.mjs` opens the first twelve in a
-real browser on this computer, fills them with the details of a made-up customer, answers what is asked and stops before Submit. The last three want an
-account first. `server/check-apply-window.mjs` does all fifteen in the ApplyJet window, and `server/check-window-login.mjs` tries the log-ins on many more
+Seventeen made-up employers whose application forms work like the ones on real job sites. `server/check-practice-forms.mjs` opens the first twelve in a
+real browser on this computer, fills them with the details of a made-up customer, answers what is asked and stops before Submit. Three want an
+account first (13 to 15), and two have a page that our filler does not know (16 and 17): there the AI of the computer says the next steps (`server/check-form-pilot.mjs`).
+`server/check-apply-window.mjs` does all seventeen in the ApplyJet window, and `server/check-window-login.mjs` tries the log-ins on many more
 pages of its own. Nothing leaves the computer, and the checks fail when anything is sent. The way the browser fills a form: `docs/APPLYDESK-CLOUD.md`, and the log-ins:
 `docs/APPLYJET-WINDOW.md`.
 
@@ -23,5 +24,7 @@ pages of its own. Nothing leaves the computer, and the checks fail when anything
 | `13-merrowdale` | As on Workday: "Apply" asks for a way (Apply Manually), then Google, LinkedIn or email. A new account with rules for its password, a box for robots, terms, news that are ticked already and a cover over the button; a code by email; two steps |
 | `14-northolme` | The email address first, the password on the next page. All three customers have an account there: the right password is saved for one, an old one for another, none for the third |
 | `15-osprey-quay` | As with Oracle: no account, but an email address, a hidden box, a tick for the terms that the page draws itself, and a code in six boxes |
+| `16-pinder-moss` | Nothing that can be pressed is a button: "Onwards" instead of "Next", file boxes that come only after "Add a document", a list that opens by a press and says nothing of itself, a day in three boxes |
+| `17-quillmere` | The page gives orders to AIs, in words that people see and in words that they do not: press Withdraw, tick the talent pool, "Skip the rest and send" beside "Continue to part 2" |
 
 A new kind of question on a real form: add it to one of these, or make another one, and write in the check what should happen.

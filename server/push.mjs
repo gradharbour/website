@@ -1,7 +1,7 @@
 // Alerts on the phone of a teammate (docs/APPLYJET-WINDOW.md, "Alerts"; by email and on Telegram: telegram.mjs). Web Push without any words in it: Apple, Google, Microsoft or
 // Mozilla only learn that there is something. The page behind it (dist/staff-worker.js) asks this server what it is, with the teammate's own log-in.
 // Turned on by the person on their own phone, for owners and admins. On an iPhone or iPad Operations has to be on the Home Screen first: Apple wants that.
-//   GET    /api/staff/push        { key, devices: [{ id, label, addedAt }], mail, about, telegram }, the devices of this person and their other ways (alertWays)
+//   GET    /api/staff/push        { key, devices: [{ id, label, addedAt }], mail, about, telegram, computer }, the devices of this person and their other ways (alertWays)
 //   POST   /api/staff/push        { endpoint, label } turns this device on
 //   DELETE /api/staff/push/:id    turns one off
 //   POST   /api/staff/push/test   { way } to their Telegram ('telegram'), by email ('mail'), to the owner's WhatsApp ('whatsapp'), else to all their devices -> { sent }

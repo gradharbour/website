@@ -261,6 +261,7 @@ body.staff-page .crm-col-count {
   min-width: 22px; margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--d-neutral-soft); color: var(--d-ink-2);
   font-size: 12px; line-height: 20px; text-align: center;
 }
+body.staff-page .crm-col-count:empty { display: none; }
 body.staff-page .crm-cards {
   display: grid; flex: 1; align-content: start; gap: 8px; min-height: 72px; margin: 0; padding: 2px; list-style: none; border-radius: 10px;
   transition: background-color .15s;

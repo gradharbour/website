@@ -98,6 +98,7 @@ const pages = {
     <form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
     <label for="up">Upload CV*</label><p id="name">Drop your file</p><input id="up" type="file" onchange="window.__up=(window.__up||0)+1;document.getElementById('name').textContent=this.files[0].name;this.value=''">
     <button type="submit">Submit application</button></form>`,
+  '/parts': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>Email <input name="email" required></label><label>Your file <input type="file" id="one"></label><button type="submit">Submit application</button></form>`,
   // A list that takes no letters and stays empty: only the hidden box beside it says that an answer is needed.
   '/closed-list': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label><label>Email <input name="email" required></label>
     <div><span>*</span><span id="q">Which of our shops is next to you?</span><div><label><input role="combobox" aria-haspopup="listbox" aria-labelledby="q" placeholder="Select an option…" readonly></label>
@@ -273,6 +274,13 @@ try {
   assert.equal((await local.look(takes.sessionId)).atReview, true, 'the page shows the name of the CV: that box is not empty');
   await local.fill(takes.sessionId, input);
   assert.equal(await peek(takes.sessionId, 'window.__up'), 1, 'the CV went up once');
+  // A form in parts: "Anything else?" does not get the CV too, on a computer and in the cloud. A page that is loaded anew has lost the CV and gets it again.
+  const parts = await local.open({ url: origin + '/parts' }), once = async (box) => { await local.fill(parts.sessionId, input); return peek(parts.sessionId, `document.getElementById('${box}').files.length`); };
+  assert.equal(await once('one'), 1, 'the only file box gets the CV');
+  await peek(parts.sessionId, `document.querySelector('form').innerHTML = '<label>Anything else? <input type="file" id="two"></label>'`);
+  assert.equal(await once('two'), 0, 'the next part does not get it too');
+  await local.open({ url: origin + '/parts', sessionId: parts.sessionId });
+  assert.equal(await once('one'), 1, 'loaded anew: it gets the CV again');
   const closed = await local.open({ url: origin + '/closed-list' }), left = await local.fill(closed.sessionId, input);
   assert.equal((await local.look(closed.sessionId)).atReview, false, 'a needed list without an answer: never "filled in"');
   assert.deepEqual([...left.byHand, ...left.unanswered.map((one) => one.question)], ['Which of our shops is next to you?'], 'and a person hears of it');

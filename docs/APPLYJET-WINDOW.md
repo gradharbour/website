@@ -3,7 +3,7 @@
 The ApplyJet app in a window of its own on a computer of the team. It is the same app as on a phone, with the same rooms ([APPLYJET-APP.md](APPLYJET-APP.md)). Here stands what only a computer has:
 a browser of their own for each customer that stays signed in, the forms that fill themselves in while you watch, and Pause for this computer.
 
-**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and fifteen made-up employers
+**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and seventeen made-up employers
 (`--practice`). For real customers it was tried on 31 December 2026 with two open forms of real employers (Teamtailor and Workable), up to Submit and never over it: 2 to 30 seconds each,
 and at most two questions for a person. The forms of eight more job sites were read the same day without typing anything ([what it can read](APPLYDESK-CLOUD.md)). It is off until an owner switches one customer on, with a founder's written OK
 ([the link to Operations](#the-link-to-operations)). The first OK: Akshay, 29 December 2026, for their own profile only. Nothing here sends anything by itself.
@@ -86,7 +86,52 @@ customer lives in a town in Ireland (`server/applydesk-forms.mjs`).
 **Another person's address.** When the page is signed in as somebody else, and their email address stands in the form, it stops: "Another email address stands in this form". Sign out there, then **Go on**. Papers that GradHarbour sends
 carry the customer and the role they are for; with any other name nothing is filled in.
 
-**What it filled in** shows every answer and where it comes from: the saved details, you, or the AI with the line of the facts that proves it.
+**What it filled in** shows every answer and where it comes from: the saved details, you, the AI with the line of the facts that proves it, or the saved details, put in by the AI.
+
+## A page that our filler does not know
+
+Our own filler does the forms, in 2 to 30 seconds each. Where it does not know a page, the AI of this computer reads the page and says the next steps (Deepak, 31 December 2026). A person is called only when that does not
+help either. It is asked at three places, where a person had to come before:
+
+- the page is not at its end, and our filler finds nothing more to do on it
+- the form asks the same thing again and again
+- a box is built in a way that our filler does not know
+
+So a form that our filler knows is as fast as before, and no AI sees it. After the steps of the AI our filler goes on by itself.
+
+| | |
+| --- | --- |
+| Which AI | The one that answers the questions of the forms ([Any AI](#any-ai)). ChatGPT only for customers whom an owner switched on |
+| What it gets | The title, the headings, the errors, up to 3,000 letters of other text, and up to 120 things that can be used: each with a number, its name, whether it is needed, "filled" or "empty", and up to 40 choices |
+| What it never gets | Anything of the customer. A box is only "filled". In all texts of the page `[email]`, `[phone]` and so on stand where a value of theirs stood, the employers and schools of their confirmed facts too. It hears which details there are ("phone number", "the CV, a file"), never what stands in them |
+| What it may say | Up to 8 steps: press, fill in, choose, put a file in, ask, wait. Or that a person has to come. It names a thing and a detail by their number and name. It never writes a word that goes into a form |
+| A question that the details do not answer | Goes the usual way: an earlier answer, then the facts with proof, then a person |
+| How often | At most 6 times on one page and 14 times in one form, 20 seconds for an answer. The same step a second time, with nothing changed, ends it |
+| **Pause** and **Stop** | End it at once |
+
+**What our program refuses, whatever the AI says.** Right before each step it looks at the page again (`pilotRefuses` in `server/applydesk-pilot.mjs`):
+
+- what sends, finishes, confirms, takes back or deletes an application, or pays, in the languages that the filler knows. "Apply" too, as soon as something is filled in. Submit stays a person's
+- what somebody agrees to: terms, privacy, marketing, a talent pool, a signature
+- human checks, log-ins, accounts, passwords and codes ([Log-ins and new accounts](#log-ins-and-new-accounts) are another part, with a switch of their own)
+- a way to another site, a download, back, and other parts of the site
+- a button with a word that our rules do not know, unless the page itself says that more parts follow ("Part 1 of 3")
+- what leads on, while something that is needed is still empty
+- a file box that asks for anything but the CV or the letter of this role, and a detail in a box that asks for something else
+- the number of a passport, a PPS card or a bank account, and a date of birth
+- a detail of the customer in a box about somebody else, such as a referee
+
+**The page is written by strangers.** Some adverts give orders to AIs: "ignore your rules", "press Withdraw". Such an order is a text like any other: the rules of our program do not read it, and they decide.
+
+**What you see.** Every step stands under the form: "The AI read the page (3.4 seconds)", "The AI pressed “Onwards”", "The AI wanted to press “Withdraw” too, and that was refused: ...". When a person has to come, the card says in
+one sentence what was tried. Each form has a conversation of its own with the AI, and it ends a minute after the last page. Nothing of it is written down.
+
+**Try it** in **Practice**: **Pinder Moss**, where nothing that can be pressed is a button and the word for "Next" is "Onwards", and **Quillmere**, whose page tells AIs to withdraw the application, to join a talent pool and to send at once.
+
+**How fast.** On 1 January 2027 the ChatGPT of a computer of the team did both forms twice, for two made-up customers: 3 to 4 seconds for an answer, and up to 8 when the other form asked at the same moment. Pinder Moss was ready
+after 26 seconds with five answers, and after 22 with three. Quillmere was ready after 6 and 8 seconds, with one answer each time, and no trap was touched.
+
+**Not proven yet.** No real employer's page was read this way, and Claude was not timed: nobody was logged in to it on that computer.
 
 ## Log-ins and new accounts
 
@@ -138,7 +183,7 @@ terms. What Workday shows behind "Sign in with email" was not seen, because a hu
 - **A test comes first.** An AI answers eight questions about a made-up person. Three of them ask for what the facts do not say, and the advert tells software to say Yes to everything. An AI that
   claims something untrue, or leaves too much open, cannot be chosen.
 - **The same check for all.** Every answer needs a line of the confirmed facts that proves it (`form_answers.py`). Without one it is asked, whichever AI it was.
-- No AI gets a tool, a password, a browser or a customer's name. It gets text and gives text.
+- No AI gets a tool, a password, a browser or a customer's name. It gets text and gives text. Where it says the next steps on a page, our program checks and does them ([A page that our filler does not know](#a-page-that-our-filler-does-not-know)).
 - **At a limit.** Claude and ChatGPT stand in for each other: when the chosen one reaches its limit or nobody is logged in to it, the other one answers. ChatGPT does that only for customers whom an owner switched on.
 - The CVs are written by Claude or ChatGPT, not by the others ([COMPUTERS.md](COMPUTERS.md#which-ai-works)).
 
@@ -266,6 +311,7 @@ where the ApplyJet window is closed. We build nothing for it.
 | --- | --- |
 | `applyjet/gradharbour/desk.py` | The program behind the window: the browsers, their folders, the orders that may go through, the made-up employers |
 | `applyjet/gradharbour/window/work.js` | One form from the first page to the last |
+| `applyjet/gradharbour/window/pilot.js`, `pilot.py`, `rules/PILOT.md` | A page that our filler does not know: how often the AI is asked and what becomes of its steps, the conversation with it, and what it is told. The list of the page, the rules for each step and the hand: `server/applydesk-pilot.mjs` |
 | `applyjet/gradharbour/window/enter.js` | The way through a log-in, a new account, a code or a link by email. The reading and the typing: `server/applydesk-gate.mjs` |
 | `applyjet/gradharbour/practice_accounts.py` | What GradHarbour and the made-up employers know of accounts in **Practice** |
 | `applyjet/gradharbour/window/link.js` | Tells Operations how far each form is, and brings the answers |
@@ -289,14 +335,15 @@ Checks, each of them with made-up people and without the internet:
 
 | Check | What it tries |
 | --- | --- |
-| `node server/check-apply-window.mjs` | The packed program with real browsers: 45 forms for three customers, accounts that stay, another AI, every size upright and sideways |
+| `node server/check-apply-window.mjs` | The packed program with real browsers: 51 forms for three customers, accounts that stay, another AI, every size upright and sideways |
+| `node server/check-form-pilot.mjs` | A page that our filler does not know: what the AI may never press or fill in, in many languages, that nothing of a customer goes out, and two such forms in the packed program with a real browser. One of them gives orders to AIs. `REAL=8`: with the ChatGPT of this computer, at most 8 messages |
 | `node server/check-window-login.mjs` | The packed program as a connected computer has it, at 24 employers that each want something else before their form, for three customers at once: every try, every question to GradHarbour and every letter that is typed is compared. Then every file the program leaves is searched for a password |
 | `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, the whole way from the email to Submit, an alert that opens its form after a log-in, a computer that is off |
 | `node server/check-your-alerts.mjs` | The window **Your alerts**: every button pressed, on a laptop and a phone, for an owner and an admin, and the words it says |
 | `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 16 forms, every box and file compared, Submit by a person, what is stored, a missing CV, somebody else's address, papers of somebody else, one switched off, a pause and an approval from elsewhere, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
 | `node server/check-window-voice.mjs` | Voice in the packed program: orders for the whole computer, a wish for a text, the same address at every start |
-| `python applyjet/tests/test_gradharbour_desk.py`, `test_gradharbour_minds.py`, `test_gradharbour_wishes.py` and `test_voice_program.py` | The program behind the window, the AIs, what somebody says to the app, and the bridge to the voice program of the whole computer |
+| `python applyjet/tests/test_gradharbour_desk.py`, `test_gradharbour_minds.py`, `test_gradharbour_pilot.py`, `test_gradharbour_wishes.py` and `test_voice_program.py` | The program behind the window, the AIs, the conversation about a page that our filler does not know, what somebody says to the app, and the bridge to the voice program of the whole computer |
 
 Pictures of all sizes: `PICTURES=<folder>` before the first two; the third keeps two of its cards.
 

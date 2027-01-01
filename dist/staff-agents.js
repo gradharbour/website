@@ -17,6 +17,7 @@ let owner = false;
 
 async function loadAgents() {
   const { agents } = await api('/api/staff/agents');
+  byId('agent-count').textContent = agents.filter((agent) => !agent.revokedAt && !agent.expired).length || '';
   showList(list, agents.map((agent) => {
     const row = node('li', '', 's-member');
     row.append(node('h3', agent.name + (agent.scope === 'scraper' ? ' · jobs and HR emails only' : '') + (agent.revokedAt ? ' · revoked' : agent.expired ? ' · key ended' : '')), node('p', agent.revokedAt ? 'Revoked ' + when(agent.revokedAt)
@@ -87,7 +88,8 @@ byId('agent-key-done').addEventListener('click', () => {
   reveal.hidden = true;
   form.closest('details').querySelector('summary').focus();
 });
-byId('refresh-agents').addEventListener('click', refreshAgents);
+// Folded away: most computers are connected with their own line. Whoever opens it sees it as it is now.
+panel.addEventListener('toggle', () => { if (panel.open) refreshAgents(); });
 
 // The list is read when the Team tab is first opened.
 document.addEventListener('gh:staff-ready', (event) => {

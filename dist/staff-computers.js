@@ -131,8 +131,8 @@ function joiningRow(row) {
     el('p', { class: 'gh-small', text: who(row) + (row.stuck ? ' · ' + clock(row.stuck.at) : '') }));
 }
 function paint() {
-  const { computers, requests, waiting, held } = answer, on = computers.filter((row) => row.on && row.works !== 'paused' && !row.problem?.stops).length;
-  told.textContent = !computers.length ? 'No computer works yet.' : [on ? plural(on, 'computer') + ' on' : 'No computer is on', waiting ? plural(waiting, 'order') + (waiting === 1 ? ' waits' : ' wait') : 'no order waits'].join(', ') + '.'
+  const { computers, requests, waiting, held } = answer, ready = computers.filter((row) => row.on && row.works !== 'paused'), on = ready.filter((row) => !row.problem?.stops).length, stuck = ready.length - on;
+  told.textContent = !computers.length ? 'No computer works yet.' : [on ? plural(on, 'computer') + ' on' : stuck ? plural(stuck, 'computer') + (stuck === 1 ? ' is on and can’t write CVs now' : ' are on and can’t write CVs now') : 'No computer is on', waiting ? plural(waiting, 'order') + (waiting === 1 ? ' waits' : ' wait') : 'no order waits'].join(', ') + '.'
     + (held ? ' ' + plural(held, 'order') + (held === 1 ? ' is' : ' are') + ' for a paused customer.' : '') + (!on && waiting ? ' An order waits 24 hours at most.' : '');
   keepFocus(list, () => list.replaceChildren(...requests.map(requestRow), ...answer.joining.map(joiningRow).filter(Boolean), ...computers.map(computerRow), ...answer.without.map(withoutRow)));
   list.hidden = !list.children.length;

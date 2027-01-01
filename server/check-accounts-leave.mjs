@@ -167,6 +167,7 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'),
   person('finn', { signed: -500 });
   person('ella', { signed: -3 });
   mails.length = 0;
+  const stood = (await accounts()).rows.find(({ id }) => id === 'eve').state; // the list counts the days by the clock of the database
   let answer = await call(DATA + 'archive', { ...items('eve', 'finn', 'ada'), who: 'admin' });
   assert.deepEqual([answer.done, answer.left.map(({ id }) => id), answer.rows.map(({ id, state, place }) => [id, state, place]).sort()], [2, ['ada'], [['eve', 'churned', 'archived'], ['finn', 'churned', 'archived']]]);
   assert.deepEqual([stands('eve'), leaves('eve')], [['churned', 'admin@example.com', iso()], undefined]);
@@ -189,7 +190,7 @@ const mailsTo = (id) => mails.filter((mail) => mail.to === id + '@example.com'),
 
   // Taken back, kept, and churned again. "Undo" gives back what stood there before.
   await call(DATA + 'restore', items('eve'));
-  assert.deepEqual([stands('eve'), (await accounts()).rows.find(({ id }) => id === 'eve').state], [null, 'new']);
+  assert.deepEqual([stands('eve'), (await accounts()).rows.find(({ id }) => id === 'eve').state], [null, stood]);
   answer = await call(DATA + 'keep', items('eve'));
   assert.deepEqual([answer.done, stands('eve'), answer.rows[0].state, answer.rows[0].place], [1, ['kept', 'owner@example.com', iso()], 'kept', null]);
   const { fields, acts } = await one('eve');

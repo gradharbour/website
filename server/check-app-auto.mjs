@@ -99,7 +99,7 @@ const more = async (page, title) => { await press(page, 'header.top [aria-label=
 const card = (id, part) => `dialog[open] .gmail[data-customer="${id}"]${part ? ` [data-part="${part}"]` : ''}`;
 const page = await app.open('owner', 'rooms', 'computer', '.strip .goal');
 
-await more(page, 'What runs by itself'); await page.sees('dialog[open] .note', 'No computer was on since 2 Dec at 23:05. Open ApplyJet on one of them.');
+await more(page, 'What runs by itself'); await page.sees('dialog[open] .note', `No computer was on since 2 Dec${Date.now() - Date.parse('2026-12-02T23:05:00Z') > 182 * 86400000 ? ' 2026' : ''} at 23:05. Open ApplyJet on one of them.`);
 await look(page, 'auto');
 // How often the job pages of all employers are read: chosen here, and it holds.
 await page.pick(by('How often every employer is read'), 'morning'); await page.sees('#app-toast', 'Saved: weekdays at 06:30.');

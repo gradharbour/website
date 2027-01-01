@@ -266,7 +266,7 @@ export function rooms(app) {
   const write = (card, text, look = 'soft') => button(text, look, () => press(card, { asked: true, at: card.at }, async () => {
     const { refused } = await app.api('POST', 'engine/orders', { kind: 'cv', customers: [card.customer], matchId: card.id, ...(card.approved ? { takeBack: true } : {}) });
     if (refused?.length) throw new Error(refused[0].why);
-    app.wake(); toast(app.data?.computers.some((one) => one.on) ? 'Ordered. The computer writes it next.' : 'Ordered. It starts as soon as a computer is on.');
+    app.wake(); toast(app.soon('Ordered. The computer writes it next.'));
   }));
   // A form that a person had to stop begins anew. Only where a form begins by itself: an employer's own page, a CV of 85 or more, real forms on.
   const refill = (card) => { const one = who(card.customer); return one?.real && !restOf(one) && !card.hand && card.score >= data.floor ? button('Fill in again', 'main', () => press(card, { room: 'apply', kind: 'turn' }, async () => { await app.api('PUT', 'app/rooms', { again: card.id }); app.wake(); toast('In line again. Its form opens by itself.'); })) : null; };

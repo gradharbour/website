@@ -210,7 +210,8 @@ class Checks:
 
 # ------------------------------------------------------------------ one wish after the other -------
 class Wishes:
-    """computer: Computer of pc.py or Here of desk.py, which know who is signed in here and who has reached a limit."""
+    """computer: Computer of pc.py or Here of desk.py, which know who is signed in here and who has reached a limit. pilot.py speaks with the AI the same way, with rules of its own."""
+    rules, folder, seconds, ending = "WISH", "wish-work", SECONDS, ", and end with the line === END ==="
 
     def __init__(self, computer):
         self.computer, self.turn, self.over, self.model = computer, threading.Lock(), threading.Event(), MODEL
@@ -309,26 +310,27 @@ class Wishes:
         say = re.sub(r"\bC\d+\b", lambda m: line(short.get(m[0], {}).get("name") or m[0]), said.get("SAY", ""))              # the person knows no C2
         return {"state": "done", "acts": found, "say": line(say, 300), "by": name}
 
-    def goes_on(self, whose, gpt, page, right, end):
+    def goes_on(self, whose, gpt, page, right, end=None):
         """(the parts of the answer, who gave it). right(parts): what is wrong, for the AI, which may correct it once, and for the person. Who can't go on gives it to the other
-        one, and a process that ended since the last wish is started again, once."""
+        one, and a process that ended since the last wish is started again, once. No end: the time counts from when the AI is there."""
         again = True
         while True:
             who = self.computer.who(gpt, self.first(), OLD)
             kept = self.talk is not None and self.whose == (who, whose) and self.size < LONG
             try:
                 talk = self.talk if kept else self.opened(who, whose)
+                until = end or time.monotonic() + self.seconds
                 if who == "chatgpt":                             # it is given everything again with every question, so only this wish
                     talk.said, self.told = [], set()
                 message = page(self.told)
                 for _ in range(2):
-                    said = parts(self.once(talk, message, end))
+                    said = self.parts(self.once(talk, message, until))
                     if said.get("NO") and not (said.get("TEXT") or said.get("ACTS")):
                         raise No(line(said["NO"], 300))
                     wrong = right(said) if "END" in said else ("Your answer broke off. Give the whole of it again", "The answer did not fit. Say it in other words.")
                     if not wrong:
                         return said, talk.name
-                    message = f"NOT READY YET: {wrong[0]}, and end with the line === END ==="
+                    message = f"NOT READY YET: {wrong[0]}{self.ending}"
                 raise No(wrong[1])
             except pc.Rests as e:
                 self.shut()
@@ -337,9 +339,12 @@ class Wishes:
                 self.computer.log(str(e))
             except pc.Failed:
                 self.shut()
-                if not (kept and again) or self.over.is_set() or time.monotonic() > end - 10:
+                if not (kept and again) or self.over.is_set() or time.monotonic() > until - 10:
                     raise
                 again = False
+
+    def parts(self, text):
+        return parts(text)
 
     def once(self, talk, message, end):
         talk.most = max(3, end - time.monotonic())
@@ -357,11 +362,11 @@ class Wishes:
     def opened(self, who, whose):
         """A new conversation. The one before ends first: only one process at a time, and nothing of one customer is there when the next one comes."""
         self.shut()
-        folder = self.computer.home / "wish-work"
+        folder = self.computer.home / self.folder
         if who == "chatgpt":
-            talk = minds.ChatGPT(folder, self.going, SECONDS, rules="WISH")
+            talk = minds.ChatGPT(folder, self.going, self.seconds, rules=self.rules)
         else:
-            talk = pc.Talk(self.computer.claude or pc.find_claude() or ["claude"], folder, self.going, SECONDS, rules="WISH", model=self.model)
+            talk = pc.Talk(self.computer.claude or pc.find_claude() or ["claude"], folder, self.going, self.seconds, rules=self.rules, model=self.model)
             try:                                                 # a first word without anything of a customer: does it really have no tools?
                 if talk.once("Answer with the one word: ready") is None:
                     raise pc.Failed("Claude is too busy just now. Try again in a minute")
@@ -376,8 +381,9 @@ class Wishes:
         if talk:
             talk.__exit__()
 
-    def rests(self):
-        """Five minutes without a wish, and the conversation ends, with everything that was said in it. Until then the next wish finds a program that runs."""
+    def rests(self, rest=None):
+        """Five minutes without a wish (rest: another time), and the conversation ends, with everything that was said in it. Until then the next wish finds a program that runs."""
+        rest = rest or REST
         if self.clock:
             self.clock.cancel()
         if self.over.is_set():
@@ -389,10 +395,10 @@ class Wishes:
 
         def look():
             with self.turn:
-                if time.monotonic() - self.last > REST - 1:
+                if time.monotonic() - self.last > rest - 1:
                     self.shut()
                     self.kept = {}
-        self.clock = threading.Timer(REST, look)
+        self.clock = threading.Timer(rest, look)
         self.clock.daemon = True
         self.clock.start()
 

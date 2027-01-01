@@ -54,6 +54,7 @@ desk.webbrowser.open = lambda url: told("opened", url)
 desk.pc.launch = lambda *words: told("launched", words)
 desk.wishes.Wishes.ready = lambda self, *a, **k: told("ready", [a[0] if a else ""])
 desk.wishes.Wishes.answer = lambda self, d, gpt=False, papers=None: (told("wishes", d), {"state": "done", "text": "Sales assistant who likes numbers", "doubts": [], "by": "ChatGPT"})[1]
+desk.pilot.Pilot.steps = lambda self, *page: {"none": "Nobody is logged in to an AI here"}
 sys.exit(desk.main(True, False))
 `);
 const told = async (name) => (existsSync(file(name + '.txt')) ? (await readFile(file(name + '.txt'), 'utf8')).split('\n').filter(Boolean).map((one) => JSON.parse(one)) : []);

@@ -17,8 +17,12 @@ const APP_FORM_WAITS = { ask: 'ask', you: 'person', stop: 'person', ready: 'subm
 const appSum = (when) => `COALESCE(SUM(CASE WHEN ${when} THEN 1 ELSE 0 END), 0)`;
 // What the computers do just now, and which ones are there.
 const APP_RUNS = "SELECT e.candidate_id AS id, e.step, e.done, e.total, e.note, COALESCE(k.label, e.agent) AS computer, e.started_at AS since FROM engine_runs e LEFT JOIN agent_keys k ON k.name = e.agent WHERE e.state = 'working' AND e.beat_at > ?1";
-const APP_COMPUTERS = "SELECT name, COALESCE(label, name) AS label, holder, works, last_seen_at AS seen, next_run_at AS next FROM agent_keys WHERE scope = 'all' AND holder IS NOT NULL AND revoked_at IS NULL ORDER BY last_seen_at DESC, name";
-const appComputers = (rows, at) => rows.map((tool) => ({ ...tool, on: Date.parse(at) - Date.parse(tool.seen || 0) < COMPUTER_ON_MINUTES * 60000 }));
+const APP_COMPUTERS = "SELECT name, COALESCE(label, name) AS label, holder, works, last_seen_at AS seen, next_run_at AS next, problem_json AS problem FROM agent_keys WHERE scope = 'all' AND holder IS NOT NULL AND revoked_at IS NULL ORDER BY last_seen_at DESC, name";
+// stops: it may be on and still write no CV, in the words of its own window. rests: that ends by itself, an AI at its limit (until: when). Else somebody has to do something there.
+const appComputers = (rows, at) => rows.map(({ problem, ...tool }) => {
+  const wrong = jsonOr(problem, null);
+  return { ...tool, on: Date.parse(at) - Date.parse(tool.seen || 0) < COMPUTER_ON_MINUTES * 60000, stops: computerStopped(wrong, at) ? { text: computerSentence(wrong), rests: COMPUTER_LIMITS.includes(wrong.code), until: wrong.until } : null };
+});
 
 // One small question instead of all the numbers, again and again. moved: something that a screen shows was changed after the line "since" of the activity log (live.mjs), so the app reads
 // its numbers again. What a computer does just now, and whether it is on, goes straight onto the screen. forms is another word as soon as a form on a computer is another one.

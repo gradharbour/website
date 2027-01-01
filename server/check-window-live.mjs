@@ -86,6 +86,7 @@ import desk
 desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
 desk.webbrowser.open = desk.pc.launch = lambda *words: True      # nothing opens on this computer
 desk.Here.proven = lambda self, d: self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": "".join(f"[{n}]\\nAnswer: Unknown\\nProof: \\n" for n in range(1, len(d["questions"]) + 1))}), timeout=120)[1]
+desk.pilot.Pilot.steps = lambda self, *page: {"none": "Nobody is logged in to an AI here"}
 sys.exit(desk.main(True, False))
 `);
 const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys')], { stdio: ['pipe', 'pipe', 'inherit'],

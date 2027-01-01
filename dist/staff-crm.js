@@ -5,7 +5,7 @@
 // - Growth: the leads pipeline board (drag a card to change its stage, every open lead shows its next step), leads by
 //   channel, and a tracked-link builder for each social channel.
 // The server checks the role on every request; hiding a button here is presentation only.
-import { api, button, byId, link, dateLabel, refocus } from '/portal-shared.js';
+import { api, button, byId, goTo, link, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, bindTips, clickable } from '/dash-detail.js';
 import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
@@ -328,8 +328,7 @@ function showMessagesFor(words, id = '') {
   saveMessageFilters();
   if (id) m.open.add(id);
   closeSheet();
-  // The address opens the tab (staff-views.js) and the list (staff-inbox.js). When it is there already, say so again.
-  if (location.hash !== '#enquiries') location.hash = '#enquiries'; else window.dispatchEvent(new Event('hashchange'));
+  goTo('#enquiries'); // the address opens the tab (staff-views.js) and the list (staff-inbox.js)
   const dates = m.dates.element.querySelector('select');
   // The date filter remembers it, and loads the list too.
   if (dates.value !== 'all') { dates.value = 'all'; dates.dispatchEvent(new Event('change', { bubbles: true })); }

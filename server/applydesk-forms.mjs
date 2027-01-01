@@ -462,8 +462,8 @@ function formForAi({ key, question, kind, options = [] }) {
 // ---------- Form questions: page scripts (run inside the employer's page by applydesk-browser.mjs) ----------
 // Lists the form's questions and marks each control with data-gh-q so the answer step finds the same one. Secret fields
 // (password, code) are never listed. Text boxes the contact filler already filled count as answered.
-const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
-  const scope = place();
+const BROWSER_QUESTIONS_IN = (part) => `(() => {${BROWSER_HELPERS}
+  const scope = ${part};
   const tidy = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
   const wordsOf = (el) => {
     const parts = [];
@@ -590,6 +590,7 @@ const BROWSER_QUESTIONS = `(() => {${BROWSER_HELPERS}
   }
   return { questions: out.slice(0, 150) };
 })()`;
+const BROWSER_QUESTIONS = BROWSER_QUESTIONS_IN('place()');
 
 // Sets the planned answers. A select gets the option with that text, a radio button, a check box or a button is clicked (so the page's own
 // script sees it), a box to type in gets the value. Lists that open on a click have their own way (browserPick). Returns the number set.
@@ -660,10 +661,11 @@ const BROWSER_PAGE_MARK = `(() => {${BROWSER_HELPERS}
     .map((el) => el.tagName + ':' + (el.name || el.id || el.type)).join(',');
 })()`;
 
-// ---------- Typed answers (audit trail) ----------
-const FORM_ENTRY_KINDS = ['text', 'select', 'radio', 'checkbox', 'checkboxes', 'file', 'cover-letter'];
 // The words of a secret are those the page scripts go by (applydesk-browser.mjs): a postal code or the code of a country is none.
 const formSecret = (text) => BROWSER_SECRET.test(String(text || '').replace(BROWSER_ORDINARY, ' '));
+
+// ---------- Typed answers (audit trail) ----------
+const FORM_ENTRY_KINDS = ['text', 'select', 'radio', 'checkbox', 'checkboxes', 'file', 'cover-letter'];
 // The entries worth keeping: known kinds, a label, a value, nothing that looks like a secret. Values are cut to 500 characters.
 function applydeskFormEntries(typed) {
   if (!Array.isArray(typed)) return [];

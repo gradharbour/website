@@ -392,7 +392,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
   let cv = false;
   if (input.cv && !onPage(input.cv.filename)) {
     const files = [...scope.querySelectorAll('input[type=file]')].filter((el) => !el.disabled && !(el.files && el.files.length) && !/cover|letter|photo|picture|portfolio/.test(describe(el)));
-    const target = files.find((el) => /resume|\\bcv\\b|curriculum/.test(describe(el))) || (files.length === 1 ? files[0] : null);
+    const target = files.find((el) => /resume|\\bcv\\b|curriculum/.test(describe(el))) || (files.length === 1 && !window[Symbol.for('gh-cv')] ? files[0] : null);
     if (target) {
       const bytes = Uint8Array.from(atob(input.cv.base64), (c) => c.charCodeAt(0));
       const box = new DataTransfer();
@@ -400,7 +400,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
       target.files = box.files;
       target.dataset.ghPut = input.cv.filename;
       for (const name of ['input', 'change']) target.dispatchEvent(new Event(name, { bubbles: true }));
-      cv = true;
+      cv = window[Symbol.for('gh-cv')] = true;
       typed.push({ field: describe(target).slice(0, 200), kind: 'file', key: 'cv', value: input.cv.filename });
     }
   }
@@ -725,7 +725,8 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
     // team answered (applydeskFormPlan: dropdowns, lists that open on a click, radio buttons, Yes and No buttons, check boxes, text, numbers and
     // days). A multi-step form is followed with its Next button (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a
     // required question that nobody answered: { unanswered } names them as a person reads them, and the session waits. byHand: what the page insists
-    // on and only a person can do there. typed: what went into each field, for the audit trail.
+    // on and only a person can do there. typed: what went into each field, for the audit trail. As long as the page is not loaded
+    // anew, the CV does not go into another box too, only because that is the one that is left ("Anything else?").
     async fill(sessionId, { fields = [], cv = null, letter = null, coverLetter = null, bank = null, given = {} } = {}) {
       const packed = async (file) => {
         const bytes = file && await readCv(file);

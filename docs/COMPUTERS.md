@@ -48,7 +48,7 @@ without a yes.
 - **Each file is compared before anybody opens it.** Its version, its size and its SHA-256 stand in the code: Python in `join/windows.ps1` and `join/mac-linux.sh`, LibreOffice and
   Codex at the top of `needs.py`, each with the way to a newer version. Claude is checked by the installer of its maker.
 - **No maker hears our name.** The program calls itself `setup/1.0` there, and also when it asks an AI (`OUTSIDE` in `pc.py`). pip and the installer of Claude's maker send their own names.
-- **After a break it goes on where it was,** also when the computer was off. What did not work is tried again after 2, 10 and 30 minutes, then every two hours, or at once with **Try now**.
+- **After a break it goes on where it was,** also when the computer was off. A source that gives less than 1 MB a second is left after 15 seconds, and the other one goes on there; when both are slow, the faster one stays. What did not work is tried again after 2, 10 and 30 minutes, then every two hours, or at once with **Try now**.
 - **The window opens in Google Chrome.** A Windows without Chrome uses Edge, which does the same work. With neither the app says what to do, and opens afterwards from the Start menu.
 - **A Linux without a screen** gets the program without the window. `gradharbour login` logs in to Claude in the terminal there.
 

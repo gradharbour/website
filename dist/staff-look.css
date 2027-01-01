@@ -695,7 +695,7 @@ body.staff-page #customers .cd-head > .cb-bar { flex: 1 1 auto; align-items: cen
 /* How many of each kind: a name with its number, in one line. */
 body.staff-page .ct-seg { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; padding: 7px 14px; }
 body.staff-page .ct-seg-count { font-size: 15px; }
-/* Two columns that each fill from the top, so nothing stays empty beside a long panel. An email that is being written has the whole width, and who may not give access has one column less. */
+/* Two columns that each fill from the top, so nothing stays empty beside a long panel (what has data-even stands under the shorter one: staff-views.js). An email that is being written has the whole width, and who may not give access has one column less. */
 body.staff-page .s-stack { display: contents; }
 @media (min-width: 1100px) {
   body.staff-page #team.is-active:has(#access:not([hidden])):not(:has(.te-box:not([hidden]))) > .s-stack { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }

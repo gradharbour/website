@@ -165,6 +165,44 @@ class Files(Home):
         self.load(maker, "first", "second")
         self.assertEqual([path for path, _ in maker.asked], ["/first", "/second"])
 
+    def slowly(self, speed):
+        """A mirror that gives so many bytes a second."""
+        def give(h):
+            start = int(re.search(r"\d+", h.headers.get("Range") or "0")[0])
+            h.send_response(206 if start else 200)
+            h.send_header("Content-Length", str(len(FILE) - start))
+            h.end_headers()
+            with contextlib.suppress(OSError):
+                for at in range(start, len(FILE), 8000):
+                    h.wfile.write(FILE[at:at + 8000])
+                    time.sleep(8000 / speed)
+            h.close_connection = True
+        return give
+
+    def test_slow_address(self):
+        """the first address gives almost nothing: it is left for the second one, which goes on where the first one was"""
+        self.set(needs, "SLOW", 1_000_000), self.set(needs, "AFTER", 0.1)
+        maker = Maker(self, first=self.slowly(200_000), second=FILE)
+        begun = time.monotonic()
+        self.assertEqual(self.load(maker, "first", "second").read_bytes(), FILE)
+        self.assertEqual([path for path, _ in maker.asked], ["/first", "/second"])
+        self.assertGreater(int(re.search(r"\d+", maker.asked[1][1])[0]), 0, "nothing is loaded twice")
+        self.assertLess(time.monotonic() - begun, 1.4, "from the first one alone it takes longer")
+
+    def test_slow_line(self):
+        """the line of this computer is slow: each address is tried once, and the faster one goes on to the end. One that does not answer does not count as faster"""
+        self.set(needs, "SLOW", 1_000_000), self.set(needs, "AFTER", 0.1)
+        maker = Maker(self, first=self.slowly(400_000), second=self.slowly(150_000))
+        self.assertEqual(self.load(maker, "first", "second").read_bytes(), FILE)
+        self.assertEqual([path for path, _ in maker.asked], ["/first", "/second", "/first"])
+        (self.home / "file.bin").unlink()
+        maker = Maker(self, first=self.slowly(400_000))
+        self.assertEqual(self.load(maker, "first", "second").read_bytes(), FILE)
+        self.assertEqual([path for path, _ in maker.asked], ["/first", "/second", "/first"])
+        (self.home / "file.bin").unlink()
+        maker = Maker(self, file=self.slowly(400_000))
+        self.assertEqual((self.load(maker).read_bytes(), len(maker.asked)), (FILE, 1), "there is only one address")
+
     def test_wrong_sum(self):
         """what is not the file of its maker is deleted, loaded once more, and then said. Nobody opens it"""
         maker = Maker(self, file=FILE[:-1] + b"x")

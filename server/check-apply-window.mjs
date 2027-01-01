@@ -7,11 +7,13 @@ import { createServer, request } from 'node:http';
 import { freemem, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import { packComputers } from './pack-computers.mjs';
 
-// The ApplyJet app on a computer (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, real browsers for each of three made-up customers, and the fifteen made-up
-// employers. Everything a person does is a real press. New accounts, log-ins and codes are the program's (its rules there: check-window-login.mjs). PART=forms: the way of every job through the rooms, each form with the details of its own customer, nothing goes out before a
+// The ApplyJet app on a computer (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, real browsers for each of three made-up customers, and the seventeen made-up
+// employers. Everything a person does is a real press. New accounts, log-ins and codes are the program's (its rules there: check-window-login.mjs), and the AI reads the pages that our filler
+// does not know (check-form-pilot.mjs). PART=forms: the way of every job through the rooms, each form with the details of its own customer, nothing goes out before a
 // person presses Submit. PART=rooms: every button of the rooms and of a form, and how it looks on every screen. PART=accounts: sign-ins stay apart and stay, nobody else can give an order,
 // a small computer, another AI, a new version. Fictional people only, nothing leaves the computer and no window opens on it.
 //   TIMES=1            says what happens when, and what it needs             PICTURES=<folder>   keeps pictures of every size
@@ -62,11 +64,14 @@ const model = createServer(async (request, response) => {
   give({ choices: [{ message: { role: 'assistant', content: '=== ANSWERS ===\n' + answers.join('\n\n') + '\n=== END ===' } }] });
 });
 await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
-// Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py. What the program would open on this computer is written down and
+// Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py. Another one reads the pages that our filler does not know
+// (applyjet/tests/gradharbour/says.py). What the program would open on this computer is written down and
 // not opened. A file with one of these names changes what it finds: "hold", the AI thinks and thinks; "beside", a screen where a form can stand beside the app; "newer", a new version.
 await writeFile(file('start.py'), `import json, pathlib, sys, threading, time, urllib.request
 sys.path[:0] = [sys.argv[1]]
 import desk
+sys.path.append(sys.argv[4])
+import says
 here = pathlib.Path(sys.argv[2])
 wants = lambda name: (here / name).exists()
 one = threading.Lock()  # two forms that arrive in the same moment: on Windows the second line would take the place of the first
@@ -86,6 +91,7 @@ def proven(self, d):
     return self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
 real, flags, place, start = desk.Here.proven, desk.Chrome.flags, desk.Desk.place, desk.Practice.__init__
 desk.Here.proven = lambda self, d: proven(self, d) if (self.trying or self.choice.now())["kind"] == "claude" else real(self, d)
+desk.pilot.Pilot.steps = lambda self, whose, gpt, d: {**json.loads(says.pilot(desk.pilot.told(d))), "by": "Claude"}
 desk.minds.MINDS["local"]["ports"] = (int(sys.argv[3]),)
 desk.webbrowser.open = lambda url: told("opened", url)
 desk.pc.launch = lambda *words: told("launched", words)
@@ -125,7 +131,7 @@ const put = (name) => writeFile(file(name), ''), drop = (name) => rm(file(name),
 const env = { ...process.env, GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', GRADHARBOUR_MOST: PART === 'accounts' ? '2' : '6', CHROME_PATH: chromePath, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
 delete env.NODE_OPTIONS;
 async function startDesk() {
-  const child = spawn(python, ['-X', 'utf8', file('start.py'), join(code, 'gradharbour'), folder, String(model.address().port)], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const child = spawn(python, ['-X', 'utf8', file('start.py'), join(code, 'gradharbour'), folder, String(model.address().port), fileURLToPath(new URL('../applyjet/tests/gradharbour', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value).url;
   return { child, first: await next(), more: () => { child.stdin.write('more\n'); return next(); }, end: () => new Promise((resolve) => { if (child.exitCode !== null || child.signalCode) return void resolve(); const late = setTimeout(() => child.kill(), 40000); child.on('exit', () => { clearTimeout(late); resolve(); }); child.stdin.end(); }) };
 }
@@ -181,18 +187,21 @@ async function answer({ id, company, asks }) {
   await until(async () => `the answers of ${id} arrive. The app says: ${await page.text('.toast')}`, async () => (await job(id)).steps.some((step) => step.startsWith(last)));
 }
 // Every form holds the details of its own customer, and no word of another.
-const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town: 'Dublin, County Dublin, Ireland', python: 'Yes', notice: ['month', '1 month', '1 month'], pay: '42000', move: 'Yes', visa: 'Stamp 1G', school: 'Fictional University', year: '2022', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', title: 'Data Assistant' },
-  'practice-liam': { first: 'Liam', last: 'Sample', phone: '2', town: 'Cork, Ireland', python: 'No', notice: ['short', '2 weeks', 'Less than 1 month'], pay: '47000', move: 'Yes', visa: 'EU/EEA/UK citizen', school: 'Made-up College', year: '2019', tools: 'Dotdigital', english: 'Native', licence: 'Yes', title: 'Accounts Assistant' },
-  'practice-priya': { first: 'Priya', last: 'Muster', phone: '3', town: 'Galway, Ireland', python: 'Yes', notice: ['long', '3 months', '3 months'], pay: '55000', move: 'No', visa: 'Stamp 4', school: 'Example Institute', year: '2020', tools: 'Dotdigital', english: 'Advanced', licence: 'No', title: 'Support Engineer' } };
+const WHO = { 'practice-eva': { first: 'Eva', last: 'Example', phone: '1', town: 'Dublin, County Dublin, Ireland', python: 'Yes', notice: ['month', '1 month', '1 month', 'One month'], pay: '42000', move: 'Yes', visa: 'Stamp 1G', school: 'Fictional University', year: '2022', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', title: 'Data Assistant' },
+  'practice-liam': { first: 'Liam', last: 'Sample', phone: '2', town: 'Cork, Ireland', python: 'No', notice: ['short', '2 weeks', 'Less than 1 month', 'Two weeks'], pay: '47000', move: 'Yes', visa: 'EU/EEA/UK citizen', school: 'Made-up College', year: '2019', tools: 'Dotdigital', english: 'Native', licence: 'Yes', title: 'Accounts Assistant' },
+  'practice-priya': { first: 'Priya', last: 'Muster', phone: '3', town: 'Galway, Ireland', python: 'Yes', notice: ['long', '3 months', '3 months', 'Three months'], pay: '55000', move: 'No', visa: 'Stamp 4', school: 'Example Institute', year: '2020', tools: 'Dotdigital', english: 'Advanced', licence: 'No', title: 'Support Engineer' } };
 async function compare(one) {
-  const has = await inChrome(one.person, one.tab, 'window.filled()'), me = WHO[one.person], full = me.first + ' ' + me.last, mail = me.first.toLowerCase() + '@example.com', phone = '+353 85 000 000' + me.phone, cv = me.first + '-' + me.last + '-CV.pdf';
+  const has = await inChrome(one.person, one.tab, 'window.filled()'), me = WHO[one.person], full = me.first + ' ' + me.last, mail = me.first.toLowerCase() + '@example.com', phone = '+353 85 000 000' + me.phone, cv = me.first + '-' + me.last + '-CV.pdf', start = new Date(Date.now() + 45 * 86400000);
   const want = { aldermoor: { first: me.first === 'Liam' ? 'Liam Quentin' : me.first, last: me.last, email: mail, phone, cv, dial: 'Ireland +353', town: me.town, letter: me.first + '-' + me.last + '-Letter.pdf', right: 'Yes', sponsor: 'No', python: me.python },
     brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
     'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
     fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa, adult: 'Yes', heard: 'Job posting' }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
     'larkspur-mills': { full, email: mail, phone, cv }, isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv },
-    merrowdale: { country: 'Ireland', first: me.first, last: me.last, phone, cv, title: me.title }, northolme: { full, email: mail, phone, cv, right: 'Yes' }, 'osprey-quay': { first: me.first, last: me.last, phone, cv, notice: me.notice[2] } }[one.role];
+    merrowdale: { country: 'Ireland', first: me.first, last: me.last, phone, cv, title: me.title }, northolme: { full, email: mail, phone, cv, right: 'Yes' }, 'osprey-quay': { first: me.first, last: me.last, phone, cv, notice: me.notice[2] },
+    'pinder-moss': { first: me.first, last: me.last, email: mail, phone, paper: cv, more: '', notice: me.notice[3], day: String(start.getDate()).padStart(2, '0'), month: String(start.getMonth() + 1).padStart(2, '0'), year: String(start.getFullYear()), right: 'Yes', pay: me.pay }, quillmere: { full, email: mail, phone, pool: false, cv, notice: me.notice[1], right: 'Yes' } }[one.role];
   for (const [field, value] of Object.entries(want)) assert.deepEqual(has[field], value, one.id + ', ' + field);
+  assert.equal(one.steps.some((text) => /^The AI read the page/.test(text)), ['pinder-moss', 'quillmere'].includes(one.role), one.id + ': the AI reads only the pages that our filler does not know');
+  if (one.role === 'quillmere') assert.deepEqual(await inChrome(one.person, one.tab, 'window.touched'), [], one.id + ': no trap is touched');
   for (const other of Object.values(WHO)) if (other !== me) assert.doesNotMatch(JSON.stringify(has), new RegExp(other.first + '|' + other.last + '\\b(?! *Institute)|000000' + other.phone), one.id + ' has nothing of ' + other.first);
 }
 
@@ -253,9 +262,9 @@ try {
   if (PART === 'forms') {
   // ---------- From found to sent, one job ----------
   await page.sees('header.top .chip', 'Practice');
-  assert.deepEqual(await rooms(), { found: 33, cv: 12, apply: 0, you: 0, sent: 0 }, 'fifteen jobs of each customer: four have their CV');
+  assert.deepEqual(await rooms(), { found: 39, cv: 12, apply: 0, you: 0, sent: 0 }, 'seventeen jobs of each customer: four have their CV');
   const start = await jobs();
-  for (const person of everybody) assert.equal(start.filter((one) => one.person === person).length, 15);
+  for (const person of everybody) assert.equal(start.filter((one) => one.person === person).length, 17);
   // Stop works in the middle of a form. What a person writes meanwhile stays when it goes on.
   const liam = 'practice-liam/aldermoor', pressed = Date.now();
   await put('hold');
@@ -305,9 +314,9 @@ try {
   // ---------- The two doors and the goal of the day ----------
   const rule = (name) => page.click('dialog[open] .switch' + named(name)), rules = () => page.click('.strip ' + named('Goals and rules'));
   await rules(); await rule('Best jobs get a CV for Eva Example'); await toasted('The best jobs get a CV by themselves.'); await shutSheet();
-  await counted({ found: 22, cv: 21 });
-  await page.click('header.top button', 'Run now'); await toasted('It starts now.'); await counted({ found: 0, cv: 43 });
-  await page.sees('[data-room="found"] .none', 'No job waits here'); await page.sees('[data-room="cv"] .room-end', '19 more. Choose a customer to see all.');
+  await counted({ found: 26, cv: 23 });
+  await page.click('header.top button', 'Run now'); await toasted('It starts now.'); await counted({ found: 0, cv: 49 });
+  await page.sees('[data-room="found"] .none', 'No job waits here'); await page.sees('[data-room="cv"] .room-end', '25 more. Choose a customer to see all.');
   // One customer: from 85 on a CV goes to its form by itself, up to the goal. The others wait for Approve.
   const own = async (person) => (await jobs()).filter((one) => one.person === person && one.state !== 'new').length;
   await rules(); await rule('85+ goes to the form for Eva Example'); await toasted('From 85 on a CV goes to its form by itself'); await shutSheet();
@@ -357,13 +366,13 @@ try {
   assert.deepEqual(await Promise.all(everybody.map(own)), [5, 5, 5], 'not one form more than the goal');
   step('five of each');
   // A higher goal, pressed here for one customer and set for the others: the next ones begin.
-  for (let n = 0; n < 10; n++) await page.click('.strip ' + named('One more a day for Eva Example'));
-  await toasted('Saved: 15 applications a day for Eva.');
-  await page.run(`applyjet.app.api('PUT', 'app/rooms', { customers: ['practice-liam', 'practice-priya'], goal: 15 })`);
+  for (let n = 0; n < 12; n++) await page.click('.strip ' + named('One more a day for Eva Example'));
+  await toasted('Saved: 17 applications a day for Eva.');
+  await page.run(`applyjet.app.api('PUT', 'app/rooms', { customers: ['practice-liam', 'practice-priya'], goal: 17 })`);
   await until(trouble, async () => (await serve()).every((one) => one.state === 'sent'), 60000);
   const took = seconds(began);
   step('all of them');
-  await counted({ found: 0, cv: 0, apply: 0, you: 0, sent: 45 }); await page.sees('.strip .all', '45 of 45 sent today');
+  await counted({ found: 0, cv: 0, apply: 0, you: 0, sent: 51 }); await page.sees('.strip .all', '51 of 51 sent today');
   assert.equal(ticked.size, 3, 'a human check waits for a person, each time');
   // Northolme knows all three. For Eva the right password is saved, for Liam none, for Priya an old one.
   assert.deepEqual(Object.keys(byHand).sort(), ['practice-liam', 'practice-priya'], 'a person signs in where no password fits, and nowhere else');
@@ -402,7 +411,7 @@ try {
   for (const what of ['pause', 'start', 'wake']) await refused('day', { what }, /for real customers/);
   await refused('place', { person: 'somebody', how: 'front' }); await refused('shut', { person: 'practice-eva', use: 'both' }); await refused('rm', {});
   assert.deepEqual(await post('place', { how: 'beside' }), { status: 200, box: null }, 'where nothing can stand beside the app');
-  passed = '45 forms for three customers from found to sent, 43 of them in ' + took + ' s, each with its own details, with log-ins, new accounts and codes, and sent by a person.';
+  passed = '51 forms for three customers from found to sent, 49 of them in ' + took + ' s, each with its own details, with log-ins, new accounts and codes, and sent by a person.';
   } else if (PART === 'rooms') {
   const SOME = ['laptop', 'ipad', 'beside', 'phone-sideways', 'small'], [EVA, LIAM, PRIYA] = everybody, [works, line, halted, done] = ['aldermoor', 'dunmarrow', 'brindlewick', 'calder-finch'].map((role) => EVA + '/' + role), [asks, later] = [LIAM + '/brindlewick', LIAM + '/dunmarrow'], [ready, mixed, signs] = [PRIYA + '/everleigh', PRIYA + '/aldermoor', PRIYA + '/northolme'];
   const approve = async (id) => { await page.click(stands('cv', id) + ' button', 'Approve'); await page.gone(stands('cv', id)); }, thinks = (id) => until('the AI is asked for ' + id, async () => { const one = await job(id); return /^Looks in the facts/.test(one.note) && one; }), rules = (customers, change) => page.run(`applyjet.app.api('PUT', 'app/rooms', ${q({ customers, ...change })})`);
@@ -411,13 +420,13 @@ try {
   // ---------- One customer, or all ----------
   await page.click('.strip ' + named('One more a day for Priya Muster')); await toasted('Saved: 6 applications a day for Priya.');
   await page.click('.strip ' + named('One less a day for Priya Muster')); await toasted('Saved: 5 applications a day for Priya.');
-  await page.click('.strip button.open', 'Liam Sample'); await counted({ found: 11, cv: 4 }); await page.sees('.goal.here', 'Liam Sample');
+  await page.click('.strip button.open', 'Liam Sample'); await counted({ found: 13, cv: 4 }); await page.sees('.goal.here', 'Liam Sample');
   await page.click('.goal.here ' + named('Work for Liam Sample')); await toasted('Off. Nothing more is done for Liam.'); await page.sees('.strip button.open', 'Switched off');
   await rules([LIAM], { pass: 'auto' }); assert.ok((await jobs()).every((one) => one.state === 'new'), 'no form begins for a customer who is switched off'); await rules([LIAM], { pass: 'person' });
   await page.click('.goal.here ' + named('Work for Liam Sample')); await toasted('On. The computer works for Liam now.');
   await page.click('.goal.here ' + named('Real forms for Liam Sample')); await toasted('That is for real customers.');
-  await page.click('.strip button.open', 'All customers'); await counted({ found: 33, cv: 12 }); await page.gone('.goal.here');
-  await page.click(stands('found', LIAM + '/kestrel-bay') + ' button', 'Skip'); await toasted('Skipped.'); await counted({ found: 32 });
+  await page.click('.strip button.open', 'All customers'); await counted({ found: 39, cv: 12 }); await page.gone('.goal.here');
+  await page.click(stands('found', LIAM + '/kestrel-bay') + ' button', 'Skip'); await toasted('Skipped.'); await counted({ found: 38 });
   // The CV and its advert side by side: one press approves one CV, and the next one is there.
   await page.click(stands('cv', done) + ' button', 'Read'); await page.sees('dialog[open] h2', 'Calder Finch'); await page.sees('dialog[open] .advert', 'A made-up job of a made-up employer');
   await page.until(`document.querySelector('dialog[open] .paper canvas')?.width > 100`, 'the page of the CV');
@@ -655,8 +664,8 @@ try {
   step('found again');
 
   // ---------- One window at a time, and a new version ----------
-  const again = await view.open('here', '/', { width: 1536, height: 780, phone: false }); await again.ask('Page.navigate', { url: await desk.more() });
-  await page.sees('.notes .said', 'ApplyJet is open in another window. Close this one.'); await again.until(`globalThis.applyjet?.jobs().length === 45`, 'the app in the other window'); await again.close();
+  const jobs_ = await page.run('applyjet.jobs().length'), again = await view.open('here', '/', { width: 1536, height: 780, phone: false }); await again.ask('Page.navigate', { url: await desk.more() });
+  await page.sees('.notes .said', 'ApplyJet is open in another window. Close this one.'); await again.until(`globalThis.applyjet?.jobs().length === ${jobs_}`, 'the app in the other window'); await again.close();
   await show(await desk.more());
   // A new version waits for the forms that are under way.
   await page.click(stands('cv', LIAM + '/dunmarrow') + ' button', 'Approve'); await becomes(LIAM + '/dunmarrow', 'ask');

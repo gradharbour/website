@@ -5,7 +5,7 @@
 // holds the comments.
 // Owners and admins manage every task. Bookings teammates see and update their own tasks. Only an owner
 // deletes. The server checks all of this on every request.
-import { api, button, byId, link, refocus } from '/portal-shared.js';
+import { api, button, byId, goTo, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, roleAddress, draggable, dropTarget } from '/staff-crm-kit.js';
 import { personFace } from '/staff-animals.js';
@@ -397,7 +397,7 @@ function noteLinks(notes) {
     try { url = new URL(text.replace(/[.,;:)]+$/, '')); } catch { return null; }
     if (url.pathname !== '/staff') return link(url.hostname, url.href, { external: true, buttonStyle: 'secondary' });
     const tab = [...document.querySelectorAll('#staff-tabs a')].find((item) => !item.hidden && item.getAttribute('href') === url.hash.split('?')[0]);
-    return tab ? button('Open in ' + (tab.querySelector('.s-tab-name') || tab).textContent, () => { closeSheet(); location.hash = url.hash; }) : null;
+    return tab ? button('Open in ' + (tab.querySelector('.s-tab-name') || tab).textContent, () => { closeSheet(); goTo(url.hash); }) : null;
   }).filter(Boolean);
 }
 

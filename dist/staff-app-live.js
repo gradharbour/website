@@ -1,6 +1,6 @@
 // "Live" in the ApplyJet app: what the computers do at this moment. Every form that is open now with its picture, and the customer whose CVs are being written.
 // The forms and their pictures come from the host: in the window on a computer from its own Chrome, on the website from the computers of the team (staff-app-web.js).
-import { chip, el, empty, face, icon, meter, place } from '/staff-app-kit.js';
+import { chip, el, empty, face, icon, meter, place, STANDS, stands } from '/staff-app-kit.js';
 import { doing } from '/staff-app-board.js';
 
 export const FORM = { new: ['Not started', ''], queue: ['In line', ''], work: ['Filling in', 'work'], ask: ['A question', 'warn'], you: ['Your hand', 'warn'], ready: ['Submit it', 'warn'], paused: ['Stopped', ''], stop: ['Look here', 'warn'], sent: ['Sent', 'good'] };
@@ -35,11 +35,11 @@ export function live(app) {
 
   function draw() {
     if (!app.data) return;
-    const open = forms(), runs = app.data.customers.filter((one) => one.jobs.now), on = app.data.computers.some((one) => one.on);
+    const open = forms(), runs = app.data.customers.filter((one) => one.jobs.now), on = app.data.computers.some((one) => one.on), how = app.data.computers.map(stands), rest = ['on', 'rests', 'needs', 'paused'].find((one) => how.includes(one));
     for (const id of tiles.keys()) if (!open.some((form) => form.id === id)) tiles.delete(id);
     const nodes = open.map(tile);
-    place(box, [open.map((form) => form.id), runs.map((one) => [one.id, one.jobs.now]), on], () => [
-      el('div', { class: 'card-head' }, el('h2', { class: 'grow', text: 'Live' }), chip(on ? (runs.length || open.length ? 'At work' : 'Ready') : 'No computer on', on ? (runs.length || open.length ? 'work' : 'good') : '')),
+    place(box, [open.map((form) => form.id), runs.map((one) => [one.id, one.jobs.now]), rest], () => [
+      el('div', { class: 'card-head' }, el('h2', { class: 'grow', text: 'Live' }), on && (runs.length || open.length) ? chip('At work', 'work') : !on ? chip('No computer on') : rest === 'on' ? chip('Ready', 'good') : chip(...STANDS[rest])),
       runs.map((one) => el('button', { type: 'button', class: 'line run', on: () => app.go(one.id, 'jobs') }, face(one.name, 'little'), el('span', { class: 'grow' }, el('b', { text: one.name }), el('span', { class: 'small', text: doing(one.jobs.now) + (one.jobs.now.note ? ': ' + one.jobs.now.note : '') }),
         one.jobs.now.total ? meter(one.jobs.now.done / one.jobs.now.total, one.jobs.now.done + ' of ' + one.jobs.now.total) : null))),
       open.length ? el('div', { class: 'wall' }, nodes) : runs.length ? el('p', { class: 'small', text: 'No form is open now. The form of an approved job opens by itself.' }) : empty('No form is open now', on ? 'The form of an approved job opens by itself, and you see it here.' : 'As soon as a computer of the team is on, you see its forms here.')]);

@@ -136,6 +136,9 @@ export async function run(form, feedback, operation) {
   }
 }
 
+// To a place of this page, also when its address stands there already: the browser would do nothing then, and the press would lead nowhere.
+export const goTo = (hash) => { if (location.hash === hash) window.dispatchEvent(new Event('hashchange')); else location.hash = hash; };
+
 // A button disabled while it saves drops the keyboard focus to the page body (QA 17 Dec H14). Call this once the button
 // is enabled again: after a failure the message takes the focus, so it is read out and the keyboard stays in place;
 // otherwise the button gets it back. Focus the person moved elsewhere in the meantime is left alone.

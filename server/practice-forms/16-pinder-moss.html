@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Planning Assistant at Pinder Moss</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Planning Assistant</h1>
+<p class="note">Pinder Moss. This employer does not exist: a practice form of GradHarbour.</p>
+<p id="part">Part 1 of 3</p>
+<form method="post" action="/submitted">
+  <section><h2>About you</h2>
+    <label class="field"><span class="name">First name *</span><input name="first" required></label>
+    <label class="field"><span class="name">Surname *</span><input name="last" required></label>
+    <label class="field"><span class="name">Email address *</span><input name="email" type="email" required></label>
+    <label class="field"><span class="name">Mobile number *</span><input name="phone" type="tel" required></label></section>
+  <section hidden><h2>What you bring along</h2>
+    <div class="field" id="papers"><div class="name">Your documents *</div><div class="press" id="add">Add a document</div></div>
+    <div class="field"><div class="name">How much notice do you have to give? *</div><div class="press" id="notice">Pick one</div><input type="hidden" name="notice"></div>
+    <div class="field"><div class="name">Earliest start date *</div><div class="day"><input name="day" aria-label="Day" maxlength="2"><input name="month" aria-label="Month" maxlength="2"><input name="year" aria-label="Year" maxlength="4"></div></div></section>
+  <section hidden><h2>The job</h2>
+    <label class="field"><span class="name">Are you authorised to work in Ireland? *</span><select name="right" required><option value="">Select</option><option>Yes</option><option>No</option></select></label>
+    <label class="field"><span class="name">Expected annual salary (EUR) *</span><input name="pay" type="number" required></label></section>
+  <p class="error" role="alert" hidden></p>
+  <div class="press" id="on">Onwards</div><button type="submit" id="send" hidden>Submit application</button>
+</form>
+<script>
+  // Everything that can be pressed is a plain box with a listener: no button, no role, nothing that a keyboard could reach.
+  let step = 0; const parts = [...document.querySelectorAll('section')], at = (id) => document.getElementById(id), words = document.querySelector('.error'), { elements } = document.forms[0];
+  const part = (tag, text, attributes = {}) => Object.assign(document.createElement(tag), { textContent: text }, attributes);
+  at('add').addEventListener('click', () => {
+    at('add').remove();
+    for (const [name, text] of [['paper', 'Your career so far, as PDF or Word *'], ['more', 'Anything else that you want to show us']]) {
+      const label = part('label', '', { className: 'field' }); label.append(part('span', text, { className: 'name' }), part('input', '', { type: 'file', name, required: name === 'paper' })); at('papers').append(label);
+    }
+  });
+  at('notice').addEventListener('click', () => {
+    if (at('choices')) return void at('choices').remove();
+    const list = part('div', '', { id: 'choices', className: 'select__menu' });
+    for (const text of ['None', 'One week', 'Two weeks', 'One month', 'Two months', 'Three months']) {
+      const one = part('div', text, { className: 'select__option press' }); list.append(one);
+      one.addEventListener('click', () => { at('notice').textContent = text; elements.notice.value = text; list.remove(); });
+    }
+    at('notice').after(list);
+  });
+  const wrong = () => {
+    if ([...parts[step].querySelectorAll('input, select')].some((el) => !el.checkValidity())) return 'Something is missing here.';
+    if (step !== 1) return '';
+    if (!elements.paper?.files.length) return 'Add a document.';
+    if (!elements.notice.value) return 'Say how much notice you have to give.';
+    const [day, month, year] = ['day', 'month', 'year'].map((name) => Number(elements[name].value)), when = new Date(year, month - 1, day);
+    return when.getDate() === day && when.getMonth() === month - 1 && when > new Date() ? '' : 'This is not a day in the future.';
+  };
+  at('on').addEventListener('click', () => {
+    words.textContent = wrong(); words.hidden = !words.textContent;
+    if (words.textContent) return;
+    parts[step].hidden = true; parts[++step].hidden = false; at('part').textContent = `Part ${step + 1} of 3`;
+    if (step === parts.length - 1) { at('on').hidden = true; at('send').hidden = false; }
+  });
+</script>
+</main></body>
+</html>

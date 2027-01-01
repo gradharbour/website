@@ -1200,7 +1200,7 @@ const ginaCv = await agent('/api/agent/cv', { method: 'PUT', body: pdf, headers:
     'x-content-sha256': createHash('sha256').update(Buffer.concat([pdf, Buffer.from('\n')])).digest('hex') }) }, 201);
   for (const n of [5, 6, 7]) await write(n, 201);
   // An application that is over makes room, and one that opens again takes it back.
-  const sent = (status) => sql.prepare(`INSERT INTO applications (id, match_id, cv_version_id, status, notes, evidence_url, submitted_on, created_at, updated_at) SELECT 'app-hank-0', id, review_cv_id, ?2, '', '', '2026-12-24', ?3, ?3 FROM matches WHERE id = ?1
+  const sent = (status) => sql.prepare(`INSERT INTO applications (id, match_id, cv_version_id, status, notes, evidence_url, submitted_on, created_at, updated_at) SELECT 'app-hank-0', id, review_cv_id, ?2, '', '', date(?3, '-7 days'), ?3, ?3 FROM matches WHERE id = ?1
     ON CONFLICT (id) DO UPDATE SET status = excluded.status`).run(roles[0].id, status, new Date().toISOString());
   sent('submitted'); assert.equal(await reason(2), '2 are open at this employer');
   sent('rejected'); assert.equal(await reason(2), undefined);

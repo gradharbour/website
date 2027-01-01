@@ -191,8 +191,8 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
     const versions = cv.versions.length > 1 ? el('label', { class: 'cvp-pick' }, 'Version', el('select', { class: 'cvp-version', onchange: (event) => load(event.target.value, '.cvp-version') },
       cv.versions.map((item) => el('option', { value: item.id, selected: item.id === cv.cv.id, text: label(item) + (Number.isFinite(item.value) ? ' · ' + points(item.value, item.kind) : '') })))) : el('span', { class: 'cd-ws-sub', text: when(cv.cv.createdAt) });
 
-    // The pages. While two are compared a phone shows one at a time, and two buttons say which.
-    const sheet = (address, name) => { const box = el('div', { class: 'cv-view-pages', tabindex: '0', role: 'group', 'aria-label': 'Pages of ' + name }); requestAnimationFrame(() => cvPages(address, box, name)); return box; };
+    // The pages, in a place that is one page high at most, loading or not: what stands under it does not move. While two are compared a phone shows one at a time, and two buttons say which.
+    const sheet = (address, name) => { const box = el('div', { class: 'cv-view-pages', tabindex: '0', role: 'group', 'aria-label': 'Pages of ' + name }); requestAnimationFrame(() => cvPages(address, box, name)); return el('div', { class: 'cvf-place' }, box); };
     const stand = el('div', { class: 'cvf-place' });
     flip = cvFormats ? cvFormats({ names: cv.formats.list, files: cv.formats.files, place: stand, look: 'cd-seg', ask: () => api('/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/layout'),
       box: () => el('div', { class: 'cv-view-pages', tabindex: '0', role: 'group', 'aria-label': 'Pages of ' + cv.cv.filename }), real: (box) => new Promise(requestAnimationFrame).then(() => cvPages(href, box, cv.cv.filename)) }) : null;

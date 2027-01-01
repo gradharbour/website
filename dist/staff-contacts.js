@@ -3,7 +3,7 @@
 // in parts; the server only ever fills blank fields and can undo it. Pages are built with DOM calls only (no HTML
 // strings), for the site's Content-Security-Policy and Trusted Types. Presentation only: the server checks every request.
 // Lists are short: 15 rows and "Show more", with the filters in a drop-down. Everything else about a person is in their sheet.
-import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
+import { api, byId, dateLabel, goTo, link, button, refocus } from '/portal-shared.js';
 import { csvText, parseCsv } from '/staff-csv.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, whatStays } from '/staff-crm-kit.js';
@@ -685,7 +685,7 @@ async function fillPerson(content, id, message = '') {
     const quick = el('div', { class: 'portal-actions crm-quick' }, person.dnc ? null : outside('Email in Gmail', gmailCompose(kit?.mailbox || '', person.email), 'primary'),
       person.dnc ? null : outside('WhatsApp', person.whatsapp), person.linkedinUrl ? outside('LinkedIn', person.linkedinUrl) : person.name ? outside('Find on LinkedIn', linkedinSearch(person.name)) : null,
       copyButton, person.companyId ? button('Open company', () => openCompany(person.companyId)) : null,
-      me.can.has('ops') ? button('All data', () => { closeSheet(); location.hash = '#database?of=contact:' + encodeURIComponent(person.id); }) : null);
+      me.can.has('ops') ? button('All data', () => { closeSheet(); goTo('#database?of=contact:' + encodeURIComponent(person.id)); }) : null);
     const duplicates = mergePanel(person, refresh);
     const fine = button('It is fine', () => once(fine, note, () => orReload(note, refresh, async () => {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'PATCH', data: { updatedAt: person.updatedAt, needsReview: false } });

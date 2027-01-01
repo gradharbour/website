@@ -1,7 +1,8 @@
 /* What the ApplyJet app has only in its window on a computer (window.js), on top of the look of the app itself (staff-app.css). */
 
-/* Practice says its name in the bar. On the narrowest screens the logo and the word about the work make room for it. */
-@media (max-width: 359px) { .top:has(> .chip) > :is(img, .doing) { display: none; } }
+/* Practice says its name in the bar. On a narrow window the word about the work makes room for it, on the narrowest screens the logo too. */
+@media (max-width: 479px) { .top:has(> .chip) > .doing { display: none; } }
+@media (max-width: 359px) { .top:has(> .chip) > img { display: none; } }
 
 /* ---------- "This computer" (computer.js): each row is drawn by itself, and a line stands between all of them ---------- */
 .this-pc > :first-child { padding-bottom: 8px; }

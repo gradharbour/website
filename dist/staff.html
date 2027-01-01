@@ -456,7 +456,7 @@
     <div class="s-see-as"><p>Look at the pages with a smaller access. Nothing can be changed while you look.</p><div class="portal-actions" id="see-as" role="group" aria-label="See Operations as"></div></div>
   </details>
 </section>
-<section class="portal-panel" id="team-email" data-need="team" hidden>
+<section class="portal-panel" id="team-email" data-need="team" data-even hidden>
   <h2 data-help="team-email">Email the team</h2>
   <button class="button primary compact" id="team-email-open" type="button" disabled>Write an email</button>
   <div class="te-box" id="team-email-box" hidden></div>
@@ -472,10 +472,9 @@
   <ul id="computer-list" class="portal-list" hidden></ul>
   <button class="button primary compact" id="computer-add" type="button">Add a computer</button>
 </section>
-<section class="portal-panel" id="agents" data-need="audit" hidden>
-  <h2>Keys for ApplyJet</h2>
-  <p>One key for each agent. It is shown once.</p>
-  <button class="button secondary lk-refresh" id="refresh-agents" type="button">Refresh agents</button>
+<details class="portal-panel cd-fold" id="agents" data-need="audit" hidden>
+  <summary><h2>Keys for ApplyJet <span class="crm-col-count" id="agent-count"></span></h2></summary>
+  <p>For agents that are no computer of the list above. One key for each, shown once.</p>
   <div class="s-agent-key" id="agent-key" hidden>
     <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. It goes in the agent computer’s agent.env file.</p>
     <div class="portal-actions"><input id="agent-key-value" readonly aria-label="New agent key"><button class="button primary" id="agent-key-copy" type="button">Copy</button><button class="button secondary" id="agent-key-done" type="button">Done</button></div>
@@ -488,7 +487,7 @@
     <button class="button primary" type="submit">Create key</button>
   </form>
   </details>
-</section>
+</details>
 </div>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
   <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, by day. Each has a tracking ID.</p>

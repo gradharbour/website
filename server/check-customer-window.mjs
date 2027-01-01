@@ -65,13 +65,13 @@ const put = (query, ...args) => sql.prepare(query).run(...args);
 const one = (query, ...args) => sql.prepare(query).get(...args);
 const day = (offset) => new RealDate(RealDate.parse('2026-12-23T12:00:00Z') + offset * 86400000).toISOString().slice(0, 10);
 const at = (offset) => day(offset) + 'T12:00:00.000Z';
-// A small, complete PDF with one empty page.
-const PDF = (() => {
-  const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>'];
+// A small, complete PDF with empty pages.
+const pdf = (pages) => {
+  const ids = Array.from({ length: pages }, (_, n) => 3 + n), parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[' + ids.map((id) => id + ' 0 R').join(' ') + ']/Count ' + pages + '>>', ...ids.map(() => '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>')];
   let out = '%PDF-1.4\n';
   const starts = parts.map((part, index) => { const start = out.length; out += (index + 1) + ' 0 obj\n' + part + '\nendobj\n'; return start; });
-  return Buffer.from(out + 'xref\n0 4\n0000000000 65535 f \n' + starts.map((start) => String(start).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n' + out.length + '\n%%EOF\n', 'latin1');
-})();
+  return Buffer.from(out + 'xref\n0 ' + (parts.length + 1) + '\n0000000000 65535 f \n' + starts.map((start) => String(start).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<</Size ' + (parts.length + 1) + '/Root 1 0 R>>\nstartxref\n' + out.length + '\n%%EOF\n', 'latin1');
+}, PDF = pdf(1);
 
 // ---------- The people ----------
 // ada: applying, two services, seven roles. ben: a new account with nothing yet. old: the oldest of 230 accounts, so the list leaves them out.
@@ -922,6 +922,17 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.sees('.cvs-open .cvp', 'This CV has no score.');
     await page.click('.cvs-open .cd-fold > summary', 'Score, checks and other versions');
     await page.sees('.cvs-open .cvp', 'No details for this version.');
+    { // A CV of two pages that comes late, on a phone: what stands under its pages stays where it is.
+      const { id } = one('SELECT cv_version_id AS id FROM applications WHERE match_id = ?', dune), file = '/api/staff/candidates/ada/cv/' + id;
+      const kept = (body) => { files.set('candidate-cvs/' + id, body); put('UPDATE application_cv_versions SET bytes = ? WHERE id = ?', body.length, id); };
+      kept(pdf(2)); browser.late('owner', 'GET ' + file, 1200);
+      const phone = await browser.open('owner', '/staff#customers?customer=ada&tab=resume', { width: 390, height: 844, phone: true });
+      const under = () => phone.run(`Math.round(document.querySelector('.cvs-open .cv-view-pages').getBoundingClientRect().height)`);
+      await phone.click('.cvs-list button', 'Dune GmbH'); await phone.sees('.cvs-open .cv-view-pages [role="status"]'); const before = await under();
+      await phone.until(`document.querySelectorAll('.cvs-open .cv-view-pages canvas').length === 2`, 'both pages'); await phone.quiet();
+      assert.ok(before > 300, 'the room of a page is kept while it loads: ' + before); assert.equal(await under(), before, 'the place of the pages did not grow under a finger');
+      browser.late('owner', 'GET ' + file); kept(PDF); await phone.close();
+    }
     assert.equal(await page.run(`document.querySelectorAll('.cvs-list [aria-current="true"]').length`), 1);
     await page.click('.cvs-side .cd-fold > summary', 'The CV they gave us');
     await page.sees('.cvs-side', 'Ada-CV.pdf');

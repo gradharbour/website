@@ -10,8 +10,8 @@ main() {
   # One release for all systems, because CPython 3.12 is what our tests run with. A newer one: github.com/astral-sh/python-build-standalone/releases, its name and its lines in SHA256SUMS, here and in windows.ps1.
   release='20261215/cpython-3.12.16+20261215'
 
-  # $1 goes into the file $2. $3: what this calls itself there.
-  load() { if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 ${3:+-A "$3"} -o "$2" "$1"; else wget -q ${3:+-U "$3"} -O "$2" "$1"; fi; }
+  # $1 goes into the file $2. $3: what this calls itself there. A line on which nothing comes for a minute is opened again.
+  load() { if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 --connect-timeout 30 --speed-limit 1000 --speed-time 60 ${3:+-A "$3"} -o "$2" "$1"; else wget -q -T 60 ${3:+-U "$3"} -O "$2" "$1"; fi; }
   # Which step is finished, or what stops it, for the window in Operations. Nothing here waits for it or ends because of it.
   tell() {
     local to="$url/api/agent/join/$ticket/step" kind='Content-Type: application/json'

@@ -390,6 +390,9 @@ body.staff-page .s-ops .d-kpi .d-num { font-variant-numeric: tabular-nums; white
 body.staff-page #computers .portal-actions select { width: auto; min-height: 38px; padding-block: 4px; font-size: 14px; }
 body.staff-page #computers .s-member h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; overflow-wrap: anywhere; }
 body.staff-page #computers .s-member p { overflow-wrap: anywhere; }
+/* How a computer works and its three dots stand in one line, on a phone too. */
+body.staff-page #computers .s-member > .portal-actions { flex-wrap: nowrap; }
+body.staff-page #computers .s-member > .portal-actions > select { flex: 1; min-width: 0; }
 body.staff-page #computer-add { margin-top: 10px; }
 body.staff-page .cd-form .cp-code { min-height: 0; font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; resize: none; }
 body.staff-page .cp-line { display: grid; gap: 12px; }

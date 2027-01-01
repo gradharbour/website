@@ -123,21 +123,22 @@ class Window(unittest.TestCase):
         return window
 
     def test_roles_of_a_customer(self):
-        """a real role comes from GradHarbour, only while it gives it. Its facts stay in this program, and only they answer a question"""
+        """a real role comes from GradHarbour, only while it gives it. Its facts stay in this program, and only they answer a question. The window hears only which
+        earlier jobs and schools no AI may read on a page"""
         role = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}
         first = {"id": "c-omar", "on": False, "facts": "check", "decide": 18, "write": 17, "cv": 0, "ready": 0, "board": 11}
         self.site.update({"": (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}], "next": [first]}), "/roles/m-1/cv": (200, b"%PDF-made-up"),
-                          "/roles/m-1/open": (200, {"fields": [{"key": "first-name", "value": "Nora"}], "facts": {"facts": "- Python", "advert": "Reports", "known": [["Q", "A"]]}})})
+                          "/roles/m-1/open": (200, {"fields": [{"key": "first-name", "value": "Nora"}], "facts": {"facts": "### Night Manager | Example Hotel, Naas | 2019\n- Python", "advert": "Reports", "known": [["Q", "A"]]}})})
         window = self.desk()
         self.assertEqual([p["roles"] for p in window.state()["people"]], [[role], []])
         self.assertEqual([p["next"] for p in window.state()["people"]], [None, first])                             # what comes first, for who has no form yet
-        self.assertEqual(window.role("c-nora", "m-1"), {"fields": [{"key": "first-name", "value": "Nora"}]})
+        self.assertEqual(window.role("c-nora", "m-1"), {"fields": [{"key": "first-name", "value": "Nora"}], "past": {"firms": ["Example Hotel"], "rest": ["Night Manager", "Example Hotel, Naas"]}})
         self.assertEqual(window.file("c-nora", "m-1", "cv"), b"%PDF-made-up")
         with self.assertRaises(KeyError):
             window.file("c-nora", "m-1", "../key")
         with unittest.mock.patch.object(desk.Here, "proven", lambda _, d: {"answers": d}):
             asked = window.answers("c-nora", {"role": "m-1", "questions": [{"id": "q"}], "known": [["Q2", "A2"]]})["answers"]
-        self.assertEqual([asked[x] for x in ("facts", "advert", "known", "company")], ["- Python", "Reports", [["Q", "A"], ["Q2", "A2"]], "Aldermoor"])
+        self.assertEqual([asked[x] for x in ("facts", "advert", "known", "company")], ["### Night Manager | Example Hotel, Naas | 2019\n- Python", "Reports", [["Q", "A"], ["Q2", "A2"]], "Aldermoor"])
         self.site["/roles/m-1/open"] = (409, {"error": "Somebody else has this role now."})
         with self.assertRaisesRegex(desk.Busy, "Somebody else has this role now"):
             window.role("c-nora", "m-1")
@@ -628,7 +629,7 @@ class Window(unittest.TestCase):
         chrome.hang_up()
 
     def test_practice(self):
-        """the window of the real customers opens the one for practice, with made-up customers and fifteen made-up employers"""
+        """the window of the real customers opens the one for practice, with made-up customers and seventeen made-up employers"""
         window = desk.Desk(self.box)
         self.addCleanup(window.server.server_close)
         self.addCleanup(window.server.shutdown)

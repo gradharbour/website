@@ -4,7 +4,7 @@ import { button, calm, chip, el, face, fold, moves, note, place, round, toast, u
 import { FORM } from '/staff-app-live.js';
 import { score } from '/staff-app-turn.js';
 
-const WAITS = ['ready', 'ask', 'you', 'stop'], NEXT_MS = 1800, BY = { AI: 'the AI, from the facts', you: 'you', Operations: 'somebody in Operations', details: 'the saved details', vault: 'the saved passwords' };
+const WAITS = ['ready', 'ask', 'you', 'stop'], NEXT_MS = 1800, BY = { AI: 'the AI, from the facts', pilot: 'the saved details, put in by the AI', you: 'you', Operations: 'somebody in Operations', details: 'the saved details', vault: 'the saved passwords' };
 const clock = (at) => at.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 // A list that grows while somebody reads it. It keeps its name, whatever its number is, so what is open stays open.
 const part = (name, rows) => { const one = fold(name + ' (' + rows.length + ')', el('ul', { class: 'form-list', 'data-rolls': name }, rows)); one.dataset.keep = name; return one; };

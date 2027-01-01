@@ -27,6 +27,9 @@ By voice: [VOICE.md](VOICE.md).
 Everything that is set once for a customer (services, details, templates, access, deleting) stays in Operations. The app leads there: `PLACES` in `dist/staff-app.js`.
 One part of the details stands here too, because every form goes by it: **Where they look for work**, at the end of the tab Jobs (below).
 
+**The line at the top** says what the computers do just now: who is worked for, **Ready** with the time of the next look, **Paused**, or that no computer is on. A computer that is on and where nobody is logged in to an AI writes no CVs: then the
+line says that it **needs you**, and the words under it say what has to be done there. One whose AI is at its limit **rests until** the time at which it goes on by itself. A press that orders work says the same: now, or what it waits for.
+
 ## Customers from any country
 
 A customer can live in one country and look for work in up to eight. What counts in one country alone is kept for that country alone: the places, the permission with its last day, sponsorship, and the pay in the
