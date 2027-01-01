@@ -56,7 +56,8 @@ class Other(unittest.TestCase):
         self.addCleanup(env.stop)
         self.home, self.heard, self.key, self.says, self.status = pathlib.Path(folder.name), [], KEY, GOOD, 200
         self.models = ["gpt-5.6", "gpt-image-2", "text-embedding-3-large", "gpt-5.6-mini", "gpt-realtime"]
-        test = self
+        test, names = self, set()
+        self.addCleanup(lambda: self.assertLessEqual(names, {"setup/1.0"}, "an AI does not hear our name"))
 
         class Site(http.server.BaseHTTPRequestHandler):
             def give(self, status, data, more=()):
@@ -68,6 +69,7 @@ class Other(unittest.TestCase):
                 self.wfile.write(out)
 
             def do_GET(self):
+                names.add(self.headers.get("User-Agent"))
                 test.heard.append((self.path, self.headers.get("Authorization"), None))
                 if test.key and self.headers.get("Authorization") != "Bearer " + test.key:
                     return self.give(401, {"error": {"message": "wrong key " + str(self.headers.get("Authorization"))}})
@@ -75,6 +77,7 @@ class Other(unittest.TestCase):
 
             def do_POST(self):
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                names.add(self.headers.get("User-Agent"))
                 test.heard.append((self.path, self.headers.get("Authorization"), d))
                 if test.status == 302:
                     return self.give(302, {}, [("Location", f"http://127.0.0.1:{test.port}/somewhere-else")])
@@ -203,7 +206,7 @@ class Other(unittest.TestCase):
         says = codex(self, answers="".join(f"[{n}]\nAnswer: {a}\nProof: {b}\n" for n, (a, b) in enumerate([GOOD.get(q[0], ("Unknown", "")) for q in minds.QUESTIONS], 1)))
         full, w = says.last, self.window()
         says(**{**full, "in": False})
-        with self.assertRaisesRegex(desk.Busy, "codex login"):
+        with self.assertRaisesRegex(desk.Busy, "logged in to ChatGPT"):
             w.do("minds", {"what": "look", "kind": "chatgpt"})
         minds.SEEN.clear()
         says(**full)
@@ -296,7 +299,7 @@ class Codex(unittest.TestCase):
         self.assertIn("too busy", str(e))
         e = self.trouble("old")
         self.assertIsInstance(e, pc.Rests)
-        self.assertIn("npm install -g @openai/codex", str(e))
+        self.assertIn("another version than ApplyJet knows", str(e))
         self.says = codex(self, "busy")
         with self.talk() as talk:
             self.assertIn("# CV", talk.ask("PAGE part === CV ==="), "the second try is good")

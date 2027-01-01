@@ -30,6 +30,12 @@ if sys.argv[1:3] == ["auth", "status"]:
     on = plan().get("in", True)
     print(json.dumps({"loggedIn": on}))
     sys.exit(0 if on else 1)
+if sys.argv[1:3] == ["auth", "login"]:                           # the page of the log-in, and somebody who is done there after a moment
+    time.sleep(2)
+    p = plan()
+    with open(FILE, "w", encoding="utf-8") as f:
+        json.dump({**p, "in": True}, f)
+    sys.exit(0)
 if sys.argv[1:] == ["--version"]:
     print("2.1.308 (Claude Code)")
     sys.exit(0)

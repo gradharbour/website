@@ -631,9 +631,9 @@ said('at the same moment two computers, two people, and three people with two co
     said('A tablet and a phone: every room in light and dark, the finger, the way back when the rooms do not open');
 
     // ---------- Nothing was left out ----------
-    // Every button that the page can draw was pressed above. "Open the form" is only there on a computer of the team, where the form stands beside the page.
+    // Every button that the page can draw was pressed above. "Open the form" is only there on a computer of the team, where the form stands beside the page. "Add a computer" is pressed in check-app-install.mjs.
     const drawn = [...(await readFile('dist/staff-app-rooms.js', 'utf8')).matchAll(/\b(?:button|write|facts|round|sure)\(([^\n]{0,260})/g)].flatMap(([, rest]) => [...rest.split(/, (?:'(?:main|soft|link)'|look|async|\(\) =>|rules)/)[0].matchAll(/'([A-Z][^']+)'/g)].map(([, text]) => text));
-    assert.deepEqual([...new Set(drawn)].filter((text) => text !== 'Open the form' && !/[.?]$|^Did you|^Real forms for|^It is written|^The form of/.test(text) && !pressed.some((one) => one.includes(text))), [], 'every button was pressed');
+    assert.deepEqual([...new Set(drawn)].filter((text) => !['Open the form', 'Add a computer'].includes(text) && !/[.?]$|^Did you|^Real forms for|^It is written|^The form of/.test(text) && !pressed.some((one) => one.includes(text))), [], 'every button was pressed');
     quietly(page);
   } finally { clearInterval(calls); await browser.close(); }
 }

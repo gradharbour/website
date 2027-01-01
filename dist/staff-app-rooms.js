@@ -388,7 +388,9 @@ export function rooms(app) {
     else if (key === 'you') place(door, 'alerts', () => [el('span', { class: 'grow', text: 'You get an alert' }), button('Alerts', 'link', () => app.operations('alerts'))]);
     else { const whole = sum(some.filter((one) => !restOf(one)), goalOf), sent = sum(some, (one) => one.sent); place(door, [sent, whole], () => [el('span', { class: 'grow num', text: sent + ' of ' + whole + ' today' }), meter(whole ? sent / whole : 0, '', whole && sent >= whole ? 'good' : '')]); }
   }
-  function drawRoom(key, list) {
+  // Jobs, CVs and forms come from a computer of the team. When none is on, the first empty room of these says so, on the website with the way to one (staff-app-install.js).
+  const alone = (by) => (app.install && app.data && !app.data.computers.some((one) => one.on) ? ['found', 'cv', 'apply'].find((key) => !by.get(key)?.length) : '');
+  function drawRoom(key, list, offers) {
     const { count: number, door, list: box, end } = parts.get(key), some = chosen ? [who(chosen)].filter(Boolean) : data.customers, count = countOf(key, list), many_ = app.data?.computers.filter((one) => one.on).length > 1;
     say(number, String(count)); number.classList.toggle('warn', key === 'you' && count > 0);
     const tab = picks.get(key); say(tab.count, String(count)); tab.node.classList.toggle('warn', key === 'you' && count > 0);
@@ -405,6 +407,7 @@ export function rooms(app) {
       if (it.time && at) { put(it.time, 'datetime', at); say(it.time, age(at)); }
       nodes.push(it.node);
     }
+    if (!nodes.length && offers) { const some_ = app.data.computers.length > 0; nodes.push(slot('offer:' + some_, () => el('li', { class: 'none' }, empty(some_ ? 'No computer is on' : 'No computer yet', 'A computer of the team looks for jobs, writes the CVs and fills in the forms. ' + (some_ ? 'Open ApplyJet there, or add one.' : 'Any PC can do it.'), button('Add a computer', 'soft', app.install)))).node); }
     if (!nodes.length) nodes.push(slot('none:' + key, () => el('li', { class: 'none' }, empty(...EMPTY[key]))).node);
     arrange(box, nodes);
     const more = count - list.length;
@@ -422,7 +425,8 @@ export function rooms(app) {
     for (const one of cards.values()) one.seen = false;
     drawStrip();
     if (insight) { tiles.get(insight)?.node.scrollIntoView({ block: 'nearest', inline: 'nearest' }); insight = ''; }
-    for (const key of Object.keys(ROOMS)) drawRoom(key, by.get(key) || []);
+    const first = alone(by);
+    for (const key of Object.keys(ROOMS)) drawRoom(key, by.get(key) || [], key === first);
     for (const [id, one] of cards) if (!one.seen) { one.node.remove(); cards.delete(id); }
     repaint();
     for (const [box, show] of steppers) if (box.isConnected) show(); else steppers.delete(box);

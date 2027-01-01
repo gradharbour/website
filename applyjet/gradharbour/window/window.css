@@ -3,6 +3,10 @@
 /* Practice says its name in the bar. On the narrowest screens the logo and the word about the work make room for it. */
 @media (max-width: 359px) { .top:has(> .chip) > :is(img, .doing) { display: none; } }
 
+/* ---------- "This computer" (computer.js): each row is drawn by itself, and a line stands between all of them ---------- */
+.this-pc > :first-child { padding-bottom: 8px; }
+.this-pc > :not(:first-child) > .line { border-top: 1px solid var(--hair); }
+
 /* ---------- One form: the real page stands beside it, so the app is narrow then ---------- */
 .form-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .in-form > :is(.halls, .dock) { display: none; }

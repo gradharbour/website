@@ -1,10 +1,12 @@
 """pc.py: a computer of GradHarbour's team that finds roles and writes CVs by itself while it is on. In plain words: COMPUTERS.md in the docs of the website.
 
-  setup     what the line from Operations > Team > Computers starts: gets everything ready, adds this computer and starts the work
+  setup     what the line from Operations > Team > Computers starts: installs the program, adds this computer, starts the work and opens the app
   start     work, and with the computer from now on          stop      no more work, until start
   status    what it does and what is wrong                   pause     no new work, until resume
   test      ask the AI about a made-up advert                update    the newest program, now
   open      the ApplyJet window: a browser for each customer that stays signed in (desk.py). --practice: with made-up customers
+  login     log in to Claude in this terminal, for a computer without a screen. With one, the app does it ("This computer")
+  get       what this computer still needs to write CVs: LibreOffice, Claude (needs.py). The app and the work start it by themselves
   remove    send what is ready, then take everything of GradHarbour off this computer
   run       the work itself. The system starts it, without a window
 
@@ -20,7 +22,9 @@ import argparse
 import collections
 import contextlib
 import datetime as dt
+import functools
 import hashlib
+import html
 import http.client
 import importlib
 import json
@@ -31,7 +35,9 @@ import queue
 import random
 import re
 import secrets
+import shlex
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -44,6 +50,7 @@ import zipfile
 
 CODE = pathlib.Path(__file__).resolve().parent.parent
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
+SYSTEM = "windows" if WINDOWS else "mac" if MAC else "linux"
 QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
 HOUR, DAY = 3600, 86400
 BEAT = 100                     # seconds between two signs of life
@@ -54,17 +61,19 @@ PAGES = 14                     # pages about one role before a person takes it: 
 FORMS = 60                     # seconds between two looks while somebody is worked on: a form, or whoever the team asks for, does not wait for the end of that
 AGAIN = 1.5 * HOUR             # so long nobody is searched for again, whichever computer looked last
 AWAY = 3                       # exit code of "try" when GradHarbour can't be reached
+OUTSIDE = "setup/1.0"          # what we call ourselves where we load a program or ask an AI: never by our name. GradHarbour itself hears it (Computer.http)
 RENEW = 30 * DAY               # the key gets a new one when it ends sooner than this
 OLDEST_CLAUDE = (2, 1, 259)    # knows --safe-mode and --tools ""
 MODEL = "sonnet"
 THEN = re.compile(r"^Then: python gradharbour/run\.py (fit|check) (\S+) (\S+)\s*$", re.M)
 PART = re.compile(r"^=== (EVALUATION|CV|LETTER|ANSWERS|END) ===[ \t]*$", re.M)
-SAY = {"claude-missing": "Claude is not installed. Paste a new line from Operations > Team > Computers, it installs it.",
-       "claude-signed-out": "Nobody is logged in to Claude here. Run: claude auth login", "claude-limit": "Claude's limit is reached. The work goes on by itself.",
-       "office-missing": "LibreOffice is missing. Install it from libreoffice.org, the work goes on by itself."}
-# Why one of the two that write can't work now, as a part of a sentence (Computer.who).
-WHY = {"claude": {"missing": "Claude is not installed", "out": "nobody is logged in to Claude (claude auth login)", "limit": "Claude's limit is reached"},
-       "chatgpt": {"missing": "ChatGPT is not installed (npm install -g @openai/codex)", "out": "nobody is logged in to ChatGPT (codex login)", "limit": "ChatGPT's limit is reached"}}
+THERE = "In ApplyJet on that computer: More, This computer"           # where a person puts it right (window/computer.js)
+MENU = "from the Start menu" if WINDOWS else "from your Applications" if MAC else "from your programs"                # where the icon is
+SAY = {"claude-missing": "Claude is not installed. " + THERE, "claude-signed-out": "Nobody is logged in to Claude. " + THERE, "claude-limit": "Claude's limit is reached. The work goes on by itself.",
+       "office-missing": "LibreOffice is missing. " + THERE}
+# Why one of the two that write can't work now, as a part of a sentence (Computer.who). asks: its person has not said yet that it does not learn from customers' texts.
+WHY = {"claude": {"missing": "Claude is not installed", "out": "nobody is logged in to Claude", "asks": "Claude waits for the answer about learning", "limit": "Claude's limit is reached"},
+       "chatgpt": {"missing": "ChatGPT is not installed", "out": "nobody is logged in to ChatGPT", "asks": "ChatGPT waits for the answer about learning", "limit": "ChatGPT's limit is reached"}}
 STEPS = {"EVALUATION": "judge", "CV": "write", "LETTER": "letter"}
 IDLE = {"customer": None, "step": None, "company": "", "role": "", "ai": None}
 PAUSED = "Paused on this computer"
@@ -121,7 +130,21 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPEN = urllib.request.build_opener(NoRedirect).open
+@functools.lru_cache(maxsize=None)
+def trusted():
+    """Who may vouch for a website: the list of this system, and the one that comes with our packages. A new Windows fetches its own list piece by piece, and some
+    Linux systems keep it where Python does not look."""
+    context = ssl.create_default_context()
+    for name in ("certifi", "pip._vendor.certifi"):
+        with contextlib.suppress(ImportError, OSError):
+            context.load_verify_locations(importlib.import_module(name).where())
+            break
+    return context
+
+
+@functools.lru_cache(maxsize=None)
+def opener():
+    return urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=trusted()))
 
 
 def fault(e):
@@ -140,6 +163,23 @@ def home():
 
 def keys():
     return pathlib.Path(os.environ.get("USERPROFILE") or os.path.expanduser("~"), ".gradharbour", "agents")
+
+
+def reach(env):
+    """The same surroundings, where the programs that needs.py put into our own folder are found too: LibreOffice, and OpenAI's for ChatGPT. What the person has comes first."""
+    return {**env, "PATH": os.pathsep.join([env.get("PATH", ""), str(home() / "office" / ("LibreOffice.app/Contents/MacOS" if MAC else "program")), str(home() / "codex")])}
+
+
+def office():
+    """The LibreOffice of this computer, None when there is none. Our tools look in the same places (tools/pagecount.py)."""
+    places = reach(os.environ)["PATH"]
+    there = (shutil.which(x, path=places) or (x if os.path.isfile(x) else None) for x in ("soffice", "libreoffice", r"C:\Program Files\LibreOffice\program\soffice.exe", "/Applications/LibreOffice.app/Contents/MacOS/soffice"))
+    return next(filter(None, there), None)
+
+
+def seat():
+    """Is there a screen that a window can open on? A server with Linux has none."""
+    return WINDOWS or MAC or any(os.environ.get(x) for x in ("DISPLAY", "WAYLAND_DISPLAY", "GRADHARBOUR_HEADLESS"))
 
 
 def iso(seconds):
@@ -170,6 +210,17 @@ def write(path, text, secret=False):
             time.sleep(0.05)
 
 
+def read(path):
+    """What stands in a file of ours. Windows refuses it for an instant, while a newer one takes its place."""
+    for n in range(20):
+        try:
+            return pathlib.Path(path).read_text(encoding="utf-8")
+        except PermissionError:
+            if n == 19:
+                raise
+            time.sleep(0.01)
+
+
 def drop(path):
     """Delete a file or a folder of ours. What another program holds open goes the next time."""
     path = pathlib.Path(path)
@@ -189,7 +240,7 @@ def drop(path):
 def lock(path, wait=0):
     """One worker on this computer. The system frees it when the process ends, however that is. Gives False when somebody has it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    f, end = open(path, "a+"), time.monotonic() + wait
+    f, end, got = open(path, "a+"), time.monotonic() + wait, False
     try:
         while True:
             try:
@@ -204,11 +255,14 @@ def lock(path, wait=0):
                 break
             except OSError:
                 if time.monotonic() >= end:
-                    got = False
                     break
                 time.sleep(0.5)
         yield got
     finally:
+        if WINDOWS and got:                                      # it frees what was closed whenever it has the time for it
+            with contextlib.suppress(OSError):
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
         f.close()
 
 
@@ -420,7 +474,7 @@ class Work:
     # ---- our own programs
     def env(self):
         tmp = str(self.work / "tmp")
-        return {**{k: v for k, v in os.environ.items() if not k.startswith(("APPLYJET_", "GRADHARBOUR_"))}, "GRADHARBOUR_AGENT": self.pc.state["name"],
+        return {**reach({k: v for k, v in os.environ.items() if not k.startswith(("APPLYJET_", "GRADHARBOUR_"))}), "GRADHARBOUR_AGENT": self.pc.state["name"],
                 "GRADHARBOUR_ONLY": self.only or "-", "GRADHARBOUR_SHARED": str(self.pc.home / "shared"), "APPLYJET_CLIENTS": str(self.work / "clients"), "APPLYJET_DB": str(self.work / "applyjet.db"),
                 "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
@@ -643,7 +697,7 @@ class Line(Work):
             self.program("few.py", "put", cid, role, stdin=json.dumps(got, ensure_ascii=False))
             _, p = self.program("run.py", what, cid, role, "--json")
             if any(g.get("status") == "SKIP" and g.get("required") for g in p.get("gates") or []):
-                raise Trouble("office-missing", "LibreOffice does not work on this computer: open it once, or install it again from libreoffice.org")
+                raise Trouble("office-missing", "LibreOffice does not work on this computer. Install it again from libreoffice.org, or take it away: ApplyJet gets one of its own then")
             if p.get("ok") or p.get("page"):
                 return p
             said = str(p.get("error") or "It did not pass")
@@ -738,7 +792,7 @@ class Computer(Work):
     # ---- what we remember
     def load(self):
         with contextlib.suppress(OSError, ValueError):
-            return json.loads(self.state_path.read_text(encoding="utf-8"))
+            return json.loads(read(self.state_path))
         return {}
 
     def note(self, **change):
@@ -781,7 +835,7 @@ class Computer(Work):
             raise SystemExit("The address of GradHarbour has to begin with https.")
         head = {"Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **({"Authorization": "Bearer " + key} if key else {}), **({"Content-Type": "application/json"} if body is not None else {}), **(more or {})}
         try:
-            with OPEN(urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), head, method=method), timeout=timeout) as r:
+            with opener().open(urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), head, method=method), timeout=timeout) as r:
                 data = r.read()
                 return r.status, data if raw else json.loads(data or b"{}")
         except urllib.error.HTTPError as e:
@@ -831,7 +885,7 @@ class Computer(Work):
             self.note(filled=newest)
         with contextlib.suppress(Exception):                     # the forms are extra: the work here goes on
             desk = window()
-            if desk.find_chrome() and not desk.is_open(self.home):
+            if seat() and desk.find_chrome() and not desk.is_open(self.home):
                 launch("window")
                 self.log("the window opens: a form can be filled in")
 
@@ -885,9 +939,16 @@ class Computer(Work):
 
     # ---- can it work?
     def able(self):
-        self.who(True)
-        if not any(shutil.which(x) or os.path.isfile(x) for x in ("soffice", "libreoffice", r"C:\Program Files\LibreOffice\program\soffice.exe", "/Applications/LibreOffice.app/Contents/MacOS/soffice")):
-            raise Trouble("office-missing")
+        """What writing a CV needs. The window needs none of it: the forms, the rooms and the sign-ins go on without (desk.py)."""
+        needs = ours("needs")
+        try:
+            self.who(True)
+        except Trouble as e:
+            if e.code == "claude-missing" and "claude" in needs.read(self.home)["gets"]:
+                raise Trouble(e.code, needs.waits("claude")) from None
+            raise
+        if not office():
+            raise Trouble("office-missing", needs.waits("office"))
         if shutil.disk_usage(self.home).free < 300_000_000:
             raise Trouble("other", "The disk of this computer is full")
 
@@ -897,14 +958,24 @@ class Computer(Work):
         except (OSError, subprocess.TimeoutExpired):
             return None
 
+    def agreed(self, kind):
+        """May the texts of a customer go to this AI? Its person says first that it does not learn from them, in the app ("This computer"). A computer that was added
+        before the app asked this was asked in its terminal: asks is not in its state. For a log-in through the app it is asked there as well (needs.py)."""
+        kept = ours("needs").read(self.home)
+        return kind in kept["agreed"] or not self.state.get("asks") and kind not in kept["asks"]
+
+    def writers(self):
+        """How the two that write stand here: on, asks (WHY), out or missing."""
+        return {k: "asks" if v == "on" and not self.agreed(k) else v for k, v in ours("minds").signed(self.claude).items()}
+
     def logged_in(self):
-        """Is one of the two that write signed in here?"""
-        return "on" in ours("minds").signed(self.claude).values()
+        """Is one of the two that write ready here?"""
+        return "on" in self.writers().values()
 
     def who(self, gpt=False, first="claude"):
         """Who writes now: Claude, or ChatGPT, which reads only about a customer whom an owner switched it on for (gpt). Failed: this customer has to wait, the
         others go on. Trouble, which names both: nobody can."""
-        now, there = time.time(), ours("minds").signed(self.claude)
+        now, there = time.time(), self.writers()
         with self.guard:
             for k in [k for k, e in self.out.items() if e.until <= now]:
                 del self.out[k]
@@ -919,12 +990,13 @@ class Computer(Work):
         rest = min(out.values(), key=lambda e: e.until, default=None)
         if rest and (back or rest.until < now + DAY):
             raise Trouble(rest.code, text, rest.until)
-        raise Trouble("claude-signed-out" if there["claude"] == "out" else "gpt-signed-out" if there["chatgpt"] == "out" else "claude-missing", text)
+        wait = [k for k, v in there.items() if v in ("out", "asks")]
+        raise Trouble("claude-signed-out" if "claude" in wait else "gpt-signed-out" if wait else "claude-missing", f"{text}. {THERE}")
 
     def listed(self, id):
         """Did an owner switch ChatGPT on for this customer? Asked only where it could work."""
         with contextlib.suppress(Away):
-            if ours("minds").signed(self.claude)["chatgpt"] == "on":
+            if self.writers()["chatgpt"] == "on":
                 return any(p["candidateId"] == id and p.get("gpt") is True for p in self.ask("GET", "/api/agent/roster")["people"])
         return False
 
@@ -1088,7 +1160,7 @@ class Computer(Work):
         return BEAT
 
     def run(self, wait=0):
-        with lock(self.home / "worker.lock", wait) as mine, self.app():
+        with lock(self.home / "worker.lock", wait or 5) as mine, self.app():     # "stop" and "status" have it for an instant too
             if not mine:
                 return 0
             if not self.state.get("name") or self.leave_now():
@@ -1101,10 +1173,12 @@ class Computer(Work):
                 self.note(filled=None)
             self.leftovers()
             icon(True)
+            ours("needs").care(self.home)
             pause = 60
             while not self.leave_now():
                 try:
                     after = self.turn()
+                    ours("needs").care(self.home)
                     pause = 60
                     self.note(seen=iso(time.time()), away=None)
                 except Gone:
@@ -1170,18 +1244,21 @@ class Computer(Work):
     def update(self):
         """Load, compare, unpack beside the old one, try it, and only then use it. True when the next start is the new version."""
         said = self.ask("GET", "/api/agent/me")["app"]
-        data = self.ask("GET", "/api/agent/app", raw=True, timeout=120)
-        try:
-            if hashlib.sha256(data).hexdigest() != said["sha256"]:
-                raise Failed("the program did not arrive whole")
-            path = self.home / "app.zip"
-            path.write_bytes(data)
-            version = install(self.home, path, try_it=True)
-        except (Failed, OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as e:
-            self.log(f"the update failed: {e if isinstance(e, Failed) else type(e).__name__}")
-            self.note(bad=said["version"], bad_until=None if isinstance(e, Broken) else time.time() + 6 * HOUR)
-            self.wrong("update")
-            return False
+        with lock(self.home / "update.lock", 300):               # the app has a button for it: the work and the app never do it at the same time
+            if installed(self.home) == said["version"]:
+                return True
+            data = self.ask("GET", "/api/agent/app", raw=True, timeout=120)
+            try:
+                if hashlib.sha256(data).hexdigest() != said["sha256"]:
+                    raise Failed("the program did not arrive whole")
+                path = self.home / "app.zip"
+                path.write_bytes(data)
+                version = install(self.home, path, try_it=True)
+            except (Failed, OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as e:
+                self.log(f"the update failed: {e if isinstance(e, Failed) else type(e).__name__}")
+                self.note(bad=said["version"], bad_until=None if isinstance(e, Broken) else time.time() + 6 * HOUR)
+                self.wrong("update")
+                return False
         self.log(f"updated to {version}")
         self.note(bad=None, bad_until=None)
         return True
@@ -1190,13 +1267,14 @@ class Computer(Work):
         """Everything of a customer, their browsers with who is signed in, the key and the start with the system go. The empty program stays, with one
         sentence for whoever looks."""
         window().end(self.home)
-        for path in (self.work, *(self.home / x for x in ("lines", "shared", "people", "desk.json", "mind.json", "minds.key"))):
+        ours("needs").end(self.home)
+        for path in (self.work, *(self.home / x for x in ("lines", "shared", "people", "desk.json", "mind.json", "minds.key", "needs.json")), *self.home.glob("office*"), *self.home.glob("codex*")):
             drop(path)
         for path in (self.key_file(), self.key_file().with_suffix(".next")):
             drop(path)
-        starts_with_system(False)
         write(self.state_path, json.dumps({"gone": said}))
         self.state = self.load()
+        starts_with_system(False)
 
 
 # ------------------------------------------------------------------ install, start with the system -------
@@ -1219,6 +1297,24 @@ def python(where=None, window=True):
     return where / "py" / "bin" / "python"
 
 
+def installed(where):
+    """The version that the next start uses, None when there is none."""
+    with contextlib.suppress(OSError):
+        return (where / "app" / "current.txt").read_text(encoding="utf-8").strip()
+
+
+def did(where, *command, seconds=1200):
+    """One step of installing. False: it did not work, and what the system said stands in log/setup.log."""
+    try:
+        r = subprocess.run(list(map(str, command)), capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=seconds, **QUIET)
+        code, said = r.returncode, r.stdout + r.stderr
+    except (OSError, subprocess.SubprocessError) as e:
+        code, said = 1, f"{type(e).__name__} {e}"
+    if code:
+        write(where / "log" / "setup.log", f"{time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(map(str, command[1:4]))}: code {code}\n{said[-8000:]}\n")
+    return not code
+
+
 def install(where, archive, try_it=False):
     """Unpack a program that was loaded, with its packages, and make it the one in use. Returns its version."""
     with zipfile.ZipFile(archive) as z:
@@ -1228,14 +1324,16 @@ def install(where, archive, try_it=False):
         there, new = where / "app" / version, where / "app" / f"{version}.new"
         drop(new)
         z.extractall(new)
-    current = where / "app" / "current.txt"
-    before = current.read_text(encoding="utf-8").strip() if current.exists() else None
+    before = installed(where)
     needs = (new / "requirements.txt").read_bytes()
     mark = where / "py" / "requirements.txt"
-    if not python(where).exists():
-        subprocess.run([sys.executable, "-m", "venv", str(where / "py")], check=True, capture_output=True, timeout=600, **QUIET)
-    if not mark.exists() or mark.read_bytes() != needs:
-        subprocess.run([str(python(where)), "-m", "pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "-r", str(new / "requirements.txt")], check=True, capture_output=True, timeout=1200, **QUIET)
+    if python(where).exists() and pathlib.Path(sys.prefix) != where / "py" and not did(where, python(where), "-c", "import pip", seconds=120):
+        drop(where / "py")                                       # the Python that it was made of is gone: a new one
+    if not python(where).exists() and not did(where, sys.executable, "-m", "venv", where / "py"):
+        raise Failed("Python could not be made ready here. Is the disk full?")
+    if not mark.exists() or mark.read_bytes() != needs:          # only packages that are ready-made: nothing is built here, so no other program is needed
+        if not did(where, python(where), "-m", "pip", "install", "--isolated", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--only-binary", ":all:", "-r", new / "requirements.txt"):
+            raise Failed("The packages of the program could not be loaded from pypi.org. Is there internet?")
         mark.write_bytes(needs)
     if try_it:
         for name, word in (("run.py", "--help"), ("few.py", "--help"), ("pc.py", "try")):
@@ -1247,7 +1345,7 @@ def install(where, archive, try_it=False):
         os.replace(new, there)
     drop(new)
     write(where / "start.pyw", LAUNCHER)
-    write(current, version + "\n")
+    write(where / "app" / "current.txt", version + "\n")
     if WINDOWS:
         write(where / "gradharbour.cmd", '@"%~dp0py\\Scripts\\python.exe" -X utf8 "%~dp0start.pyw" %*\r\n')
     else:
@@ -1260,57 +1358,120 @@ def install(where, archive, try_it=False):
     return version
 
 
-def starts_with_system(on):
-    """Windows: the person's own Run entry, and a timer of the system that starts the work again when it ended. Mac: one LaunchAgent for both. No rights
-    of an administrator. A made-up home (GRADHARBOUR_HOME) gets a file that says what would be done."""
-    where, name = home(), "GradHarbour"
-    line = f'"{python(window=False)}" "{where / "start.pyw"}"'
-    plist = f'''<?xml version="1.0" encoding="UTF-8"?>
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>com.gradharbour.computer</string>
-<key>ProgramArguments</key><array><string>{python()}</string><string>{where / "start.pyw"}</string><string>run</string></array>
-<key>RunAtLoad</key><true/><key>StartInterval</key><integer>900</integer><key>ProcessType</key><string>Background</string>
+%s
 </dict></plist>
-'''
+"""
+
+
+def starters():
+    """What starts the work with a Mac or with Linux: {file: what stands in it}. All of them are this person's own."""
+    run = [str(python()), str(home() / "start.pyw"), "run"]
+    if MAC:                                                      # Interactive: the work opens the app and its browsers by itself, and as Background a Mac holds all of them back
+        return {pathlib.Path.home() / "Library/LaunchAgents/com.gradharbour.computer.plist": PLIST % f"""<key>Label</key><string>com.gradharbour.computer</string>
+<key>ProgramArguments</key><array>{"".join(f"<string>{html.escape(x)}</string>" for x in run)}</array>
+<key>RunAtLoad</key><true/><key>StartInterval</key><integer>900</integer><key>ProcessType</key><string>Interactive</string>"""}
+    line, mine = quoted(run), pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config")
+    # The first one starts it when the screen is there: only then the work can open the app by itself. The other two start it again when it ended, as on Windows.
+    return {mine / "autostart/gradharbour.desktop": f"[Desktop Entry]\nType=Application\nName=ApplyJet, the work\nExec={line}\nNoDisplay=true\n",
+            mine / "systemd/user/gradharbour.service": f"[Unit]\nDescription=ApplyJet, the work\n\n[Service]\nExecStart={line}\nKillMode=process\n",
+            mine / "systemd/user/gradharbour.timer": f"[Unit]\nDescription=ApplyJet, the work\n\n[Timer]\nOnStartupSec={'15min' if seat() else '1min'}\nOnUnitInactiveSec=15min\n\n[Install]\nWantedBy=timers.target\n"}
+
+
+def quoted(words):
+    """A line for the files of Linux: a folder may have a space in its name, or a sign that means something there."""
+    return " ".join('"' + re.sub(r'(["`$\\])', r"\\\1", x).replace("%", "%%") + '"' for x in words)
+
+
+def quietly(*command):
+    """An order to the system. When it does not know it, the rest goes on."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(list(map(str, command)), capture_output=True, stdin=subprocess.DEVNULL, timeout=60, **QUIET)
+
+
+def starts():
+    """Does the work start with this computer?"""
     if os.environ.get("GRADHARBOUR_HOME"):
-        (write(where / "starts.txt", plist if MAC else line) if on else drop(where / "starts.txt"))
+        return (home() / "starts.txt").exists()
+    if WINDOWS:
+        import winreg
+        with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as k:
+            return bool(winreg.QueryValueEx(k, "GradHarbour"))
+        return False
+    return next(iter(starters())).exists()
+
+
+def starts_with_system(on, ends=True):
+    """Windows: the person's own Run entry, and a timer of the system that starts the work again when it ended. Mac: one LaunchAgent for both. Linux: an entry for
+    the desktop, and a timer of systemd. No rights of an administrator. A made-up home (GRADHARBOUR_HOME) gets a file that says what would be done.
+    ends: a Mac also ends the work that its LaunchAgent began. Not for the switch in the app, which is about the next start of the computer."""
+    where, name = home(), "GradHarbour"
+    line = f'"{python(window=False)}" "{where / "start.pyw"}"'
+    if os.environ.get("GRADHARBOUR_HOME"):
+        (write(where / "starts.txt", line if WINDOWS else "\n".join(starters().values())) if on else drop(where / "starts.txt"))
     elif WINDOWS:
         import winreg
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as k:
             if on:
                 winreg.SetValueEx(k, name, 0, winreg.REG_SZ, line)
             else:
                 with contextlib.suppress(FileNotFoundError):
                     winreg.DeleteValue(k, name)
-        subprocess.run(["schtasks", "/Create", "/F", "/SC", "MINUTE", "/MO", "15", "/TN", name, "/TR", line] if on else ["schtasks", "/Delete", "/F", "/TN", name], capture_output=True, **QUIET)
-    elif MAC:
-        path = pathlib.Path.home() / "Library/LaunchAgents/com.gradharbour.computer.plist"
-        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/com.gradharbour.computer"], capture_output=True)
-        if on:
-            write(path, plist)
-            subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True)
-        else:
-            drop(path)
+        quietly(*(["schtasks", "/Create", "/F", "/SC", "MINUTE", "/MO", "15", "/TN", name, "/TR", line] if on else ["schtasks", "/Delete", "/F", "/TN", name]))
+    else:
+        if not MAC:                                              # what was there before ends first
+            quietly("systemctl", "--user", "disable", "--now", "gradharbour.timer")
+        for path, text in starters().items():
+            write(path, text) if on else drop(path)
+        if MAC and ends:                                         # after the file: this very program may be the one that ends here
+            quietly("launchctl", "bootout", f"gui/{os.getuid()}/com.gradharbour.computer")
+        if MAC and on:
+            quietly("launchctl", "bootstrap", f"gui/{os.getuid()}", path)
+        elif not MAC:
+            quietly("systemctl", "--user", "daemon-reload")
+            if on:
+                quietly("systemctl", "--user", "enable", "--now", "gradharbour.timer")
+                if not seat():                                   # a server: it works also while nobody is logged in there
+                    quietly("loginctl", "enable-linger")
 
 
 def icon(on):
-    """ApplyJet in the Start menu of this person, with our picture. On a Mac: gradharbour open. A made-up home gets a file that says what would be done."""
-    where = home()
-    path = where / "icon.txt" if os.environ.get("GRADHARBOUR_HOME") else pathlib.Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs/ApplyJet.lnk") if WINDOWS else None
-    if not path or on and path.exists():
-        return
+    """ApplyJet among the programs of this person, with our picture: in the Start menu of Windows, in ~/Applications of a Mac, in the menu of Linux. A made-up home
+    gets a file that says what would be done."""
+    where, people = home(), pathlib.Path.home()
+    path = (where / "icon.txt" if os.environ.get("GRADHARBOUR_HOME") else pathlib.Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs/ApplyJet.lnk") if WINDOWS else
+            people / "Applications/ApplyJet.app" if MAC else pathlib.Path(os.environ.get("XDG_DATA_HOME") or people / ".local/share", "applications/applyjet.desktop"))
     if not on:
-        drop(path)
-    elif path.suffix == ".txt":
-        write(path, "ApplyJet: open\n")
-    else:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            picture = (CODE / "gradharbour/window/logo.png").read_bytes()
+        return drop(path)
+    if path.exists() or not (seat() or path.suffix == ".txt"):
+        return
+    pictures = CODE / "gradharbour/window"
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if path.suffix == ".txt":
+            write(path, "ApplyJet: open\n")
+        elif WINDOWS:
+            picture = (pictures / "logo.png").read_bytes()
             (where / "applyjet.ico").write_bytes(b"\0\0\1\0\1\0" + bytes([192, 192, 0, 0, 1, 0, 32, 0]) + len(picture).to_bytes(4, "little") + (22).to_bytes(4, "little") + picture)
             make = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:GH_LINK); $s.TargetPath = $env:GH_PROGRAM; $s.Arguments = $env:GH_WORDS; $s.WorkingDirectory = $env:GH_HOME; $s.IconLocation = $env:GH_ICON; $s.Save()"
             subprocess.run(["powershell", "-NoProfile", "-Command", make], capture_output=True, timeout=60, **QUIET, env={**os.environ, "GH_LINK": str(path), "GH_PROGRAM": str(python(window=False)),
                            "GH_WORDS": f'"{where / "start.pyw"}" open', "GH_HOME": str(where), "GH_ICON": str(where / "applyjet.ico")})
+        elif MAC:                                                # a folder that a Mac takes for a program: what it starts is one line for the shell
+            new, picture = path.with_name("ApplyJet.new"), (pictures / "logo-512.png").read_bytes()
+            drop(new)
+            write(new / "Contents/MacOS/ApplyJet", f"#!/bin/sh\nexec {shlex.quote(str(where / 'gradharbour'))} open\n")
+            os.chmod(new / "Contents/MacOS/ApplyJet", 0o755)
+            write(new / "Contents/Info.plist", PLIST % "\n".join([*(f"<key>{k}</key><string>{v}</string>" for k, v in (("CFBundleName", "ApplyJet"), ("CFBundleExecutable", "ApplyJet"), ("CFBundleIconFile", "ApplyJet"),
+                  ("CFBundleIdentifier", "com.gradharbour.applyjet"), ("CFBundlePackageType", "APPL"), ("CFBundleShortVersionString", "1.0"))), "<key>LSUIElement</key><true/>",
+                  "<key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>"]))     # else a Mac with Apple's chip asks for its old Intel helper first
+            (new / "Contents/Resources").mkdir()
+            (new / "Contents/Resources/ApplyJet.icns").write_bytes(b"icns" + (len(picture) + 16).to_bytes(4, "big") + b"ic09" + (len(picture) + 8).to_bytes(4, "big") + picture)
+            os.replace(new, path)
+        else:
+            shutil.copyfile(pictures / "logo-512.png", where / "applyjet.png")
+            write(path, f"[Desktop Entry]\nType=Application\nName=ApplyJet\nExec={quoted([str(where / 'gradharbour')])} open\nIcon={where / 'applyjet.png'}\nTerminal=false\nCategories=Office;\n")
 
 
 def ours(name):
@@ -1348,26 +1509,24 @@ def tell(pc, line, step, stuck=None, asks=False):
 
 
 def setup(a):
+    """What the line starts. The app comes first: what it needs to write CVs is loaded and asked for there, where a person sees it (needs.py)."""
     pc, ticket = Computer(), os.environ.pop("GRADHARBOUR_TICKET", "")
-    line = ticket                                                # it goes on telling after the ticket was used
+    line, needs = ticket, ours("needs")                          # line: it goes on telling after the ticket was used
     drop(pc.home / "stopped")
     pc.home.mkdir(parents=True, exist_ok=True)
     pc.note(url=a.url.rstrip("/"))
-    print("Getting the program ready. This takes a minute or two.", flush=True)
+    print("Getting the program ready.", flush=True)
     with contextlib.suppress(OSError):                           # a worker that runs already ends, and starts again below
         (pc.home / "stopped").touch()
     with lock(pc.home / "worker.lock", 90) as free:
         if not free:
             drop(pc.home / "stopped")                            # it goes on with its work
-            busy = "This computer is at work just now. Try again in a few minutes, or run: gradharbour stop"
-            tell(pc, line, "program", busy)
-            print(busy)
-            return 1
+            return ends(pc, line, "program", "This computer is at work just now. Try again in a few minutes, or run: gradharbour stop")
         try:
             version = install(pc.home, a.zip)
-        except BaseException as e:
-            tell(pc, line, "program", e if isinstance(e, Failed) else "The program could not be installed. The window on that computer says why.")
-            raise
+        except (Failed, OSError, zipfile.BadZipFile) as e:
+            drop(pc.home / "stopped")
+            return ends(pc, line, "program", e if isinstance(e, Failed) else f"The program could not be installed ({type(e).__name__}). Is the disk full?")
     tell(pc, line, "program")
     drop(pc.home / "stopped")
     with contextlib.suppress(Away, Gone):
@@ -1378,15 +1537,39 @@ def setup(a):
             tell(pc, line, "joined")
     if ticket and pc.state.get("ticket") != ticket:
         join(pc, ticket, version)
-    if not claude_ready(pc, line):
-        starts_with_system(True)
-        launch("run")
-        print("This computer is added, and starts to work when Claude is ready. Paste a new line to go on, or run: claude auth login")
-        return 1
+    needs.begins(pc.home, line)
     starts_with_system(True)
-    launch("run")
-    print("\nDone. " + ("An owner has to allow this computer first. You can close this window, it goes on by itself." if pc.state.get("state") == "waiting" else
-                        "This computer works by itself while it is on. You can close this window.") + "\nPause it or take it away any time in Operations > Team > Computers.")
+    launch("run")                                                # it also makes the icon: that takes a while on some computers, and nobody waits for it here
+    return opens(pc, line)
+
+
+def ends(pc, line, step, text, asks=False):
+    """One clear sentence, here and in Operations."""
+    tell(pc, line, step, text, asks)
+    print(f"{text}")
+    return 1
+
+
+def opens(pc, line, seconds=60):
+    """The app opens in front of whoever pasted the line."""
+    if pc.state.get("state") == "waiting":
+        print("An owner has to allow this computer first. After that it goes on by itself.")
+    if not seat():
+        ours("needs").terminal(pc.home)
+        print(f"There is no screen here, so there is no window, and this computer works all the same. To write CVs it needs your Claude. Run this now:\n  {shlex.quote(str(pc.home / 'gradharbour'))} login")
+        return 0
+    if not window().find_chrome():
+        return ends(pc, line, "window", f"ApplyJet opens in Google Chrome, and there is none here. Install it from google.com/chrome, then open ApplyJet {MENU}.", True)
+    sign, before = pc.home / "window.on", window().is_open(pc.home)
+    drop(sign)
+    launch("window")
+    end = time.monotonic() + seconds
+    while not (before or sign.exists()) and time.monotonic() < end:
+        time.sleep(0.2)
+    if not before and not sign.exists():
+        return ends(pc, line, "window", f"ApplyJet is installed, and its window did not open. Open it {MENU}.", True)
+    tell(pc, line, "window")
+    print("ApplyJet is open. You can close this window.")
     return 0
 
 
@@ -1397,7 +1580,7 @@ def join(pc, ticket, version):
     pc.save_key(path, key)
     for n in range(5):
         try:
-            status, said = pc.http("POST", "/api/agent/join/" + ticket, {"code": hashlib.sha256(key.encode()).hexdigest(), "label": (platform.node() or "Computer").split(".")[0][:40], "app": version})
+            status, said = pc.http("POST", "/api/agent/join/" + ticket, {"code": hashlib.sha256(key.encode()).hexdigest(), "label": (platform.node() or "Computer").split(".")[0][:40], "app": version, "system": SYSTEM})
             break
         except Away as e:
             if n == 4:
@@ -1408,56 +1591,78 @@ def join(pc, ticket, version):
         raise SystemExit(said.get("error") or "GradHarbour did not take this line. Make a new one.")
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,39}", said["name"]):
         raise SystemExit("GradHarbour's answer could not be read.")
-    pc.note(name=said["name"], state="waiting" if said["state"] == "waiting" else "on", ticket=ticket if said["state"] == "waiting" else None, key_seen=time.time(), gone=None)
+    pc.note(name=said["name"], state="waiting" if said["state"] == "waiting" else "on", ticket=ticket if said["state"] == "waiting" else None, key_seen=time.time(), gone=None, asks=True)
     os.replace(path, pc.key_file())
     if before and before != pc.key_file():
         drop(before)
 
 
-def claude_ready(pc, line=""):
-    r = pc.command("--version")
-    found = re.search(r"(\d+)\.(\d+)\.(\d+)", r.stdout) if r and r.returncode == 0 else None
-    if not found:
-        print(SAY["claude-missing"])
-        tell(pc, line, "claude", SAY["claude-missing"])
-        return False
-    if tuple(map(int, found.groups())) < OLDEST_CLAUDE:
-        print("Claude on this computer is too old. Bringing it up to date.", flush=True)
-        pc.command("update", timeout=600)
-    if ours("minds").state("claude", pc.claude or find_claude()) != "on":
-        tell(pc, line, "login", "Log in to Claude with your own account, in the window on that computer.", True)
-        enter("\nNow log in to Claude with your own account. Press Enter, a page opens in your browser. This program never sees your password.")
-        with contextlib.suppress(OSError):
-            subprocess.run([*(pc.claude or find_claude()), "auth", "login"], env=clean_env())
-    if not pc.logged_in():                                       # ChatGPT is enough to begin: for the customers whom an owner switched it on for
-        print(SAY["claude-signed-out"])
-        tell(pc, line, "login", SAY["claude-signed-out"])
-        return False
-    tell(pc, line, "login")
-    tell(pc, line, "test", "Read the note about privacy in the window on that computer, then press Enter.", True)
-    enter("\nCustomers' CVs go through your Claude account. Switch off \"Help improve Claude\" at claude.ai/settings/data-privacy-controls.\n"
-          "On a Team plan that is not needed. "
-          + ("ChatGPT is logged in here too: switch off \"Improve the model for everyone\" at chatgpt.com, Settings, Data controls. " if ours("minds").signed(pc.claude)["chatgpt"] == "on" else "")
-          + "Press Enter when it is off.")
-    return try_claude(pc, line)
-
-
-def try_claude(pc, line=""):
-    """A made-up advert for whoever writes now: Claude, or else ChatGPT."""
-    def work(talk):
-        got = parts(talk.ask(EXAMPLE + "\nAfter the last part comes the line === END ===")).get("EVALUATION", "")
-        return talk.name, re.search(r"SCORE\W*:?\W*[1-5]", got) and re.search(r"VERDICT", got)
+def tries(pc, kind):
+    """One of the two that write answers a made-up advert. Returns what is wrong, None when it works."""
+    folder = pc.work / "empty"
+    talk = ours("minds").ChatGPT(folder, pc.look, 180) if kind == "chatgpt" else None
     try:
-        name, good = pc.goes_on(True, work)
-        tell(pc, line, "test")
-        print(f"{name} works on this computer." if good else f"{name} answered, but not in the right shape. The work starts all the same, and every CV is checked.")
-        return True
+        with talk or Talk(pc.claude or find_claude() or ["claude"], folder, pc.look, 180) as talk:
+            got = parts(talk.ask(EXAMPLE + "\nAfter the last part comes the line === END ===")).get("EVALUATION", "")
+        good = re.search(r"SCORE\W*:?\W*[1-5]", got) and re.search(r"VERDICT", got)
+        return None if good else f"{talk.name} answered, but not in the right shape. The work begins all the same, and every CV is checked"
     except (Trouble, Failed) as e:
-        print(e)
-        tell(pc, line, "test", e)
-        return False
+        return str(e)
     finally:
-        drop(pc.work / "empty")
+        drop(folder)
+
+
+def test(pc):
+    """A made-up advert for everybody who can write here."""
+    can, good = [k for k, v in pc.writers().items() if v == "on"], False
+    for kind in can:
+        wrong = tries(pc, kind)
+        good = good or not wrong
+        print(wrong or f"{ours('needs').LABEL[kind]} works on this computer.")
+    if not can:
+        with contextlib.suppress(Failed):
+            try:
+                pc.who(True)
+            except Trouble as e:
+                print(e)
+    return 0 if good else 1
+
+
+def login(pc):
+    """Claude for a computer without a screen, in this terminal: its maker's installer, its maker's log-in, the question about learning, and the test. With a screen the app does it."""
+    needs, said = ours("needs"), 0
+    if not find_claude():
+        needs.wants(pc.home, "claude")
+    while not find_claude():
+        needs.care(pc.home)
+        now, wrong = needs.coming(pc.home), needs.read(pc.home)["wrong"].get("claude")
+        if wrong:
+            print(f"Claude: {wrong['text']}")
+            return 1
+        if now and time.monotonic() - said > 10:
+            said = time.monotonic()
+            print(f"{needs.LABEL[now['what']]} is on its way" + (f", {now['done'] / 1e6:.0f} of {now['size'] / 1e6:.0f} MB" if now.get("size") else ""), flush=True)
+        time.sleep(1)
+    minds = ours("minds")
+    if minds.state("claude", find_claude()) != "on":
+        print("Log in to Claude with your own account. This is the program of its maker: ApplyJet does not see what you type there.", flush=True)
+        with contextlib.suppress(OSError):
+            subprocess.run([*find_claude(), "auth", "login"], env=clean_env())
+        if minds.state("claude", find_claude()) != "on":
+            print("Nobody is logged in to Claude yet. Run the same line again.")
+            return 1
+        needs.logged_in(pc.home, "claude")
+    needs.tell(pc.home, "login")
+    if not pc.agreed("claude"):
+        enter("\nCustomers' CVs go through your Claude account. Switch off \"Help improve Claude\" at claude.ai/settings/data-privacy-controls. On a Team plan that is not needed. Press Enter when it is off.")
+        needs.agrees(pc.home, "claude")
+    wrong = tries(pc, "claude")
+    needs.tell(pc.home, "test", wrong)
+    print(wrong or "Claude works on this computer.")
+    if not wrong:
+        needs.works(pc.home, "claude")
+    (pc.home / "wake").touch()
+    return 1 if wrong else 0
 
 
 def status(pc):
@@ -1467,10 +1672,12 @@ def status(pc):
         return 1
     with lock(pc.home / "worker.lock") as free:
         on = not free
+    now = ours("needs").coming(pc.home)
     print("\n".join(x for x in (
         f"{s['name']}: " + ("waits for an owner to allow it" if s.get("state") == "waiting" else "stopped, until: gradharbour start" if (pc.home / "stopped").exists() else
                             "paused on this computer, until: gradharbour resume" if (pc.home / "paused").exists() else "on" if on else "off. It starts with the computer, or with: gradharbour start"),
-        s.get("problem"), s.get("away"), f"Last sign: {s['seen']}" if s.get("seen") else None, f"Last customer finished: {s['last']}" if s.get("last") else None, f"Program: {pc.version()}") if x))
+        s.get("problem"), s.get("away"), f"{ours('needs').LABEL[now['what']]} is on its way" if now else None,
+        f"Last sign: {s['seen']}" if s.get("seen") else None, f"Last customer finished: {s['last']}" if s.get("last") else None, f"Program: {pc.version()}") if x))
     return 0
 
 
@@ -1485,6 +1692,7 @@ def stop(pc):
 def remove(pc):
     stop(pc)
     window().end(pc.home)
+    ours("needs").end(pc.home)
     icon(False)
     with lock(pc.home / "worker.lock", 60):
         if pc.state.get("name"):
@@ -1492,14 +1700,14 @@ def remove(pc):
             with contextlib.suppress(Gone, Away):
                 pc.ask("DELETE", "/api/agent/me")
         pc.forget("This computer was taken off the team.")
-    left = [x for x in pc.home.iterdir() if x.name not in ("py", "worker.lock", "gradharbour.cmd")]      # Windows still reads the last one: it goes below
-    for path in left:
-        drop(path)
+    for path in pc.home.iterdir():
+        if path.name not in ("py", "python", "worker.lock", "gradharbour.cmd"):   # this program runs with the first two, and Windows still reads the last one: they go below
+            drop(path)
+    print("Everything of GradHarbour is off this computer, and so are the Python and the LibreOffice that came with it. Claude stays, and what was here before.", flush=True)
     if WINDOWS and pathlib.Path(sys.executable).is_relative_to(pc.home):          # this Python can't delete itself
-        subprocess.Popen(f'cmd /c ping -n 4 127.0.0.1 >nul & rmdir /s /q "{pc.home}"', cwd=pc.home.parent, **QUIET)
+        subprocess.Popen(f'cmd /c for /l %i in (1,1,20) do @(ping -n 3 127.0.0.1 >nul & rmdir /s /q "{pc.home}" 2>nul & if not exist "{pc.home}" exit)', cwd=pc.home.parent, **QUIET)
     else:
         drop(pc.home)
-    print("Everything of GradHarbour is off this computer. Claude, Python and LibreOffice stay.")
     return 0
 
 
@@ -1512,7 +1720,8 @@ def main(argv=None):
     p = sub.add_parser("run", help="the work itself, started by the system")
     p.add_argument("--wait", type=int, default=0)
     for name, what in (("start", "work, and with the computer from now on"), ("stop", "no more work until start"), ("status", "what it does and what is wrong"), ("pause", "no new work until resume"),
-                       ("resume", "work again"), ("test", "ask the AI about a made-up advert"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
+                       ("resume", "work again"), ("test", "ask the AI about a made-up advert"), ("login", "log in to Claude in this terminal, where there is no screen"),
+                       ("get", "what is missing to write CVs: LibreOffice, Claude"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
         sub.add_parser(name, help=what)
     for name, what in (("open", "the ApplyJet window: a browser for each customer that stays signed in"), ("window", "the same, in this process")):
         sub.add_parser(name, help=what).add_argument("--practice", action="store_true", help="made-up customers and employers: nothing leaves this computer")
@@ -1525,6 +1734,8 @@ def main(argv=None):
         return pc.run(a.wait)
     if a.cmd == "status":
         return status(pc)
+    if a.cmd == "get":
+        return ours("needs").main()
     if a.cmd in ("open", "window") and (a.practice or pc.state.get("name")):
         if a.cmd == "window":
             return window().main(a.practice)
@@ -1554,7 +1765,9 @@ def main(argv=None):
         (pc.home / "wake").touch()
         print("It goes on.")
     elif a.cmd == "test":
-        return 0 if try_claude(pc) else 1
+        return test(pc)
+    elif a.cmd == "login":
+        return login(pc)
     elif a.cmd == "update":
         try:
             print("The newest program is there. It is used from the next start on." if pc.update() else "The update did not work. The program stays as it is.")

@@ -15,6 +15,7 @@ own tests/test_gradharbour.py
 own tests/test_gradharbour_run.py
 own tests/test_gradharbour_day.py
 own tests/test_gradharbour_pc.py
+own tests/test_gradharbour_needs.py
 own tests/test_truth.py
 own tests/test_sources_ie.py
 own tests/test_open_list.py

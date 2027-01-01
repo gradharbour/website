@@ -7,28 +7,33 @@
 //   - The program they load is packed by the build (AGENT_APP, build.mjs). A visitor and a customer never get it.
 //   - While a computer is added, it says which step is finished and what stops it (COMPUTER_STEPS). The ticket of its line opens that and nothing else
 //     once it was used, for a day.
+//   - Mac and Linux take the same script. The table of the lines knows only windows and mac (a CHECK, and migrations only add), so the computer itself says at
+//     joining what it is: steps_json.system. agent_keys.system is free text.
 //   - A customer can be kept for one computer (applydesk_autopilot.computer). While that one is on, no other takes their work (computerKept).
 //   - The person of a computer gets an email with the steps: the first time, and once when it is not connected any more or needs them
 //     (computerMails). It holds no line, no ticket and no key.
 //
-// Without a key, with a ticket:  GET /api/agent/join/:ticket[/windows|/mac|/app], POST /api/agent/join/:ticket { code, label, app },
+// Without a key, with a ticket:  GET /api/agent/join/:ticket[/windows|/mac|/linux|/app], POST /api/agent/join/:ticket { code, label, app, system },
 //                                POST /api/agent/join/:ticket/step { step, stuck, asks }
 // With the computer's key:       GET, DELETE /api/agent/me, POST /api/agent/me/key { code }, GET /api/agent/app
 // The team:                      GET /api/staff/computers, POST .../invites { system }, POST .../email { email or name }, POST .../requests/:id { allow }, PATCH, DELETE .../:name
 const COMPUTER_TICKET = /^[A-Za-z0-9_-]{43}$/;
-const COMPUTER_SYSTEMS = { windows: 'Windows', mac: 'Mac' };
+const COMPUTER_SYSTEMS = { windows: 'Windows', mac: 'Mac', linux: 'Linux' };
+const computerSystem = (row) => `COALESCE(${row}steps_json ->> 'system', ${row}system)`; // what a line of the list is for (SQL)
 const COMPUTER_WORKS = ['auto', 'asked', 'paused'];
 const COMPUTER_LINE_MINUTES = 30;
 const COMPUTER_WAIT_DAYS = 7;
 const COMPUTER_LINES_A_DAY = 10;
 const COMPUTER_ON_MINUTES = 5; // a computer calls every 1 to 2 minutes
-// The steps of adding a computer, in their order (dist/staff-computers.js has the words). opened: its line was started there. joined: its key counts, or waits for an owner.
-const COMPUTER_STEPS = ['opened', 'python', 'office', 'claude', 'program', 'joined', 'login', 'test'];
+// The steps of adding a computer, in their order (dist/staff-add-computer.js has the words). opened: its line was started there. joined: its key counts, or waits for an owner.
+// window: ApplyJet is open there. What comes after it goes on inside the app (applyjet/gradharbour/needs.py).
+const COMPUTER_STEPS = ['opened', 'python', 'program', 'joined', 'window', 'office', 'claude', 'login', 'test'];
+const COMPUTER_THERE = 'open ApplyJet there, then More, This computer';
 // What can stop a computer, in the words the team reads. The tool sends the code, and a text of its own where it knows more: which of the two that write
 // (Claude, ChatGPT) can not go on, and why.
-const COMPUTER_PROBLEMS = { 'claude-missing': 'Claude is not installed on this computer: add the computer once more, with the same steps', 'claude-signed-out': 'Claude is not logged in on this computer: open Claude there and log in',
-  'claude-limit': 'Claude’s limit is reached', 'gpt-signed-out': 'ChatGPT is not logged in on this computer: run codex login there', 'gpt-limit': 'ChatGPT’s limit is reached',
-  'office-missing': 'LibreOffice is missing on this computer: install it from libreoffice.org', update: 'The new version did not start, the old one goes on', other: 'Something is wrong on this computer' };
+const COMPUTER_PROBLEMS = { 'claude-missing': 'Claude is not installed on this computer: ' + COMPUTER_THERE, 'claude-signed-out': 'Claude is not logged in on this computer: ' + COMPUTER_THERE,
+  'claude-limit': 'Claude’s limit is reached', 'gpt-signed-out': 'ChatGPT is not logged in on this computer: ' + COMPUTER_THERE, 'gpt-limit': 'ChatGPT’s limit is reached',
+  'office-missing': 'LibreOffice is missing on this computer: ' + COMPUTER_THERE, update: 'The new version did not start, the old one goes on', other: 'Something is wrong on this computer' };
 const COMPUTER_GOES_ON = ['update']; // these do not stop the work
 const COMPUTER_LIMITS = ['claude-limit', 'gpt-limit']; // these end by themselves: nobody gets an email
 const COMPUTER_SPENT = 'This line was used already or is older than half an hour. Make a new one in Operations, Team, Computers.';
@@ -87,9 +92,9 @@ async function computerAppFile(request, env, url) {
 
 // ---------- A computer that comes with a ticket ----------
 async function computerJoinRoute(request, env, url) {
-  const [, ticket, part] = url.pathname.match(/^\/api\/agent\/join\/([^/]+)(?:\/(windows|mac|app|step))?$/) || [];
+  const [, ticket, part] = url.pathname.match(/^\/api\/agent\/join\/([^/]+)(?:\/(windows|mac|linux|app|step))?$/) || [];
   if (!ticket) fail(404, 'This agent route was not found.');
-  const db = env.DB, at = now(), method = request.method, script = part === 'windows' || part === 'mac';
+  const db = env.DB, at = now(), method = request.method, script = Object.hasOwn(COMPUTER_SYSTEMS, part || '');
   const hash = COMPUTER_TICKET.test(ticket) ? await serviceHex(jobEncoder.encode(ticket)) : '';
   const read = () => stmt(db, `SELECT i.id, i.holder, i.system, i.expires_at AS expiresAt, i.used_at AS usedAt, i.key_hash AS keyHash, i.name, i.allowed, i.made_at AS madeAt, a.enabled, a.role, a.access
     FROM agent_invites i LEFT JOIN booking_access a ON a.email = i.holder WHERE i.ticket_hash = ?`, hash).first();
@@ -99,7 +104,7 @@ async function computerJoinRoute(request, env, url) {
   if (script) {
     if (method !== 'GET') fail(405, 'Use GET.');
     if (over || invite.usedAt) return computerText(part === 'windows' ? 'Write-Host "' + COMPUTER_SPENT + '"\r\n' : 'echo "' + COMPUTER_SPENT + '"\n');
-    await run(computerStepDone(db, invite.id, 'opened', at));
+    await run(computerStepDone(db, invite.id, 'opened', at, part));
     return computerText(COMPUTER_SCRIPTS[part].replaceAll('{{URL}}', url.origin).replaceAll('{{TICKET}}', ticket));
   }
   if (over) fail(404, COMPUTER_SPENT);
@@ -114,7 +119,7 @@ async function computerJoinRoute(request, env, url) {
   // The same code again gets the same answer: an answer that was lost locks nobody out.
   const known = (row) => (row.keyHash === code ? answer(row) : fail(409, COMPUTER_SPENT));
   if (invite.usedAt) return known(invite);
-  const label = computerLabel(data.label), owner = isOwnerEmail(env, invite.holder);
+  const label = computerLabel(data.label), owner = isOwnerEmail(env, invite.holder), system = Object.hasOwn(COMPUTER_SYSTEMS, data.system) ? data.system : null; // null: a program from before
   // The answer to an earlier line was lost, and the person made a new one: the computer keeps its one key and its name. A key that was taken away,
   // or that belongs to somebody else, comes in with no line.
   const had = await stmt(db, 'SELECT name, holder, revoked_at AS revokedAt FROM agent_keys WHERE key_hash = ?', code).first();
@@ -138,8 +143,8 @@ async function computerJoinRoute(request, env, url) {
         stmt(db, `UPDATE agent_invites SET used_at = ?2, key_hash = ?3, label = ?4, app_version = ?5, name = ?6, allowed = ?7, decided_at = ?8, decided_by = ?9, expires_at = ?10
           WHERE ticket_hash = ?1 AND used_at IS NULL RETURNING id`, hash, at, code, label, engineLine(data.app, 60) || null, name, owner ? 1 : null, owner ? at : null, owner ? invite.holder : null, engineLater(at, COMPUTER_WAIT_DAYS * 1440)),
         trackActivity(db, 'staff', who, owner ? 'Computer added' : 'Computer asks to be added', name, at, { afterWrite: true }),
+        computerStepDone(db, invite.id, 'joined', at, system),
         ...(owner ? [computerKey(db, 'ticket_hash', hash, code, at)] : []),
-        computerStepDone(db, invite.id, 'joined', at),
         // A second line on a computer that waits already: the owners see one request, the newest.
         stmt(db, 'DELETE FROM agent_invites WHERE key_hash = ?1 AND holder = ?2 AND allowed IS NULL AND ticket_hash <> ?3 AND EXISTS (SELECT 1 FROM agent_invites i WHERE i.ticket_hash = ?3 AND i.key_hash = ?1)', code, invite.holder, hash),
       ]);
@@ -153,7 +158,8 @@ async function computerJoinRoute(request, env, url) {
   }
 }
 // A step that is finished takes away what stopped it. What it says is for the person who adds the computer and for the owners, so it opens nothing.
-const computerStepDone = (db, id, step, at) => stmt(db, "UPDATE agent_invites SET steps_json = json_set(COALESCE(steps_json, '{}'), '$.' || ?2, ?3), stuck_json = NULL WHERE id = ?1", id, step, at);
+const computerStepDone = (db, id, step, at, system = null) => stmt(db, `UPDATE agent_invites SET steps_json = json_set(COALESCE(steps_json, '{}'), '$.' || ?2, ?3${system ? ", '$.system', ?4" : ''}), stuck_json = NULL WHERE id = ?1`,
+  id, step, at, ...(system ? [system] : []));
 async function computerStep(request, env, invite, at) {
   if (request.method !== 'POST') fail(405, 'Use POST.');
   if (!invite || !computerHolderMay(env, invite.holder, invite)) fail(404, COMPUTER_SPENT);
@@ -165,7 +171,7 @@ async function computerStep(request, env, invite, at) {
 }
 // The key of a request that is allowed. key_hash is named once more, so that only the computer whose code won gets one.
 const computerKey = (db, by, value, code, at) => stmt(db, `INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at, holder, label, system, app_version)
-  SELECT name, key_hash, 'all', holder, ?3, holder, label, system, app_version FROM agent_invites WHERE ${by} = ?1 AND (?2 IS NULL OR key_hash = ?2) AND allowed = 1
+  SELECT name, key_hash, 'all', holder, ?3, holder, label, ${computerSystem('')}, app_version FROM agent_invites WHERE ${by} = ?1 AND (?2 IS NULL OR key_hash = ?2) AND allowed = 1
   AND NOT EXISTS (SELECT 1 FROM agent_keys k WHERE k.key_hash = agent_invites.key_hash)`, value, code, at);
 
 // ---------- A computer with its key ----------
@@ -197,13 +203,13 @@ const COMPUTER_MAIL = 'computer-mail:'; // in automation_state, with the name of
 const COMPUTER_MAIL_MINUTES = 10; // a button sends the same email once in this time
 const COMPUTER_STUCK_MINUTES = 30; // what stops a computer is often over by itself
 const computerSteps = (env, email) => `1. On the computer you want to connect, open ${automationOrigin(env)}/staff#team and sign in.
-2. Under Computers press Add a computer, then Windows or Mac, and copy the line it shows.
-3. Windows: open PowerShell from the Start menu. Mac: open Terminal. Paste the line and press Enter.
-4. Log in to Claude with your own account when the window asks. The rest goes by itself, and Operations shows each step.
+2. Under Computers press Add a computer, then Windows, Mac or Linux, and copy the line it shows.
+3. Windows: open PowerShell from the Start menu. Mac or Linux: open Terminal. Paste the line and press Enter.
+4. ApplyJet opens after about a minute. Log in to Claude there, with your own account. The rest goes by itself.
 
 The line is good once and for ${COMPUTER_LINE_MINUTES} minutes. Make it yourself, at that computer, and send it to nobody.` + (isOwnerEmail(env, email) ? '' : ' An owner allows a new computer, then it begins.');
 const computerFirstMail = (env, email) => ['Connect your computer to GradHarbour',
-  'Connect your computer once. While it is on, it finds roles, writes CVs and answers forms for our customers by itself. You need a Windows computer or a Mac, and your own Claude account.\n\n' + computerSteps(env, email)];
+  'Connect your computer once. While it is on, it finds roles, writes CVs and answers forms for our customers by itself. You need a computer with Windows, macOS or Linux, and your own Claude account.\n\n' + computerSteps(env, email)];
 const computerWaits = (problem, at) => computerStopped(problem, at) && !COMPUTER_LIMITS.includes(problem.code);
 // What stops it, or else that it is off. The computer's own words stay in Operations.
 function computerLostMail(env, row, at) {
@@ -244,17 +250,19 @@ async function staffComputersRoute(request, env, url, user) {
   if (pathname === '/api/staff/computers' && method === 'GET') return computersList(env, user, at);
   if (pathname === '/api/staff/computers/invites' && method === 'POST') {
     const { system } = await readJson(request, 1024);
-    if (!Object.hasOwn(COMPUTER_SYSTEMS, system)) fail(422, 'Choose Windows or Mac.');
+    if (!Object.hasOwn(COMPUTER_SYSTEMS, system)) fail(422, 'Choose Windows, Mac or Linux.');
     if (!AGENT_APP) fail(503, 'This version of the website has no program for computers.');
     const ticket = agentNewKey().slice(4), expiresAt = engineLater(at, COMPUTER_LINE_MINUTES), id = crypto.randomUUID();
     const [made] = await batch(db, [
       stmt(db, `INSERT INTO agent_invites (id, ticket_hash, holder, system, made_at, expires_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6
-        WHERE (SELECT COUNT(*) FROM agent_invites WHERE holder = ?3 AND made_at > ?7) < ?8 RETURNING id`, id, await serviceHex(jobEncoder.encode(ticket)), user.email, system, at, expiresAt, engineLater(at, -1440), COMPUTER_LINES_A_DAY),
+        WHERE (SELECT COUNT(*) FROM agent_invites WHERE holder = ?3 AND made_at > ?7) < ?8 RETURNING id`, id, await serviceHex(jobEncoder.encode(ticket)), user.email, system === 'windows' ? system : 'mac', at, expiresAt, engineLater(at, -1440), COMPUTER_LINES_A_DAY),
       auditStaff(db, user, 'Computer line made', id, at, true),
     ]);
     if (!made.results?.length) fail(429, 'That were ' + COMPUTER_LINES_A_DAY + ' lines in a day. Go on tomorrow.');
     const address = url.origin + '/api/agent/join/' + ticket + '/' + system;
-    return json({ id, expiresAt, line: system === 'windows' ? 'irm ' + address + ' | iex' : 'curl -fsSL ' + address + ' | bash' }, 201);
+    // A Linux has curl or wget, and not always both.
+    return json({ id, expiresAt, line: system === 'windows' ? 'irm ' + address + ' | iex' : system === 'mac' ? 'curl -fsSL ' + address + ' | bash'
+      : 'u=' + address + '; (command -v curl >/dev/null && curl -fsSL $u || wget -qO- $u) | bash' }, 201);
   }
   if (pathname === '/api/staff/computers/email' && method === 'POST') {
     const { email, name } = await readJson(request, 1024);
@@ -320,12 +328,12 @@ async function computersList(env, user, at) {
         r.candidate_id AS customer, ${CUSTOMER_NAME} AS customerName, r.step, r.note
       FROM agent_keys k LEFT JOIN engine_runs r ON r.agent = k.name AND r.state = 'working' AND r.beat_at > ?1 ${customerNameJoins('r.candidate_id')}
       WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL ORDER BY k.last_seen_at DESC, k.name`, engineLater(at, -ENGINE_SILENT_MINUTES)),
-    list(`SELECT id, holder, system, label, used_at AS usedAt FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?1 ORDER BY used_at`, at),
+    list(`SELECT id, holder, ${computerSystem('')} AS system, label, used_at AS usedAt FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?1 ORDER BY used_at`, at),
     // No computer may take the order of a customer whose applying is paused, so it is counted apart.
     one(`SELECT COUNT(*) AS n, COUNT(CASE WHEN EXISTS (SELECT 1 FROM applydesk_autopilot z WHERE z.candidate_id = o.candidate_id AND z.started_at IS NOT NULL AND z.running = 0) THEN 1 END) AS held
       FROM engine_orders o WHERE o.state = 'waiting' AND o.expires_at > ?1`, at),
     // The newest line of each person that was started on a computer in the last day, until its test is over.
-    list(`SELECT id, holder, system, name, steps_json AS steps, stuck_json AS stuck FROM agent_invites i WHERE steps_json IS NOT NULL AND made_at > ?1 AND allowed IS NOT 0
+    list(`SELECT id, holder, ${computerSystem('')} AS system, name, json_remove(steps_json, '$.system') AS steps, stuck_json AS stuck FROM agent_invites i WHERE steps_json IS NOT NULL AND made_at > ?1 AND allowed IS NOT 0
       AND NOT EXISTS (SELECT 1 FROM agent_invites n WHERE n.holder = i.holder AND n.steps_json IS NOT NULL AND (n.made_at > i.made_at OR (n.made_at = i.made_at AND n.id > i.id))) ORDER BY made_at DESC`, engineLater(at, -1440)),
     list(`SELECT substr(key, ${COMPUTER_MAIL.length + 1}) AS id, value FROM automation_state WHERE key >= '${COMPUTER_MAIL}' AND key < 'computer-mail;'`),
     crmTeam(env),

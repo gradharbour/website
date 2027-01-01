@@ -4,7 +4,7 @@
 
 https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). Only an approved commit on `main` of https://github.com/gradharbour/website goes live. Nothing publishes by itself: merging a pull request does not change the live site until someone runs the deploy in step 5.
 
-1. **Pull request.** Work on a short branch and open a pull request against `main`. GitHub runs `node server/build.mjs` and every `server/check-*.mjs` (`.github/workflows/checks.yml`). All must pass.
+1. **Pull request.** Work on a short branch and open a pull request against `main`. GitHub runs `node server/build.mjs` and every `server/check-*.mjs` (`.github/workflows/checks.yml`). All must pass. A change of the line that adds a computer, or of its program, also runs on clean computers of GitHub with Windows, Mac and Linux (`.github/workflows/install.yml`, by hand too; free as long as the repository is public).
 2. **Approval.** The founder who asked for the change (Akshay or Deepak) approves it; neither needs the other's approval. Changes to access, owners, deleting, engine switches or real employer submissions need a founder's written OK in the pull request (`AGENTS.md`).
 3. **Merge.** Squash-merge into `main` and note the new `main` commit.
 4. **Database.** If the release adds a file in `drizzle/`, export the live database first and keep the file outside the repository, then apply the migrations (`docs/HOSTING.md`, steps 2 and 3).
