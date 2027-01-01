@@ -39,8 +39,10 @@ import companies  # noqa: E402
 import db  # noqa: E402
 import few  # noqa: E402
 import gradharbour as gh  # noqa: E402  tools/gradharbour.py
+import guard  # noqa: E402
 import one_role  # noqa: E402
 import open_list  # noqa: E402
+import own_words  # noqa: E402
 import progress  # noqa: E402
 import run_schedule  # noqa: E402
 import same_words  # noqa: E402
@@ -72,11 +74,9 @@ OPEN_BOARDS = ("greenhouse", "ashby", "lever")           # one short answer each
 def tool(cid, *words, timeout=300):
     """One of our tools for this customer, in a process of its own. Returns (exit code, what it printed)."""
     hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-    office = few.one_by_one("office", 600) if words[1] == "gates" else contextlib.nullcontext()       # the checks count the pages with LibreOffice
     try:
-        with office:
-            p = subprocess.run([sys.executable, "-X", "utf8", os.path.join(ROOT, "tools", words[0]), *words[1:]], stdin=subprocess.DEVNULL, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=timeout, env=ws.env(cid), cwd=ROOT, **hidden)
+        p = subprocess.run([sys.executable, "-X", "utf8", os.path.join(ROOT, "tools", words[0]), *words[1:]], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout, env=ws.env(cid), cwd=ROOT, **hidden)
     except subprocess.TimeoutExpired:
         return None, f"stopped after {timeout} seconds"
     return p.returncode, p.stdout if p.returncode == 0 or p.stdout.strip() else p.stderr
@@ -344,7 +344,9 @@ def end_orders(store, cid, run, rows):
         said = [x["why"] for x in rows["waits"] if x["job"] == o["job"]] + [x["text"] for x in rows["did"] if x["job"] == o["job"] and x["state"] in ("rejected", "ignored")]
         good = o["kind"] == "open-check" or bool(new) and new != o.get("had")
         what = {"cv": "The new CV", "letter": "The new letter"}.get(o["kind"])
+        refused = next((x["text"] for x in rows["did"] if x["job"] == o["job"] and x["state"] == "rejected"), None) if what and o["job"] in (run.get("ready") or []) else None
         progress.end_order(gh, store, o["id"], "done" if good else "failed", (f"{what} is with the role." if what else f"The advert: {d.get('open_check')}.") if good else
+                           f"{what} was written, and GradHarbour did not take it: {refused.rstrip('.')}." if refused else
                            f"{what} is ready and goes out with a later run: {(run.get('stop') or said[0]).rstrip('.')}." if what and (run.get("stop") or said) and o["job"] in (run.get("ready") or []) else
                            f"{what} was not made: " + (run.get("stop") or run.get("failed") or next(iter(said), None) or d.get("handoff") or "no version passed our checks"), run["id"])
 
@@ -501,6 +503,8 @@ def start(a):
                 x["why"] = "we looked for them less than two hours ago"
             if cid in unsent:
                 x["why"] = "their last run is not at GradHarbour yet: the next start sends it"
+            if not x["hard"] and (why := no_job(cid)):
+                x.update(hard=True, why=why)
         few.looked(rows, here)
         for cid in [c for c in rows if a.gpt and here[c].get("gpt") is not True]:
             rows[cid].update(hard=True, why="Claude can't work on this computer now, and ChatGPT is not switched on for them")
@@ -554,6 +558,25 @@ def not_started(store, cid):
     return left[0] if left else "paused on this computer, by a person here"
 
 
+def no_job(cid):
+    """Why no CV of somebody can pass: their facts speak of jobs, and no check can read one in them (guard.py: "facts.md names no employer"). "" when all is well. The website
+    writes every job in the one form that is read, and confirms no facts without it (server/fact-jobs.mjs), so this is for what it could not read either. No AI is asked then."""
+    with contextlib.suppress(OSError):
+        with open(ws.path("profile", "facts.md", cid=cid), encoding="utf-8-sig") as f:
+            text = f.read()
+        part, said = "experience", []                            # the lines about their work, and those above the first heading
+        for line in text.splitlines():
+            if line.startswith("## ") or own_words.head_of(line):
+                part = own_words.head_of(line)
+            elif line.startswith("# "):
+                part = "experience"
+            elif part == "experience":
+                said.append(line)
+        if not guard._employers(guard._Text(text)) and guard.ranges("\n".join(said)):
+            return "no job can be read in their facts, so every CV would be refused. Each job is one line: ### Data Analyst | Example Ltd, Cork | Jan 2023 - Present. Change the facts at GradHarbour"
+    return ""
+
+
 def at_work(store, cid, run):
     return any(x["client"] == cid and x["step"] == batch.WORK and x["worker"] == run["id"] for x in store.leases())
 
@@ -582,6 +605,16 @@ def push(link, store, cid, row, job=None, match=None):
 def stuck(rows, jobs):
     """{job: why}: the finished CVs that are not at GradHarbour yet. One that came too late, after another CV or an approval, is thrown away."""
     return {x["job"]: x["why"] for x in rows["waits"] if x["kind"] == "cv" and x["job"] in jobs and not re.match(gh.NEWER, x["why"])}
+
+
+def not_taken(store, cid, rows):
+    """A finished CV that GradHarbour refused for what is in it. Its team reads why beside the role (progress.waits_of), and no later run writes the same CV again, until
+    somebody asks for it or a newer program tries it (gradharbour.py, left_to_a_person)."""
+    there = lambda job: (store.remote(cid, gh.CONN, "applications", job) or {}).get("remote_id")
+    new = [{"kind": "cv", "text": gh.plain(f"{gh.NOT_TAKEN}: {x['text']}", 200), "app": progress.version(), "matchId": there(x["job"])}
+           for x in rows["did"] if x["kind"] == "cv" and x["state"] == "rejected" and there(x["job"]) and not sent_cv(store, cid, x["job"]).get("sha256")]
+    if new:
+        gh.set_run(store, cid, lambda run: run.update(waits=[*new, *(run.get("waits") or [])]))
 
 
 def send_held(link, store, here):
@@ -704,6 +737,7 @@ def finish_one(link, store, cid, failed=None, cloud=False):
     if rows["error"]:
         out["problems"].append(f"{cid}: {rows['error']}")
         return out
+    not_taken(store, cid, rows)
     try:
         progress.note(gh, store, cid, "push", count=len(rows["did"]))
         end_orders(store, cid, gh.run_now(store, cid), rows)
@@ -955,6 +989,8 @@ def check(a):
         if not there["letter" if letter_only else "cv"]:
             raise gh.LinkError(f"There is no {files['letter' if letter_only else 'cv']} in the folder of {cid} yet. Write it first.")
         if not letter_only:
+            with ws.acting(cid):
+                one_role.name_skills(d)
             out, words = tool(cid, "applyjet.py", "build", os.path.basename(files["cv"]), code, "--id", a.role)
             if out:
                 raise gh.LinkError(words.strip()[-400:])

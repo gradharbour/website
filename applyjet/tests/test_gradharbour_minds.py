@@ -251,6 +251,17 @@ def codex(test, *how, **more):
     return says
 
 
+class Begins(unittest.TestCase):
+    def test_a_refused_plan_names_its_reason(self):
+        """what stops the work before it begins stands in the log in the words of the command, on one line"""
+        line = pc.Line.__new__(pc.Line)
+        line.doing, line.tidy, line.log = lambda **now: None, lambda: None, lambda text: None
+        line.pc = unittest.mock.Mock(**{"who.return_value": "claude"})
+        line.program = lambda *words, **more: (1, {"ok": False, "error": "There is no agent key on this computer yet.\n  The owner makes one."})
+        with self.assertRaisesRegex(pc.Failed, "^start: the plan was refused: There is no agent key on this computer yet. The owner makes one.$"):
+            line.round()
+
+
 class Codex(unittest.TestCase):
     """ChatGPT with a person's own log-in, through OpenAI's program."""
 

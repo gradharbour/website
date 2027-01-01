@@ -257,7 +257,7 @@ textarea { resize: vertical; line-height: 1.5; }
 .job .acts { justify-content: flex-end; }
 @media (max-width: 699px) { .job { flex-wrap: wrap; } .job .acts { flex: 1 1 100%; padding-left: 44px; justify-content: flex-start; } }
 .facts { max-height: min(62vh, 640px); overflow-y: auto; overscroll-behavior: contain; font-size: 14px; display: grid; gap: 3px; scrollbar-width: thin; }
-.facts h3 { margin-top: 12px; } .facts h3:first-child { margin-top: 0; } .facts b { margin-top: 6px; }
+.facts .job { display: grid; margin-top: 6px; } .facts .job b { margin-top: 0; } .facts h3 { margin-top: 12px; } .facts h3:first-child { margin-top: 0; } .facts b { margin-top: 6px; }
 .facts .point { padding-left: 14px; position: relative; } .facts .point::before { content: ""; position: absolute; left: 2px; top: .6em; width: 5px; height: 5px; border-radius: 50%; background: var(--soft); }
 .words { margin: 4px 0 12px; } .words .btn[aria-pressed=true] { background: var(--good-tint); color: var(--good); } .words small { color: var(--soft); }
 dialog.tall-sheet { width: min(820px, calc(100vw - 24px)); }
@@ -420,7 +420,7 @@ h2 + .line { border-top: 0; }
   .strip { align-items: flex-start; }
   .goal.here { flex: 0 0 calc(100vw - 28px); flex-wrap: wrap; } .goal.here .open { flex: 1 1 150px; }
   .own { flex: 1 1 100%; flex-wrap: wrap; justify-content: space-between; margin: 0; padding: 0 0 2px; border: 0; } .own .say { margin: 0; }
-  .card-head { flex-wrap: wrap; }
+  .card-head { flex-wrap: wrap; } #formats .card-head .grow { flex-basis: auto; }
   .room:not(.here), .room > header { display: none; } .door { padding-top: 5px; }
   .room > ul { padding-bottom: 12px; }
   .rule.heads { display: none; }

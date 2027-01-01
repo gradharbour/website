@@ -18,7 +18,11 @@ ROLE = re.compile(r"\b(?:engineer|developer|programmer|architect|tester|analyst|
                   r"manager|supervisor|director|lead|head|chief|president|founder|owner|partner|officer|administrator|coordinator|co-ordinator|executive|representative|specialist|"
                   r"consultant|adviser|advisor|agent|associate|assistant|clerk|secretary|receptionist|cashier|accountant|auditor|bookkeeper|buyer|planner|strategist|marketer|recruiter|"
                   r"nurse|midwife|doctor|pharmacist|therapist|carer|caregiver|teacher|tutor|lecturer|trainer|instructor|chef|cook|barista|bartender|waiter|waitress|cleaner|"
-                  r"intern|trainee|apprentice|graduate|volunteer|freelancer|contractor|sdet)\b", re.I)
+                  r"intern|trainee|apprentice|graduate|volunteer|freelancer|contractor|sdet|"
+                  r"porter|writer|editor|translator|interpreter|journalist|photographer|videographer|producer|animator|illustrator|artist|paralegal|solicitor|lawyer|economist|statistician|actuary|underwriter|broker|"
+                  r"trader|banker|teller|controller|inspector|surveyor|estimator|chemist|biologist|dentist|physiotherapist|psychologist|counsellor|librarian|professor|principal|fellow|host|hostess|housekeeper|"
+                  r"concierge|caretaker|steward|stewardess|courier|labourer|plumber|carpenter|painter|welder|fitter|machinist|gardener|farmer|butcher|baker|hairdresser|stylist|beautician|nanny|merchandiser|"
+                  r"salesperson|salesman|saleswoman|ambassador|promoter|fundraiser|moderator|evangelist|scrum master)\b", re.I)       # server/fact-jobs.mjs of the website has the same words
 SMALL = {"of", "and", "in", "for"}
 BULLET = re.compile(r"^\s*(?:[-*•▪●◦–—]|o(?= ))\s+")
 

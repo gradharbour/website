@@ -60,7 +60,7 @@ async function formAiPage(db, order, ids) {
     ['Languages', languages.map((one) => (one?.language ? one.language + (one.level ? ' (' + one.level + ')' : '') : '')).filter(Boolean).join(', ')]].filter(([, answer]) => answer);
   const told = before.filter(({ question, kind }) => formForAi({ key: 'w:', question, kind: kind === 'date' ? 'date' : 'text' }));
   // rules: what an owner published under CV and prompts > Answers in forms. Without it the tool's own text counts.
-  return { role: role?.role || '', company: role?.company || '', advert: role?.advert || '', facts: role?.facts || '', ...(role?.rules ? { rules: role.rules } : {}),
+  return { role: role?.role || '', company: role?.company || '', advert: role?.advert || '', facts: factJobs(role?.facts).text, ...(role?.rules ? { rules: role.rules } : {}),
     known: [...saved.map(([question, answer]) => ({ question, answer: String(answer) })), ...told.map(({ question, answer }) => ({ question, answer }))],
     questions: questions.map((row) => ({ id: row.id, question: row.question, kind: row.kind, options: formOptions(row) })) };
 }

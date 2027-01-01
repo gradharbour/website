@@ -415,7 +415,7 @@ try {
   const read = (await readFile(told, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(read.length >= 4);
   for (const paper of read) {
-    const id = Object.keys(CUSTOMERS).find((one) => paper.facts.includes(CUSTOMERS[one].facts.trim().slice(0, 60))), text = JSON.stringify(paper);
+    const id = Object.keys(CUSTOMERS).find((one) => paper.facts.includes(CUSTOMERS[one].facts.trim().split('\n').at(-1))), text = JSON.stringify(paper);
     assert.ok(ON.includes(id), 'whose facts: ' + text.slice(0, 200));
     for (const [other, person] of Object.entries(CUSTOMERS)) { if (other !== id) for (const word of [person.first, person.email]) assert.ok(!text.includes(word), id + ': the AI read ' + word); assert.ok(!/example\.com|000 000\d/.test(text), 'an address or a number: ' + text.slice(0, 300)); }
   }

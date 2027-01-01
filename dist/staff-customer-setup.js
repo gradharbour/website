@@ -253,7 +253,7 @@ function wordsPart(asked, add) {
     el('div', { class: 'cd-words', role: 'group', 'aria-label': 'Skills that adverts ask for' }, asked.map(button)), el('div', { class: 'cd-ws-actions' }, press), said);
 }
 function factsView(pane, page) {
-  const { state, version, cv, open, asked = [], draft, confirmed } = page, check = state === 'check';
+  const { state, version, cv, open, asked = [], ask, draft, confirmed } = page, check = state === 'check';
   // Written here and refused, because the facts changed meanwhile: it stands in the box again, beside the new text.
   const written = pane.written;
   pane.written = null;
@@ -275,7 +275,7 @@ function factsView(pane, page) {
   const press = act('Confirm', async () => {
     press.disabled = true;
     try { await save(draft.text, true); } catch (error) { press.disabled = false; pane.say(error.message, true); }
-  }, { class: 'button primary compact', 'data-confirm': '', disabled: open.length ? true : null });
+  }, { class: 'button primary compact', 'data-confirm': '', disabled: open.length || ask ? true : null });
   const change = () => {
     const form = miniForm('The facts', labelled('One fact on each line', 'facts', { kind: 'textarea', rows: '12', maxlength: '60000', required: true, value: written ?? (check ? draft : confirmed)?.text ?? '' }), 'Save as the draft',
       (sent) => save(sent.elements.facts.value, false), { tone: 'secondary' });
@@ -286,7 +286,7 @@ function factsView(pane, page) {
       : !check ? 'The tool writes CVs from this text only.'
         : confirmed ? 'If nobody confirms the draft, CVs are written from the confirmed text, as before.' : 'This is what the customer’s own CV and form say. Read it once and press Confirm. No CV is written before that.'),
     check && draft.cvId && cv && draft.cvId !== cv.id ? note('The customer has sent another CV since this draft was made.') : null,
-    check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Settle these lines first, under "Change the text":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : null,
+    check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Settle these lines first, under "Change the text":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : ask ? el('p', { class: 'cd-ws-sub', text: ask }) : null, // a job that no check can read (server/fact-jobs.mjs)
     check || confirmed ? el('div', { class: 'cd-fact-pair' }, check ? factsText('Draft', draft, confirmed, 'From ' + when(draft.at)) : null, confirmed ? factsText('Confirmed', confirmed, check ? draft : null, when(confirmed.at) + ' by ' + confirmed.by) : null) : null,
     check ? el('div', { class: 'cd-ws-actions' }, press) : null,
     // What is confirmed stays confirmed. A draft is still to be read, so the words go into the draft.

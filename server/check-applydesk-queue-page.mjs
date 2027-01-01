@@ -536,11 +536,11 @@ await qa('a role whose CV waits for the facts leads there', async () => {
 await qa('a role without a CV says why, and its first button is the cure', async () => {
   const opened = []; page.addEventListener('gh:open-customer', (event) => opened.push(event.detail.part));
   const wall = 'unreadable: a program can\'t read the page of this advert', advert = 'You build reports for the finance team every week. '.repeat(8);
-  everything.push(make('thin', 'ready-to-decide', { left: { kind: 'fact', text: 'The facts are too thin for this advert: it can reach 69 on ATS Hound, 85 is the lowest.' } }), make('poor', 'ready-to-decide', { left: { kind: 'cv', text: 'The CV failed our checks 5 times' } }),
+  everything.push(make('thin', 'ready-to-decide', { left: { kind: 'fact', text: 'The facts are too thin for this advert: it can reach 69 on ATS Hound, 85 is the lowest.' } }), make('poor', 'ready-to-decide', { left: { kind: 'cv', text: 'The CV failed our checks 5 times' } }), make('refused', 'ready-to-decide', { left: { kind: 'cv', text: 'GradHarbour did not take the finished CV: The CV is larger than 5 MB.' } }),
     make('wall', 'ready-to-decide', { reason: 'unreadable', left: { kind: 'form', text: wall } }), make('wall-old', 'ready-to-decide', { reason: 'unreadable', noOrder: true }), make('being-written', 'ready-to-decide', { left: { kind: 'asked', text: '' } }));
   await refresh(); await showState('ready-to-decide');
-  assert.deepEqual(['thin', 'poor', 'wall', 'wall-old', 'being-written'].map((id) => [names(id)[0], row(id).querySelector('.aq-side').querySelector('.cd-ws-sub').textContent]), [
-    ['Add true skills', 'No tailored CV yet: the confirmed facts reach 69 of 85'], ['Write it again', 'No tailored CV yet: no version passed our checks'], ['Paste the advert', 'No tailored CV yet: no program can read the advert'],
+  assert.deepEqual(['thin', 'poor', 'refused', 'wall', 'wall-old', 'being-written'].map((id) => [names(id)[0], row(id).querySelector('.aq-side').querySelector('.cd-ws-sub').textContent]), [
+    ['Add true skills', 'No tailored CV yet: the confirmed facts reach 69 of 85'], ['Write it again', 'No tailored CV yet: no version passed our checks'], ['Write it again', 'No tailored CV yet: it was written, and the website did not take it'], ['Paste the advert', 'No tailored CV yet: no program can read the advert'],
     ['Paste the advert', 'No tailored CV yet: no program can read the advert'], ['Add the CV', 'No tailored CV yet: a computer of the team writes it']]);
   assert.equal(row('being-written').querySelectorAll('.primary').length, 0, 'nothing to press while it is written');
   for (const id of ['thin', 'poor', 'wall']) assert.equal(row(id).querySelectorAll('.primary').length, 1, 'one main button: ' + id);
@@ -564,7 +564,7 @@ await qa('a role without a CV says why, and its first button is the cure', async
   await press('wall-old', 'Paste the advert');
   await paste('wall-old', advert);
   assert.equal(status(), 'The advert is saved. The CV is not asked for yet: The team paused this customer.');
-  everything.splice(-5); await refresh(); await showState('needs-person');
+  everything.splice(-6); await refresh(); await showState('needs-person');
 });
 await qa('ticks and one Decline for many, with a reason; what stays says why', async () => {
   const ready = { cvId: 'cv-9' };

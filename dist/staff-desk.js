@@ -58,9 +58,10 @@ for (const name of ['dragend', 'drop']) document.addEventListener(name, () => se
 document.addEventListener('pointermove', () => { dragged = false; }, { capture: true, passive: true });
 // The click comes after the finger is up: what it hits still stands there.
 for (const name of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(name, () => setTimeout(() => { held = false; }, 50), true);
-// A list that hangs from its button (staff-pick.js, staff-customer-kit.js) tells when it opens and closes.
+// A list that hangs from its button (staff-pick.js, staff-customer-kit.js) tells when it opens and closes. part: only those that hang in it.
 const lists = new Set();
-document.addEventListener('toggle', ({ target, newState }) => { if (target.hasAttribute?.('popover')) newState === 'open' ? lists.add(target) : lists.delete(target); }, true);
+for (const name of ['beforetoggle', 'toggle']) document.addEventListener(name, ({ target, newState }) => { if (target.hasAttribute?.('popover')) newState === 'open' ? lists.add(target) : lists.delete(target); }, true);
+export const listHangs = (part = document) => [...lists].some((list) => part.contains(list) && list.matches(':popover-open'));
 // A list that was asked for at a pressed button and waits for its answer. Nothing is drawn anew meanwhile: the list would have no button to open at.
 let asking = 0;
 export async function beforeList(answer) {
@@ -76,7 +77,7 @@ function marksIn(part) {
   return words && words.type === 'Range' && (!part || part.contains(words.anchorNode));
 }
 export const inUse = (part = null) => Boolean(document.hidden || held || dragged || asking || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open], button[aria-busy="true"]')
-  || [...lists].some((list) => list.isConnected) || writesIn(part) || marksIn(part));
+  || listHangs() || writesIn(part) || marksIn(part));
 
 // Runs run as soon as nobody is at work in part. The same key asked again meanwhile still runs once.
 const later = new Map();

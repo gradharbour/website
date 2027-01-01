@@ -8,7 +8,7 @@ import { bindTips, closeSheet, openSheet } from '/dash-detail.js';
 import { customerChanged, customerDashboard, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { pick } from '/staff-pick.js';
 import { chooseLead, hasLead, leadButton, leadFilter } from '/staff-give.js';
-import { foldFilters, inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
+import { foldFilters, inUse, keepFocus, listHangs, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
 import { act, drop, el, longDay, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
 import { changeOf, dayBox, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
@@ -186,6 +186,8 @@ function paintRows() {
 function paint() {
   if (s.view !== 'customers' || !s.rows) return;
   if (!part.box) buildCustomers();
+  // An answer can come while a menu hangs from a line. It would close with that line, under a finger, so the list waits until it is closed.
+  if (listHangs(part.box)) { drawWhenFree(); return; }
   if (!part.box.isConnected) root.replaceChildren(part.box);
   part.state.value = s.state;
   s.lead = leadFilter(part.lead, s.rows, s.lead);

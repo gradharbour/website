@@ -358,7 +358,7 @@ else {
 
       // The tab CVs: the template of the customer, and what a CV was made with.
       const tab = await browser.open('mate', '/staff#customers?customer=nora&tab=resume', shape);
-      await tab.sees('.cvs-template select');
+      await tab.sees('.cvs-template:not([inert]) select');
       const pick = await tab.run("[...document.querySelector('.cvs-template select').options].map((option) => option.text)");
       assert(pick.includes(title) && pick.includes('Nora Byrne own') && pick.includes('Modern') && /^As for everybody \(/.test(pick[0]), pick.join(', '));
       await tab.pick('.cvs-template select', saved.id);

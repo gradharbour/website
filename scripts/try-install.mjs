@@ -287,7 +287,10 @@ async function aPdf() {
   assert.ok(code === 0 && text.includes('1 page(s)') && (!CLEAN || text.includes(join(home, 'office'))), 'our tools find it and make a PDF:\n' + text);
   done('a PDF made with it, ' + text.split(/\r?\n/)[0]);
 }
-const itWorks = () => until('the work has no trouble', async () => /^[^:]+: on\nLast sign.*\nProgram/.test((await said('status')).replaceAll('\r', '')), 130000);
+async function itWorks() {
+  let now = '';
+  await until('the work has no trouble', async () => { now = (await said('status')).replaceAll('\r', ''); return /^[^:]+: on\nLast sign.*\nProgram/.test(now); }, 130000).catch((error) => { throw new Error(error.message + '\n' + now); });
+}
 async function thisComputer() {
   await app([], async (window) => {
     await window.sees('dialog[open] h2', 'This computer'); // by itself, for whoever pasted the line
@@ -385,7 +388,12 @@ async function fromBefore() {
   tell(text);
   assert.match(text, /This computer works by itself while it is on|ApplyJet is open/);
   await until('it works', async () => /: on$/m.test(await said('status')));
-  const before = await version(), its = await readFile(join(home, 'py/pyvenv.cfg'), 'utf8');
+  const before = await version(), its = await readFile(join(home, 'py/pyvenv.cfg'), 'utf8'), needs = join(home, 'app', before, 'gradharbour');
+  // Its person said long ago that the AI does not learn from customers' texts. After an update nobody is asked that again: then the work would stand still (itWorks).
+  if (existsSync(join(needs, 'needs.py'))) {
+    const told = await run(python(), ['-X', 'utf8', '-c', "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import needs; needs.agrees(pathlib.Path(sys.argv[2]), 'claude')", needs, home]);
+    assert.equal(told.code, 0, told.text);
+  }
   done('a computer as people have them now, with version ' + before);
 
   await show(here);
@@ -401,6 +409,12 @@ async function fromBefore() {
   tell(await said('open'));
   await until('the app opens', onScreen);
   await until('it asks for its first page', () => existsSync(join(home, 'window.on')));
+  // The window of the version before may still be open: it goes, and the new one comes by itself. Only that one is closed here.
+  const after = await version();
+  await until('the app of the new version is there', async () => {
+    const all = (await readFile(join(home, 'log/window.log'), 'utf8')).trim().split(/\r?\n/), at = all.findLastIndex((one) => / starts$/.test(one));
+    return all[at].includes('version ' + after) && all.slice(at).some((one) => one.endsWith('the app is there'));
+  });
   await itsStart();
   await close();
   done('it brought itself up to date, to version ' + (await version()) + ', and the app opens');

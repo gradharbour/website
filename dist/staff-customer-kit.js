@@ -186,7 +186,12 @@ export function later(ask, render, what) {
   const box = el('div', { class: 'cd-later' }, note('Loading ' + what + '…'));
   const load = () => ask().then((answer) => { box.replaceChildren(...[render(answer)].flat().filter(Boolean)); },
     (error) => box.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: words(what) + ' did not load: ' + error.message }), act('Try again', load)));
-  load();
+  return coming(box, load());
+}
+// A part whose answer is on its way. Nobody knows yet how much room it takes, so while a tab opens the window does not show what stands after it (staff-customer-window.js): nothing moves away under a finger.
+export function coming(box, answer) {
+  box.dataset.loading = '';
+  answer.finally(() => { delete box.dataset.loading; box.dispatchEvent(new CustomEvent('gh:part-there', { bubbles: true })); });
   return box;
 }
 

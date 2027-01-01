@@ -4,6 +4,7 @@
 //   second visit   nothing moves either
 //   a slow server  the new page comes after half a second at the latest, with its name; the rest follows in one go, so nothing moves then either
 //   in a hurry     three presses one after the other end on the last page, alone
+//   one customer   each tab of their window opens still too, whichever answer comes last
 import assert from 'node:assert/strict';
 
 process.env.SLOW ||= '80';
@@ -20,10 +21,10 @@ if (!browser) { console.log('SKIP the pages of Operations open still: no Chrome 
 
 // What moves without a press is counted by the browser itself; 0.01 is a line of text that shifts by a few points.
 const WATCH = `globalThis.moved = []; const nameOf = (node) => { const one = node?.nodeType === 1 ? node : node?.parentElement; return one ? one.tagName.toLowerCase() + (one.id ? '#' + one.id : '') + '.' + String(one.className).trim().split(/\\s+/)[0] : '?'; };
-  new PerformanceObserver((list) => { for (const one of list.getEntries()) moved.push({ value: one.value, what: one.sources.slice(0, 3).map((part) => nameOf(part.node) + ' ' + Math.round(part.previousRect.y) + ' > ' + Math.round(part.currentRect.y)).join(', ') }); }).observe({ type: 'layout-shift', buffered: true }); 1`;
+  new PerformanceObserver((list) => { for (const one of list.getEntries()) moved.push({ value: one.value, tab: one.sources.some(({ node }) => { const part = node?.nodeType === 1 ? node : node?.parentElement; return part?.closest('.cd-ws-body') && !part.closest('.cvs-open'); }), what: one.sources.slice(0, 3).map((part) => nameOf(part.node) + ' ' + Math.round(part.previousRect.y) + ' > ' + Math.round(part.currentRect.y)).join(', ') }); }).observe({ type: 'layout-shift', buffered: true }); 1`;
 const settled = 'new Promise((done) => setTimeout(() => { const all = moved; moved = []; done(all); }, 120))';
 const names = { active: "[...document.querySelectorAll('.s-view.is-active')].map((one) => one.id + (one.classList.contains('is-coming') ? ' comes' : '')).join(', ')", marked: "document.querySelector('#staff-tabs a[aria-current]')?.hash.slice(1)" };
-const moves = async (view) => { const all = await view.run(settled), sum = all.reduce((n, one) => n + one.value, 0); return sum < 0.01 ? '' : sum.toFixed(3) + ': ' + all.map((one) => one.what).join(' | '); };
+const moves = async (view, counts = () => true) => { const all = (await view.run(settled)).filter(counts), sum = all.reduce((n, one) => n + one.value, 0); return sum < 0.01 ? '' : sum.toFixed(3) + ': ' + all.map((one) => one.what).join(' | '); };
 const go = async (view, page) => { await view.run(`location.hash = '#${page}'; 1`); await view.until(`${names.active} === '${page}' && !document.querySelector('.is-filling')`, page); await view.quiet(); };
 
 for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 }, '28px'], ['a phone', { width: 390, height: 844, phone: true }, '24px']]) {
@@ -127,6 +128,34 @@ await Promise.all([{ width: 1440, height: 900 }, { width: 390, height: 844, phon
   await view.close();
 }));
 browser.late('owner', '*');
+
+// The window of one customer, each of its tabs, on a phone and a tablet. The answers come in the opposite order, one after the other: what stands on top of a tab is there last, and nothing moves away under a finger.
+// Only what is in the tab counts: the page behind the window cannot be pressed, and the CV that stands open beside the list waits for its file, which does not exist here.
+{
+  const TABS = ['overview', 'jobs', 'timeline', 'details', 'services', 'resume', 'emails', 'account'];
+  const views = await Promise.all([{ width: 390, height: 844, phone: true }, { width: 820, height: 1180, phone: true }].map(async (size) => {
+    const view = await browser.open('owner', '/staff', size);
+    await view.ask('Page.addScriptToEvaluateOnNewDocument', { source: WATCH });
+    return Object.assign(view, { size });
+  }));
+  let visit = 0;
+  const opens = (tab, how) => Promise.all(views.map(async (view) => {
+    const from = view.requests.length;
+    await view.goto(`/staff?${visit += 1}#customers?customer=busy-1&tab=${tab}`);
+    await view.sees('.cd-ws-body');
+    await view.quiet();
+    assert.equal(await moves(view, (one) => one.tab), '', `${tab} of a customer moves ${how}, ${view.size.width} wide`);
+    return [...new Set(view.requests.slice(from).map((one) => one.split('?')[0]).filter((one) => one.startsWith('GET /api/staff/') && (one.includes('/busy-1') || one.endsWith('/board'))))];
+  }));
+  for (const tab of TABS) {
+    const [asked] = await opens(tab, 'as it opens');
+    assert.ok(asked.length, tab + ' asks for something');
+    asked.forEach((one, at) => browser.late('owner', one, (asked.length - at) * 200));
+    await opens(tab, 'when its first answer comes last');
+    for (const one of asked) browser.late('owner', one);
+  }
+  for (const view of views) { assert.deepEqual(view.problems.filter((one) => !/ 404 .*\/cv\/ver-/.test(one)), []); await view.close(); }
+}
 
 // The mouse rests on the name of a page: what the page asked the last time is asked before the press. Nothing opens by that, and nothing is asked twice.
 {

@@ -606,7 +606,7 @@ class Line(Work):
                 self.log(f"nothing to do, {len(plan.get('problems') or [])} problems")
                 return False
             if code:
-                raise Failed("start: " + ("the plan was refused" if plan.get("error") else "a problem"), time.time() + HOUR)
+                raise Failed("start: " + (f"the plan was refused: {' '.join(str(plan['error']).split())[:300]}" if plan.get("error") else "a problem"), time.time() + HOUR)
             one = plan["plan"][0]
             cid = one["client"]
             self.log("a customer")
@@ -1167,6 +1167,7 @@ class Computer(Work):
                 return 0
             self.log(f"on, version {self.version()}")
             self.note(pid=os.getpid())
+            self.wrong()                                         # what the program before had to say, perhaps an older version: the first look says it again when it is still so
             self.shows = True
             self.show(True)
             if not wait:                                         # switched on again, not only a newer program: what was approved and did not begin gets its window

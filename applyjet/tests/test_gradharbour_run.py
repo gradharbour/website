@@ -28,11 +28,13 @@ import config  # noqa: E402
 
 sys.path.append(str(base.ROOT / "gradharbour"))
 import few  # noqa: E402
+import guard  # noqa: E402
 import progress  # noqa: E402
 import linkedin_profile  # noqa: E402
 import minds  # noqa: E402
 import pc  # noqa: E402
 import run  # noqa: E402
+import truth  # noqa: E402
 
 # No test asks the real Claude or the real ChatGPT of whoever runs it.
 minds.find_codex = pc.find_claude = lambda: None
@@ -141,6 +143,22 @@ class Repairs(Engine):
             gh.apply_settings(self.store, cid, {**there, "resume.size.name": 17, "resume.size.heading": 13, "resume.margin.top": 1.4, "resume.margin.side": 1.2}, "last", out)
             with ws.acting(cid):
                 self.assertEqual([config.get("resume." + key) for key in ("size.name", "size.heading", "margin.top", "margin.side")], [17, 13, 1.4, 1.2])
+
+    def test_jobs_in_many_forms(self):
+        """a job that somebody wrote in another way stands at GradHarbour in the form that our checks read, with the same title, employer and dates"""
+        self.person("p-nora")
+        for written, title, company, place, dates in (
+                ("### Data Analyst, Example Logistik GmbH, Berlin, May 2021 to today", "Data Analyst", "Example Logistik GmbH", "Berlin", "May 2021 - Present"),
+                ("Barista at Sample Coffee, Cork (2019 - 2020)", "Barista", "Sample Coffee", "Cork", "2019 - 2020"),
+                ("### Example Foods, Galway | March 2022 - today\nDigital Marketing Executive", "Digital Marketing Executive", "Example Foods", "Galway", "March 2022 - today"),
+                ("06/2019 - 08/2020: Waiter (part time), The Example, Galway", "Waiter (part time)", "The Example", "Galway", "Jun 2019 - Aug 2020"),
+                ("### Kitchen Hand | Example Foods | Cork | 2019 - 2020", "Kitchen Hand", "Example Foods", "", "2019 - 2020"),
+                ("### Data Analyst | Example Foods, Cork | Jan 2023 - Present", "Data Analyst", "Example Foods", "Cork", "Jan 2023 - Present")):
+            text = self.op("facts", id="p-nora", text=f"## Experience\n\n{written}\n- Did good work there\n")["confirmed"]["text"]
+            job, = truth.record(text).jobs
+            when, = guard.ranges(dates)
+            self.assertEqual((job["title"], job["company"], (job["start"], job["end"])), (title, ", ".join(x for x in (company, place) if x), when), text)
+            self.assertTrue(any(names & guard._names(company) for names, _ in guard._employers(guard._Text(text))), text)
 
     def test_writers_rules(self):
         """what an owner publishes is what the writer reads, a CV keeps the number it was written with, also when that text is taken back meanwhile"""
@@ -502,7 +520,8 @@ class Shared(unittest.TestCase):
             self.assertEqual(read[2:], [{"greenhouse", "in DE"}], "who was not here for a day is not read for")
 
     def test_office_one_by_one(self):
-        """LibreOffice works for one line at a time, for the checks too. Who waited long enough goes on all the same, and a computer of our own waits for nobody"""
+        """LibreOffice works for one line at a time, for the checks too: nobody waits for the other checks of somebody else. Who waited long enough goes on all the same, and a computer of
+        our own waits for nobody"""
         order, seen = [], {}
 
         def use(n):
@@ -521,7 +540,16 @@ class Shared(unittest.TestCase):
         with unittest.mock.patch.object(run.subprocess, "run", child):
             for word in ("gates", "build"):
                 run.tool("nora-byrne", "applyjet.py", word)
-        self.assertEqual(seen, {"gates": False, "build": True})
+
+        def to_pdf(path, tmp):
+            with pc.lock(self.folder / "office.lock") as free:
+                seen["LibreOffice"] = free
+            return path
+        file = self.folder / "a.docx"
+        file.write_bytes(b"made up")
+        with unittest.mock.patch.object(gh.pagecount, "to_pdf", to_pdf), contextlib.suppress(Exception):
+            truth.make_pdf(str(file))
+        self.assertEqual(seen, {"gates": True, "build": True, "LibreOffice": False})
         with few.one_by_one("office", 0) as mine, few.one_by_one("office", 0.2) as late:
             self.assertEqual((mine, late), (True, False))
         del os.environ["GRADHARBOUR_SHARED"]
@@ -710,6 +738,26 @@ class Hour(Agent):
             self.assertEqual(self.go("start", code=run.NOTHING)["plan"], [])
         self.assertEqual([x for x in calls if "leases" in x], [])
         self.assertEqual((self.asked, len(self.there("p-nora")["runs"]), self.store.leases()), (1, 1, []))
+
+    def test_no_job_in_the_facts(self):
+        """facts that speak of jobs without one that can be read: every CV would be refused, so no AI is asked, and the team hears what to write. Somebody without any job gets CVs all the same"""
+        cid, = self.customers("p-nora")
+        file = self.home / "clients" / cid / "profile" / "facts.md"
+        good = file.read_text(encoding="utf-8")
+        self.assertEqual(run.no_job(cid), "")
+        for text, says in ((good.split("## Experience")[0] + "## Experience\n\n- Worked at Acme Foods from 2019 to 2021, and sold bread\n\n## Education\n\n- BSc Marketing, 2016 - 2019\n", True),
+                           ("# Nora Byrne\n\nSales work at Acme Foods, 2019 to 2021\n", True), ("# Nora Byrne\n\n## Education\n\n- BSc Marketing, Example University, 2016 - 2019\n", False),
+                           ("## Experience\n\n- None yet\n\n## Projects\n\n- Ran the student paper, 2017 - 2019\n", False), ("## Experience\n\n### Baker | Acme Foods, Cork | 2019 - 2021\n", False)):
+            file.write_text(text, encoding="utf-8")
+            self.assertEqual("Each job is one line: ### Data Analyst | Example Ltd, Cork | Jan 2023 - Present" in run.no_job(cid), says, text)
+        file.write_text(good, encoding="utf-8")
+        self.op("oldFacts", id="p-nora", text="## Experience\n- Worked at Acme Foods from 2019 to 2021")
+        self.op("order", customers=["p-nora"], kind="run")
+        got = self.go("start", code=run.NOTHING)
+        self.assertEqual((got["plan"], self.there("p-nora")["runs"]), ([], []))
+        order, = self.op("state")["orders"]
+        self.assertEqual(order["state"], "failed")
+        self.assertIn("No work for this customer now: no job can be read in their facts", order["message"])
 
     def test_orders_first(self):
         """what the team asks for comes before the rest, for a role under the lowest fit too, and the team hears how it went"""
@@ -970,6 +1018,26 @@ class Hour(Agent):
             self.assertEqual(list((self.home / "clients").iterdir()), [])
             self.assertEqual([c["id"] for c in self.store.clients()], ["me"])
             self.assertEqual(len(self.there("p-nora")["cvs"]), hour)
+
+    def test_cloud_with_a_refused_cv(self):
+        """a finished CV that GradHarbour does not take: the team reads why beside the role, and no later run writes it again until somebody asks for it"""
+        self.customers("p-nora")
+        role, why = self.go("start")["plan"][0]["roles"][0], "GradHarbour did not take the finished CV: The CV is larger than 5 MB."
+        self.work("p-nora", role)
+        self.op("fault", path="/api/agent/cv", status=413, error="The CV is larger than 5 MB.")
+        said = self.go("finish", "nora-byrne", "--cloud")["clients"][0]
+        self.assertEqual((said["deleted"], self.there("p-nora")["cvs"]), (True, []))
+        match, = [m["id"] for m in self.there("p-nora")["matches"] if m["company"] == role["company"]]
+        self.assertEqual([x for run_ in self.there("p-nora")["working"] for x in run_["waits"]], [{"kind": "cv", "matchId": match, "text": why, "app": progress.version()}])
+        self.assertNotIn(role["company"], [r["company"] for p in self.go("start")["plan"] for r in p["roles"]], "it is not written again by itself")
+        self.go("finish", "nora-byrne", "--cloud")
+        order = self.op("order", customers=["p-nora"], kind="cv", matchId=match)["asked"][0]["id"]
+        role, = [r for r in self.go("start")["plan"][0]["roles"] if r["company"] == role["company"]]
+        self.work("p-nora", role)
+        self.op("fault", path="/api/agent/cv", status=413, error="The CV is larger than 5 MB.")
+        self.go("finish", "nora-byrne", "--cloud")
+        self.assertEqual([(o["state"], o["message"]) for o in self.op("state")["orders"] if o["id"] == order],
+                         [("failed", "The new CV was written, and GradHarbour did not take it: The CV is larger than 5 MB.")])
 
     def test_watch(self):
         """watch asks for work first and starts the agent once, only when there is some, and tells GradHarbour that somebody listens"""
