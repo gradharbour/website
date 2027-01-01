@@ -75,7 +75,7 @@ const at = new Date().toISOString();
 // Two customers with the service on, a live paid service and the autopilot running. Eva's form answers are the ones she gave
 // on the service form (application_permissions.profile_json), not her account profile. Both are written to the database here: a save of
 // the details copies the form into the account profile, and this check needs the two to differ.
-const FORM = { phone: '+353 85 000 0001', city: 'Dublin', visaType: 'stamp-1g', visaExpiry: '2027-06-30', sponsorship: 'needs', authorised: 'yes',
+const FORM = { phone: '+353 85 000 0001', city: 'Dublin', visaType: 'stamp-1g', visaExpiry: new Date(Date.now() + 200 * 86400000).toISOString().slice(0, 10), sponsorship: 'needs', authorised: 'yes',
   noticePeriod: '1-month', expectedPay: 45000, minimumPay: 38000, roles: 'Sales Development Representative', locations: 'Dublin, Ireland',
   exclusions: 'Globex', answers: 'I heard about the role on the company site.' };
 for (const [id, name, cap] of [['eva', 'Eva Example', 12], ['finn', 'Finn Example', 2]]) {

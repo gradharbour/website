@@ -39,6 +39,12 @@ Going back to a version from before migration `0049` (who does what) needs one l
 
 On 9 Dec 2026, before `/api/version` existed, the live site was version 7829355d-6257-4843-bc69-4a1c5784e9ff, deployed from `main` 38e53f5 (pull request 21).
 
+### Pages that are open
+
+Every answer under `/api/` names its release (`X-Site-Build`, the first 12 letters of the commit). An open page of Operations, of the app or of a customer hears of a new one with its next question
+and loads itself again when nobody is in the middle of something (`dist/newer.js`). Until then its scripts are those of the release before: an address that an open page still asks must answer for
+one release longer, and so must the fields that it reads.
+
 ### The old address
 
 Before gradharbour.com, the site ran as a ChatGPT Sites project in Akshay's account: https://hirebridge-ireland.akshaykumardbs1.chatgpt.site. That project has its own database, and GitHub does not publish there, so it still shows an older copy of the site with different wording.

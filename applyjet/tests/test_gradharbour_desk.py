@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import pathlib
+import queue
 import shutil
 import subprocess
 import sys
@@ -638,19 +639,35 @@ class Window(unittest.TestCase):
         opened.assert_called_once_with("window", "--practice")
 
     def test_new_version(self):
-        """the window sees that a newer program came in, and starts again only then"""
-        window = desk.Desk(self.box)
+        """the window hears by itself that a newer program came in, starts again only then, and shows the same page afterwards"""
+        window, heard = desk.Desk(self.box), queue.Queue()
         self.addCleanup(window.server.server_close)
         self.addCleanup(window.server.shutdown)
+        self.addCleanup(window.over.set)
         self.assertFalse(window.state()["newer"])
         with unittest.mock.patch.object(pc, "CODE", self.home / "app" / "aaa"):
             pc.write(self.home / "app" / "current.txt", "aaa")
             window.do("renew", {})
             self.assertEqual((window.state()["newer"], window.renewing), (False, False))
+            self.assertFalse((self.home / "window.at").exists())
+            time.sleep(2)                                        # the look of every second and a half has seen that version
+            window.listeners.add(heard)
             pc.write(self.home / "app" / "current.txt", "bbb")
+            while heard.get(timeout=10) != {"t": "state"}:        # nobody pressed anything, and nothing else happened
+                pass
             self.assertTrue(window.state()["newer"])
-            window.do("renew", {})
+            window.do("renew", {"at": "#c/c-nora/cv"})
             self.assertTrue(window.renewing)
+        addresses = []
+
+        def opens(self):
+            addresses.extend([self.address().partition("code=")[2].partition("#")[2], self.address().partition("#")[2]])
+            return subprocess.Popen([sys.executable, "-c", ""])
+        with unittest.mock.patch.object(desk.Desk, "window", opens):
+            self.assertEqual(desk.main(), 0)
+            self.assertEqual(desk.main(), 0)
+        self.assertEqual(addresses, ["c/c-nora/cv", "", "", ""])    # once, for the window that takes its place
+        self.assertEqual([desk.place_of(x) for x in ("#rooms", "rooms", "#a b", "https://example.com/#x", "#" + "x" * 300, None, 5)], ["#rooms", "", "", "", "", "", ""])
 
     def test_end(self):
         """taking ApplyJet off the computer closes its own window too, and only then goes on"""

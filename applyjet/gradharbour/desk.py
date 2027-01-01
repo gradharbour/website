@@ -626,6 +626,7 @@ class Desk:
         self.files = {"/" + p.name: p.read_bytes() for p in PAGE.iterdir() if p.is_file()}     # all of it now: an update may take the folder away
         self.asking = threading.Lock()                           # one conversation with the AI at a time
         self.people, self.asked, self.trouble, self.renewing = [], 0, None, False
+        self.at = ""                                             # the page of the app that the window before this one showed
         self.roster, self.listed, self.over = [], 0, threading.Event()
         self.up_till = 0                                         # until when the computer stays awake for a form
         self.shown = None                                        # the app's own Chrome
@@ -638,9 +639,9 @@ class Desk:
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         threading.Thread(target=self.panel.watch, args=(self.over,), daemon=True).start()
+        threading.Thread(target=self.pulse, daemon=True).start()
         if not practice:
             threading.Thread(target=self.watch, daemon=True).start()
-            threading.Thread(target=self.pulse, daemon=True).start()
             self.hears = wishes.Listener(self.wishes, wishes.window_hears(self.home, computer))
 
     # ---- what the window hears
@@ -664,9 +665,12 @@ class Desk:
                     self.changed()
 
     def pulse(self):
-        """The program that runs all day works beside this one: what it does goes to the window as soon as it changes."""
-        before = None
+        """The program that runs all day works beside this one: what it does goes to the window as soon as it changes, and that it brought a new version in."""
+        before, newer = None, self.newer()
         while not self.over.wait(1.5):
+            if self.newer() != newer:
+                newer = not newer
+                self.changed()
             now = self.day()
             if now != before:
                 before = now
@@ -951,8 +955,10 @@ class Desk:
             if not all([self.browser(who, use).shut(hard=True) for use in USES]) or not self.shelf.forget(short(who), PATIENCE):
                 raise Busy("Some files are still in use. Close the window of this customer and try again.")
             self.changed()
-        elif what == "renew":
+        elif what == "renew":                                    # the same page of the app stands there again afterwards
             if self.newer():
+                with contextlib.suppress(OSError):
+                    (self.home / "window.at").write_text(place_of(d.get("at")), encoding="utf-8")
                 self.renewing = True
         elif what == "practice":                                 # made-up customers and employers, in a window of its own. If that is open already, it shows itself
             pc.launch("window", "--practice")
@@ -1143,7 +1149,8 @@ class Desk:
     def address(self):
         code = secrets.token_urlsafe(24)
         self.codes.add(code)
-        return f"http://{self.host}/start?code={code}"
+        at, self.at = self.at, ""
+        return f"http://{self.host}/start?code={code}{at}"
 
     def window(self):
         """The app itself: a Chrome without tabs, in a folder of its own, as large as the screen."""
@@ -1174,6 +1181,11 @@ class Desk:
         self.server.shutdown()
 
 
+def place_of(text):
+    """A page of the app as its address names it, such as #c/<customer>/cv. Anything else is none."""
+    return text if isinstance(text, str) and re.fullmatch(r"#[\w/&=%.?:-]{1,200}", text) else ""
+
+
 def stay(desk, going, turn):
     """As long as the window is open. While a form is under way the computer does not fall asleep: somebody may answer it from a phone."""
     while going():
@@ -1198,6 +1210,9 @@ def main(practice=False, show=True):
             pc.drop(path)
         log(folder, f"version {computer.version()} starts")
         desk, shown = Desk(computer, practice), None
+        with contextlib.suppress(OSError, ValueError):
+            desk.at = place_of((folder / "window.at").read_text(encoding="utf-8"))
+        pc.drop(folder / "window.at")
         try:
             if show:
                 shown = desk.shown = desk.window()

@@ -388,7 +388,8 @@ const RUN = 20;
 const queued = (kind, day) => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = ? AND id LIKE '%-' || ?", kind, day);
 const wentOut = () => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND sent_at IS NOT NULL");
 const runsOf = (job, since) => sql.prepare('SELECT status FROM ops_runs WHERE job = ? AND started_at >= ? ORDER BY started_at, rowid').all(job, since).map((row) => row.status);
-sql.exec("UPDATE customer_services SET expires_on = '2027-12-31'");
+// They came and bought before this Monday, on whatever day the check runs.
+sql.exec("UPDATE customer_services SET purchased_on = '2026-12-01', expires_on = '2199-01-01'; UPDATE candidates SET created_at = '2026-12-01T09:00:00.000Z' WHERE created_at > '2026-12-01'");
 sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
 const active = count("SELECT COUNT(*) AS n FROM application_permissions WHERE mode = 'active'");
 assert.equal(active, CUSTOMERS - 1);

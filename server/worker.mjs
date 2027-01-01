@@ -384,7 +384,10 @@ export function createWorker(assets) {
         response = securityText(500, 'GradHarbour is temporarily unavailable. Please try again.');
         response.headers.set('X-Request-Id', requestId);
       }
-      return securityHeaders(response, new URL(request.url));
+      const url = new URL(request.url), secured = securityHeaders(response, url);
+      // Every answer names the release it comes from. A page that is open longer than a release goes over to the new one by itself (dist/newer.js).
+      if (url.pathname.startsWith('/api/') && typeof SITE_BUILD === 'object' && SITE_BUILD.commit) secured.headers.set('X-Site-Build', SITE_BUILD.commit.slice(0, 12));
+      return secured;
     },
     // Mail to support@gradharbour.com from Cloudflare Email Routing (support-inbox.mjs). Never throws back to the router.
     // When it fails (the database is down), the mail is not lost (QA 17 Dec 2026): it goes to the owner as it came, and with

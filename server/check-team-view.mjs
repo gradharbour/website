@@ -570,7 +570,8 @@ try {
   // ---------- Somebody leaves or gets "bookings": the question names the work and asks who gets it ----------
   const access = (email) => one('SELECT enabled, role FROM booking_access WHERE email = ?', email + '@example.com');
   // One choice "Access" for each person. Choosing saves nothing; Save asks who gets the work.
-  const choose = async (who, level) => { await olga.pick(member(who) + ' select[name=access]', level); await olga.click(member(who) + ' .s-access-change button', 'Save'); };
+  // The list is drawn again after every change, and its choices are closed until then.
+  const choose = async (who, level) => { await olga.until(`!document.querySelector('${member(who)} select[name=access]').disabled`, 'the list to be there again'); await olga.pick(member(who) + ' select[name=access]', level); await olga.click(member(who) + ' .s-access-change button', 'Save'); };
   await olga.run("location.hash = '#team'");
   assert.deepEqual(await olga.run("[...document.querySelectorAll('#booking-members li')].map((row) => [row.dataset.email.split('@')[0], row.querySelector('select').value, row.querySelector('select').disabled])"),
     [['olga', 'owner', true], ['anna', 'admin', false], ['bea', 'bookings', false], ['ben', 'admin', false], ['cleo', 'admin', false]]);

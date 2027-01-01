@@ -289,7 +289,7 @@ where the ApplyJet window is closed. We build nothing for it.
 
 | Part | How a new version arrives |
 | --- | --- |
-| The window, the form filler, the job search and the CV work on the computers | With every release of the website, by itself. The program tries the new version before it uses it, and stays with the old one when it does not work. The window starts again by itself when no form is under way, else it shows **Start it now** |
+| The window, the form filler, the job search and the CV work on the computers | With every release of the website, by itself. The program tries the new version before it uses it, and stays with the old one when it does not work. The window hears of it within two seconds and starts again by itself, on the same page, when no form is under way, nothing stands beside the app, and nobody touched it for two minutes (ten when something is open in it, such as a CV). Words that were not saved always stay. Until then it says so, with "Start it now" |
 | Chrome | Updates itself. Each start of a customer's browser is the newest one |
 | The form filler in the cloud and in the window | One and the same code (`server/applydesk-browser.mjs`, `applydesk-forms.mjs`), so a correction reaches both |
 | Scrape Studio | Part of this repository (`server/studio-*.mjs`, [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)): it comes with every release |
