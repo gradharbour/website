@@ -249,7 +249,7 @@ function wordsPart(asked, add) {
     } }, el('span', { text: word }), roles > 1 ? el('small', { text: String(roles) }) : null);
     return one;
   };
-  return part('Adverts ask for this', note('No fact says these yet, so the jobs wait: their CV would stay under 85. Press only what this person has really done. The number says how many jobs ask for it.'),
+  return part('Adverts ask for this', note('No fact says these yet, so the jobs wait: their CV would score too low. Press only what this person has really done. The number says how many jobs ask for it.'),
     el('div', { class: 'cd-words', role: 'group', 'aria-label': 'Skills that adverts ask for' }, asked.map(button)), el('div', { class: 'cd-ws-actions' }, press), said);
 }
 function factsView(pane, page) {

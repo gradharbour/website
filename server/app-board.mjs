@@ -7,7 +7,7 @@
 // Owners and admins (staffNeed: 'ops'). What a press does goes to the addresses that Operations uses too: nothing is decided here.
 const APP_CUSTOMERS = 200, APP_TURN = 80, APP_DAYS = 14, APP_ROLES = 100;
 const APP_LISTS = {
-  written: `v.created_at >= ?1 AND ${cvWritten('v')}`, good: `v.created_at >= ?1 AND ${cvWritten('v')} AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR}`,
+  written: `v.created_at >= ?1 AND ${cvWritten('v')}`, good: `v.created_at >= ?1 AND ${cvWritten('v')} AND ${cvAtsKind('v')} = 'ats-hound' AND ${atsEnough('v')}`,
   decide: `q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')}`, fill: "q.state = 'ready-to-apply'", person: "q.state = 'needs-person'",
   sent: 'EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) = ?2)',
   cvs: "v.created_at >= date(?2, '-30 days') AND ?1 <> ''", // every version, of roles that are over as well
@@ -49,7 +49,7 @@ async function appBoard(env, user, past) {
     all(stmt(db, `SELECT q.candidate_id AS id, ${appSum(`q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')} AND NOT ${roleOut('?1')}`)} AS decide, ${appSum(`q.state = 'ready-to-decide' AND (m.review_cv_id IS NULL OR ${cvTooLow('v')}) AND NOT ${roleOut('?1')}`)} AS write, ${appSum(roleOut('?1'))} AS old,
         ${appSum(`q.state = 'ready-to-apply' AND NOT ${roleOut('?1')}`)} AS fill, ${appSum("q.state = 'needs-person'")} AS person FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
       WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person') AND ${APP_OPEN} GROUP BY q.candidate_id`, day)),
-    all(stmt(db, `SELECT candidate_id AS id, ${appSum('created_at >= ?1')} AS today, ${appSum(`created_at >= ?1 AND ${cvAtsKind('v')} = 'ats-hound' AND ats_score >= ${AGENT_ATS_FLOOR}`)} AS good, ${appSum('created_at >= ?2')} AS week,
+    all(stmt(db, `SELECT candidate_id AS id, ${appSum('created_at >= ?1')} AS today, ${appSum(`created_at >= ?1 AND ${cvAtsKind('v')} = 'ats-hound' AND ${atsEnough('v')}`)} AS good, ${appSum('created_at >= ?2')} AS week,
         CAST(ROUND(AVG(CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN ats_score END)) AS INTEGER) AS score FROM application_cv_versions v WHERE created_at >= ?3 AND ${cvWritten('v')} GROUP BY candidate_id`, from, week, past ? month : from)),
     all(stmt(db, `SELECT m.candidate_id AS id, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS day, COUNT(*) AS n FROM applications a CROSS JOIN matches m ON m.id = a.match_id WHERE a.created_at >= ?1 GROUP BY 1, 2 HAVING day >= ?2`, before, first)),
     all(stmt(db, `SELECT candidate_id AS id, ${appSum('created_at >= ?1')} AS found, ${appSum("state <> 'suggested' AND updated_at >= ?1")} AS judged FROM job_fits WHERE updated_at >= ?1 GROUP BY +candidate_id`, from)), // "+": else the whole table is read, in the order of the customers
@@ -80,7 +80,7 @@ async function appBoard(env, user, past) {
     const has = new Set((services.get(row.id) || []).map(({ service }) => service)), own = engineParse(row.settingsJson), mine = sentOf.get(row.id) || [], add = (test) => mine.filter(test).reduce((sum, one) => sum + one.n, 0);
     const role = roleOf.get(row.id), cv = cvOf.get(row.id), run = runOf.get(row.id), mail = mailOf.get(row.id), box = boxOf.get(row.id);
     const hr = has.has('hr-outreach'), waits = box ? outreachCustomer(box, at) : null;
-    return { id: row.id, name: row.name, email: row.email, version: engineVersion(row), any: has.size > 0,
+    return { id: row.id, name: row.name, email: row.email, version: engineVersion(row), any: has.size > 0, floor: atsFloorOf(own),
       jobs: { has: AGENT_STAGE_SERVICES.apply.some((service) => has.has(service)), on: row.running === 1, paused: row.pausedUntil && row.pausedUntil > day ? row.pausedUntil : null, real: desk.windowFor.includes(row.id), cap: row.dailyCap,
         goal: boardDayGoal({ live: true, running: row.running === 1, cap: row.dailyCap }, row.goal || 0, forAll, own).goalDay || row.dailyCap, sent: add((one) => one.day === day), week: past ? add((one) => one.day >= monday) : null,
         found: fitOf.get(row.id)?.found || 0, judged: fitOf.get(row.id)?.judged || 0, decide: role?.decide || 0, write: role?.write || 0, old: role?.old || 0, ...engineFilter(engineMerge(forAll, own)), fill: role?.fill || 0, person: role?.person || 0,

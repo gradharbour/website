@@ -714,11 +714,11 @@ async function applydeskRequireJobOpen(db, matchId) {
 }
 // "minimum is of while applying job is 85+" (Deepak, 30 December 2026). Only ATS Hound's score says that; a CV without it, such as one a person uploaded, is for a person to judge. One that says something
 // else about the jobs than the confirmed facts goes to nobody either, whatever it scores (cvFactsMark, cv-papers.mjs).
-const cvTooLow = (v) => `(${v}.facts_wrong IS NOT NULL OR (COALESCE(${cvAtsKind(v)}, '') = 'ats-hound' AND ${v}.ats_score < ${AGENT_ATS_FLOOR}))`;
+const cvTooLow = (v) => `(${v}.facts_wrong IS NOT NULL OR (COALESCE(${cvAtsKind(v)}, '') = 'ats-hound' AND NOT ${atsEnough(v)}))`;
 async function applydeskRequireScore(db, matchId) {
-  const cv = await stmt(db, `SELECT v.ats_score AS score, v.facts_wrong AS wrong FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ? AND ${cvTooLow('v')}`, matchId).first();
+  const cv = await stmt(db, `SELECT v.ats_score AS score, v.facts_wrong AS wrong, ${atsFloor('v.candidate_id')} AS floor FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ? AND ${cvTooLow('v')}`, matchId).first();
   if (cv?.wrong) fail(409, cv.wrong + ' Ask for a new CV first.');
-  if (cv) fail(409, 'This CV scores ' + cv.score + ' on ATS Hound. Nothing goes to an employer under ' + AGENT_ATS_FLOOR + '. Ask for a better CV first.');
+  if (cv) fail(409, 'This CV scores ' + cv.score + ' on ATS Hound. Nothing goes to an employer under ' + cv.floor + '. Ask for a better CV first.');
 }
 // The "needs a person" task is done once its role has left that state, however it left: goes into the same batch, after the queue
 // row's own statement. The role coming back later gets a new task with the new reason (applydeskNotifyNeedsPerson).

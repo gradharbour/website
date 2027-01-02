@@ -76,7 +76,7 @@ STAGE = {"match": "find", "cv": "tailor", "deliverable": "tailor", "application"
 SERVICES = {"match": ("application-support", "job-search"), "cv": ("application-support",), "application": ("application-support",)}
 SERVICES["evaluation"] = SERVICES["match"]
 FEW, EVALS = 6, 20                   # records, and scores of roles, in one call
-ATS_LOWEST = 85                      # GradHarbour takes no new CV under this; the team may set a higher one (resume.limits.ats)
+ATS_LOWEST = 85                      # the lowest score where GradHarbour names none (resume.limits.ats). An owner may give one customer a lower one there, and the website refuses what is under it
 MOST_PDF, MOST_DOCX, MOST_LETTER, MOST_FACTS = 5 * 1024 * 1024, 2 * 1024 * 1024, 6000, 60000
 MOST_ADVERT = 60000                                              # characters of the text of an advert
 LEASE = 3600                         # seconds a step at GradHarbour is ours; taken again when less than two minutes are left
@@ -1311,7 +1311,7 @@ class Job:
         if new and not self.past:
             if self.d.get("gates_passed") is not True:
                 raise Waits("the CV has not passed the checks: python tools/applyjet.py gates")
-            lowest, own = max(ATS_LOWEST, self.run.set.get("resume.limits.ats") or 0), self.run.set.get("gh.audit") or 0
+            lowest, own = self.run.set.get("resume.limits.ats") or ATS_LOWEST, self.run.set.get("gh.audit") or 0
             if (score or 0) < lowest:
                 raise Waits(f"the CV scores {score or 'nothing yet'} on ATS Hound and needs {lowest}")
         if score is None and new:

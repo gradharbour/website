@@ -10,7 +10,7 @@ import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { foldFilters } from '/staff-desk.js';
 import { cvPanel, shownFormat } from '/staff-cv-panel.js';
-import { SCORERS, tooLow } from '/staff-scores.js';
+import { lowestToSend, tooLow } from '/staff-scores.js';
 import { roleStory } from '/staff-timeline.js';
 import { letterLinks } from '/staff-cv-view.js';
 import { pick } from '/staff-pick.js';
@@ -420,8 +420,8 @@ function stepsFor(item) {
   // Its advert was seen closed, so that is settled before anything else is done for the role.
   const flagged = Boolean(item.advertClosedAt);
   const markGone = () => choice('Mark job closed', askJobGone(item), { main: flagged, primary: flagged });
-  // Under 85 nothing goes to an employer: its CV is made better first. "Improve CV" stands under the CV of the opened role.
-  const low = Boolean(item.factsWrong) || tooLow(item.atsScore, item.atsKind);
+  // Under 85, or the lower score that an owner gave this customer, nothing goes to an employer: its CV is made better first. "Improve CV" stands under the CV of the opened role.
+  const low = Boolean(item.factsWrong) || tooLow(item.atsScore, item.atsKind, item.atsLimits);
   const improve = () => choice('Improve the CV', () => openRole(item), { main: true, primary: !flagged });
   if (item.state === 'ready-to-decide') {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
@@ -612,7 +612,7 @@ function rowFor(item) {
     Number.isFinite(item.fitScore) || Number.isFinite(item.atsScore) ? el('p', { class: 'aq-scores' },
       Number.isFinite(item.fitScore) ? chip('Fit ' + item.fitScore + ' of 100') : null, scoreChip(item.atsScore, item.atsKind, item.atsLimits ?? {})) : null,
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
-    !item.blocked && ['ready-to-decide', 'ready-to-apply'].includes(item.state) && (item.factsWrong || tooLow(item.atsScore, item.atsKind)) ? el('p', { class: 'aq-note', text: item.factsWrong ? item.factsWrong + ' Ask for a new CV first.' : 'Nothing goes to an employer under ' + SCORERS['ats-hound'].lowest + '. Ask for a better CV first.' }) : null,
+    !item.blocked && ['ready-to-decide', 'ready-to-apply'].includes(item.state) && (item.factsWrong || tooLow(item.atsScore, item.atsKind, item.atsLimits)) ? el('p', { class: 'aq-note', text: item.factsWrong ? item.factsWrong + ' Ask for a new CV first.' : 'Nothing goes to an employer under ' + lowestToSend(item.atsLimits) + '. Ask for a better CV first.' }) : null,
     !item.blocked && item.state === 'ready-to-apply' && FILLS[item.fills] ? el('p', { class: 'aq-note', text: FILLS[item.fills][1] }) : null,
     item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
     item.note && !(told && /^A program can.t read/.test(item.note)) && !(item.questions && forms?.asks(item.matchId)) ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));

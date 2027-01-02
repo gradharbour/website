@@ -251,6 +251,21 @@ class Repairs(Engine):
             self.assertEqual(self.push()[0], {("cv", job): "created"})
         self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 86)
 
+    def test_lower_score_of_one_customer(self):
+        """an owner gave one customer a lowest score of 75: their CV of 77 goes, and GradHarbour takes it. One of 74 waits, and so does one of 77 while 85 counts"""
+        self.customers("p-nora")
+        job = self.job("p-nora", "Acme Foods")
+        points = {"overall": 77}
+        with unittest.mock.patch.object(gh.ats_hound, "score", lambda *_, real=gh.ats_hound.score: {**real(*_), **points}):
+            self.checked("p-nora", job, 90)
+            self.assertIn("the CV scores 77 on ATS Hound and needs 85", self.push()[1])
+            self.op("settings", id="p-nora", settings={"resume.limits.ats": 75})
+            points["overall"] = 74
+            self.assertIn("the CV scores 74 on ATS Hound and needs 75", self.push()[1])
+            points["overall"] = 77
+            self.assertEqual(self.push()[0], {("cv", job): "created"})
+        self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 77)
+
     def test_customer_applied_alone(self):
         """a customer who applied by themselves: nobody approves that, and it is kept also while the daily work is paused"""
         self.customers("p-nora")

@@ -719,7 +719,7 @@ class Limits(World):
         queue = self.op("state")["queue"]
         self.assertEqual({q["reason"] for q in queue.values()} - {None, ""}, {"captcha"})
         self.op("cap", id="p-nora", dailyCap=12)
-        self.op("settings", id="p-nora", settings={"resume.limits.ats": 85})     # the standard, and nobody may ask for less
+        self.op("settings", id="p-nora", settings={"resume.limits.ats": 85})     # the standard; only an owner gives one customer a lower one
         low, unchecked, plain_http = self.job("p-nora", "Initech"), self.job("p-nora", "Hooli", gates_passed=False), self.job("p-nora", "Vandelay", link="http://jobs.example.com/v")
         self.job("p-nora", "Umbrella (Ireland) Ltd")             # "Umbrella Corp" is on their list of employers they never want
         (self.home / "clients" / "nora-byrne" / "jobs" / "jd-initech.txt").write_text(

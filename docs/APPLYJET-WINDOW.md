@@ -56,7 +56,7 @@ A browser at work closes a minute after its last form. When something in it asks
 
 | | |
 | --- | --- |
-| For whom | Customers whose real forms are switched on, while their service runs. Never a job site, and never a CV under 85 on ATS Hound: nobody can start that one either |
+| For whom | Customers whose real forms are switched on, while their service runs. Never a job site, and never a CV under 85 on ATS Hound, or under the lower score that an owner gave this customer: nobody can start that one either |
 | Which computer | Any computer of the team that is on and not paused, whoever approved. The first one has it; a form that stands open on one computer begins on no other. Its AI does not have to be logged in: then a person gets the questions |
 | How many at once | One form for each customer at a time, up to three customers side by side. How many stand open goes by the memory that is free: two on a small computer, eight on a large one (`most` in `desk.py`). Each customer has a turn before anybody has a second one |
 | When there is no room | The page of a question closes after 15 seconds while others wait. Its answers are kept, and after the answer it opens again and is filled in again in seconds. A page that waits for Submit or a human check never closes by itself |

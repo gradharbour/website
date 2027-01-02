@@ -88,7 +88,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 2. The words of the advert that the facts prove are in the CV, and none of the others. Share: 95% (setting: `resume.limits.keywords`), counted only over the words that the facts prove. Nobody has to write something untrue for a number.
 3. The wording is human, the pages are right, and the Word file and the PDF read back whole.
 4. No note of ours is in the text. The details of both files name only the customer: no program, no other author.
-5. ATS score at least 85 (setting: `resume.limits.ats`, never under 85: "minimum while applying is 85+", Deepak, 30 December 2026), aim 90 (`resume.limits.aim`).
+5. ATS score at least 85 (setting: `resume.limits.ats`: "minimum while applying is 85+", Deepak, 30 December 2026), aim 90 (`resume.limits.aim`). Only an owner may give one customer a lower one, 75 or 80 (Akshay, 2 January 2027). It never counts for everybody, and a CV still says only what the facts prove.
 6. The scorecard below at least 80 (setting: `gh.audit`).
 
 `python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order (the hourly run prints it with `fit`). **After three versions that fail, a person takes the CV.**
@@ -126,3 +126,4 @@ A founder or Akash says "change the CV rule about X". The rule is changed on a b
 - 2026-12-23: First version, after the founder's look at the first real CVs (60 to 74 points). Then: for every profession, numbers only when given.
 - 2026-12-25: Moved here from `apply-desk/CV-RULES.md`. The gates check the rules now, and the numbers are settings. A letter has 220 to 300 words (before: 150 to 300). Years of work only when the facts say them, because every number is checked. What the checks cannot see stands in part 5. Later that day, after a try with a nurse: the checks compare language levels, dates of certificates, unfinished degrees and ranks inside a sentence too.
 - 2026-12-30: Titles are written as titles. "Additional Information" is the last section, with the driving licence and the languages only. No wishes, plans or availability in a CV.
+- 2027-01-02: An owner may give one customer a lowest ATS score of 75 or 80 (Akshay, for a founder's own profile). 85 stays for everybody else.
