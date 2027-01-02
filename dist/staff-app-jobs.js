@@ -40,7 +40,7 @@ export async function draw(app, one, box) {
   async function ages(days) { await app.api('PUT', 'app/rooms', { customers: [one.id], days }); mine.key = ''; app.changed(); toast('Older jobs are left out from now on.'); }
   function row(item) {
     const turn = { kind: 'decide', id: item.matchId, customer: one.id, company: item.company, role: item.role, cv: item.cvId, score: item.atsScore, reason: item.reason, note: item.note }, [words, tone, ...acts] = whatNow(item, turn);
-    return el('div', { class: 'line job', 'data-role': item.matchId }, item.atsScore ? score(item.atsScore, 'little') : el('span', { class: 'sign' }, icon('jobs')), el('div', { class: 'grow' }, el('b', { text: item.company + ', ' + item.role }), el('span', { class: 'small ' + (tone || ''), text: words })), el('div', { class: 'acts' }, acts));
+    return el('div', { class: 'line job', 'data-role': item.matchId }, item.atsScore ? score(item.atsScore, 'little', one.floor) : el('span', { class: 'sign' }, icon('jobs')), el('div', { class: 'grow' }, el('b', { text: item.company + ', ' + item.role }), el('span', { class: 'small ' + (tone || ''), text: words })), el('div', { class: 'acts' }, acts));
   }
   // The words of a role, and what a person can do with it.
   function whatNow(item, turn) {
@@ -48,8 +48,8 @@ export async function draw(app, one, box) {
     if (item.blocked) return [item.blocked, 'warn', page];
     if (item.state === 'ready-to-decide') {
       const no = button('Not this one', 'link', () => go.decline(turn), about('Not this one'));
-      if (item.cvId && item.atsScore >= app.data.floor) return ['The CV is written', '', button('Read it', 'soft', () => go.read(turn), about('Read the CV')), button('Approve', 'main', () => go.approve(turn), about('Approve')), no];
-      const { why, step } = cvMissing(item) || (item.cvId ? { why: 'the CV reaches ' + item.atsScore + ' of 85', step: 'again' } : { why: '', step: '' });
+      if (item.cvId && item.atsScore >= one.floor) return ['The CV is written', '', button('Read it', 'soft', () => go.read(turn), about('Read the CV')), button('Approve', 'main', () => go.approve(turn), about('Approve')), no];
+      const { why, step } = cvMissing(item) || (item.cvId ? { why: 'the CV reaches ' + item.atsScore + ' of ' + one.floor, step: 'again' } : { why: '', step: '' });
       const write = button('Write the CV', 'soft', async () => { await app.api('POST', 'engine/orders', { customers: [one.id], kind: 'cv', matchId: item.matchId }); app.wake(); app.changed(); }, about('Write the CV'));
       return ['No CV yet' + (why ? ': ' + why : ''), step === 'wait' ? 'work' : step ? 'warn' : '', step === 'facts' ? button('Facts', 'soft', () => app.go(one.id, 'cv'), about('Look at the facts')) : step === 'paste' ? button('Paste the advert', 'soft', () => go.paste(turn), about('Paste the advert')) : step === 'wait' ? null : write, page, no];
     }

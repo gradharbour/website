@@ -12,6 +12,8 @@ export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked &
 // Why a role needs a person, in short words: for the queue and for My work.
 export const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'New account', code: 'Log-in code', unreadable: 'Page unreadable' };
 
+// The lowest score, as the run said it beside what the facts reach (thin in applyjet/gradharbour/truth.py): a customer may have a lower one than 85.
+export const lowestSaid = (text) => /(\d+) is the lowest/.exec(text)?.[1] || '85';
 // Why a role to decide has no CV yet, in a few words, and what a person can do about it. left: what the last run said about it (queueLeft in server/applydesk-autopilot.mjs).
 export function cvMissing(item) {
   if (item.state !== 'ready-to-decide' || item.cvId) return null;
@@ -19,7 +21,7 @@ export function cvMissing(item) {
   if (kind === 'asked') return { why: 'a computer of the team writes it', step: 'wait' };
   if (item.factsWait) return { why: 'the facts are not confirmed', step: 'facts' };
   if (item.employerFull) return { why: item.employerFull, step: '' };
-  if (kind === 'fact') { const reach = /it can reach (\d+)/.exec(text)?.[1]; return { why: reach ? 'the confirmed facts reach ' + reach + ' of 85' : 'the confirmed facts are too thin for this advert', step: 'facts' }; }
+  if (kind === 'fact') { const reach = /it can reach (\d+)/.exec(text)?.[1]; return { why: reach ? 'the confirmed facts reach ' + reach + ' of ' + lowestSaid(text) : 'the confirmed facts are too thin for this advert', step: 'facts' }; }
   if (kind === 'cv') return { why: /did not take/.test(text) ? 'it was written, and the website did not take it' : 'no version passed our checks', step: 'again', said: text };
   if (kind === 'form' || kind === 'login' || item.reason === 'unreadable') return { why: 'no program can read the advert', step: 'paste', said: text };
   return { why: '', step: '' };

@@ -13,10 +13,11 @@
 //   - A saved value that is no longer one of the choices counts as not saved.
 // Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'order' all of the
 // choices in an order, 'number' min to max, 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
-// customer; 'settings' owners, for everybody), home, hint where the label is not enough, and by: who acts on it. 'server' GradHarbour itself,
+// customer; 'settings' owners, for everybody), lower (more choices, which only an owner gives and only to one customer), home, hint where the label is not enough, and by: who acts on it. 'server' GradHarbour itself,
 // 'tool' only a tool that reads this list (one that sends a beat), 'both' each its own part. Control says so while no such tool is connected,
 // so no switch looks as if it did something when nothing reads it. check-staff-control.mjs looks for each name where it is said to be read.
-const ENGINE_ATS_LOWEST = 85; // the lowest score any customer may have; the server refuses a CV under it (AGENT_ATS_FLOOR, agents.mjs)
+const ENGINE_ATS_LOWEST = 85; // the lowest score for everybody; the server refuses a CV under it (AGENT_ATS_FLOOR, agents.mjs)
+const ENGINE_ATS_OWN = [75, 80]; // lower ones, which only an owner gives and only to one customer (Akshay, 2 January 2027)
 const ENGINE_JSON_MAX = 8000;
 const engineSteps = (from, to, by, unit = '') => Array.from({ length: Math.floor((to - from) / by) + 1 }, (item, index) => ({ value: from + index * by, label: from + index * by + unit }));
 const engineChoices = (values, unit = '') => values.map((value) => ({ value, label: value + unit }));
@@ -85,7 +86,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'gh.skills', 'Skill groups', 'choice', 3, { choices: engineChoices([3, 4]) }),
   engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { template: true, choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
   engineOwn('cv', 'gh.style', 'How it is written', 'text', '', { template: true, home: 'cv_templates', max: 900 }),
-  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), hint: 'A CV with a lower score is not accepted.', by: 'both' }),
+  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), lower: ENGINE_ATS_OWN, hint: 'A CV with a lower score is not accepted.', by: 'both' }),
   engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 90, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
@@ -147,10 +148,11 @@ const engineTeamKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'crm_se
 // ---------- One value ----------
 const engineHour = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 // The value as it is stored, or undefined when it is not one of this setting's.
-function engineValue(entry, value) {
+// one: the value of one customer, which may be one of the lower ones.
+function engineValue(entry, value, one = false) {
   if (entry.kind === 'switch') return typeof value === 'boolean' ? value : undefined;
   if (CV_PLACES.includes(entry.key) && typeof value === 'string' && CV_TEMPLATE_ID.test(value)) return value; // that it is there and theirs: engineApply
-  if (entry.kind === 'choice') return entry.choices?.some((choice) => choice.value === value) ? value : undefined;
+  if (entry.kind === 'choice') return entry.choices?.some((choice) => choice.value === value) || (one && entry.lower?.includes(value)) ? value : undefined;
   if (entry.kind === 'number') return Number.isInteger(value) && value >= entry.min && value <= entry.max ? value : undefined;
   if (entry.kind === 'text') {
     if (typeof value !== 'string') return undefined;
@@ -173,9 +175,9 @@ function engineValue(entry, value) {
   return undefined;
 }
 
-function engineRefusal(entry) {
+function engineRefusal(entry, one = false) {
   const name = '"' + entry.label + '"';
-  if (entry.key === 'resume.limits.ats') return 'The lowest ATS score is one of ' + entry.choices.map((choice) => choice.value).join(', ') + '. A CV under ' + ENGINE_ATS_LOWEST + ' is never accepted.';
+  if (entry.key === 'resume.limits.ats') return 'The lowest ATS score is one of ' + [...(one ? entry.lower : []), ...entry.choices.map((choice) => choice.value)].join(', ') + '.' + (one ? '' : ' Only an owner sets a lower one, for one customer.');
   if (entry.kind === 'switch') return name + ' is on or off.';
   if (entry.kind === 'text') return name + ' takes up to ' + entry.max + ' characters.';
   if (entry.kind === 'hours') return name + ' needs one start and one end on the same day, for example 08:00 to 22:00.';
@@ -210,7 +212,7 @@ const engineTeamValues = (shared) => Object.fromEntries(engineTeamKeys.map((entr
 function engineMerge(shared, own, templates = []) {
   const merged = {}, { id, mine: chosen, template } = engineTemplate(shared, own, templates);
   for (const entry of engineCustomerKeys) {
-    const mine = Object.hasOwn(own, entry.key) ? engineValue(entry, own[entry.key]) : undefined;
+    const mine = Object.hasOwn(own, entry.key) ? engineValue(entry, own[entry.key], true) : undefined;
     // A look of the tool that was chosen for this customer brings its own font, sizes and so on, so those for everybody do not count.
     const value = mine ?? template?.values[entry.key] ?? (chosen && !template && entry.group === 'look' ? undefined : shared.customer[entry.key]) ?? entry.standard;
     if (value !== null) merged[entry.key] = value;
@@ -233,8 +235,8 @@ function engineTemplate(shared, own, templates) {
 }
 
 // Puts a change into what is saved: { key: value }, null takes a value away. Refuses a key it does not know and a value outside the
-// choices. entries: the settings this place holds.
-function engineChange(saved, change, entries) {
+// choices. entries: the settings this place holds. one: for one customer alone (engineValue).
+function engineChange(saved, change, entries, one = false) {
   if (!change || typeof change !== 'object' || Array.isArray(change) || !Object.keys(change).length) fail(422, 'Send the settings to change.');
   const next = { ...saved };
   for (const [key, value] of Object.entries(change)) {
@@ -242,8 +244,8 @@ function engineChange(saved, change, entries) {
     if (!entry) fail(422, 'There is no setting "' + key.slice(0, 60) + '".');
     if (!entries.includes(entry)) fail(422, '"' + entry.label + '" is not changed here.');
     if (value === null) { delete next[key]; continue; }
-    const clean = engineValue(entry, value);
-    if (clean === undefined) fail(422, engineRefusal(entry));
+    const clean = engineValue(entry, value, one);
+    if (clean === undefined) fail(422, engineRefusal(entry, one));
     next[key] = clean;
   }
   if (JSON.stringify(next).length > ENGINE_JSON_MAX) fail(422, 'These settings are too long to keep.');

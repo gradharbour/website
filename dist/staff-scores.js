@@ -9,7 +9,9 @@ export const SCORERS = {
 };
 export const scorer = (kind) => SCORERS[kind]?.name || 'Unknown scorer';
 // Under it nothing goes to an employer, whoever sends it (applydeskRequireScore, server/applydesk-autopilot.mjs). Another score, or none, says nothing about that.
-export const tooLow = (score, kind) => kind === 'ats-hound' && Number.isFinite(score) && score < SCORERS[kind].lowest;
+// limits: those of the customer. An owner may have given them a lower one; a higher one is a wish to the tool and stops nothing here.
+export const lowestToSend = (limits) => Math.min(SCORERS['ats-hound'].lowest, limits?.lowest ?? SCORERS['ats-hound'].lowest);
+export const tooLow = (score, kind, limits) => kind === 'ats-hound' && Number.isFinite(score) && score < lowestToSend(limits);
 export const points = (score, kind) => score + (SCORERS[kind]?.unit || '');
 export const scoreText = (score, kind) => scorer(kind) + ' ' + points(score, kind);
 // limits: the goal and the lowest score of one customer, when they have their own. What is not in it is the limit for everybody.
