@@ -506,10 +506,13 @@ async function applydeskTaker(db, staffEmail, candidateId) {
   return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_queue WHERE candidate_id = ? AND taken_by = ? AND taken_at > ? LIMIT 1', candidateId, staffEmail, takeCutoff()).first());
 }
 
-// A role that waited too long for its first CV (gh.job_days): nobody asked for its CV, and it came on the list before the days that count. It is kept, and it stands behind the fresh ones. q: the row of the
-// queue, day: SQL of today.
-const roleOld = (day) => `(q.state = 'ready-to-decide' AND q.reason IS NULL AND EXISTS (SELECT 1 FROM matches o WHERE o.id = q.match_id AND o.review_cv_id IS NULL AND o.created_at < date(${day}, '-' || ${engineJobDays('q.candidate_id')} || ' days'))
-  AND NOT EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = q.candidate_id AND n.kind = 'cv' AND n.match_id = q.match_id AND n.state IN ('waiting', 'taken')))`;
+// A role that nobody decided and that the job filter of its customer leaves out. It is kept, it stands behind the others, and it goes nowhere by itself. Too old (gh.job_days): it came on the list, and its CV was
+// written, before the days that count. Without a CV: its fit is under the lowest one. And by the words of its title, unless a person once asked for its CV. What waits for an order is never left out.
+// q: the row of the queue, day: SQL of today.
+const roleOrdered = (states) => `EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = q.candidate_id AND n.kind IN ('cv', 'edit') AND n.match_id = q.match_id${states})`;
+const roleOut = (day) => `(q.state = 'ready-to-decide' AND q.reason IS NULL AND NOT ${roleOrdered(" AND n.state IN ('waiting', 'taken')")} AND EXISTS (SELECT 1 FROM matches o LEFT JOIN application_cv_versions ov ON ov.id = o.review_cv_id WHERE o.id = q.match_id
+  AND (max(o.created_at, COALESCE(ov.created_at, '')) < date(${day}, '-' || ${engineJobDays('q.candidate_id')} || ' days')
+    OR ((${engineTitleOut('o.role', 'q.candidate_id')} OR (o.review_cv_id IS NULL AND CASE WHEN json_valid(o.fit_json) THEN o.fit_json ->> 'score' END < ${engineMinFit('q.candidate_id')})) AND NOT ${roleOrdered('')}))))`;
 // The order somebody of the team gave the roles of a customer by hand goes before every other one. a: the alias of the row that has the place.
 const ownOrder = (a) => `${a}.own_order IS NULL, ${a}.own_order`;
 const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)'; // nobody works for a customer who is being deleted
@@ -647,10 +650,10 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
   const search = searchWays((wish('search') || '').trim().slice(0, 120));
   const found = search && JSON.stringify((await all(stmt(db, `SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
     WHERE ${QUEUE_SHOWN} AND ${searchIn(`concat_ws(' ', COALESCE(${CUSTOMER_NAME}, c.email), m.company, m.role, CASE WHEN q.taken_at > ?2 THEN q.taken_by END)`, '?1')}`, search, takeCutoff()))).map((row) => row.id));
-  // old=0: without the roles that waited too long for a CV. old=1: only those.
+  // old=0: without the roles that the job filter leaves out. old=1: only those.
   const old = wish('old');
   if (old !== null && !['0', '1'].includes(old)) fail(422, 'Send old as 0 or 1.');
-  const narrow = [old && [(old === '1' ? '' : 'NOT ') + roleOld('??'), todayInDublin()], customer && ['q.candidate_id = ??', customer], found && ['q.match_id IN (SELECT value FROM json_each(??))', found], whose, scope].filter(Boolean);
+  const narrow = [old && [(old === '1' ? '' : 'NOT ') + roleOut('??'), todayInDublin()], customer && ['q.candidate_id = ??', customer], found && ['q.match_id IN (SELECT value FROM json_each(??))', found], whose, scope].filter(Boolean);
   const only = (first) => narrow.map(([text], i) => ' AND ' + text.replaceAll('??', '?' + (first + i))).join('');
   const values = narrow.map(([, value]) => value);
 
@@ -899,6 +902,31 @@ async function applydeskJobGone(db, user, matchId) {
   ]);
   if (!closed.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
   return applydeskQueueOne(db, matchId);
+}
+
+// "Skip" on a card: the team does not want this job, and says no more than that. So nothing that looks like it counts for less later, which is what a reason does (fitDeclined). It is over for good: a role that nobody
+// decided is declined, and an approved one is taken back before anything was sent. Not while a computer has its form open, and not while somebody else has it in hand.
+async function applydeskSkip(db, user, matchId) {
+  const row = await queueRowLive(db, matchId);
+  if (!row) fail(404, 'This role is not in the Apply queue.');
+  if (!QUEUE_OPEN.includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  if (holds(row) && row.taken_by !== user.email && !exempt(user)) fail(409, row.taken_by + ' is working on this role.');
+  const gate = await applydeskEligible(db, row.candidate_id);
+  if (!gate.ok && !mayClearBlocked(user, row, gate.reason)) fail(409, gate.reason);
+  const at = now(), open = "EXISTS (SELECT 1 FROM window_forms w WHERE w.match_id = ?2 AND w.practice = 0 AND w.state NOT IN ('sent', 'stop') AND w.seen_at > ?3)", since = windowBefore(at, WINDOW_ON_MS);
+  const [skipped] = await batch(db, [
+    stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1 WHERE id = ?2 AND decision <> 'declined' AND closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2) AND NOT ${open}
+      AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = ?2 AND q.state = ?4 AND q.state_at = ?5 AND ${NOT_DELETING.replaceAll('applydesk_queue', 'q')}) RETURNING id`, at, matchId, since, row.state, row.state_at),
+    auditStaff(db, user, 'ApplyJet skipped a role', row.candidate_id, at, true, { role: matchId }),
+    stmt(db, `UPDATE applydesk_queue SET state = 'closed', note = 'Skipped by the team.', taken_by = NULL, taken_at = NULL, state_at = ?1, updated_at = ?1 WHERE match_id = ?2 AND state = ?3
+      AND EXISTS (SELECT 1 FROM matches WHERE id = ?2 AND decision = 'declined' AND decided_at = ?1)`, at, matchId, row.state),
+    applydeskTaskDone(db, matchId, at),
+  ]);
+  if (!skipped.results?.length) {
+    if (await stmt(db, `SELECT 1 AS yes WHERE ${open.replace('?2', '?1').replace('?3', '?2')}`, matchId, since).first()) fail(409, 'Its form is open on a computer now. Stop it there first.');
+    fail(409, 'This role changed while you were skipping it. Look at it again.');
+  }
+  return { id: matchId };
 }
 
 // Proof for Applied: a confirmation number (3 to 80 plain characters), or the confirmation screen ticked.
@@ -1448,13 +1476,17 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     if (request.method !== 'POST') fail(405, 'Use POST to read a log-in code.');
     return applydeskCodeView(env, user, decodePath(codeView[1]));
   }
-  const queueAction = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/(take|release|move|open|gone)$/);
+  const queueAction = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/(take|release|move|open|gone|skip)$/);
   if (queueAction) {
     if (request.method !== 'POST') fail(405, 'Use POST for this Apply queue action.');
     const matchId = decodePath(queueAction[1]);
     if (queueAction[2] === 'take') return json({ item: await named(applydeskTake(env.DB, user, matchId)) });
     if (queueAction[2] === 'open') return json({ item: await named(applydeskStillOpen(env.DB, user, matchId)) });
     if (queueAction[2] === 'gone') return json({ item: await workNamed(env, applydeskJobGone(env.DB, user, matchId)) });
+    if (queueAction[2] === 'skip') {
+      if (applyOnly(roleCan(await operationsRole(env, user)))) fail(403, 'Only an owner or an admin skips a role.');
+      return json(await applydeskSkip(env.DB, user, matchId));
+    }
     if (queueAction[2] === 'release') return json({ item: await named(applydeskRelease(env.DB, user, matchId)) });
     const data = await readJson(request, 2000);
     if (['reply', 'closed'].includes(data.to) && applyOnly(roleCan(await operationsRole(env, user)))) fail(403, 'Only an owner or an admin closes a role or records a reply. Write a note on the role and release it.');

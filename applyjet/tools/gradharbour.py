@@ -822,7 +822,7 @@ OUR_SITES = {"sources.sites.workable.on", "sources.sites.personio.on"}      # sw
 
 
 # The settings that our own code reads (gradharbour/), and those that only the website reads. A new one is added here with the code that uses it.
-OUR_SETTINGS = {"gh." + k for k in ("job_days", "at_employer", "titles", "headline", "length", "order", "summary", "skills", "bullets", "audit", "letter", "note", "sections",
+OUR_SETTINGS = {"gh." + k for k in ("job_days", "title_only", "title_never", "at_employer", "titles", "headline", "length", "order", "summary", "skills", "bullets", "audit", "letter", "note", "sections",
                                     "jobs", "jobs_most", "day_goal", "pass", "follow_days", "formats", "format_2", "format_3")} | {f"schedule.{k}" for k in RHYTHM} | OUR_SITES
 # The settings of ApplyJet that GradHarbour has, or leaves out on purpose. Every other one is new (it does not send those without a value).
 SEEN = re.compile(r"resume\.(template|font|size\.\w+|page|margin\.\w+|space|name_align|heading_caps|heading_line|color2?|layout|sections\.(summary|skills|experience|projects|education|certifications)\.\w+"
@@ -867,13 +867,27 @@ def first_day(cid, today):
     return (today - dt.timedelta(days=int(engine(cid).get("gh.job_days") or 7))).isoformat()
 
 
+def title_out(cid):
+    """Does the job filter of this customer leave a title out (gh.title_only, gh.title_never)? As a function. A word counts whole, also with an "s" behind it: the website has the same rule (titleLeftOut)."""
+    def line(text):
+        return f" {' '.join(re.findall(r'[^\W_]+|[+#&]+', plain(text, 300).lower()))} "
+
+    only, never = ([line(w) for w in str(engine(cid).get(f"gh.title_{k}") or "").split(",") if w.strip()] for k in ("only", "never"))
+
+    def out(title):
+        says = line(title)
+        has = [any(w in says or f"{w.rstrip()}s " in says for w in words) for words in (never, only)]
+        return has[0] or bool(only) and not has[1]
+    return out
+
+
 def team_order(cid):
     """The place of each role at GradHarbour that the team put first by hand: {its id there: 0, 1, 2} (pull_jobs)."""
     return {match: n for n, match in enumerate(ws.read_json(ws.path("data", "settings", "gradharbour-order.json", cid=cid)) or [])}
 
 
 def too_old(cid):
-    """The roles at GradHarbour that waited too long for a first CV: they get none unless a person asks (pull_jobs)."""
+    """The roles at GradHarbour that the job filter of the team leaves out: they get no CV unless a person asks (pull_jobs)."""
     return set(ws.read_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid)) or [])
 
 

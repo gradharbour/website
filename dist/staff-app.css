@@ -517,6 +517,8 @@ dialog.wide .words { overflow-y: auto; overscroll-behavior: contain; padding: 14
 }
 .toast { position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 28px)); padding: 11px 18px; border-radius: 15px; background: #1c1c1e; color: #fff; font-size: 14.5px; box-shadow: 0 10px 36px -12px rgb(0 0 0 / .5), 0 0 0 1px rgb(255 255 255 / .12); z-index: 9; }
 .toast.stop { background: #8e1c14; }
+.toast .act { margin: -6px -8px -6px 10px; padding: 6px 10px; border: 0; border-radius: 9px; background: none; color: #7db8ff; font: inherit; font-weight: 650; cursor: pointer; } .toast .act:hover { background: rgb(255 255 255 / .1); }
+.job-filter, .job-filter .pair { display: grid; gap: 12px; } .job-filter { margin-top: 12px; } .job-filter .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 1100px) { .toast { bottom: 22px; } }
 
 /* ---------- HR emails ---------- */

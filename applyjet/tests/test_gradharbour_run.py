@@ -978,6 +978,21 @@ class Hour(Agent):
             ws.save_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid), [there])
             self.assertNotIn(new, roles())
 
+    def test_title_words(self):
+        """the words of a title that the team wants or never wants: whole words, also with an s, whatever signs stand between them"""
+        cid, = self.customers("p-nora", settings={"gh.title_never": "Senior, Part time, intern"})
+        out = lambda *titles: [gh.title_out(cid)(t) for t in titles]
+        self.assertEqual(out("Senior Analyst", "Analyst (Part-Time)", "Interns, Data", "Internal Auditor", "International Sales", ""), [True, True, True, False, False, False])
+        job = lambda title: {"url": f"https://example.com/{len(title)}", "company": "Initech", "title": title, "text": "", "posted": TODAY, "location": "Dublin"}
+        found = [j["title"] for j in run.wanted(self.store, cid, [job("Data Analyst"), job("Senior Data Analyst")])]
+        self.assertNotIn("Senior Data Analyst", found)
+        path = ws.path("data", "settings", "gradharbour.json", cid=cid)
+        kept = ws.read_json(path)
+        ws.save_json(path, {**kept, "settings": {**kept["settings"], "gh.title_never": "", "gh.title_only": "analyst, QA"}})
+        self.assertEqual(out("Data Analyst", "QA Engineer", "Business Analysts", "Support Engineer"), [False, False, False, True])
+        ws.save_json(path, {**kept, "settings": {}})
+        self.assertEqual(out("Anything at all"), [False])
+
     def test_team_order(self):
         """a role that the team put first by hand gets its CV first, also a worse one; one that a person asked for still goes before it"""
         cid, = self.customers("p-nora")

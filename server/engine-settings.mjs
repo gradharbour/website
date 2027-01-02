@@ -51,7 +51,10 @@ const ENGINE_CATALOGUE = [
   engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.', by: 'both' }),
   // "always get fresh jobs and add options to choose minimum date to scrape" (Deepak, 2 January 2027).
   engineOwn('search', 'gh.job_days', 'Jobs from', 'choice', 7, { choices: ENGINE_JOB_DAYS.map((days) => ({ value: days, label: days === 1 ? 'Since yesterday' : 'The last ' + days + ' days' })), by: 'both',
-    hint: 'An older advert is not suggested, and a role that waited longer without a CV gets none by itself. A person may still ask for its CV.' }),
+    hint: 'An older advert is not suggested, and a role that waited longer is left out, with or without a CV. A person may still ask for a new CV.' }),
+  // "also add job filter that i can set" (Deepak, 2 January 2027): with the age, the fit and the places these are the job filter of the app (jobFilter, staff-app-lands.js).
+  engineOwn('search', 'gh.title_only', 'Only these titles', 'text', '', { words: true, max: 300, by: 'both', hint: 'Words with commas between them. A job counts when its title has one of them.' }),
+  engineOwn('search', 'gh.title_never', 'Never these titles', 'text', '', { words: true, max: 300, by: 'both', hint: 'Words with commas between them. A job whose title has one of them is left out.' }),
   engineOwn('search', 'gh.at_employer', 'At one employer at most', 'choice', 2, { choices: [...engineChoices([1, 2, 3]), { value: 'none', label: 'No limit' }], by: 'both',
     hint: 'Open applications, and CVs that wait for a decision. One more waits until one of them closes or had no answer for 90 days, or until a person asks for its CV.' }),
   engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }], by: 'server',
@@ -152,7 +155,10 @@ function engineValue(entry, value) {
   if (entry.kind === 'text') {
     if (typeof value !== 'string') return undefined;
     const text = value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim();
-    return text.length <= entry.max ? text : undefined;
+    if (!entry.words) return text.length <= entry.max ? text : undefined;
+    // A list of words: none of the signs that a title is read without (engineTitleOut), and each word once.
+    const seen = new Set(), words = text.split(/[,;\n]/).map((word) => word.replace(/[-"\\/().:|]/g, ' ').replace(/\s+/g, ' ').trim()).filter((word) => /[\p{L}\p{N}]/u.test(word) && !seen.has(word.toLowerCase()) && seen.add(word.toLowerCase())).join(', ');
+    return words.length <= entry.max ? words : undefined;
   }
   if (entry.kind === 'list') {
     if (!Array.isArray(value) || !value.length || value.some((item) => !entry.choices.some((choice) => choice.value === item))) return undefined;
@@ -274,9 +280,24 @@ function engineRev(parts, services, sharedAt) {
 // The parts of it that can change what a CV may say: the form, the CV, the facts, the settings and the writer's rules. Not the switch, the goal or the services.
 const engineCvRev = (rev) => String(rev || '').split('.').filter((part) => /^[pcfewd]/.test(part)).join('.');
 
-// How old a job may be (gh.job_days), in the same way.
-const engineJobDays = (customer) => `COALESCE((SELECT json_extract(jo.settings_json, '$."gh.job_days"') FROM engine_settings jo WHERE jo.candidate_id = ${customer}),
-  (SELECT json_extract(ja.value, '$.customer."gh.job_days"') FROM crm_settings ja WHERE ja.key = 'engine'), ${ENGINE_BY_KEY.get('gh.job_days').standard})`;
+// One setting of a customer as SQL: their own value, else the one for everybody, else the standard.
+const engineOf = (key) => (customer) => `COALESCE((SELECT json_extract(jo.settings_json, '$."${key}"') FROM engine_settings jo WHERE jo.candidate_id = ${customer}),
+  (SELECT json_extract(ja.value, '$.customer."${key}"') FROM crm_settings ja WHERE ja.key = 'engine'), ${JSON.stringify(ENGINE_BY_KEY.get(key).standard).replaceAll('"', "'")})`;
+const engineJobDays = engineOf('gh.job_days'), engineMinFit = engineOf('schedule.min_fit'), engineTitleOnly = engineOf('gh.title_only'), engineTitleNever = engineOf('gh.title_never'); // the job filter
+// Does the job filter leave this title out? As SQL for roles on the list, and as titleLeftOut for jobs that were found. A word counts whole, also with an "s" behind it, so "intern" is not "internal".
+// The words are kept without those signs (engineValue), and the title is read in a row of its own: an expression may be 100 levels deep here and no deeper.
+const engineTitleRow = (title) => `(SELECT lower(${['-', '/', '(', ')', ',', '.', ':'].reduce((sql, sign) => `replace(${sql}, '${sign}', ' ')`, title)} || ' ') AS t) tt`;
+const ENGINE_TITLE_HAS = "max(instr(' ' || tt.t, ' ' || lower(tw.value) || ' '), instr(' ' || tt.t, ' ' || lower(tw.value) || 's ')) > 0";
+const engineTitleWords = (list) => `json_each('["' || replace(${list}, ', ', '","') || '"]') tw`; // an empty list is one empty word
+const engineTitleOut = (title, customer) => `(NOT EXISTS (SELECT 1 FROM ${engineTitleWords(engineTitleOnly(customer))} CROSS JOIN ${engineTitleRow(title)} WHERE tw.value = '' OR ${ENGINE_TITLE_HAS})
+  OR EXISTS (SELECT 1 FROM ${engineTitleWords(engineTitleNever(customer))} CROSS JOIN ${engineTitleRow(title)} WHERE tw.value <> '' AND ${ENGINE_TITLE_HAS}))`;
+// The job filter as the pages of the app show it, out of the finished list.
+const engineFilter = (settings) => ({ days: settings['gh.job_days'], fit: settings['schedule.min_fit'], only: settings['gh.title_only'], never: settings['gh.title_never'] });
+const titleWords = (text) => String(text || '').split(',').map((word) => jfWords(word)).filter((word) => word.trim());
+function titleLeftOut(title, { only, never }) {
+  const line = jfWords(title), has = (word) => line.includes(word) || line.includes(word.trimEnd() + 's ');
+  return never.some(has) || (only.length > 0 && !only.some(has));
+}
 // After how many days without an answer the team follows up with an employer (gh.follow_days), as SQL: the customer's own value, else the
 // one for everybody, else the standard. It gives a number, or 'never', from which date() makes no date. customer: SQL of the customer's id.
 const engineFollowDays = (customer) => `COALESCE((SELECT json_extract(fo.settings_json, '$."gh.follow_days"') FROM engine_settings fo WHERE fo.candidate_id = ${customer}),

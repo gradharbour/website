@@ -94,13 +94,14 @@ export const STANDS = { on: ['On', 'good'], off: ['Off', ''], paused: ['Paused',
 // ---------- What is said over the page ----------
 export const top = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body; // a window that is open stands over everything
 let toastEnds;
-export function toast(text, tone = '') {
+// act: one thing that can be pressed in it, { text, work, ms }: "Undo", for as long as it stands there.
+export function toast(text, tone = '', act = null) {
   let box = document.getElementById('app-toast');
   if (!box) { box = el('div', { id: 'app-toast', class: 'toast', role: 'status' }); document.body.append(box); }
   clearTimeout(toastEnds);
   top().append(box);
-  box.className = 'toast ' + tone; box.textContent = text; box.hidden = false;
-  toastEnds = setTimeout(() => { box.hidden = true; }, tone === 'stop' ? 9000 : 5000);
+  box.className = 'toast ' + tone; box.replaceChildren(text, ...(act ? [el('button', { type: 'button', class: 'act', on: () => { box.hidden = true; act.work(); } }, act.text)] : [])); box.hidden = false;
+  toastEnds = setTimeout(() => { box.hidden = true; }, act?.ms || (tone === 'stop' ? 9000 : 5000));
 }
 export async function copy(text, what = 'Copied') {
   try { await navigator.clipboard.writeText(text); } catch {

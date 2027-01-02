@@ -108,7 +108,13 @@ The app asks one small question every few seconds. Only when something moved doe
 
 Nothing moves away from under a finger or the mouse: news waits until it rests. A press counts at once, and when the server refuses it the card goes back and the message says why.
 
-How old a job may be (`gh.job_days`) and where a customer looks for work stand in "Goals and rules", for one customer or the age for all at once, and in the line "Job search" in the tab Jobs. Older roles without a CV are counted at the end of "Jobs found" and, in the tab Jobs, shown by "Show them".
+### Skip and the job filter
+
+- **Skip** stands on every card that no computer has in its hand. The card goes at once, and "Undo" stands below for six seconds; only then does the server hear of it (`POST /api/staff/apply-queue/:id/skip`). The role is over for good, also an approved one that was not sent. No reason is kept, so jobs like it do not count for less. That is what "Not this one" is for, which asks why.
+- **Filter** (over "Jobs found" and "CV for each job", and in the tab Jobs) sets for one customer or for all: jobs from (`gh.job_days`), the lowest fit (`schedule.min_fit`), only titles with and never titles with these words (`gh.title_only`, `gh.title_never`), and for one customer the places. For all of them only what was changed is saved.
+- The filter counts for what is looked for and for what the rooms show. A role outside it stands in no room and not under "Your turn", and the second door does not let it through (`roleOut` in `server/applydesk-autopilot.mjs`). An old one is out also with a CV, unless its CV is newer. Nothing is deleted: how many are left out is said at the end of "Jobs found", "Show them" in the tab Jobs has them, and a wider filter brings them back.
+
+The check is `server/check-app-filter.mjs`. The age and the places stand in "Goals and rules" too.
 
 "Skip" on the card "Your turn" puts a role behind until tomorrow, on this screen only. It decides nothing, and "Show again" brings it back.
 

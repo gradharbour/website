@@ -1,7 +1,7 @@
 // "Rooms" in the ApplyJet app (docs/APPLYJET-APP.md, "Rooms"): the way of every job of every customer from found to sent, side by side. At the top the goal of the day of each customer,
 // over the first two rooms the rule of the door to the next one. A card that goes on flies to its next room. What the server says comes from server/app-rooms.mjs; the forms, live, from the host.
 import { ago, button, chip, dayWords, el, empty, face, firstName, icon, many, meter, moves, note, place, round, sheet, sure, timeWords, toast, toggle, uncounted } from '/staff-app-kit.js';
-import { agePick, changeLands, than } from '/staff-app-lands.js';
+import { agePick, changeLands, jobFilter } from '/staff-app-lands.js';
 import { score } from '/staff-app-turn.js';
 
 const ROOMS = { found: ['1', 'Jobs found', 'Found'], cv: ['2', 'CV for each job', 'CVs'], apply: ['3', 'Applying', 'Applying'], you: ['4', 'Needs you', 'You'], sent: ['5', 'Sent today', 'Sent'] }; // number, name, and the short one for a phone
@@ -179,6 +179,7 @@ export function rooms(app) {
     for (const one of some) shift(one.id, { days });
     toast(!changed ? 'It stands like this already.' : 'Older jobs are left out from now on.'); await fresh();
   }
+  const filter = () => jobFilter(app, data.customers, chosen, fresh), filterButton = (text = 'Filter') => button(text, 'link', filter, { 'aria-label': text === 'Filter' ? 'Job filter' : null });
   const lookWhere = (one) => button(one.places ? one.places.split(',')[0].trim() + (one.places.includes(',') || one.more ? ' +' : '') : 'Choose', 'link', () => changeLands(app, one), { 'aria-label': 'Where ' + one.name + ' looks for work', title: one.places || 'No place written down yet' });
   // Goals and rules of everybody, in one window.
   function rules() {
@@ -378,7 +379,7 @@ export function rooms(app) {
   }
   // What a card says and what can be pressed on it, by kind (roomOf, server/app-rooms.mjs). One without a word here says everything with its first two lines.
   const SAYS = {
-    suggested: (card) => { const rest = restOf(who(card.customer)); return [card.asked ? row('On the list: its CV comes next') : row(rest && 'Waits: ' + rest, rest ? null : button('Write a CV', 'soft', () => jobs(card, 'add', { asked: true, at: card.at }, 'On the list. Its CV comes next.')), button('Skip', 'link', () => jobs(card, 'skip', { room: 'gone' }, 'Skipped.')))]; },
+    suggested: (card) => { const rest = restOf(who(card.customer)); return [card.asked ? row('On the list: its CV comes next') : row(rest && 'Waits: ' + rest, rest ? null : button('Write a CV', 'soft', () => jobs(card, 'add', { asked: true, at: card.at }, 'On the list. Its CV comes next.')), null)]; },
     next: (card) => [withoutCv(card)],
     now: (card) => [steps(card)],
     good: (card) => {
@@ -405,6 +406,30 @@ export function rooms(app) {
     hand: (card) => [hand('Apply by hand', { note: 'On this job site a person applies.' }), row('', page(card), sentIt(card), closed(card))],
     customer: (card) => [hand('Waits for the customer', card)],
   };
+  // Skip, on every card that no computer has in hand. The card goes at once, and the server hears of it when "Undo" is gone: after a moment, with the next Skip, or when the page is left.
+  const UNDO = 6000, maySkip = (card) => mayMove(card) && !card.live && !card.form;
+  let skipping = null;
+  function skip(card) {
+    skipping?.();
+    const mine = { at: new Date().toISOString(), room: 'gone', done: false }, back = () => { if (moved.get(card.id) === mine) moved.delete(card.id); draw(); };
+    const send = async () => {
+      clearTimeout(ends); if (skipping === send) skipping = null;
+      try {
+        if (card.job) { const { left } = await app.api('POST', 'job-fits', { customer: card.customer, action: 'skip', jobs: [card.job] }); if (left?.length) throw new Error(left[0].why); } else await app.api('POST', path(card, '/skip'), {});
+        mine.done = true; await fresh();
+      } catch (error) { back(); toast(error.message, 'stop'); }
+    }, ends = setTimeout(send, UNDO);
+    skipping = send; moved.set(card.id, mine); draw();
+    toast('Skipped: ' + card.company + '.', '', { text: 'Undo', ms: UNDO, work: () => { if (skipping !== send) return; clearTimeout(ends); skipping = null; back(); } });
+  }
+  addEventListener('pagehide', () => skipping?.());
+  function withSkip(card, says) {
+    if (!maySkip(card)) return says;
+    const it = button('Skip', 'link', () => skip(card), { 'aria-label': 'Skip ' + card.company + ', ' + card.role }), acts = says.findLast((one) => one?.classList?.contains('acts'));
+    if (!acts) return [...says, row('', it)];
+    acts.append(it);
+    return says;
+  }
   const age = (iso) => ago(iso).replace(' ago', '');
   // The first two lines of every card: whose it is and since when, the job and its number. The name of a job opens what happened with it; that of a suggested one opens its advert.
   function body(card, it) {
@@ -413,7 +438,7 @@ export function rooms(app) {
     if (picture && it.form !== card.live.id) { it.form = card.live.id; it.screen = el('button', { type: 'button', class: 'screen', 'aria-label': 'Open the form of ' + card.company, on: () => app.forms.show(it.card.live, it.card) }, icon('live')); }
     return [el('div', { class: 'whose' }, card.customer ? faceOf(card.customer) : face(name || '?', 'little'), el('span', { class: 'grow', text: card.practice ? 'Practice · ' + name : name }), card.room === 'sent' ? el('span', { class: 'small good' }, icon('check'), timeWords(card.at)) : it.time, mayMove(card) ? grip(card) : null),
       el('div', { class: 'what' }, el('button', { type: 'button', class: 'job-name grow', disabled: card.practice || (Boolean(card.job) && !advert), 'aria-label': card.company + ', ' + card.role + (card.job ? ': open the advert' : ': what happened so far'), on: () => (card.job ? app.open(advert, card.customer) : story(card)) }, el('b', { text: card.company }), el('span', { class: 'small', text: card.role })),
-        number ? score(number, 'little') : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...(SAYS[card.kind] || (() => []))(card)];
+        number ? score(number, 'little') : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...withSkip(card, (SAYS[card.kind] || (() => []))(card))];
   }
 
   // ---------- What happened with a job so far ----------
@@ -467,7 +492,7 @@ export function rooms(app) {
   const countOf = (key, list) => (data.customer === chosen ? Math.max(list.length, data.rooms[key].count + list.length - data.rooms[key].cards.length) : list.length);
   const slot = (id, make) => { if (!cards.has(id)) cards.set(id, { node: make() }); const it = cards.get(id); it.seen = true; return it; };
   function drawDoor(key, door, some) {
-    if (DOORS[key]) { const [name, yes, , title] = DOORS[key], on = some.filter((one) => one[name] === yes).length; place(door, some.map((one) => [one.id, one.name, one[name]]), () => (some.length ? [el('span', { class: 'grow', text: title + (on && on < some.length ? ': ' + on + ' of ' + some.length : '') }), doorSwitch(key, some)] : [])); }
+    if (DOORS[key]) { const [name, yes, , title] = DOORS[key], on = some.filter((one) => one[name] === yes).length; place(door, some.map((one) => [one.id, one.name, one[name]]), () => (some.length ? [el('span', { class: 'grow', text: title + (on && on < some.length ? ': ' + on + ' of ' + some.length : '') }), filterButton(), doorSwitch(key, some)] : [])); }
     else if (key === 'apply') { const on = some.filter((one) => one.real).length; place(door, [on, some.length, owner()], () => [el('span', { class: 'grow', text: !on ? 'Real forms are off' : on === some.length ? 'Forms fill themselves in' : 'Real forms: ' + on + ' of ' + some.length }), on < some.length && owner() ? button('Rules', 'link', rules) : null]); }
     else if (key === 'you') place(door, 'alerts', () => [el('span', { class: 'grow', text: 'You get an alert' }), button('Alerts', 'link', () => app.operations('alerts'))]);
     else { const whole = sum(some.filter((one) => !restOf(one)), goalOf), sent = sum(some, (one) => one.sent); place(door, [sent, whole], () => [el('span', { class: 'grow num', text: sent + ' of ' + whole + ' today' }), meter(whole ? sent / whole : 0, '', whole && sent >= whole ? 'good' : '')]); }
@@ -494,10 +519,10 @@ export function rooms(app) {
     if (!nodes.length && offers) { const some_ = app.data.computers.length > 0; nodes.push(slot('offer:' + some_, () => el('li', { class: 'none' }, empty(some_ ? 'No computer is on' : 'No computer yet', 'A computer of the team looks for jobs, writes the CVs and fills in the forms. ' + (some_ ? 'Open ApplyJet there, or add one.' : 'Any PC can do it.'), button('Add a computer', 'soft', app.install)))).node); }
     if (!nodes.length) nodes.push(slot('none:' + key, () => el('li', { class: 'none' }, empty(...EMPTY[key]))).node);
     arrange(box, nodes);
-    const more = count - list.length, left = key === 'found' ? some.reduce((sum, one) => sum + one.old, 0) : 0, same = new Set(some.filter((one) => one.old).map((one) => one.days));
+    const more = count - list.length, left = key === 'found' ? some.reduce((sum, one) => sum + one.old, 0) : 0;
     const mine = list.some((card) => mayMove(card) && ownOf(card));
     flag(end, 'hidden', more <= 0 && !left && !mine);
-    if (more > 0 || left || mine) place(end, [more, chosen, left, [...same], mine], () => [mine ? button(key === 'you' ? 'Longest wait first' : 'Best first', 'link', () => usual(key), { title: 'Takes your own order away' }) : null, more <= 0 && !left ? null : el('span', { class: 'small', text: [more > 0 ? more + ' more.' + (chosen ? '' : ' Choose a customer to see all.') : '', left ? left + ' ' + (same.size === 1 ? than([...same][0]) : 'older') + (left === 1 ? ' is' : ' are') + ' left out.' : ''].filter(Boolean).join(' ') })]);
+    if (more > 0 || left || mine) place(end, [more, chosen, left, mine], () => [mine ? button(key === 'you' ? 'Longest wait first' : 'Best first', 'link', () => usual(key), { title: 'Takes your own order away' }) : null, more > 0 ? el('span', { class: 'small', text: more + ' more.' + (chosen ? '' : ' Choose a customer to see all.') }) : null, left ? filterButton(left + ' left out by the filter') : null]);
   }
   function draw() {
     clearTimeout(timer); since = 0; late = held;
