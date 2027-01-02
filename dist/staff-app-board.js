@@ -8,13 +8,13 @@ export const doing = (now) => (STEP[now.step] || 'Works') + (now.total ? ', ' + 
 export const needs = (one) => Object.values(cells(one)).some((cell) => cell.tone === 'warn');
 
 // One service of one customer: { value, unit, words, tone, part }. Orange: a person is needed. Blue: the computer is at it. off: the service was not booked.
-export function cells({ jobs, cv, linkedin, hr, people }) {
+export function cells({ jobs, cv, linkedin, hr, people, floor = 85 }) {
   const none = { off: true, value: '–', words: 'Not booked' }, warn = (words) => ({ words, tone: 'warn' });
   return {
     jobs: !jobs.has ? none : { value: jobs.sent, unit: ' of ' + jobs.goal, part: jobs.goal ? jobs.sent / jobs.goal : 0, ...(jobs.person ? warn(jobs.person + (jobs.person === 1 ? ' needs you' : ' need you')) : jobs.decide ? warn(jobs.decide + ' to approve')
       : jobs.fill ? { words: jobs.fill + ' to fill in', tone: 'work' } : jobs.paused ? { words: 'Until ' + dayWords(jobs.paused) } : !jobs.on ? { words: 'Switched off' } : { words: jobs.week + ' sent this week' }) },
     cv: !jobs.has ? none : cv.facts === 'check' ? { value: 'Facts', ...warn('Read, confirm') } : cv.facts === 'none' ? { value: 'No facts', words: 'The next run drafts them' }
-      : { value: cv.score ?? 0, unit: cv.score === null ? ' written' : ' of 100', words: cv.good ? cv.good + ' at 85+ today' : cv.week ? cv.week + ' this week' : 'None this week', tone: cv.good ? 'good' : '' },
+      : { value: cv.score ?? 0, unit: cv.score === null ? ' written' : ' of 100', words: cv.good ? cv.good + ' at ' + floor + '+ today' : cv.week ? cv.week + ' this week' : 'None this week', tone: cv.good ? 'good' : '' },
     linkedin: !linkedin.has ? none : linkedin.next ? { value: score(linkedin), ...warn(linkedin.next) } : linkedin.status === 'delivered' ? { value: score(linkedin), words: 'Delivered', tone: 'good' }
       : { value: score(linkedin), words: linkedin.words || (linkedin.status === 'in_progress' ? 'In progress' : 'Not begun') },
     hr: !hr.has ? none : { value: hr.week, unit: ' this week', ...(hr.answers ? warn(many(hr.answers, 'answer')) : hr.why ? { words: hr.why } : { words: hr.planned ? hr.planned + ' planned' : 'Nothing planned' }) },

@@ -37,6 +37,13 @@ const AGENT_RECORD_CALLS = 9;
 // 85 since 30 December 2026 (Deepak: "minimum while applying is 85+"); it was 60. A job whose advert the confirmed facts can't reach
 // waits with the words a person may confirm (applyjet/gradharbour/truth.py, thin), and no CV gets words that nobody confirmed.
 const AGENT_ATS_FLOOR = 85;
+// An owner may give one customer a lower one (ENGINE_ATS_OWN, engine-settings.mjs; Akshay, 2 January 2027). As SQL: the lowest score of this customer, and whether a CV has it.
+// A lowest score over 85 is a wish to the tool and stops no CV here.
+const ATS_OWN = '$."resume.limits.ats"';
+const atsFloor = (customer) => `COALESCE((SELECT lo.settings_json ->> '${ATS_OWN}' FROM engine_settings lo WHERE lo.candidate_id = ${customer} AND lo.settings_json ->> '${ATS_OWN}' IN (${ENGINE_ATS_OWN.join(', ')})), ${AGENT_ATS_FLOOR})`;
+const atsEnough = (v) => `(${v}.ats_score >= ${AGENT_ATS_FLOOR} OR ${v}.ats_score >= ${atsFloor(v + '.candidate_id')})`; // whoever has 85 needs no look at the settings
+// The same out of settings that are read already.
+const atsFloorOf = (own) => (ENGINE_ATS_OWN.includes(own['resume.limits.ats']) ? own['resume.limits.ats'] : AGENT_ATS_FLOOR);
 const AGENT_COVER_MAX = 6000;
 // The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job Search Support or Application Support;
 // tailoring a CV for one job and applying are Application Support; each deliverable has its own services. When the
@@ -480,12 +487,12 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   const sha256 = typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : '';
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV used for this application as cvSha256.');
   const match = await getMatch(db, matchId);
-  const version = match.reviewCvId ? await stmt(db, `SELECT id, sha256, ats_score AS atsScore, ats_kind AS atsKind FROM application_cv_versions
+  const version = match.reviewCvId ? await stmt(db, `SELECT id, sha256, ats_score AS atsScore, ats_kind AS atsKind, ${atsFloor('application_cv_versions.candidate_id')} AS floor FROM application_cv_versions
     WHERE id = ? AND match_id = ? AND candidate_id = ?`, match.reviewCvId, match.id, person.candidateId).first() : null;
   if (!version) fail(409, 'This job has no tailored CV for the team to check. Upload the CV first.');
   if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one the team approved for this job.');
-  if (version.atsKind === 'ats-hound' && version.atsScore !== null && version.atsScore < AGENT_ATS_FLOOR) {
-    fail(409, 'This CV scores ' + version.atsScore + ' on ATS Hound. A new application needs a CV with ' + AGENT_ATS_FLOOR + ' or more.');
+  if (version.atsKind === 'ats-hound' && version.atsScore !== null && version.atsScore < version.floor) {
+    fail(409, 'This CV scores ' + version.atsScore + ' on ATS Hound. A new application needs a CV with ' + version.floor + ' or more.');
   }
   if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
   if (match.decision !== 'approved') fail(409, "The team has not approved this job and CV yet. If the person applied on their own, send the application with appliedBy: 'customer'.");
@@ -666,7 +673,8 @@ async function agentCv(request, env, agent) {
   const pastFlag = header('X-Past-Application').toLowerCase();
   if (pastFlag && pastFlag !== 'true') fail(422, 'Send X-Past-Application: true for the CV of a past application, or leave it out.');
   const past = pastFlag === 'true';
-  if (!past && Number(score) < AGENT_ATS_FLOOR) fail(422, 'This CV scores ' + score + ' on ATS Hound. A tailored CV needs ' + AGENT_ATS_FLOOR + ' or more.');
+  const floor = past || Number(score) >= AGENT_ATS_FLOOR ? 0 : atsFloorOf(engineParse((await engineOwnRow(db, person.candidateId))?.settingsJson));
+  if (Number(score) < floor) fail(422, 'This CV scores ' + score + ' on ATS Hound. A tailored CV needs ' + floor + ' or more.');
   const report = agentAtsReport(header('X-ATS-Report'), Number(score));
   const urlKey = agentUrlKey(agentCleanUrl(httpsUrl(header('X-Job-Url'), 'Job URL', true)));
   const matchId = await agentMatchId(db, person.candidateId, urlKey, new Map());

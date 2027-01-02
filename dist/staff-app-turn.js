@@ -8,7 +8,8 @@ const ORDER = Object.keys(KIND), GROUP = { person: 'Forms', ask: 'Forms', submit
 const PROFILE = { 'Paste the profile': 'Open it, copy the whole page and paste it here.', 'Order the texts': 'Press what you see on the profile. The computer writes the new texts.', 'Put the texts in': 'Copy each text into the profile and tick it.' };
 const WHY = { captcha: 'The page asks whether you are human.', 'sign-in': 'The page asks you to sign in.', account: 'This employer wants an account.', code: 'The page asks for a code from an email.', unreadable: 'No program can read the page.', 'by-hand': 'This page is filled in by hand.', look: 'Look at the form.' };
 export const REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer', pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
-export const score = (value, look = '') => el('span', { class: 'score ' + look + (value < 85 ? ' low' : ''), vars: { part: value }, 'aria-label': 'Score ' + value + ' of 100', text: String(value) });
+// floor: the lowest score of the customer whose CV it is (85, or the lower one that an owner gave them).
+export const score = (value, look = '', floor = 85) => el('span', { class: 'score ' + look + (value < floor ? ' low' : ''), vars: { part: value }, 'aria-label': 'Score ' + value + ' of 100', text: String(value) });
 const keyOf = (one) => one.kind + ':' + one.id;
 // What somebody skips stands behind for today, in this browser. Nothing is decided, and a new CV for the role is a new thing to read.
 const SKIPPED = 'app-skipped', today = () => new Date().toDateString(), nameOfSkip = (one) => keyOf(one) + ':' + (one.cv || '');
@@ -87,7 +88,7 @@ export function turn(app) {
       const formats = names && files !== undefined ? cvFormats({ names, files, place: paper, real, ask: () => app.api('GET', 'cvs/' + encodeURIComponent(mine.cv) + '/layout'), look: 'tabs', pressed: (byMouse) => { if (byMouse) window.focus({ preventScroll: true }); } }) : null;
       reading = { id: one.id, formats, window };
       title.replaceChildren(one.company + ', ' + one.role, ' ', el('span', { class: 'small', text: nameOf(one) }));
-      foot.replaceChildren(score(one.score, 'little'), el('span', { class: 'small grow', text: rest().length + ' left' }), button('Skip', 'link', skip), ...(list().some((other) => other.kind === 'decide' && other.id === one.id) ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
+      foot.replaceChildren(score(one.score, 'little', app.customer(one.customer)?.floor), el('span', { class: 'small grow', text: rest().length + ' left' }), button('Skip', 'link', skip), ...(list().some((other) => other.kind === 'decide' && other.id === one.id) ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
         button('Approve', 'main large', async () => {
           const other = next(), makes = formats?.chosen().makes, going = approve(mine);
           if (makes) going.catch((error) => toast(error.message, 'stop')); else await going; // the next one is read while the files of this one are made
@@ -168,11 +169,11 @@ export function turn(app) {
       kinds.size > 1 ? el('div', { class: 'filter acts', role: 'group', 'aria-label': 'Show' }, [['', 'All', all.length], ...[...new Set(Object.values(GROUP))].filter((group) => kinds.has(group)).map((group) => [group, group, kinds.get(group).length])]
         .map(([kind, text, count]) => el('button', { type: 'button', class: 'btn', 'aria-pressed': String(kind === only), on: () => { only = kind; to(0); } }, text + ' ', el('span', { class: 'num', text: String(count) })))) : null,
       one ? el('div', { class: 'turn', 'data-kind': one.kind }, el('div', { class: 'kind' }, icon(KIND[one.kind][0]), KIND[one.kind][1]),
-        el('div', { class: 'what' }, one.kind === 'decide' ? score(one.score) : null, el('div', { class: 'grow' }, el('b', { text: headOf(one) }), el('span', { class: 'small', text: lineOf(one) }))),
+        el('div', { class: 'what' }, one.kind === 'decide' ? score(one.score, '', app.customer(one.customer)?.floor) : null, el('div', { class: 'grow' }, el('b', { text: headOf(one) }), el('span', { class: 'small', text: lineOf(one) }))),
         el('button', { type: 'button', class: 'whose', on: () => app.go(one.customer) }, face(nameOf(one), 'little'), el('span', { text: nameOf(one) }), one.at ? el('span', { class: 'small', text: ago(one.at) }) : null),
         whyOf(one) ? note(whyOf(one)) : null, el('div', { class: 'acts' }, ACTS[one.kind](one)))
         : empty('Nothing waits for you', app.data.customers.some((each) => each.jobs.now) ? 'The computer is at work. What needs you appears here.' : 'What needs you appears here.'),
-      shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => to(index) }, each.kind === 'decide' ? score(each.score, 'little') : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
+      shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => to(index) }, each.kind === 'decide' ? score(each.score, 'little', app.customer(each.customer)?.floor) : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
         el('span', { class: 'grow' }, el('b', { text: headOf(each) + (['decide', 'person', 'ask', 'submit'].includes(each.kind) ? ', ' + each.role : '') }), el('span', { class: 'small', text: nameOf(each) })), icon('next'))))) : null,
       later ? el('div', { class: 'line skipped' }, el('span', { class: 'small grow', text: later + ' skipped for today' }), button('Show again', 'link', () => keep(new Set()))) : null]);
   }

@@ -90,7 +90,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   refused(() => change({ constructor: 1 }), /no setting/);
   refused(() => change({ 'schedule.min_fit': 75 }), /"Lowest fit" is one of: 60, 70, 80, 90/);
   refused(() => change({ 'schedule.min_fit': '70' }), /Lowest fit/);
-  for (const low of [84, 60, 0, 100]) refused(() => change({ 'resume.limits.ats': low }), /under 85 is never accepted/);
+  for (const low of [84, 80, 75, 60, 0, 100]) refused(() => change({ 'resume.limits.ats': low }), /one of 85, 90, 95\. Only an owner sets a lower one, for one customer/);
   refused(() => change({ 'gh.note': 'n'.repeat(601) }), /600 characters/);
   refused(() => change({ 'schedule.days': [] }), /at least one/);
   refused(() => change({ 'schedule.days': ['mon', 'someday'] }), /at least one/);

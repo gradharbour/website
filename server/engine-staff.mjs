@@ -49,7 +49,7 @@ const ENGINE_STAFF_ROW = `c.id, c.email, c.lead_email AS lead, COALESCE(${CUSTOM
 const engineRowsOf = (db, ids) => all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)));
 // Who changed the switch or the settings last, whichever came later.
 // A saved value that is no longer one of the choices: it counts as not saved, and the page still says what it was.
-const engineOdd = (saved, entries) => Object.fromEntries(entries.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key]) === undefined).map((entry) => [entry.key, saved[entry.key]]));
+const engineOdd = (saved, entries, one) => Object.fromEntries(entries.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key], one) === undefined).map((entry) => [entry.key, saved[entry.key]]));
 const engineLastChange = (row) => (row.settingsAt || '') > (row.switchAt || '') ? { updatedBy: row.settingsBy, updatedAt: row.settingsAt } : row.switchAt ? { updatedBy: row.switchBy, updatedAt: row.switchAt } : null;
 const engineRunView = ({ stepsJson, waitsJson, problems, dropped, ...run }) => {
   return { ...run, silent: run.state === 'working' && run.beatAt <= engineLater(now(), -ENGINE_SILENT_MINUTES), waits: jsonOr(waitsJson, []).length, dropped: jsonOr(dropped, null), problems: runProblems(problems) };
@@ -198,8 +198,8 @@ async function engineDefaultsSave(request, env, user) {
 const engineLogged = (values) => values['gh.note'] ? { ...values, 'gh.note': 'written' } : values;
 
 // ---------- One change, for one customer or for many ----------
-// What was asked, checked. Settings are checked against the list here once; what depends on the customer comes in engineApply.
-function engineAskedChange(change) {
+// What was asked, checked. Settings are checked against the list here once; what depends on the customer comes in engineApply. one: the settings of one customer, by their own page.
+function engineAskedChange(change, one = false) {
   const kinds = engineObject(change) ? Object.keys(change) : [];
   if (kinds.length !== 1 || !ENGINE_CHANGE_KINDS.includes(kinds[0])) fail(422, 'Send change with one of: ' + ENGINE_CHANGE_KINDS.join(', ') + '.');
   const [kind] = kinds, value = change[kind];
@@ -211,17 +211,17 @@ function engineAskedChange(change) {
   }
   if (kind === 'dailyCap' && (!Number.isInteger(value) || value < 1 || value > 20)) fail(422, 'Choose 1 to 20 CVs a day.');
   if (kind === 'goal' && value !== null && (!Number.isInteger(value) || value < 1 || value > 250)) fail(422, 'Set a weekly goal from 1 to 250, or none.');
-  if (kind === 'settings') engineChange({}, value, engineCustomerKeys);
+  if (kind === 'settings') engineChange({}, value, engineCustomerKeys, one);
   if (kind === 'clear' && value !== 'all' && (!Array.isArray(value) || !value.length)) fail(422, "Send clear as 'all' or as a list of settings.");
   if (kind === 'clear' && value !== 'all') engineChange({}, Object.fromEntries(value.map((key) => [String(key), null])), engineCustomerKeys);
   if (kind === 'copyFrom' && (typeof value !== 'string' || !value || value.length > 200)) fail(422, 'Choose the customer to copy from.');
-  return { kind, value };
+  return { kind, value, one };
 }
 
 // customers: [{ id, switchVersion, settingsVersion }]. Answers { changed: [ids], refused: [{ id, code, why }] } and with preview writes
 // nothing. A refusal is for one customer and never stops the others. most: how many are changed, in the order they were asked for.
 // actor: who the log says did it, 'staff' or 'system' (engineAutoStart). A pause without a day takes away the day of a pause that has one.
-async function engineApply(env, user, customers, { kind, value }, { preview = false, most = customers.length, actor = 'staff' } = {}) {
+async function engineApply(env, user, customers, { kind, value, one }, { preview = false, most = customers.length, actor = 'staff' } = {}) {
   const db = env.DB, reads = gatherReads(db), at = now();
   const ids = customers.map((item) => item.id);
   const [rows, services, shared] = await Promise.all([engineRowsOf(reads, kind === 'copyFrom' ? [...ids, value] : ids), kind === 'running' && value ? liveAccessByCustomer(reads, todayInDublin()) : new Map(), engineSharedRow(reads)]);
@@ -229,7 +229,7 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
   const forAll = engineShared(shared?.value);
   const source = kind === 'copyFrom' ? byId.get(value) : null;
   if (kind === 'copyFrom' && !source) fail(404, 'The customer to copy from was not found.');
-  // The note for the writer is about one person, so it is never copied.
+  // The note for the writer is about one person, so it is never copied. Nor is a lowest score under the one for everybody: engineValue does not know it here.
   const looks = kind === 'settings' ? [...new Set(CV_PLACES.map((key) => value[key]))].filter((look) => CV_TEMPLATE_ID.test(look)) : [], found = await Promise.all(looks.map((look) => cvTemplateById(reads, look)));
   const copied = source && Object.fromEntries(Object.entries(engineParse(source.settingsJson)).filter(([key, item]) => key !== 'gh.note' && engineCustomerKeys.includes(ENGINE_BY_KEY.get(key)) && engineValue(ENGINE_BY_KEY.get(key), item) !== undefined));
   // Nor is a template that is only for the other customer.
@@ -265,7 +265,7 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
     } else if (kind === 'dailyCap' ? row.switchVersion !== null && row.dailyCap === value : kind === 'goal' && (row.goal ?? null) === value) { no('same', 'Nothing to change.'); continue; }
     else if (kind !== 'dailyCap' && kind !== 'goal') {
       if (kind === 'copyFrom') next = { ...copied, ...(Object.hasOwn(old, 'gh.note') ? { 'gh.note': old['gh.note'] } : {}) };
-      else next = kind === 'settings' ? engineChange(old, value, engineCustomerKeys) : value === 'all' ? {} : Object.fromEntries(Object.entries(old).filter(([key]) => !value.includes(key)));
+      else next = kind === 'settings' ? engineChange(old, value, engineCustomerKeys, one) : value === 'all' ? {} : Object.fromEntries(Object.entries(old).filter(([key]) => !value.includes(key)));
       // Only when this change moves one of the two scores. When everybody's lowest score went over this customer's goal, the tool gets the goal
       // lifted to it (engineMerge), and every other setting can still be changed.
       const scored = ['resume.limits.ats', 'resume.limits.aim'].some((key) => next[key] !== old[key]);
@@ -392,19 +392,23 @@ async function engineCustomer(env, user, id) {
   const [states, used, toolReads, news, templates] = await Promise.all([autopilotStatesFor(db, [{ id, services }]), stmt(db, 'SELECT MIN(started_at) AS since FROM engine_runs WHERE candidate_id = ? AND settings_rev = ?', id, settingsRev).first(), engineToolReads(db), engineNews(db), cvTemplatesOf(db, id)]);
   const { state, missing } = states.get(id);
   const saved = engineParse(row.settingsJson), forAll = engineShared(shared?.value), own = engineChangeless(saved), chosen = engineTemplate(forAll, own, templates);
-  return { customer: { id, name: row.name, email: row.email }, catalogue: cvTemplateChoices(engineListed(news), templates, CV_PLACES.flatMap((key) => [own[key], forAll.customer[key]])).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
+  return { customer: { id, name: row.name, email: row.email }, catalogue: cvTemplateChoices(engineListed(news), templates, CV_PLACES.flatMap((key) => [own[key], forAll.customer[key]])).filter((entry) => entry.who === 'ops').map((entry) => engineLowerShown(entry, own[entry.key], user.isOwner)), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
     state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, started: Boolean(row.startedAt), pausedUntil: row.pausedUntil, dailyCap: row.dailyCap, goal: row.goal ?? null,
     template: chosen.template ? { id: chosen.id, name: chosen.template.name, values: chosen.template.values } : null, // one of ours: what it says counts before the values for everybody
-    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), ...Object.fromEntries(CV_PLACES.map((key) => [key, key === 'resume.template' ? chosen.id : cvPlaceSaid(forAll, own, key)])) }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row),
+    own, odd: engineOdd(saved, engineCustomerKeys, true), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), ...Object.fromEntries(CV_PLACES.map((key) => [key, key === 'resume.template' ? chosen.id : cvPlaceSaid(forAll, own, key)])) }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row),
     realForms: { on: desk.windowFor.includes(id), mayChange: Boolean(user.isOwner) } }; // may the ApplyJet window fill in the real forms of this customer (applydeskPutOn)?
 }
+// The lower choices of a setting (ENGINE_ATS_OWN) stand on the page of one customer: all of them for an owner, and for an admin the one that counts now.
+const engineLowerShown = (entry, now_, isOwner) => (entry.lower ? { ...entry, choices: [...engineChoices(entry.lower.filter((value) => isOwner || value === now_)), ...entry.choices] } : entry);
 // The own values that still fit the list, as the merge sees them.
-const engineChangeless = (saved) => Object.fromEntries(engineCustomerKeys.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key]) !== undefined).map((entry) => [entry.key, saved[entry.key]]));
+const engineChangeless = (saved) => Object.fromEntries(engineCustomerKeys.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key], true) !== undefined).map((entry) => [entry.key, saved[entry.key]]));
 
 async function engineCustomerSave(request, env, user, id) {
   const data = await readJson(request, 20000);
   user.tracked = true;
-  const { refused: [no] } = await engineApply(env, user, [{ id, ...engineAskedVersion(data.version) }], engineAskedChange(data.change));
+  const asked = engineAskedChange(data.change, true);
+  if (asked.kind === 'settings' && !user.isOwner && ENGINE_ATS_OWN.includes(asked.value['resume.limits.ats'])) fail(403, 'Only an owner sets a lowest ATS score under ' + ENGINE_ATS_LOWEST + '.');
+  const { refused: [no] } = await engineApply(env, user, [{ id, ...engineAskedVersion(data.version) }], asked);
   if (no && no.code !== 'same') {
     if (no.code === 'unknown') fail(404, no.why);
     if (no.code === 'scores') fail(422, no.why);

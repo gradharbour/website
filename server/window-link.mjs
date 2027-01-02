@@ -235,7 +235,7 @@ async function windowDay(db, day) {
     engineSharedRow(reads),
     count(`SELECT r.candidate_id AS id, SUM(s.value ->> 'count') AS n FROM engine_runs r, json_each(r.steps_json) s WHERE r.started_at >= ?1 AND r.started_at < ?3 AND s.value ->> 'step' = 'evaluate'
       AND COALESCE(s.value ->> 'at', r.started_at) >= ?2 AND COALESCE(s.value ->> 'at', r.started_at) < ?3 GROUP BY +r.candidate_id`, engineLater(from, -WINDOW_RUN_HOURS * 60), from, to),
-    count(`SELECT m.candidate_id AS id, COUNT(*) AS n, COUNT(CASE WHEN ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR} THEN 1 END) AS good
+    count(`SELECT m.candidate_id AS id, COUNT(*) AS n, COUNT(CASE WHEN ${cvAtsKind('v')} = 'ats-hound' AND ${atsEnough('v')} THEN 1 END) AS good
       FROM application_cv_versions v JOIN matches m ON m.id = v.match_id AND m.review_cv_id = v.id WHERE v.created_at >= ?1 AND v.created_at < ?2 GROUP BY m.candidate_id`, from, to),
     // The team decided when the queue and the role have the same moment: a role that came in approved, or that was closed by itself, has none in the queue.
     count(`SELECT m.candidate_id AS id, COUNT(*) AS n FROM matches m JOIN applydesk_queue q ON q.match_id = m.id AND q.decided_at = m.decided_at
@@ -260,7 +260,7 @@ const windowElsewhere = (agent, since) => `EXISTS (SELECT 1 FROM window_forms o 
 // By itself only: a role that is ready, whose CV is known to score enough. Not one that a person stopped or where something went wrong, not one whose questions wait for an
 // answer (it is in "needs-person" then), and not one that the cloud browser has in hand.
 const WINDOW_CHOSEN = "SELECT j.value FROM crm_settings z, json_each(z.value, '$.windowFor') j WHERE z.key = 'applydesk'";
-const WINDOW_GO = (states = "'ready-to-apply'") => `(q.state IN (${states}) AND ${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR} AND v.facts_wrong IS NULL
+const WINDOW_GO = (states = "'ready-to-apply'") => `(q.state IN (${states}) AND ${cvAtsKind('v')} = 'ats-hound' AND ${atsEnough('v')} AND v.facts_wrong IS NULL
   AND NOT EXISTS (SELECT 1 FROM window_forms w WHERE w.match_id = q.match_id AND w.state IN ('paused', 'stop', 'sent')) AND NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state IN ${CLOUD_LIVE_STATES}))`;
 // The roles this computer may have: 1 its person, 2 its name, 3 a take older than this is over, 4 a window seen after this is open.
 const windowRoles = () => `FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN application_cv_versions v ON v.id = m.review_cv_id

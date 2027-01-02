@@ -2,6 +2,7 @@
 // over the first two rooms the rule of the door to the next one. A card that goes on flies to its next room. What the server says comes from server/app-rooms.mjs; the forms, live, from the host.
 import { ago, button, chip, dayWords, el, empty, face, firstName, icon, many, meter, moves, note, place, round, sheet, sure, timeWords, toast, toggle, uncounted } from '/staff-app-kit.js';
 import { agePick, changeLands, jobFilter } from '/staff-app-lands.js';
+import { lowestSaid } from '/staff-apply-queue-rules.js';
 import { score } from '/staff-app-turn.js';
 
 const ROOMS = { found: ['1', 'Jobs found', 'Found'], cv: ['2', 'CV for each job', 'CVs'], apply: ['3', 'Applying', 'Applying'], you: ['4', 'Needs you', 'You'], sent: ['5', 'Sent today', 'Sent'] }; // number, name, and the short one for a phone
@@ -156,8 +157,10 @@ export function rooms(app) {
     return box;
   }
   const DOORS = { found: ['jobs', 'add', 'suggest', 'Best jobs get a CV', 'The best jobs get a CV by themselves.', 'You choose which jobs get a CV.'], cv: ['pass', 'auto', 'person', '85+ goes to the form', 'From 85 on a CV goes to its form by itself, up to the goal of the day.', 'A person decides about every CV.'] };
+  // Of one customer alone with their own lowest score.
+  const ownScore = (text, some) => (some.length === 1 ? text.replace('85', some[0].floor) : text);
   function doorSwitch(key, some) {
-    const [name, yes, no, title, on, off] = DOORS[key], count = some.filter((one) => one[name] === yes).length, all = count === some.length;
+    const [name, yes, no, title, on, off] = DOORS[key].map((text) => ownScore(text, some)), count = some.filter((one) => one[name] === yes).length, all = count === some.length;
     const it = toggle(title + (some.length === 1 ? ' for ' + some[0].name : ' for all customers'), all, async () => {
       if (some.length > 1 && !await sure(title + '?', (all ? off : on) + ' This is for all ' + some.length + ' customers.', all ? 'Switch off for all' : 'Switch on for all')) return;
       await rule(some.map((one) => one.id), { [name]: all ? no : yes }, all ? off : on); await fresh();
@@ -183,14 +186,14 @@ export function rooms(app) {
   const lookWhere = (one) => button(one.places ? one.places.split(',')[0].trim() + (one.places.includes(',') || one.more ? ' +' : '') : 'Choose', 'link', () => changeLands(app, one), { 'aria-label': 'Where ' + one.name + ' looks for work', title: one.places || 'No place written down yet' });
   // Goals and rules of everybody, in one window.
   function rules() {
-    const box = el('div', { class: 'rules' }), window = sheet('Goals and rules', el('p', { class: 'small', text: 'Submit is always yours. A CV under 85 never goes on.' }), box), cell = (label, ...kids) => el('span', { 'data-label': label }, kids);
+    const box = el('div', { class: 'rules' }), window = sheet('Goals and rules', el('p', { class: 'small', text: ['Submit is always yours. A CV under 85 never goes on.', ...data.customers.filter((one) => one.floor < data.floor).map((one) => one.name + ': under ' + one.floor + '.')].join(' ') }), box), cell = (label, ...kids) => el('span', { 'data-label': label }, kids);
     window.classList.add('tall-sheet');
     repaint = () => {
       if (!window.open) return;
       place(box, [data.customers.map(({ id, name, jobs, pass, real: on, days, places, more }) => [id, name, jobs, pass, on, days, places, more]), owner()], () => [
         el('div', { class: 'rule heads', 'aria-hidden': 'true' }, ['Customer', 'Goal a day', 'Jobs from', 'Where', DOORS.found[3], DOORS.cv[3], 'Real forms'].map((text) => el('span', { text }))),
         data.customers.length > 1 ? el('div', { class: 'rule everybody' }, el('b', { text: 'All ' + data.customers.length + ' customers' }), el('span'), cell('Jobs from', agePick({ name: 'all customers' }, new Set(data.customers.map((one) => one.days)).size === 1 ? data.customers[0].days : '', (days) => ages(data.customers, days))), el('span'), ['found', 'cv'].map((key) => cell(DOORS[key][3], doorSwitch(key, data.customers))), el('span')) : null,
-        data.customers.map((one) => el('div', { class: 'rule', 'data-customer': one.id }, el('span', { class: 'whose' }, faceOf(one.id), el('b', { text: one.name })), cell('Goal a day', stepper(one.id)), cell('Jobs from', agePick(one, one.days, (days) => ages([one], days))), cell('Where', lookWhere(one)), cell(DOORS.found[3], doorSwitch('found', [one])), cell(DOORS.cv[3], doorSwitch('cv', [one])), cell('Real forms', realSwitch(one)))),
+        data.customers.map((one) => el('div', { class: 'rule', 'data-customer': one.id }, el('span', { class: 'whose' }, faceOf(one.id), el('b', { text: one.name })), cell('Goal a day', stepper(one.id)), cell('Jobs from', agePick(one, one.days, (days) => ages([one], days))), cell('Where', lookWhere(one)), cell(DOORS.found[3], doorSwitch('found', [one])), cell(ownScore(DOORS.cv[3], [one]), doorSwitch('cv', [one])), cell('Real forms', realSwitch(one)))),
       ]);
     };
     repaint();
@@ -353,8 +356,8 @@ export function rooms(app) {
     if (refused?.length) throw new Error(refused[0].why);
     app.wake(); toast(app.soon('Ordered. The computer writes it next.'));
   }));
-  // A form that a person had to stop begins anew. Only where a form begins by itself: an employer's own page, a CV of 85 or more, real forms on.
-  const refill = (card) => { const one = who(card.customer); return one?.real && !restOf(one) && !card.hand && card.score >= data.floor ? button('Fill in again', 'main', () => press(card, { room: 'apply', kind: 'turn' }, async () => { await app.api('PUT', 'app/rooms', { again: card.id }); app.wake(); toast('In line again. Its form opens by itself.'); })) : null; };
+  // A form that a person had to stop begins anew. Only where a form begins by itself: an employer's own page, a CV that scores enough, real forms on.
+  const refill = (card) => { const one = who(card.customer); return one?.real && !restOf(one) && !card.hand && card.score >= one.floor ? button('Fill in again', 'main', () => press(card, { room: 'apply', kind: 'turn' }, async () => { await app.api('PUT', 'app/rooms', { again: card.id }); app.wake(); toast('In line again. Its form opens by itself.'); })) : null; };
   // A person applied on the page of the employer. An owner writes it down at once; anybody else has to have the role in hand first (applydeskTake).
   const sentIt = (card) => button('I sent it', 'link', async () => {
     if (!await sure('Did you send it to ' + card.company + '?', 'It is written down as sent today for ' + nameOf(card.customer) + '.', 'Yes, it is sent')) return;
@@ -374,7 +377,7 @@ export function rooms(app) {
     if (one?.facts === 'none') return row('Waits for the facts', facts(card, 'Add them'));
     if (kind === 'form' || kind === 'login') return row('No program can read its page', paste(card, 'soft'), page(card, 'link'));
     if (kind === 'cv') return row(/did not take/.test(text) ? text : 'No version passed our checks', write(card, 'Write it again')); // run.py, not_taken
-    if (kind === 'fact') return row(reach ? 'The facts reach ' + reach + ' of ' + data.floor : 'The facts are too thin for it', facts(card));
+    if (kind === 'fact') return row(reach ? 'The facts reach ' + reach + ' of ' + lowestSaid(text) : 'The facts are too thin for it', facts(card));
     return text ? row((kind === 'full' ? 'Waits: ' : '') + text) : row('Its CV comes next', write(card, 'Write it now', 'link'));
   }
   // What a card says and what can be pressed on it, by kind (roomOf, server/app-rooms.mjs). One without a word here says everything with its first two lines.
@@ -387,7 +390,7 @@ export function rooms(app) {
       const why = card.asked ? 'A new CV comes next' : rest ? 'Waits: ' + rest : card.waits === 'held' ? 'A teammate has it in hand' : card.waits === 'twice' ? card.note : card.waits === 'format' ? 'Not in format 1: read it and choose' : card.waits === 'facts' ? (one?.facts === 'confirmed' ? 'Older than the facts: read it first' : 'Nobody confirmed the facts yet') : card.waits ? 'Needs your decision' : !auto ? '' : full ? 'The goal is covered' : 'Goes by itself';
       return [aside(card, why), row('', rest ? null : approve(card, auto && !card.waits ? 'soft' : 'main'), reading(card))];
     },
-    low: (card) => [el('span', { class: 'small warn', text: card.wrong || 'Under ' + data.floor + ': it does not go out' }), card.missing && !card.wrong ? el('span', { class: 'small', text: 'Not in the facts: ' + card.missing.slice(0, 3).join(', ') }) : null, card.asked ? row('A new CV comes next', reading(card, 'link')) : card.wrong ? row('', write(card, 'Write again'), facts(card, 'The facts'), reading(card, 'link')) : row('', facts(card), write(card, 'Write again', 'link'), reading(card, 'link'))],
+    low: (card) => [el('span', { class: 'small warn', text: card.wrong || 'Under ' + (who(card.customer)?.floor ?? data.floor) + ': it does not go out' }), card.missing && !card.wrong ? el('span', { class: 'small', text: 'Not in the facts: ' + card.missing.slice(0, 3).join(', ') }) : null, card.asked ? row('A new CV comes next', reading(card, 'link')) : card.wrong ? row('', write(card, 'Write again'), facts(card, 'The facts'), reading(card, 'link')) : row('', facts(card), write(card, 'Write again', 'link'), reading(card, 'link'))],
     read: (card) => [card.asked ? row('A new CV comes next', reading(card, 'link')) : row('Not measured on ATS Hound', write(card, 'Write it again'), reading(card, 'link'))],
     cv: (card) => [card.asked ? row('Asked for: it comes next') : row('Approved, but without a CV', write(card, 'Write it again'))],
     turn: () => { const on = app.data?.computers.filter((one) => one.on) || []; return [row(!on.length && app.here !== 'computer' ? 'Starts when a computer is on' : on.length && on.every((one) => one.works === 'paused') ? 'The computer is paused' : 'Next in line')]; },
@@ -443,7 +446,7 @@ export function rooms(app) {
     if (picture && it.form !== card.live.id) { it.form = card.live.id; it.screen = el('button', { type: 'button', class: 'screen', 'aria-label': 'Open the form of ' + card.company, on: () => app.forms.show(it.card.live, it.card) }, icon('live')); }
     return [el('div', { class: 'whose' }, card.customer ? faceOf(card.customer) : face(name || '?', 'little'), el('span', { class: 'grow', text: card.practice ? 'Practice · ' + name : name }), card.room === 'sent' ? el('span', { class: 'small good' }, icon('check'), timeWords(card.at)) : it.time, mayMove(card) ? grip(card) : null),
       el('div', { class: 'what' }, el('button', { type: 'button', class: 'job-name grow', disabled: card.practice || (Boolean(card.job) && !advert), 'aria-label': card.company + ', ' + card.role + (card.job ? ': open the advert' : ': what happened so far'), on: () => (card.job ? app.open(advert, card.customer) : story(card)) }, el('b', { text: card.company }), el('span', { class: 'small', text: card.role })),
-        number ? score(number, 'little') : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...withSkip(card, (SAYS[card.kind] || (() => []))(card))];
+        number ? score(number, 'little', who(card.customer)?.floor) : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...withSkip(card, (SAYS[card.kind] || (() => []))(card))];
   }
 
   // ---------- What happened with a job so far ----------
@@ -497,7 +500,7 @@ export function rooms(app) {
   const countOf = (key, list) => (data.customer === chosen ? Math.max(list.length, data.rooms[key].count + list.length - data.rooms[key].cards.length) : list.length);
   const slot = (id, make) => { if (!cards.has(id)) cards.set(id, { node: make() }); const it = cards.get(id); it.seen = true; return it; };
   function drawDoor(key, door, some) {
-    if (DOORS[key]) { const [name, yes, , title] = DOORS[key], on = some.filter((one) => one[name] === yes).length; place(door, some.map((one) => [one.id, one.name, one[name]]), () => (some.length ? [el('span', { class: 'grow', text: title + (on && on < some.length ? ': ' + on + ' of ' + some.length : '') }), filterButton(), doorSwitch(key, some)] : [])); }
+    if (DOORS[key]) { const [name, yes, , title] = DOORS[key].map((text) => ownScore(text, some)), on = some.filter((one) => one[name] === yes).length; place(door, some.map((one) => [one.id, one.name, one[name], one.floor]), () => (some.length ? [el('span', { class: 'grow', text: title + (on && on < some.length ? ': ' + on + ' of ' + some.length : '') }), filterButton(), doorSwitch(key, some)] : [])); }
     else if (key === 'apply') { const on = some.filter((one) => one.real).length; place(door, [on, some.length, owner()], () => [el('span', { class: 'grow', text: !on ? 'Real forms are off' : on === some.length ? 'Forms fill themselves in' : 'Real forms: ' + on + ' of ' + some.length }), on < some.length && owner() ? button('Rules', 'link', rules) : null]); }
     else if (key === 'you') place(door, 'alerts', () => [el('span', { class: 'grow', text: 'You get an alert' }), button('Alerts', 'link', () => app.operations('alerts'))]);
     else { const whole = sum(some.filter((one) => !restOf(one)), goalOf), sent = sum(some, (one) => one.sent); place(door, [sent, whole], () => [el('span', { class: 'grow num', text: sent + ' of ' + whole + ' today' }), meter(whole ? sent / whole : 0, '', whole && sent >= whole ? 'good' : '')]); }

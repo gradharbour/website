@@ -21,7 +21,7 @@ const ROOM_PEOPLE = `SELECT s.candidate_id FROM customer_services s WHERE s.serv
   AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = s.candidate_id)`;
 const ROOM_OPEN = `${APP_OPEN} AND m.decision <> 'declined' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id)`;
 const ROOM_CV = 'application_cv_versions v ON v.id = m.review_cv_id AND v.candidate_id = q.candidate_id AND v.match_id = q.match_id'; // its own CV, never one of another role or customer
-const ROOM_GOOD = `COALESCE(${cvAtsKind('v')} = 'ats-hound' AND v.ats_score >= ${AGENT_ATS_FLOOR} AND v.facts_wrong IS NULL, 0)`;
+const ROOM_GOOD = `COALESCE(${cvAtsKind('v')} = 'ats-hound' AND ${atsEnough('v')} AND v.facts_wrong IS NULL, 0)`;
 const ROOM_HAND = `(COALESCE(q.route, '') = 'job-board' OR ${BOARD_LINKS})`; // a person applies there
 const roomForm = (when) => `EXISTS (SELECT 1 FROM window_forms w WHERE w.match_id = q.match_id AND w.practice = 0 AND ${when})`;
 const ROOM_STOPPED = roomForm("w.state IN ('paused', 'stop', 'sent')"); // as in WINDOW_GO (window-link.mjs): such a form does not begin again by itself
@@ -142,8 +142,8 @@ async function appRooms(env, url) {
   const lineOf = new Map(line.map((row) => [row.customer, row.n])), sentOf = new Map(sent.map((row) => [row.customer, row.many]));
   return json({ mark: news.mark, at, day, floor: AGENT_ATS_FLOOR, goals: ROOM_GOALS, customer: only || null, rooms, words: words ? Object.fromEntries([...left].filter(([, one]) => one.kind !== 'asked').concat([...full].map(([id, text]) => [id, { kind: 'full', text }]))) : undefined,
     customers: rows.map((row) => {
-      const own = engineMerge(forAll, engineParse(row.settingsJson)), run = runOf.get(row.id);
-      return { id: row.id, name: row.name, on: row.running === 1, paused: row.pausedUntil && row.pausedUntil > day ? row.pausedUntil : null, goal: roomGoal(row, forAll), sent: sentOf.get(row.id) || 0, line: lineOf.get(row.id) || 0,
+      const mine = engineParse(row.settingsJson), own = engineMerge(forAll, mine), run = runOf.get(row.id);
+      return { id: row.id, name: row.name, floor: atsFloorOf(mine), on: row.running === 1, paused: row.pausedUntil && row.pausedUntil > day ? row.pausedUntil : null, goal: roomGoal(row, forAll), sent: sentOf.get(row.id) || 0, line: lineOf.get(row.id) || 0,
         pass: own['gh.pass'], jobs: own['gh.jobs'], ...engineFilter(own), old: oldOf.get(row.id) || 0, places: landOf.get(row.id)?.places || '', more: landOf.get(row.id)?.more || 0, real: desk.windowFor.includes(row.id), facts: row.facts, now: run ? { step: run.step, done: run.done, total: run.total, note: run.note, role: told.get(row.id) || null, computer: run.computer, since: run.since } : null };
     }) });
 }
@@ -257,10 +257,10 @@ async function roomsAgain(env, user, id) {
   if (row.route === 'job-board') fail(409, 'On this job site a person applies by hand.');
   if (!(await windowFor(db)).includes(row.candidate_id)) fail(409, WINDOW_OFF);
   const at = now(), since = windowBefore(at, WINDOW_ON_MS), live = roomForm("w.state <> 'sent' AND w.seen_at > ?2");
-  const it = await stmt(db, `SELECT ${ROOM_GOOD} AS good, ${ROOM_STOPPED} AS stopped, ${live} AS live, EXISTS (SELECT 1 FROM window_forms w JOIN agent_keys k ON k.name = w.agent WHERE w.match_id = q.match_id AND k.holder = q.taken_by) AS byComputer
+  const it = await stmt(db, `SELECT ${ROOM_GOOD} AS good, ${atsFloor('q.candidate_id')} AS floor, ${ROOM_STOPPED} AS stopped, ${live} AS live, EXISTS (SELECT 1 FROM window_forms w JOIN agent_keys k ON k.name = w.agent WHERE w.match_id = q.match_id AND k.holder = q.taken_by) AS byComputer
     FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN ${ROOM_CV} WHERE q.match_id = ?1`, id, since).first();
   if (it?.live) fail(409, 'Its form is open on a computer now.');
-  if (!it?.good) fail(409, 'Its CV has no score of ' + AGENT_ATS_FLOOR + ' or more on ATS Hound, so no form begins by itself.');
+  if (!it?.good) fail(409, 'Its CV has no score of ' + (it?.floor ?? AGENT_ATS_FLOOR) + ' or more on ATS Hound, so no form begins by itself.');
   if (row.state === 'ready-to-apply' && !it.stopped) fail(409, 'This role stands in line already.');
   // A computer that has no form of it open any more holds nothing. A person does.
   if (holds(row) && !it.byComputer && row.taken_by !== user.email && !exempt(user)) fail(409, row.taken_by + ' is working on this role.');

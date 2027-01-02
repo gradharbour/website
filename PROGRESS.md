@@ -324,3 +324,11 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - **Pages** (#196, #198): the page before stays until the new one is ready, nothing jumps, and every page is compact. Rules 8 and 9 of [docs/LOOK.md](docs/LOOK.md).
 - **The advert in the opened job** (#197): read from the employer when somebody opens the job, and never stored.
 - Open: a founder publishes the library entry `data-use`, and fills in the company's name and address before the first marketing email.
+
+## 2 January 2027: a lower lowest score for one customer
+
+- Order by Akshay in writing: "Lower it to 75", only for the customer profile of Akshay, a founder. The rule of 30 December (nothing under 85, Deepak) stays for everybody else.
+- An owner may now give one customer a lowest ATS score of 75 or 80 on the page of that customer. Not for everybody, not for many, not by copying settings. An admin gets a refusal, and may take it away. [docs/APPLYJET-APP.md](docs/APPLYJET-APP.md#the-lowest-score)
+- It counts at every door: upload, Approve, "goes to the form", the form, and the record of the application. The program on the computer goes by the score that the website names.
+- A new check, `server/check-low-score.mjs`, and a new test in `applyjet/tests/test_gradharbour_run.py`. No migration.
+- Real submissions are as they were: Submit is a person's press, and `GRADHARBOUR_SUBMISSIONS_ENABLED` stays false.

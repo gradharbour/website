@@ -68,6 +68,15 @@ In every room a card can be dragged to another place: with the mouse anywhere on
 - It does not move: what a computer has in its hand right now, which always stands first, and "Sent today".
 - It is kept in `own_order` of `applydesk_queue` and `job_fits` (1, 2, 3 …; empty: no place by hand), by `PUT /api/staff/app/rooms {order}` or `{best}` with the ids of the cards, and written down in the activity. A suggested job takes its place along when it comes on the list.
 
+### The lowest score
+
+Nothing under 85 on ATS Hound goes to an employer. That is a founder's rule, and it counts for everybody.
+
+- Only an **owner** may give **one customer** a lower one: 75 or 80. It stands in that customer's settings in Operations, "Lowest ATS score". An admin may take it away, and nobody can set it for everybody or for many at once. Copying the settings of a customer leaves it behind.
+- It then counts everywhere for this customer: a CV that is uploaded, Approve, the door to the form, the form itself and the record of the application. The card, the switch ("75+ goes to the form") and "Goals and rules" say that number.
+- It changes no word of a CV. What the confirmed facts do not prove stays out, and a lower score only means that more of the advert is missing in the CV.
+- In the code: `ENGINE_ATS_OWN` (`server/engine-settings.mjs`), `atsFloor`, `atsEnough` and `atsFloorOf` (`server/agents.mjs`). `server/check-low-score.mjs` proves it.
+
 ### The two doors
 
 - **Best jobs get a CV** is the setting "Jobs found" of the engine (`gh.jobs`: `add` or `suggest`).
@@ -75,7 +84,7 @@ In every room a card can be dragged to another place: with the mouse anywhere on
 
 With the second door open a CV goes on by itself only when all of this is true:
 
-- ATS Hound measured it, and it has 85 or more. A CV of 84, or one without a score, never goes, whoever asks.
+- ATS Hound measured it, and it has 85 or more. A CV of 84, or one without a score, never goes, whoever asks. One customer may have a lower score ([The lowest score](#the-lowest-score)).
 - The customer is switched on and not paused, the advert was not seen closed, nobody has the role in hand, it needs no person, and it does not look like a role we had before.
 - Its jobs are those of the confirmed facts. A CV that names another employer or other dates goes to nobody, and the card says which (docs/APPLYJET.md, "The facts and the CVs that wait"). One that nobody can compare, because its words are not kept and it is older than the facts, waits for a person.
 - No new version of it is ordered. Else the old one would be gone before the better one is there.
