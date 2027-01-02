@@ -582,7 +582,7 @@ const BROWSER_QUESTIONS_IN = (part) => `(() => {${BROWSER_HELPERS}
     const type = (el.type || 'text').toLowerCase();
     if (['hidden', 'submit', 'button', 'radio', 'checkbox', 'password', 'image', 'reset'].includes(type) || el.disabled || (el.readOnly && !combo(el)) || taken.has(el) || el.getAttribute('aria-hidden') === 'true' || secret(el) || trap(el)) continue;
     if (type === 'file') { const label = labelOf(el); out.push({ id: mark(el), kind: 'file', label, required: needed(el, label), options: [], answered: Boolean(el.files && el.files.length) }); continue; }
-    if (!shown(el) || /search|newsletter|subscribe|coupon|promo/.test(combo(el) ? labelOf(el).toLowerCase() : describe(el))) continue;
+    if (!shown(el) || /search|newsletter|subscribe|coupon|promo/.test(combo(el) ? labelOf(el).toLowerCase() : describe(el)) || signUp(el)) continue;
     const label = labelOf(el);
     if (combo(el)) { out.push({ id: mark(el), kind: 'combobox', typing: !el.readOnly, label, required: needed(el, label), options: [], answered: picked(el) !== '' }); continue; }
     out.push({ id: mark(el), kind: ['date', 'number'].includes(type) ? type : ['month', 'week', 'time', 'datetime-local', 'range', 'color'].includes(type) ? 'odd' : 'text', label, required: needed(el, label), options: [],
