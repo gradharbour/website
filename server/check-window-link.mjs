@@ -79,7 +79,7 @@ put('customer_facts', { candidate_id: 'ada', confirmed_text: '# Ada Demo\n\n## S
 for (const [id, taken, route] of [['a-1', null, 'company-portal'], ['a-2', null, 'company-portal'], ['a-3', 'anna@example.com', 'company-portal'], ['a-4', null, 'job-board'], ['b-1', null, 'company-portal']]) {
   const customer = id[0] === 'a' ? 'ada' : 'ben';
   put('matches', { id, candidate_id: customer, company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: route === 'job-board' ? 'https://www.linkedin.com/jobs/view/1' : 'https://careers.' + id + '.example/' + id, notes: '', created_at: at });
-  put('application_cv_versions', { id: 'v-' + id, candidate_id: customer, match_id: id, filename: 'tailored.pdf', bytes: 10, created_at: at });
+  put('application_cv_versions', { id: 'v-' + id, candidate_id: customer, match_id: id, filename: 'Ada-Example-CV-Company-' + id + '.pdf', bytes: 10, created_at: at });
   run("UPDATE matches SET review_cv_id = ?, decision = 'approved' WHERE id = ?", 'v-' + id, id);
   put('applydesk_queue', { match_id: id, candidate_id: customer, state: 'ready-to-apply', route, assignee_email: 'olga@example.com', taken_by: taken, taken_at: taken && minutes(-1), state_at: at, updated_at: at });
   put('automation_state', { key: 'applydesk-open:' + id, value: 'olga@example.com', updated_at: at });
@@ -205,7 +205,7 @@ for (const state of ['ask', 'you', 'ready', 'sent']) assert.equal((await tell(re
 const paper = await agent('/roles/a-1/open', {});
 assert.equal(queue('a-1').by, 'olga@example.com');
 assert.ok(paper.fields.some((field) => field.key === 'first-name' && field.value === 'Ada') && paper.fields.some((field) => field.key === 'email' && field.value === 'ada@example.com'));
-assert.deepEqual([paper.files.cv.name, paper.facts.facts.includes('Python'), paper.given], ['tailored.pdf', true, { own: [], kept: [] }]);
+assert.deepEqual([paper.files.cv.name, paper.facts.facts.includes('Python'), paper.given], ['Ada-Example-CA1.pdf', true, { own: [], kept: [] }], 'a long name of a file goes to the employer as the short one');
 const cv = await ask('/api/agent/window/roles/a-1/cv', { headers: { authorization: 'Bearer ' + key } });
 assert.deepEqual([cv.status, cv.headers.get('content-type'), await cv.text()], [200, 'application/pdf', '%PDF-made-up']);
 assert.equal((await ask('/api/agent/window/roles/a-1/cv', { headers: { authorization: 'Bearer ' + second } })).status, 409, 'the file goes only to who has the role');

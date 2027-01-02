@@ -28,11 +28,16 @@ def names(d):
     return {"eval": f"jobs/eval_{stem}.md", "cv": f"resumes_md/{stem}_v8.md", "letter": f"resumes_md/{stem}_Letter.md"}
 
 
+# Short names of a company that say something else (Rippling). server/application-service.mjs has the same ones.
+BAD_CODES = {"RIP", "DIE", "ASS", "SEX", "FAT", "BUM", "POO", "PIG", "TIT", "CUM", "DUM", "SUC", "FUC", "SHI", "NAZ", "KKK", "WTF", "HOE", "COC"}
+
+
 def code(d, others):
     """The short code of the Word file. A second role at the same employer gets the first letters of its title behind it."""
     same = lambda x: short(x.get("company")).lower() == short(d.get("company")).lower()
     tag = "".join(w[0] for w in re.findall(r"[A-Za-z0-9]+", d.get("role") or "")).upper()[:6]
-    return profile.company_code(d.get("company")) + (f"-{tag}" if tag and any(map(same, others)) else "")
+    name = profile.company_code(d.get("company"))
+    return (name[:2] if name in BAD_CODES else name) + (f"-{tag}" if tag and any(map(same, others)) else "")
 
 
 def read(path):

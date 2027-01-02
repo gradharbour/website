@@ -99,7 +99,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'always', { choices: [{ value: 'always', label: 'Always' }, { value: 'asked', label: 'When the advert asks' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
-  engineOwn('more', 'resume.file_name', 'File name of the CV', 'choice', '{name}-CV-{company}', { choices: [...engineNames('CV'), { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),
+  engineOwn('more', 'resume.file_name', 'File name of the CV', 'choice', '{name}-{code}', { choices: [{ value: '{name}-{code}', label: 'Name-Short name of the company' }, ...engineNames('CV'), { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),
   engineOwn('more', 'resume.letter_name', 'File name of the letter', 'choice', '{name}-Letter-{code}', { choices: [{ value: '{name}-Letter-{code}', label: 'Name-Letter-Short name of the company' }, ...engineNames('Letter')] }),
   engineOwn('more', 'resume.page', 'Paper', 'choice', 'auto', { template: true, choices: [{ value: 'auto', label: 'A4, and Letter for the US and Canada' }, { value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }] }),
   engineOwn('look', 'resume.font', 'Font', 'choice', null, { choices: ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].map((value) => ({ value, label: value })) }),

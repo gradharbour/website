@@ -104,9 +104,11 @@ assert.deepEqual(experience, ['Junior Analyst | Example Data Co', '• Built SQL
   '• Wrote Python scripts to check data', '• Kept candidate records']);
 assert.equal(lines[lines.indexOf('TECHNICAL SKILLS') + 1], 'SQL, Python, Excel, Customer service');
 assert.equal(lines[lines.indexOf('EDUCATION') + 1], "Bachelor's degree in Business Analytics | Example University | 2019");
-// File name: Firstname-Lastname-CV-Company (item 57).
-assert.equal(doc.filename, 'Łukasz-Nguyễn-CV-Brightwater-Analytics-Ltd.pdf');
-assert.equal(doc.docxFilename, 'Łukasz-Nguyễn-CV-Brightwater-Analytics-Ltd.docx');
+// File name: Firstname-Lastname and the short name of the company (Deepak, 2 Jan 2027: the long one is too big).
+assert.equal(doc.filename, 'Łukasz-Nguyễn-BA.pdf');
+assert.equal(doc.docxFilename, 'Łukasz-Nguyễn-BA.docx');
+for (const [company, short] of [['Prudentia Sciences', 'PS'], ['CarGurus', 'CG'], ['Foundant', 'FOU'], ['Rippling', 'RI'], ['IBM Ireland', 'IBM'], ['NutTV', 'NTV'], ['Électric Ireland (via FMI)', 'EI'], ['Northgate Ltd', 'NOR'], ['王', 'X']])
+  assert.equal(build({ ...job, company }, profile).docxFilename, 'Łukasz-Nguyễn-' + short + '.docx', company);
 // The Word file: A4, one column, bullets from a bullet list whose symbol is "•" in Calibri, not the Symbol font.
 const parts = unzip(doc.docx);
 assert.ok(['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml', 'word/numbering.xml'].every((name) => parts.has(name)));

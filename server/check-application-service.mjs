@@ -277,8 +277,8 @@ const first=engineWork();
 assert(first.some(item=>item.cvId && item.reason.includes('mailbox')));
 // The engine's CV has a Word copy named after the person, which forms get (audit items 57 and 66).
 const firstCv=sql.prepare('SELECT filename,docx_filename AS docx,docx_key AS docxKey FROM application_cv_versions WHERE id=?').get(first.find(item=>item.cvId).cvId);
-assert.match(firstCv.filename,/^Test-Candidate-CV-.+\.pdf$/);
-assert.match(firstCv.docx,/^Test-Candidate-CV-.+\.docx$/);
+assert.match(firstCv.filename,/^Test-Candidate-[A-Z0-9]+\.pdf$/);
+assert.match(firstCv.docx,/^Test-Candidate-[A-Z0-9]+\.docx$/);
 assert.equal(firstCv.docxKey,'candidate-cv-docx/'+first.find(item=>item.cvId).cvId);
 // The one Gmail a customer may connect is the one they apply with.
 sql.exec("INSERT INTO customer_addresses (candidate_id,jobs_email) VALUES ('candidate','jobsearch@example.com')");

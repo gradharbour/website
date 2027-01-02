@@ -91,8 +91,9 @@ Object.assign(pages, {
     <div><div><span id="r6-l">Phone number</span><span>*</span></div><div><div><input id="r5" aria-required="true" placeholder="Search" aria-label="Search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" value="+1 US"></div><div><input id="r6" aria-required="true" placeholder="Phone number" aria-labelledby="r6-l"></div></div></div>
     <div><div><span id="r7-l">Location</span><span>*</span></div><input id="r7" aria-required="true" aria-label="textbox" aria-labelledby="r7-l" aria-autocomplete="list" aria-haspopup="listbox"></div>
     <div><div><p>Are you willing to work from the office 3 days per week?</p></div><div><div id="r8" role="combobox" aria-haspopup="listbox" aria-label="Select" aria-required="true" tabindex="0"><p>Select</p></div></div></div>
+    <div><div><p>Are you authorized to work in any of the following regions without requiring sponsorship: United States, Canada, Ireland, Spain or the UK?</p></div><div><div id="r9" role="combobox" aria-haspopup="listbox" aria-label="Select" aria-required="true" tabindex="0"><p>Select</p></div></div></div>
     <button type="submit">Apply</button></form><script>(() => {
-      const LISTS = { r5: ['+247 AC - Ascension Island', '+376 AD - Andorra', '+1 AG - Antigua & Barbuda', '+353 IE - Ireland', '+44 GB - United Kingdom', '+1 US - United States'], r7: ['Dublin, Ireland', 'Dublin, CA, USA', 'Dublin, OH, USA', 'Cork, Ireland'], r8: ['Yes', 'No. I am based elsewhere'] };
+      const LISTS = { r5: ['+247 AC - Ascension Island', '+376 AD - Andorra', '+1 AG - Antigua & Barbuda', '+353 IE - Ireland', '+44 GB - United Kingdom', '+1 US - United States'], r7: ['Dublin, Ireland', 'Dublin, CA, USA', 'Dublin, OH, USA', 'Cork, Ireland'], r8: ['Yes', 'No. I am based elsewhere'], r9: ['Yes', 'No'] };
       let open = null;
       const shut = () => { if (open) { open.list.remove(); open.el.removeAttribute('aria-controls'); open = null; } };
       const show = (el, rows, all) => { shut(); const list = document.createElement('ul'); list.setAttribute('role', 'listbox'); list.id = el.id + '-list'; list.style.cssText = 'position:fixed;left:0;top:0;background:#fff';
@@ -100,7 +101,7 @@ Object.assign(pages, {
           row.onclick = () => { if (el.matches('input')) el.value = el.id === 'r5' ? text.split(' - ')[0] : text; else el.firstChild.textContent = text; el.dataset.chosen = text; shut(); }; list.append(row); }
         document.body.append(list); el.setAttribute('aria-controls', list.id); open = { el, list }; };
       const at = (el) => { const find = el.value.toLowerCase(), rows = LISTS[el.id].filter((one) => one.toLowerCase().includes(find)); if (rows.length) show(el, rows.slice(0, 3), rows.length); else shut(); };
-      r5.onclick = () => show(r5, LISTS.r5.slice(0, 3), LISTS.r5.length); r5.oninput = () => at(r5); r8.onclick = () => show(r8, LISTS.r8, 2);
+      r5.onclick = () => show(r5, LISTS.r5.slice(0, 3), LISTS.r5.length); r5.oninput = () => at(r5); r8.onclick = () => show(r8, LISTS.r8, 2); r9.onclick = () => show(r9, LISTS.r9, 2);
       r7.oninput = () => setTimeout(() => r7.value ? at(r7) : shut(), 300); r6.oninput = () => { r6.value = r6.value.replace(/\\D/g, ''); };
       document.addEventListener('mousedown', (event) => { const was = open; if (was && !was.list.contains(event.target)) setTimeout(() => { if (open === was) shut(); }, 400); });
       const host = document.createElement('div'); host.id = 'made-up-consent-manager'; host.style.cssText = 'position:fixed;z-index:99'; document.documentElement.append(host);
@@ -260,8 +261,12 @@ try {
     const bank = inside.bank({ authorised: 'yes', sponsorship: 'no', visaType: 'stamp-1g', city: 'Dublin 9', phone: '+353 85 000 0001' });
     const done = await provider.fill(sessionId, { ...PERSON, fields: [...PERSON.fields, { key: 'current-employer', value: 'Example Shop' }], bank });
     assert.deepEqual(await peek(sessionId, "['r5', 'r6', 'r7'].map((id) => document.getElementById(id).value)"), ['+353 IE', '850000001', 'Dublin, Ireland']);
-    assert.deepEqual(done.unanswered.map((ask) => [ask.question, ask.options]), [['Are you willing to work from the office 3 days per week?', ['Yes', 'No. I am based elsewhere']]]);
+    assert.deepEqual(done.unanswered.map((ask) => [ask.question, ask.options]), [['Are you willing to work from the office 3 days per week?', ['Yes', 'No. I am based elsewhere']],
+      ['Are you authorized to work in any of the following regions without requiring sponsorship: United States, Canada, Ireland, Spain or the UK?', ['Yes', 'No']]]);
     assert.deepEqual(done.byHand, []);
+    // What a person says to them goes into the form, and nothing is asked a second time.
+    const answered = await provider.fill(sessionId, { ...PERSON, bank, given: { own: new Map(done.unanswered.map((ask) => [ask.key, 'Yes'])), kept: new Map() } });
+    assert.deepEqual([answered.unanswered, await peek(sessionId, "['r8', 'r9'].map((id) => document.getElementById(id).textContent)")], [[], ['Yes', 'Yes']]);
     // A list without this country: nothing goes on with a number that belongs to somebody in America.
     const other = await seen('/rippling');
     const wrong = await provider.fill(other.sessionId, { ...PERSON, fields: PERSON.fields.map((field) => (field.key === 'phone' ? { ...field, value: '+49 151 0000001' } : field)), bank: null });
