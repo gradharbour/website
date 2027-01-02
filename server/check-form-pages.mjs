@@ -71,6 +71,16 @@ Object.assign(pages, {
   '/board': pages['/lever'],
   '/staff-box': `<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><button type="button" onclick="document.getElementById('form').hidden = false">Apply for this job</button><p>Do you work here? <input name="connect" aria-label="Email address without domain"></p>
     <div id="form" hidden>${bamboo}</div>`,
+  // As Phenom builds it: the advert holds a form for job alerts, the real one waits behind a link, and the CV goes into a box in front of it.
+  '/alerts': `<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><a href="/alerts/apply?job=1" aria-label="Apply now Sales Associate">Apply now</a><p>You help our customers on the phone.</p>
+    <section><h2>Get notified for similar jobs</h2><p>Sign up to receive job alerts</p><form onsubmit="return false"><label for="notified">Email address</label><div><input id="notified" type="email" placeholder="name@email.com" autocomplete="email" aria-required="true"></div><button type="submit">Submit</button></form><a href="#">Manage alerts</a></section>`,
+  '/alerts/apply': `<!doctype html><title>Apply today</title><div><div role="group"><span>Upload options</span><div><div><p><span>*</span>Please upload your resume or CV</p></div></div><div><span>OR</span></div><div><input id="front" type="file" style="display:none"><button type="button">Upload resume</button></div></div>
+    <form novalidate onsubmit="return false"><fieldset><legend>You are applying for</legend>${[['firstName', 'First Name'], ['lastName', 'Last Name'], ['email', 'Email'], ['phoneNumber', 'Phone']].map(([id, words]) => `<div><label for="${id}">${words}<span class="required" aria-hidden="true">*</span></label><input aria-label="${words}" required id="${id}" type="text" aria-required="true"></div>`).join('')}
+    <div><div><label>Cover Letter</label><div><div id="cover_letter"><ul><li><div role="button" tabindex="0"></div></li><li><div>Or</div></li><li><div><label role="presentation"><span>Upload file</span><input id="letter" type="file" style="display:none"></label></div></li></ul></div></div></div></div></fieldset>
+    <button type="submit" aria-label="Submit">Submit</button></form></div>
+    <footer><h2>Join our talent community</h2><form onsubmit="return false"><label for="news">Email address</label><input id="news" type="email"><button>Send</button></form></footer>`,
+  // No sign-up: the address is the first step of the application itself.
+  '/email-first': `<!doctype html><title>Sales Associate</title><h1>Apply as a Sales Associate</h1><p>We email you updates. Stay in touch.</p><form onsubmit="return false"><label for="first">Email address *</label><input id="first" type="email" required><button type="submit">Next</button></form>`,
   '/gone': '<!doctype html><title>Careers</title><h1>We couldn’t find this job</h1><p>It may have been filled. Have a look at our other jobs.</p><input type="search" aria-label="Search jobs">',
   '/robots': '<!doctype html><title>Just a moment</title><h1>jobs.example</h1><p>Performing security verification</p><p>This page is displayed while the website verifies you are not a bot.</p>',
 });
@@ -195,6 +205,20 @@ try {
   await test('one box for the staff is no form: "Apply" is pressed', async () => {
     const { asks } = await seen('/staff-box');
     assert.ok(asks.includes('text* First Name') && asks.includes('file* Resume'), asks.join(' | '));
+  });
+  await test('a box for job alerts is no form: "Apply now" is followed, the CV goes into the box in front of the form, and nothing into the sign-up boxes', async () => {
+    const { sessionId, asks } = await seen('/alerts');
+    assert.ok(asks.includes('text* First Name') && asks.some((ask) => /^file.*resume or CV/i.test(ask)) && !asks.some((ask) => /Email address/.test(ask)), asks.join(' | '));
+    const done = await provider.fill(sessionId, PERSON);
+    assert.deepEqual([done.cv, done.unanswered, done.byHand], [true, [], []]);
+    assert.deepEqual(await peek(sessionId, "[...['firstName', 'lastName', 'email', 'phoneNumber', 'news'].map((id) => document.getElementById(id).value), ...['front', 'letter'].map((id) => document.getElementById(id).files[0]?.name || '')]"),
+      ['Eva', 'Example', 'eva@example.com', '+353 85 000 0001', '', 'Eva-Example.docx', '']);
+    assert.equal((await provider.look(sessionId)).atReview, true);
+  });
+  await test('an address that an application asks for first is no sign-up', async () => {
+    const { sessionId } = await seen('/email-first');
+    await provider.fill(sessionId, PERSON);
+    assert.equal(await peek(sessionId, "document.getElementById('first').value"), 'eva@example.com');
   });
   await test('a job that is gone is named so, an advert with its form is not', async () => {
     assert.equal((await provider.look((await seen('/gone')).sessionId)).gone, true);
