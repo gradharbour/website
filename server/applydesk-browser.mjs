@@ -988,7 +988,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
               const done = await browserPick(cdp, sid, q, search, (options) => read(options).answers[0]?.option ?? null);
               if (done.option) { chosen++; const { field, key } = read([done.option]).answers[0] || { field: formClean(q.label), key: null }; put.set(field + '|', { field, kind: 'select', key, value: done.option, step }); continue; }
               // Nothing of ours fits: a required one is asked, with what the list offers and what it did not know.
-              const left = applydeskFormPlan([{ ...q, options: done.options }], {}, { company: given.company });
+              const left = applydeskFormPlan([{ ...q, options: done.options }], bank || {}, { company: given.company, nothingFits: true });
               closed.set(q.label, { ...left, asks: left.asks.map((ask) => (done.missed ? { ...ask, missed: done.missed } : ask)) });
               asks = asks.concat(closed.get(q.label).asks);
               byHand = byHand.concat(closed.get(q.label).byHand);

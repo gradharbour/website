@@ -385,10 +385,26 @@ function serviceCvText(cv) {
     ...section.items.map((item) => (item.kind === 'bullet' ? '• ' : '') + item.text)])].filter(Boolean).join('\n');
 }
 
-// "Firstname-Lastname-CV-Company.docx": letters (accents kept) and digits, joined by hyphens.
+const serviceFilePart = (value, max) => [...String(value || '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')].slice(0, max).join('').replace(/-+$/, '');
+// The short name of an employer, by the rule of applyjet/tools/profile.py (company_code): "Prudentia Sciences" is PS, "CarGurus" CG, "Foundant" FOU, "IBM Ireland" IBM.
+// Three letters that say something else ("Rippling") become two.
+const SERVICE_BAD_CODES = new Set(['RIP', 'DIE', 'ASS', 'SEX', 'FAT', 'BUM', 'POO', 'PIG', 'TIT', 'CUM', 'DUM', 'SUC', 'FUC', 'SHI', 'NAZ', 'KKK', 'WTF', 'HOE', 'COC']);
+function serviceCompanyCode(company) {
+  const said = String(company || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/\(.*?\)/g, ' ').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const named = said.filter((word) => !['ltd', 'limited', 'inc', 'plc', 'llc', 'gmbh', 'group'].includes(word.toLowerCase())), words = named.length ? named : said;
+  if (!words.length) return 'X';
+  const chunks = words.length > 1 ? words : words[0].match(/[A-Z]{2,}(?![a-z])|[A-Z]?[a-z0-9]+|[A-Z]/g) || [words[0]], brand = /^[A-Z][A-Z0-9]{1,5}$/.test(chunks[0]);
+  const code = chunks.length < 2 ? words[0].slice(0, 3) : brand ? chunks[0] : chunks.map((chunk) => (words.length < 2 && chunk.length > 1 && chunk === chunk.toUpperCase() ? chunk : chunk[0])).join('');
+  return SERVICE_BAD_CODES.has(code.toUpperCase()) ? code.slice(0, 2).toUpperCase() : code.toUpperCase();
+}
+// "Firstname-Lastname-PS.docx": letters (accents kept) and digits, joined by hyphens, and the short name of the employer.
 function serviceCvFilename(name, company, extension) {
-  const part = (value, max) => [...String(value || '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')].slice(0, max).join('').replace(/-+$/, '');
-  return [part(name, 80) || 'Candidate', 'CV', part(company, 60)].filter(Boolean).join('-') + '.' + extension;
+  return (serviceFilePart(name, 80) || 'Candidate') + '-' + serviceCompanyCode(company) + '.' + extension;
+}
+// A file from before that, "Firstname-Lastname-CV-Prudentia-Sciences.docx", goes to the employer under the short name as well. Every other name stays as it is.
+function serviceShortFilename(filename, company) {
+  const [, name, rest] = /^(.+?)-CV-(.+)$/.exec(filename || '') || [], long = serviceFilePart(String(company || '').replace(/\(.*?\)/g, ' '), 60);
+  return name && long && rest.startsWith(long) && /^(?:-[A-Z0-9]{1,6})?\.\w+$/.test(rest.slice(long.length)) ? name + '-' + serviceCompanyCode(company) + rest.slice(long.length) : filename;
 }
 
 // Three looks for the website CV (job engine v2, P3), so our customers' CVs do not all look alike: font, where the name

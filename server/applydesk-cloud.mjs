@@ -118,7 +118,7 @@ async function applydeskCloudPause(env, db, row, from, reason, at, note = null, 
 // The ordinary fields from the details checklist (the same ones as the apply pack) and the tailored CV. Never a password or a code.
 async function applydeskCloudInput(db, row) {
   const [match, version, permission, checklist] = await Promise.all([
-    stmt(db, 'SELECT review_cv_id AS cvId, location FROM matches WHERE id = ?', row.match_id).first(),
+    stmt(db, 'SELECT review_cv_id AS cvId, location, company FROM matches WHERE id = ?', row.match_id).first(),
     stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
       v.docx_bytes AS docxBytes, v.cover_letter_text AS coverLetter, p.letter_docx_name AS letterDocx, p.letter_docx_bytes AS letterDocxBytes, p.letter_docx_sha256 AS letterDocxSha256,
       p.letter_pdf_name AS letterPdf, p.letter_pdf_bytes AS letterPdfBytes, p.letter_pdf_sha256 AS letterPdfSha256
@@ -142,8 +142,8 @@ async function applydeskCloudInput(db, row) {
   // Founder rule (15 Dec 2026): forms get the tailored Word CV when it has one the browser can carry, else the PDF as before.
   const word = version?.docxKey && version.docxBytes <= BROWSER_CV_MAX;
   const cv = !match?.cvId || !version ? null : word
-    ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
-    : { id: version.id, filename: version.filename, sha256: version.sha256 };
+    ? { id: version.id, filename: serviceShortFilename(version.docxFilename, match.company), sha256: version.docxSha256, contentType: DOCX_TYPE }
+    : { id: version.id, filename: serviceShortFilename(version.filename, match.company), sha256: version.sha256 };
   // The letter as a file, for a form that asks for one: Word like the CV, else the PDF.
   const letterFile = (kind, name, bytes, sha256) => (name && bytes <= BROWSER_CV_MAX ? { id: version.id, fileKey: letterKey(version.id, kind), filename: name, sha256, contentType: LETTER_TYPES[kind] } : null);
   const letter = version && (letterFile('docx', version.letterDocx, version.letterDocxBytes, version.letterDocxSha256) || letterFile('pdf', version.letterPdf, version.letterPdfBytes, version.letterPdfSha256));

@@ -98,6 +98,8 @@ class Pages(unittest.TestCase):
 
     def test_judged(self):
         """what the agent wrote about a role is read, and a missing part is named"""
+        for company, short in {"Prudentia Sciences": "PS", "CarGurus": "CG", "Foundant": "FOU", "Rippling": "RI", "IBM Ireland": "IBM"}.items():
+            self.assertEqual(one_role.code({"company": company, "role": "Analyst"}, []), short)  # as server/check-cv-builder.mjs
         got, wrong = one_role.judged(JUDGED)
         self.assertEqual((got["score"], got["verdict"], got["letter"], wrong), (4.4, "build", True, []))
         self.assertEqual(got["words"].split(",")[:2], ["email marketing", "seo"])

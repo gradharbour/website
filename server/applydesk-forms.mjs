@@ -113,6 +113,8 @@ function formAway(bank, words) {
 // unsure: the job does not say where it is, and the customer said different things for their countries. Nobody can know which one counts, so a person says it for this form alone.
 function formHere(bank, words) {
   const away = formAway(bank, words);
+  // "Any of these: the United States, Canada, Ireland": one answer for all of them belongs to this form, not to one of the countries.
+  if (away && formCountries(words).length > 1) return { away, mark: '', unsure: true };
   if (away) return { away, mark: ':' + away, ...(bank.lands?.[formCodeOf(away)] || {}) };
   const { land, lands } = bank;
   if (!lands || land || Object.keys(lands).length < 2 || formCountries(words).length) return { away, mark: '', ...(lands?.[bank.main] || bank) };
@@ -399,12 +401,13 @@ const formSays = (want) => Boolean(want && ['yesNo', 'text', 'date', 'amount', '
 // what a form insists on and only a person can do, on the page itself (a number of somebody's papers, another file). For each question
 // first what a person said for this form, then the customer's saved details, then what a person said for all forms. A required question that
 // none of them answers is asked, never guessed. A box that gives consent is only ticked when a person said so for this very form.
-function applydeskFormPlan(questions, bank = {}, { own = new Map(), kept = new Map(), company = '' } = {}) {
+// nothingFits: the answers were tried and the list of the page knows none of them. It is asked then, under the same name as always (bank decides it), so that what a person says is found again.
+function applydeskFormPlan(questions, bank = {}, { own = new Map(), kept = new Map(), company = '', nothingFits = false } = {}) {
   const answers = [], asks = new Map(), byHand = new Set();
   for (const q of Array.isArray(questions) ? questions : []) {
     if (!q || q.answered) continue;
     const read = formReading(q, bank, company), said = !read.byHand && own.has(read.key) ? formPutPerson(q, own.get(read.key)) : null;
-    const put = said ?? (formSays(read.want) ? formPut(q, read.want) : null) ?? (!read.own && kept.has(read.key) ? formPutPerson(q, kept.get(read.key)) : null);
+    const put = nothingFits ? null : said ?? (formSays(read.want) ? formPut(q, read.want) : null) ?? (!read.own && kept.has(read.key) ? formPutPerson(q, kept.get(read.key)) : null);
     const base = { id: q.id, kind: q.kind, field: read.label.slice(0, 200), key: read.key };
     if (put?.leave) continue;
     if (put?.options) answers.push(...put.options.map((option) => ({ ...base, option })));

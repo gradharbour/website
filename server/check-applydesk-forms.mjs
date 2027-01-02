@@ -103,6 +103,15 @@ for (const [question, details, want, why] of [
   ['Country', { city: 'Dublin', phone: '+1 614 555 0100', visaType: 'citizen' }, null, 'there is a Dublin in Ohio too'], ['Country', { city: 'Dublin, Ohio', phone: '085 000 0001', visaType: 'citizen' }, null, 'and this one says so'],
   ['Country', { city: 'Leeds', phone: '+44 7700 900000', visaType: 'stamp-1g' }, null, 'the two do not agree'], ['Country', { phone: '+353 85 000 0001', visaType: 'stamp-1g', locations: 'Dublin, Ireland' }, null, 'where somebody wants to work is not where they live'],
 ]) assert.equal(pick(q('select', question, question === 'Country' ? ['Germany', 'Ireland', 'United Kingdom'] : ['Yes', 'No']), bank(details)), want, question + ': ' + why);
+// One question about several countries: what a person says counts for this form alone, and is found under the name it was asked by, also when a list of the page knew none of our answers.
+{
+  const several = { id: 'several', required: true, ...q('combobox', 'Are you authorized to work in any of these regions without requiring sponsorship: United States, Canada, Ireland or the UK?', ['Yes', 'No']) };
+  for (const details of [{}, { authorised: 'yes', sponsorship: 'yes', visaType: 'stamp-1g', city: 'Dublin' }, { authorised: 'yes', sponsorship: 'no', visaType: 'citizen' }]) {
+    const [ask] = plan([several], bank(details), { nothingFits: true }).asks;
+    assert.equal(ask.keep, false, 'an answer about five countries is not kept as one about the United Kingdom');
+    assert.equal(plan([several], bank(details), { own: new Map([[ask.key, 'Yes']]) }).answers[0]?.option, 'Yes', 'and it goes into the form');
+  }
+}
 // Details as people type them: the towns without the country, the number without its code.
 const D = bank({ authorised: 'yes', sponsorship: 'no', visaType: 'citizen', phone: '085 000 0001', city: 'Dublin', locations: 'Dublin, Cork' }), CODES = ['Germany +49', 'Ireland +353', 'United Kingdom +44'];
 const TOWNS = ['Dublin, California, United States', 'Dublin, County Dublin, Ireland', 'Dublin, Georgia, United States'];
