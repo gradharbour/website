@@ -1,11 +1,14 @@
 // A live look at a form on a computer of the team, with the hand of the person who looks: a tap here is a click there. For the steps only a person does, a
 // human check above all. The picture comes straight from that computer to this browser, encrypted; the server only brings the two together
-// (server/window-link.mjs, and look.js of the ApplyJet window). Nothing of it is kept.
+// (server/window-link.mjs, and look.js of the ApplyJet window). Where a network lets no direct line in, as mobile data often does, it goes over our server, which cannot
+// read it (staff-live-line.js). Nothing of it is kept.
 import { api } from '/portal-shared.js';
 import { act, chip, el } from '/staff-customer-kit.js';
+import { LiveLine, lineKeys, lineOf } from '/staff-live-line.js';
 import { FORM_STATE } from '/staff-apply-queue-rules.js';
 
-const BASE = '/api/staff/window', NOT_FOUND = 'This device and the computer do not find each other. That happens on mobile data. Use the same Wi-Fi as the computer, or do it there.', NO_RELAY = ' An owner can set mobile data up once, in Your alerts.';
+const BASE = '/api/staff/window', NO_LINE = 'No line to the computer just now. Try again in a moment.', OLD = 'ApplyJet on that computer is an older one. Close it there and open it again: it brings itself up to date.';
+const DIRECT = 2500, QUIET = 14000, TRIES = 5; // ms for the direct line, ms without a word until a line counts as broken, and how often it connects again by itself
 const PASSWORD = 'Passwords are typed at the computer, never here.';
 // What to do about it from here. The window on the computer has its own words for whoever sits there.
 const HERE = { captcha: 'Do it here in the picture. The form goes on by itself.', code: 'Tap the box, type the code below and press Type it. The form goes on by itself.', account: PASSWORD, 'sign-in': PASSWORD,
@@ -29,7 +32,7 @@ export async function liveLook(form, closed = () => {}) {
     el('form', { class: 'll-foot', onsubmit: (event) => { event.preventDefault(); if (words.value) { send({ t: 'text', text: words.value }); words.value = ''; } } }, el('label', { for: 'll-words', text: 'Text for the box you tapped' }), words, el('button', { type: 'submit', class: 'button secondary compact', text: 'Type it' }),
       act('Enter', () => send({ t: 'key', key: 'Enter' })), act('Delete', () => send({ t: 'key', key: 'Backspace' }), { 'aria-label': 'Delete the last letter' }),
       act('−', () => zoom(1 / 1.35), { 'aria-label': 'Smaller' }), act('+', () => zoom(1.35), { 'aria-label': 'Larger' }), go));
-  let peer = null, channel = null, size = null, scale = 0, ended = false;
+  let peer = null, channel = null, second = null, size = null, scale = 0, ended = false, heard = 0, broke = 0;
   const send = (message) => { if (channel?.readyState === 'open') channel.send(JSON.stringify(message)); };
   const say = (text) => { over.textContent = text; over.hidden = !text; };
   const paint = (now) => { state.replaceChildren(chip(...FORM_STATE[now])); go.hidden = !['paused', 'stop', 'you'].includes(now); };
@@ -53,7 +56,7 @@ export async function liveLook(form, closed = () => {}) {
     canvas.getContext('2d').drawImage(picture, 0, 0); picture.close();
     size = { w: head.w, h: head.h }; where.textContent = head.host;
     if (fresh) lay(fit());
-    say(''); send({ t: 'got' });
+    broke = 0; say(''); send({ t: 'got' });
   }
 
   // ---------- The hand ----------
@@ -103,38 +106,64 @@ export async function liveLook(form, closed = () => {}) {
     else if (message.t === 'secret') { help.textContent = PASSWORD; help.hidden = false; }
     else if (message.t === 'hidden') say('This page is LinkedIn, Indeed or Glassdoor. Work on it at the computer itself.');
     else if (message.t === 'over') stop(message.text);
+    else if (message.t === 'beat') heard = Date.now();
   }
   // It is over, and says why. Another try begins from the start.
   const stop = (text) => { say(text); ended = true; again.hidden = false; };
-  async function connect() {
-    const { line } = await api(BASE + '/line');
-    const mine = peer = new RTCPeerConnection({ iceServers: line }); channel = peer.createDataChannel('look'); channel.binaryType = 'arraybuffer';
+  const hangUp = () => { const [one, two] = [peer, second]; peer = channel = second = null; one?.close(); two?.close(); };
+  // A phone goes from Wi-Fi to mobile data, or sleeps for a while: the line breaks, and the look connects again by itself.
+  const lost = (one) => { if (ended || one !== channel) return; hangUp(); if (!heard) stop('The live look has ended.'); else { broke += 1; begin(); } };
+  const pulse = setInterval(() => { if (heard && channel && Date.now() - heard > QUIET) lost(channel); }, 1000);
+  function listen(one) {
     let head = null, parts = [], got = 0;
-    channel.addEventListener('message', ({ data }) => {
+    one.addEventListener('message', ({ data }) => {
+      if (one !== channel) return;
+      if (heard) heard = Date.now();
       if (typeof data === 'string') { const message = JSON.parse(data); if (message.t === 'frame') { head = message; parts = []; got = 0; } else hear(message); return; }
       parts.push(data); got += data.byteLength;
       if (head && got >= head.size) draw(parts, head).catch(() => send({ t: 'got' }));
     });
-    channel.addEventListener('close', () => { if (!ended && peer === mine) stop('The live look has ended.'); });
-    await peer.setLocalDescription(await peer.createOffer());
-    await gathered(peer);
-    const { id } = await api(BASE + '/forms/' + form.id + '/look', { method: 'POST', data: { offer: peer.localDescription.sdp } });
-    for (const end = Date.now() + 40000; !ended; await wait(700)) {
+    one.addEventListener('close', () => lost(one));
+  }
+  // Two ways at once: straight to the computer, and over our server. The direct one is taken when it stands in time. After a break nobody waits for it.
+  async function connect() {
+    heard = 0;
+    const [{ line }, keys] = await Promise.all([api(BASE + '/line'), lineKeys()]);
+    const mine = peer = new RTCPeerConnection({ iceServers: line }), direct = mine.createDataChannel('look'); direct.binaryType = 'arraybuffer';
+    const stands = new Promise((resolve) => { direct.addEventListener('open', () => resolve(true)); mine.addEventListener('connectionstatechange', () => { if (mine.connectionState === 'failed') resolve(false); }); });
+    await mine.setLocalDescription(await mine.createOffer());
+    await gathered(mine, broke ? 300 : undefined);
+    const { id } = await api(BASE + '/forms/' + form.id + '/look', { method: 'POST', data: { offer: mine.localDescription.sdp + keys.word } });
+    const other = second = new LiveLine(location.origin.replace(/^http/, 'ws') + BASE + '/looks/line', id, keys, 'phone');
+    let said = null;
+    for (const end = Date.now() + 40000; !said; await wait(said ? 0 : 700)) {
+      if (ended) return;
       const { answer, no } = await api(BASE + '/looks/' + id);
       if (no) throw new Error(no);
-      if (answer) { say('Opens the picture…'); await peer.setRemoteDescription({ type: 'answer', sdp: answer }); break; }
-      if (Date.now() > end) throw new Error('The computer does not answer. Is the ApplyJet window still open there?');
+      if (answer) said = lineOf(answer); else if (Date.now() > end) throw new Error('The computer does not answer. Is the ApplyJet window still open there?');
     }
-    for (const end = Date.now() + 20000; !ended && !size; await wait(300)) if (peer.connectionState === 'failed' || Date.now() > end) throw new Error(NOT_FOUND + (/"turns?:/.test(JSON.stringify(line)) ? '' : NO_RELAY));
+    say('Opens the picture…');
+    await mine.setRemoteDescription({ type: 'answer', sdp: said.sdp });
+    const both = Boolean(said.theirs) && await other.ready, straight = await Promise.race([stands, wait(both ? (broke ? 0 : DIRECT) : 20000).then(() => false)]);
+    if (ended) return;
+    if (!straight && !both) throw new Error(said.theirs ? NO_LINE : OLD);
+    if (straight) { channel = direct; second = null; other.close(); } else { await other.meet(said.theirs); channel = other; peer = null; mine.close(); }
+    listen(channel); send({ t: 'here' });
+    for (const end = Date.now() + 20000, one = channel; !ended && one === channel && !size; await wait(300)) if (Date.now() > end) throw new Error(NO_LINE);
   }
   async function begin() {
-    peer?.close();
+    hangUp();
     [size, ended, again.hidden] = [null, false, true];
-    say('Looks for the computer…'); stage.focus({ preventScroll: true });
-    try { await connect(); } catch (error) { if (!ended) { stop(error.message); peer?.close(); } }
+    say(broke ? 'The line broke. It connects again…' : 'Looks for the computer…'); stage.focus({ preventScroll: true });
+    try { await connect(); } catch (error) {
+      if (ended) return;
+      hangUp();
+      if (!broke || broke >= TRIES) { broke = 0; stop(error.message); return; }
+      broke += 1; await wait(1000 * broke); if (!ended) await begin();
+    }
   }
   document.body.append(page);
-  page.addEventListener('close', () => { ended = true; clearInterval(rolls); send({ t: 'end' }); removeEventListener('resize', turned); setTimeout(() => peer?.close(), 300); page.remove(); closed(); });
+  page.addEventListener('close', () => { ended = true; clearInterval(rolls); send({ t: 'end' }); clearInterval(pulse); removeEventListener('resize', turned); setTimeout(hangUp, 300); page.remove(); closed(); });
   addEventListener('resize', turned);
   page.showModal();
   await begin();

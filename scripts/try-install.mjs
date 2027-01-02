@@ -222,6 +222,8 @@ async function itStaysThere() {
   for (const [name, start] of Object.entries(ways)) {
     assert.match(await said('stop'), /Stopped\./);
     await rm(join(home, 'stopped'));
+    // launchd starts nothing while the old work is still ending: it takes the order, and nothing comes of it.
+    if (MAC && CLEAN) await until('the old work has ended', async () => !(await run('/bin/ps', ['-axo', 'command='])).text.includes('start.pyw run'), 30000);
     const { code, text } = await start();
     assert.equal(code, 0, name + ': ' + text);
     let is = '';

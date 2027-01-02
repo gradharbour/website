@@ -1,6 +1,6 @@
 // "Your alerts": how somebody of the team hears that a form of an employer waits for a person, and of what. On this device (server/push.mjs; on an iPhone or iPad Operations
 // has to stand on the Home Screen first, Apple allows it only there), on Telegram and by email (server/telegram.mjs), and for the owner on WhatsApp. Each opens the form
-// live, after the log-in. For the live view on mobile data an owner puts in the key of Cloudflare's relay here too (server/window-link.mjs).
+// live, after the log-in.
 // Every button says in words what it did, in the line or box where it stands (data-way). A way that is not set up yet has a button to where that is done.
 import { api, goTo } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
@@ -8,7 +8,7 @@ import { act, el, fold, line, note } from '/staff-customer-kit.js';
 import { shortWhen } from '/staff-desk.js';
 import { allowScript } from '/trusted.js';
 
-const PATH = '/api/staff/push', RELAY = '/api/staff/window/relay', WORKER = '/staff-worker.js';
+const PATH = '/api/staff/push', WORKER = '/staff-worker.js';
 const ABOUT = [['you', 'Human checks'], ['ask', 'Questions'], ['ready', 'Ready to submit']]; // the states of a form (server/telegram.mjs, ALERT_ABOUT)
 const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const onHomeScreen = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -117,24 +117,6 @@ export function openAlerts() {
       away('Take the bot away', 'Take the bot away? Nobody gets alerts on Telegram any more.', PATH + '/telegram/bot', 'The bot is taken away.'))])
       : part('bot', 'Set up Telegram', 'once, for everybody', [steps('In Telegram, open @BotFather and send /newbot.', 'Give it a name, such as GradHarbour alerts.', 'Copy the token that BotFather sends and put it in here.'), form]);
   }
-  // Mobile data: a phone network often lets no direct line in. Does this device get one through the relay?
-  async function tryRelay() {
-    const { line: iceServers } = await api('/api/staff/window/line'), peer = new RTCPeerConnection({ iceServers, iceTransportPolicy: 'relay' });
-    try {
-      peer.createDataChannel('test');
-      const found = new Promise((resolve) => { peer.addEventListener('icecandidate', ({ candidate }) => { if (!candidate || candidate.type === 'relay') resolve(Boolean(candidate)); }); setTimeout(resolve, 8000, false); });
-      await peer.setLocalDescription(await peer.createOffer());
-      if (!await found) throw new Error('This device does not reach the relay. Try it on another network, or put the key in again.');
-      return 'This device reaches the relay: the live view works on mobile data too.';
-    } finally { peer.close(); }
-  }
-  function relayBox(relay) {
-    const test = el('div', { class: 'cd-actions' }, act('Test it on this device', press(tryRelay)), relay === 'here' ? away('Take the key away', 'Take the key away? The live view may not work on mobile data any more.', RELAY, 'The key is taken away.') : null);
-    if (relay) return part('relay', 'Live view on mobile data', 'set up', [note(relay === 'here' ? 'Over Cloudflare’s relay, for everybody.' : 'Over Cloudflare’s relay. Its key stands in the settings of the site.'), test]);
-    return part('relay', 'Live view on mobile data', 'not set up', [note('In the same Wi-Fi a phone finds the computer by itself. Mobile data often needs Cloudflare’s relay: the first 1,000 GB a month are free.'),
-      steps('Open dash.cloudflare.com, then Realtime, then TURN Server.', 'Create a TURN key with a name such as GradHarbour live view.', 'Copy its ID and its token in here. Cloudflare shows the token only once.'),
-      oneTime([['ph-relay-id', 'ID of the TURN key'], ['ph-relay', 'Its token', 'password']], async (id, token) => { await api(RELAY, { method: 'PUT', data: { id, token } }); return 'The relay is set up. The live view now works on mobile data too.'; })]);
-  }
   // From a form to the alert and back to Submit, with a made-up employer. The form stands on a computer of this person: with none, or one that is off, that comes first.
   function tryBox(computer) {
     const place = (text) => el('div', { class: 'cd-actions' }, go(text, '#computers'));
@@ -150,7 +132,7 @@ export function openAlerts() {
       try { await api(PATH + '/about', { method: 'PUT', data: { about: state, on: box.checked } }); tell(box.closest('fieldset').querySelector(':checked') ? 'Saved.' : 'Saved. No alert comes now.'); } catch (error) { box.checked = !box.checked; tell(error.message, true); }
     } }), el('span', { text: words })))));
   async function draw() {
-    const [{ key, devices, mail, about, telegram, owner, whatsapp, relay, computer }, here] = await Promise.all([api(PATH), mine().catch(() => null)]);
+    const [{ key, devices, mail, about, telegram, owner, whatsapp, computer }, here] = await Promise.all([api(PATH), mine().catch(() => null)]);
     const on = here && devices.find((one) => one.endpoint === here.endpoint), others = devices.filter((one) => one !== on);
     if (telegram.name) link = null;
     let device, home = null;
@@ -170,7 +152,7 @@ export function openAlerts() {
         way('mail', line('Email', mail ? 'On, at most every ten minutes' : 'Off', mail ? act('Send a test', test('mail', 'The email was not accepted. Try again in a few minutes.')) : null,
           act(mail ? 'Turn off' : 'Turn on', press(() => api(PATH + '/mail', { method: 'PUT', data: { on: !mail } }), mail ? 'Emails are off.' : 'Emails are on.'), { 'aria-label': (mail ? 'Turn off' : 'Turn on') + ' emails' }))),
         owner ? way('whatsapp', whatsappLine(whatsapp)) : null),
-      tryBox(computer), ...(owner ? [botBox(telegram), whatsapp && !whatsapp.to ? numberBox() : '', relayBox(relay)] : []),
+      tryBox(computer), ...(owner ? [botBox(telegram), whatsapp && !whatsapp.to ? numberBox() : ''] : []),
       ...(others.length ? [part('others', 'Your other devices', String(others.length), [el('ul', { class: 'cd-cv-list' }, others.map((one) => line(one.label, 'Since ' + shortWhen(one.addedAt), act('Remove', press(() => api(PATH + '/' + one.id, { method: 'DELETE' }), 'Removed.'), { 'aria-label': 'Remove ' + one.label }))))])] : []));
   }
   openSheet({ title: 'Your alerts', body: box });

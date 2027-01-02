@@ -289,19 +289,19 @@ With a made-up employer, in about three minutes. It needs a computer of the team
 way, by your own hand, and so is Submit. The software never does one: in front of a form it stops and waits for you, and one at the end of a form it leaves to you, with Submit. Some checks refuse a browser that a program
 steers, even when a person taps. Then the only way is by hand: **Stop**, close the form, and open the page of the role in a browser of your own.
 
-- The picture goes straight from that computer to your device, encrypted. Our server only brings the two together, and nothing is kept.
+- It works from any network, with nothing to set up. The picture goes straight from that computer to your device. Where a network lets no such line in, as mobile data often does, it goes over our server
+  after two and a half seconds. Both ways are encrypted between the two browsers: our server cannot read the picture or what you type, and nothing is kept.
+- When the line breaks, as between Wi-Fi and mobile data or after your phone slept, the look connects again by itself.
 - The window on the computer says who looks, at the top, whichever customer is open. **End it** ends it at once. After ten quiet minutes it ends by itself.
 - A person types a password at the computer, never on the phone. LinkedIn, Indeed and Glassdoor are never shown.
 - While the program fills in, nobody can type. **Go on** and the state are on the phone too.
 - Each look stands in the activity log.
 
-In some mobile networks the two cannot find each other. The view says so and has **Try again**. Then use the same Wi-Fi, or set up Cloudflare's relay, once for everybody (an owner, two minutes; the first 1,000 GB a month are free):
+How the second way works: both browsers open a WebSocket, the phone with its log-in, the window with the number of the look, which only these two know. One small Durable Object for each look
+(`LiveLine`, `server/live-line.mjs`) passes on what one sends to the other. The keys travel with the offer and the answer of the look (ECDH, then AES-GCM; `dist/staff-live-line.js`, on both sides). An ApplyJet
+from before 2 January 2027 knows the direct line only; the view then says what to do. Both ways, a broken line and a server that can read nothing: `server/check-window-live.mjs`.
 
-1. In Cloudflare: **Realtime > TURN Server**. Create a TURN key. Its token is shown only once.
-2. In Operations: the bell > **Your alerts** > **Live view on mobile data**. Put the ID and the token in and press **Save**: the key is tried at once and kept encrypted.
-3. **Test it on this device**, on a phone with its Wi-Fi switched off.
-
-The relay passes the picture on encrypted and cannot read it. A key in the site's settings (`GRADHARBOUR_TURN_KEY_ID` and `GRADHARBOUR_TURN_TOKEN`, [HOSTING.md](HOSTING.md)) comes before it.
+A TURN key of Cloudflare in the site's settings (`GRADHARBOUR_TURN_KEY_ID`, `GRADHARBOUR_TURN_TOKEN`, [HOSTING.md](HOSTING.md)) lets more of the direct lines stand. Nobody needs it.
 
 **The whole computer** on a phone is a ready-made tool's work, such as Chrome Remote Desktop: install it on that computer, with a PIN of its own. It also reaches Chrome's own windows and a computer
 where the ApplyJet window is closed. We build nothing for it.

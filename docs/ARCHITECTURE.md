@@ -344,6 +344,7 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | `MAIL` | `send_email`, optional | Cloudflare outbound mail |
 | `BROWSER` | Browser Run | Cloud apply browser |
 | `STUDIO` | Durable Object `ScrapeStudio` (one object, with its own storage) | Reads employers' job lists for Scrape Studio, in steps ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)) |
+| `LINE` | Durable Object `LiveLine` (one object for each look, without storage) | Passes the live view of a form on where a network lets no direct line in; it cannot read it (`live-line.mjs`) |
 | `APPLYDESK_BROWSER` | Provider object, optional | Another cloud apply browser in place of `BROWSER` |
 | `RATE_LIMIT_SIGN_IN`, `RATE_LIMIT_FORMS`, `RATE_LIMIT_API` | Rate limit | See 5.4 |
 

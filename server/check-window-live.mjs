@@ -10,7 +10,8 @@ import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import { faultsOf } from '../scripts/page-faults.mjs';
-import worker from '../dist/server/index.js';
+import { durable, seen, wires } from '../scripts/socket-stand-in.mjs';
+import worker, { LiveLine } from '../dist/server/index.js';
 import { packComputers } from './pack-computers.mjs';
 
 // The whole way from a form on a computer of the team to a phone and back: the packed program with a real Chrome for a made-up customer, the website, and
@@ -55,7 +56,7 @@ globalThis.fetch = async (url, options) => { // nothing leaves the check
   return new Response(null, { status: 201 });
 };
 const olga = { 'oai-authenticated-user-id': 'olga', 'oai-authenticated-user-email': 'olga@example.com' };
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_RESEND_KEY: 're_' + 'a'.repeat(30), GRADHARBOUR_MAIL_FROM: 'updates@example.com', GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't', BUCKET: { put() {}, get() { return null; }, delete() {} } };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_RESEND_KEY: 're_' + 'a'.repeat(30), GRADHARBOUR_MAIL_FROM: 'updates@example.com', GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't', LINE: durable(LiveLine), BUCKET: { put() {}, get() { return null; }, delete() {} } };
 // Windows shows a notification itself and Chrome then waits for it, so a test on Windows takes the ones that Chrome draws.
 const phone = await openBrowser('live view', { worker, env, people: { olga, computer: {} }, flags: ['--disable-features=NativeNotifications,SystemNotifications'] });
 if (!phone) { console.log('Live view: skipped, there is no Chrome on this computer.'); process.exit(0); }
@@ -262,6 +263,36 @@ try {
   await there.click('.seen button', 'End it');
   await page.until("/has ended/.test(document.querySelector('.ll-over').textContent)", 'the end, on the phone');
   await page.click('.ll-top button', 'Close');
+  assert.deepEqual(seen.length, 0, 'where the direct line stands, no picture goes over the server');
+  step('the direct line');
+  // Mobile data: no direct line. Neither side hears an address of the other one, and the look goes over our server, which can read nothing of it.
+  await page.run(`(() => { const all = RTCPeerConnection.prototype, real = all.setRemoteDescription, mine = Object.getOwnPropertyDescriptor(all, 'localDescription').get, bare = (sdp) => sdp.replace(/a=candidate.*\\r\\n/g, '');
+    all.setRemoteDescription = function (one) { return real.call(this, { ...one, sdp: bare(one.sdp) }); };
+    Object.defineProperty(all, 'localDescription', { configurable: true, get() { const one = mine.call(this); return one && { type: one.type, sdp: bare(one.sdp) }; } }); })()`);
+  const pictured = "document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden";
+  await page.click(juniper + ' button', 'See it live');
+  await page.until(pictured, 'the picture over our server', LINE);
+  await picture(page, 'live-over-the-server-phone');
+  const form = tab = (await job('juniper-lane')).tab, types = async (text) => {
+    await tap('[name=full]'); await until('the box', () => inForm(form, "document.activeElement?.name === 'full'"));
+    await page.type('.ll-words', text); await page.click('.ll-foot button', 'Type it'); await until('the typed words', () => inForm(form, `window.filled().full.includes(${JSON.stringify(text)})`));
+  };
+  await types(' over the server');
+  assert.ok(wires.size >= 2, 'one line for each side');
+  assert.ok(seen.length > 4 && seen.some((one) => one.length > 5000), 'the picture went this way');
+  assert.ok(!seen.some((one) => one.includes('"t"') || one.includes('over the server') || one.includes(Buffer.from([0xff, 0xd8, 0xff]))), 'and the server could read none of it');
+  step('over the server');
+  // The line breaks, as between two networks: the look comes back by itself, and the hand works as before.
+  for (const one of [...wires]) one.destroy();
+  await page.until("/line broke/.test(document.querySelector('.ll-over').textContent)", 'the broken line is told');
+  await page.until(pictured, 'the picture again, without a press', LINE);
+  await types(' again');
+  await until('one look, not two', async () => (await job('juniper-lane')).watch.length === 1 && wires.size === 2);
+  await there.click('.seen button', 'End it');
+  await page.until("/has ended/.test(document.querySelector('.ll-over').textContent)", 'the end over the server');
+  await wait(1500); assert.ok(await page.run("/has ended/.test(document.querySelector('.ll-over').textContent)"), 'what was ended there does not come back');
+  await page.click('.ll-top button', 'Close'); await until('no line is left', () => !wires.size);
+  step('the line broke and came back');
   assert.deepEqual(await there.run(`(async () => {
     const { lookAt, gathered } = await import('/look.js'), asked = [], heard = [], peer = new RTCPeerConnection(), channel = peer.createDataChannel('look');
     channel.onmessage = ({ data }) => heard.push(typeof data === 'string' ? JSON.parse(data).t : 'picture');
@@ -313,7 +344,7 @@ try {
   const linked = new URL(await page.run("document.querySelector('.ph a').href")).searchParams.get('start'), secret = telegram.find(([method]) => method === 'setWebhook')[1].secret_token;
   await page.run(`fetch('/api/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': '${secret}' }, body: JSON.stringify({ message: { chat: { id: 5, type: 'private', first_name: 'Olga' }, text: '/start ${linked}' } }) }).then((one) => one.json())`);
   await page.sees('.ph', 'Telegram is connected'); assert.match(await page.run(`document.querySelector('.ph [data-way="telegram"] .cd-ws-sub').textContent`), /^To Olga, since/);
-  await page.click('.ph summary', 'The bot for everybody'); await page.click('.ph summary', 'Live view on mobile data');
+  await page.click('.ph summary', 'The bot for everybody');
   const wide = `(() => { const out = [], wide = innerWidth; if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
     for (const x of document.querySelectorAll('.fw *, .ph *')) if (x.checkVisibility() && !x.closest('svg') && x.getClientRects().length) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.left) + ' ' + Math.round(r.right)); }
     for (const x of document.querySelectorAll('.fw button, .ph button')) if (x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) out.push('button ' + x.textContent);

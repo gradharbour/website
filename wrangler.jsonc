@@ -62,9 +62,10 @@
   // Free plan: 10 browser minutes a day, 3 at once. Nothing opens a browser until an owner turns on cloud applying.
   "browser": { "binding": "BROWSER" },
   // Scrape Studio, the team's own reader of public job lists, runs inside this Worker as one Durable Object (server/studio-run.mjs,
-  // docs/SCRAPE-STUDIO.md). Included in the Free plan. Never take the class out of the code while this stands here.
-  "durable_objects": { "bindings": [{ "name": "STUDIO", "class_name": "ScrapeStudio" }] },
-  "migrations": [{ "tag": "scrape-studio", "new_sqlite_classes": ["ScrapeStudio"] }],
+  // docs/SCRAPE-STUDIO.md). LiveLine passes the live view of a form on where a network lets no direct line in, one object for each look, and keeps nothing
+  // (server/live-line.mjs). Included in the Free plan. Never take a class out of the code while it stands here.
+  "durable_objects": { "bindings": [{ "name": "STUDIO", "class_name": "ScrapeStudio" }, { "name": "LINE", "class_name": "LiveLine" }] },
+  "migrations": [{ "tag": "scrape-studio", "new_sqlite_classes": ["ScrapeStudio"] }, { "tag": "live-line", "new_sqlite_classes": ["LiveLine"] }],
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",

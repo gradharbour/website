@@ -162,7 +162,8 @@ async function securityReport(request) {
 
 function securityPagePolicy(url) {
   return ["default-src 'self'", "script-src 'self'", "script-src-attr 'none'", "style-src 'self' " + SECURITY_STYLE_HASHES.join(' '),
-    "style-src-attr 'none'", "img-src 'self' data:", "font-src 'self'", "connect-src 'self'", "media-src 'self'",
+    "style-src-attr 'none'", "img-src 'self' data:", "font-src 'self'", // Safari before 18 does not count our own WebSocket (live-line.mjs) as 'self'.
+    "connect-src 'self' " + (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host, "media-src 'self'",
     "worker-src 'self'", "manifest-src 'self'", "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
     "frame-ancestors 'none'", ...(url.protocol === 'https:' ? ['upgrade-insecure-requests'] : []),
     "require-trusted-types-for 'script'", 'trusted-types default', 'report-uri ' + SECURITY_REPORT_PATH, 'report-to csp'].join('; ');

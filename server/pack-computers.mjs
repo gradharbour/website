@@ -46,7 +46,7 @@ const PRACTICE = join(ROOT, 'server', 'practice-forms');
 // The app itself is the website's (dist/staff-app.js): that file, and everything it names, file by file. What belongs to the website alone (staff-app-web.js) is not among them.
 // newer.js says when nobody is in the middle of something: the window of a computer starts again with a new version then (applyjet/gradharbour/window/window.js).
 export function appFiles() {
-  const found = new Map(), next = ['staff-app.js', 'staff-app.css', 'newer.js'];
+  const found = new Map(), next = ['staff-app.js', 'staff-app.css', 'newer.js', 'staff-live-line.js'];
   for (const name of next) {
     if (found.has(name) || !existsSync(join(ROOT, 'dist', name))) continue;
     const text = readFileSync(join(ROOT, 'dist', name), 'utf8').replaceAll('\r\n', '\n');
