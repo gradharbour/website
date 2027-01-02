@@ -458,7 +458,7 @@ h2 + .line { border-top: 0; }
   .goal.all:has(.open[aria-pressed=true]) { box-shadow: 0 0 0 2px var(--k), 0 0 0 8px var(--bg), -8px 0 0 8px var(--bg); }
   .strip { scroll-padding-left: 252px; } .goal.here { max-width: calc(100vw - 268px); }
 }
-@media (pointer: coarse) { .stepper button { width: 36px; height: 38px; } .goal { flex-basis: 274px; } .slot .btn, .door .btn, .own .btn { min-height: 38px; } }
+@media (pointer: coarse) { .stepper button { width: 36px; height: 38px; } .goal { flex-basis: 274px; } .slot .btn, .door .btn, .own .btn, .room-end .btn { min-height: 38px; } }
 /* What is said under the bar: a new version, a look from a phone, trouble. */
 .notes { display: grid; }
 .said { display: flex; align-items: center; gap: 8px 12px; padding: 7px 16px; border-bottom: 1px solid var(--hair); background: var(--fill-2); font-size: 14px; }
