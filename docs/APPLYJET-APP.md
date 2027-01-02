@@ -99,6 +99,10 @@ The app asks one small question every few seconds. Only when something moved doe
 
 Nothing moves away from under a finger or the mouse: news waits until it rests. A press counts at once, and when the server refuses it the card goes back and the message says why.
 
+How old a job may be (`gh.job_days`) and where a customer looks for work stand in "Goals and rules", for one customer or the age for all at once, and in the line "Job search" in the tab Jobs. Older roles without a CV are counted at the end of "Jobs found" and, in the tab Jobs, shown by "Show them".
+
+"Skip" on the card "Your turn" puts a role behind until tomorrow, on this screen only. It decides nothing, and "Show again" brings it back.
+
 Files: `server/app-rooms.mjs` (the address `/api/staff/app/rooms`, its contract is at the top), `dist/staff-app-rooms.js`, the block "Rooms" in `dist/staff-app.css`. The check is `server/check-app-rooms.mjs`: made-up customers, first the server, then every button in a real browser.
 
 ## Install

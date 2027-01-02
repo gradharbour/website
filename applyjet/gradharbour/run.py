@@ -187,7 +187,8 @@ def wanted(store, cid, rows):
     off, steps = [SITES[site] for site in off], level_off(store, cid)
     with ws.acting(cid):
         words = looks_for()
-        return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and gh.employer(j["company"]) not in never
+        since = gh.first_day(cid, run_schedule.today())          # an older advert is for nobody here; one without a day may be new
+        return [j for j in rows if not 0 < day_of(j.get("posted")) < day_of(since) and not any(re.search(rx, j["url"], re.I) for rx in off) and gh.employer(j["company"]) not in never
                 and companies.wanted(j["title"], None, None) and not same_words.for_animals(j["title"], words) and steps(j["title"]) <= 1]
 
 
@@ -246,6 +247,10 @@ def steps(store, cid, run):
     late = run.get("late") or []                                 # the facts are too thin for these adverts: whatever can end in a CV comes first
     out = [x for x in out if x["asked"] or x["step"] != "evaluate" or x["id"] not in late or x["id"] in late[:MOST_THIN] and made < run.get("cvs", 0)]
     says = lambda d: str(d.get("notes") if str(d.get("notes")).startswith("posted ") else d.get("created") or "")   # the day of the advert, else the day it came on the list
+    # A role that waited too long for its first CV gets none by itself: fresh ones come first (gh.job_days). What the team asked for always does.
+    old, since = gh.too_old(cid), day_of(gh.first_day(cid, run_schedule.today()))
+    there = lambda x: (store.remote(cid, gh.CONN, "applications", x) or {}).get("remote_id")
+    out = [x for x in out if x["asked"] or apps[x["id"]].get("gates_passed") or apps[x["id"]].get("resume") or not (there(x["id"]) in old or 0 < day_of(says(apps[x["id"]])) < since)]
     off = level_off(store, cid)
 
     def suits(d):                                                # as in search(): between roles that nobody has judged yet, the one whose title, town and day fit best

@@ -10,6 +10,9 @@ const WHY = { captcha: 'The page asks whether you are human.', 'sign-in': 'The p
 export const REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer', pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
 export const score = (value, look = '') => el('span', { class: 'score ' + look + (value < 85 ? ' low' : ''), vars: { part: value }, 'aria-label': 'Score ' + value + ' of 100', text: String(value) });
 const keyOf = (one) => one.kind + ':' + one.id;
+// What somebody skips stands behind for today, in this browser. Nothing is decided, and a new CV for the role is a new thing to read.
+const SKIPPED = 'app-skipped', today = () => new Date().toDateString(), nameOfSkip = (one) => keyOf(one) + ':' + (one.cv || '');
+const skippedToday = () => { try { const kept = JSON.parse(localStorage.getItem(SKIPPED)); return new Set(kept?.day === today() ? kept.list : []); } catch { return new Set(); } };
 const AGAIN = 8000; // milliseconds until a PDF that found no printer is tried again
 
 export function turn(app) {
@@ -19,7 +22,10 @@ export function turn(app) {
   const nameOf = (one) => app.customer(one.customer)?.name || '';
   // The customer whose page is open comes first.
   const list = () => (app.data?.turn || []).filter((one) => !done.has(keyOf(one))).sort((a, b) => (b.customer === app.shown) - (a.customer === app.shown) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (b.score || 0) - (a.score || 0));
-  const count = () => list().length;
+  let skipped = skippedToday(), day = today();
+  const behind = (one) => skipped.has(nameOfSkip(one)), front = () => list().filter((one) => !behind(one)), count = () => front().length;
+  function keep(all) { skipped = all; try { localStorage.setItem(SKIPPED, JSON.stringify({ day, list: [...all] })); } catch { /* it holds until the page is left */ } draw(); app.badge(); }
+  const skipRole = (one) => { keep(new Set([...skipped, nameOfSkip(one)])); toast('Skipped for today. ' + one.company + ' stays in the jobs of ' + firstName(nameOf(one)) + '.'); };
 
   // One thing is done: it goes at once. If that did not work it is back, and the message says why.
   async function finish(one, work, said) {
@@ -66,7 +72,7 @@ export function turn(app) {
     }, text: what === 'cv' ? 'CV' : 'Advert' })));
     window.querySelector('header').after(el('div', { class: 'read-tabs only-narrow' }, looks, button('Change the CV', 'link', () => edit(one))));
     // Who skips a CV goes on through the list, and it comes again when somebody reads the next time.
-    const passed = new Set(), all = () => list().filter((other) => other.kind === 'decide'), rest = () => all().filter((other) => !passed.has(other.id)), next = () => rest().find((other) => other.id !== one.id);
+    const passed = new Set(), all = () => front().filter((other) => other.kind === 'decide'), rest = () => all().filter((other) => !passed.has(other.id)), next = () => rest().find((other) => other.id !== one.id);
     const skip = () => { passed.add(one.id); go(next()); };
     const go = (other, quiet = false) => {
       if (other) { one = other; open(); return; }
@@ -128,12 +134,13 @@ export function turn(app) {
   // The questions of a form, answered right here. When every one has its answer, it leaves the list.
   const answer = async (one) => (await import('/staff-app-ask.js')).askSheet(app, one, { done: () => { done.set(keyOf(one), Date.now()); draw(); app.badge(); }, look: one.form && (() => app.forms.show(one.form, one)) });
   const gone = (one) => finish(one, () => app.api('POST', `apply-queue/${encodeURIComponent(one.id)}/gone`, {}), 'Closed: this job is over.');
+  const skips = (one) => button('Skip', 'soft', () => skipRole(one), { title: 'Not now: it comes again tomorrow' });
   const ACTS = {
     person: (one) => [one.form ? button(app.here === 'computer' ? 'Open the form' : 'See it live', 'main', () => app.forms.show(one.form, one), { sign: 'live' }) : one.reason === 'unreadable' ? button('Paste the advert', 'main', () => paste(one)) : button('Open the job page', 'main', () => page(one), { sign: 'open' }),
-      one.reason === 'unreadable' ? button('Job page', 'soft', () => page(one), { sign: 'open' }) : null, button('Job is closed', 'link', () => gone(one))],
+      one.reason === 'unreadable' ? button('Job page', 'soft', () => page(one), { sign: 'open' }) : null, skips(one), button('Job is closed', 'link', () => gone(one))],
     submit: (one) => [button(app.here === 'computer' ? 'Open the form' : 'See it live', 'main', () => app.forms.show(one.form, one), { sign: 'live' })],
     ask: (one) => [button('Answer', app.here === 'computer' ? 'soft' : 'main', () => answer(one)), button(app.here === 'computer' ? 'Open the form' : 'See it live', app.here === 'computer' ? 'main' : 'soft', () => app.forms.show(one.form, one), { sign: 'live' })],
-    decide: (one) => [button('Approve', 'main', () => approve(one), { sign: 'check' }), button('Read it', 'soft', () => read(one)), button('Not this one', 'link', () => decline(one))],
+    decide: (one) => [button('Approve', 'main', () => approve(one), { sign: 'check' }), button('Read it', 'soft', () => read(one)), skips(one), button('Not this one', 'link', () => decline(one))],
     facts: (one) => [button('Read the facts', 'main', () => app.go(one.customer, 'cv'))],
     answer: (one) => [button('Open', 'main', () => app.go(one.customer, 'hr'))],
     linkedin: (one) => [button('Open', 'main', () => app.go(one.customer, 'linkedin'))],
@@ -146,7 +153,8 @@ export function turn(app) {
   function draw() {
     if (!app.data) return;
     for (const [key, since] of done) if (Date.now() - since > 60000) done.delete(key); // the server knows by now
-    const all = list(), kinds = Map.groupBy(all, (one) => GROUP[one.kind]);
+    if (day !== today()) { day = today(); skipped = new Set(); }
+    const all = front(), later = list().length - all.length, kinds = Map.groupBy(all, (one) => GROUP[one.kind]);
     if (only && !kinds.has(only)) only = '';
     // What somebody reads stays, whatever comes in front of it meanwhile. When it is done, the one that takes its place comes, and on the page of a customer it begins with theirs.
     if (whose !== app.shown) { whose = app.shown; at = 0; shows = ''; }
@@ -154,7 +162,7 @@ export function turn(app) {
     at = still < 0 ? Math.min(at, Math.max(0, shown.length - 1)) : still;
     const one = shown[at], to = (index) => { at = index; shows = ''; draw(); }, step = (by) => to((at + by + shown.length) % shown.length);
     shows = one ? keyOf(one) : '';
-    place(box, [only, at, app.shown, shown.slice(0, 40).map((each) => [keyOf(each), each.form?.state, each.note]), all.length], () => [
+    place(box, [only, at, app.shown, shown.slice(0, 40).map((each) => [keyOf(each), each.form?.state, each.note]), all.length, later], () => [
       el('div', { class: 'card-head' }, el('h2', { text: 'Your turn' }), all.length ? el('span', { class: 'count warn', text: String(all.length) }) : null, el('span', { class: 'grow' }),
         shown.length > 1 ? [round('back', 'The one before', () => step(-1)), el('span', { class: 'small num', text: at + 1 + ' of ' + shown.length }), round('next', 'The next one', () => step(1))] : null),
       kinds.size > 1 ? el('div', { class: 'filter acts', role: 'group', 'aria-label': 'Show' }, [['', 'All', all.length], ...[...new Set(Object.values(GROUP))].filter((group) => kinds.has(group)).map((group) => [group, group, kinds.get(group).length])]
@@ -165,7 +173,8 @@ export function turn(app) {
         whyOf(one) ? note(whyOf(one)) : null, el('div', { class: 'acts' }, ACTS[one.kind](one)))
         : empty('Nothing waits for you', app.data.customers.some((each) => each.jobs.now) ? 'The computer is at work. What needs you appears here.' : 'What needs you appears here.'),
       shown.length > 1 ? el('ul', { class: 'queue' }, shown.map((each, index) => [each, index]).filter(([, index]) => index !== at).slice(0, 5).map(([each, index]) => el('li', {}, el('button', { type: 'button', on: () => to(index) }, each.kind === 'decide' ? score(each.score, 'little') : el('span', { class: 'sign' }, icon(KIND[each.kind][0])),
-        el('span', { class: 'grow' }, el('b', { text: headOf(each) + (['decide', 'person', 'ask', 'submit'].includes(each.kind) ? ', ' + each.role : '') }), el('span', { class: 'small', text: nameOf(each) })), icon('next'))))) : null]);
+        el('span', { class: 'grow' }, el('b', { text: headOf(each) + (['decide', 'person', 'ask', 'submit'].includes(each.kind) ? ', ' + each.role : '') }), el('span', { class: 'small', text: nameOf(each) })), icon('next'))))) : null,
+      later ? el('div', { class: 'line skipped' }, el('span', { class: 'small grow', text: later + ' skipped for today' }), button('Show again', 'link', () => keep(new Set()))) : null]);
   }
   // The words of the CV, line by line, in this app. The version that is open to be read is the one that is changed.
   async function edit(one) {

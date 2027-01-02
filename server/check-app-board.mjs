@@ -18,7 +18,7 @@ for (const one of whole.customers) {
   assert.deepEqual({ ...other, jobs: { ...other.jobs, week: 0 }, cv: { ...other.cv, week: 0, score: 0 } }, { ...one, jobs: { ...one.jobs, week: 0 }, cv: { ...one.cv, week: 0, score: 0 } }, one.id + ': today is the same in the small answer');
   assert.deepEqual([other.jobs.week, other.cv.week, other.cv.score], [null, null, null], one.id + ': and it says nothing about the days before');
   assert.equal(one.jobs.fill, count("SELECT COUNT(*) AS n FROM applydesk_queue WHERE state = 'ready-to-apply' AND candidate_id = ?"), one.id);
-  assert.equal(one.jobs.decide + one.jobs.write, count("SELECT COUNT(*) AS n FROM applydesk_queue WHERE state = 'ready-to-decide' AND candidate_id = ?"), one.id);
+  assert.equal(one.jobs.decide + one.jobs.write + one.jobs.old, count("SELECT COUNT(*) AS n FROM applydesk_queue WHERE state = 'ready-to-decide' AND candidate_id = ?"), one.id);
   assert.equal(one.hr.week, count("SELECT COUNT(*) AS n FROM outreach_mails WHERE state = 'sent' AND sent_at >= datetime('now', '-7 days') AND candidate_id = ?"), one.id);
 }
 assert.equal(whole.days.length, 14);
@@ -131,6 +131,17 @@ try {
   await page.click('dialog[open] footer .btn', 'Skip'); await page.sees('#app-toast', `No more CVs. ${many} that you skipped are still here.`); await page.gone('dialog[open]');
   await page.click('.turn .btn', 'Read it'); await page.sees('dialog[open] footer', many + ' left'); await shut(page);
   assert.equal(await turns(), first - 1);
+  // Skip on the card: that role stands behind for today and the next one is there. Nothing is decided, and it comes back with "Show again", or tomorrow.
+  const standing = () => page.run("document.querySelector('.turn .what').textContent + document.querySelector('.turn .whose').textContent"), queueNow = () => rows("SELECT match_id AS id, state FROM applydesk_queue ORDER BY 1"), queueWas = queueNow(), topCard = await standing();
+  await page.click('.turn .btn', 'Skip'); await page.sees('#app-toast', 'Skipped for today.'); await page.sees('.skipped', '1 skipped for today');
+  assert.notEqual(await standing(), topCard, 'the next one stands there'); assert.equal(await turns(), first - 2); assert.deepEqual(queueNow(), queueWas, 'nothing was decided');
+  await look(page, 'skipped', ['computer', 'phone']);
+  await page.click('.turn .btn', 'Skip'); await page.sees('.skipped', '2 skipped for today'); assert.equal(await turns(), first - 3);
+  await page.run('location.reload(); 1'); await page.sees('.skipped', '2 skipped for today'); await page.until("[...document.querySelectorAll('.turn')].length", 'the card is there again'); assert.equal(await turns(), first - 3, 'it still holds when the page opens again');
+  await page.click('.skipped .btn', 'Show again'); await page.gone('.skipped'); assert.equal(await turns(), first - 1); 
+  await page.click('.turn .btn', 'Skip'); await page.sees('.skipped', '1 skipped for today');
+  await page.run("localStorage.setItem('app-skipped', JSON.stringify({ ...JSON.parse(localStorage.getItem('app-skipped')), day: 'yesterday' })); location.reload(); 1"); await page.sees('.turn'); await page.gone('.skipped'); assert.equal(await turns(), first - 1, 'tomorrow it is there again');
+  await page.click('[aria-label="Your turn"] .filter .btn', 'CVs');
   // Not this one: with a reason, which counts for the next jobs.
   const next = row("SELECT m.id FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id JOIN applydesk_queue q ON q.match_id = m.id WHERE v.ats_score = 93 AND m.candidate_id = 'conor' AND q.state = 'ready-to-decide'").id;
   await page.sees('.turn[data-kind=decide]', '93'); await page.click('.turn .btn', 'Not this one'); await page.sees('dialog[open]', 'Why not'); await look(page, 'why-not', ['phone']);
@@ -165,6 +176,15 @@ try {
   // ---------- 6 The jobs of a customer ----------
   await page.click('[role=tab]', 'Jobs'); await page.sees('#jobs-list .job'); await page.quiet();
   await look(page, 'jobs');
+  // Only fresh jobs: how old one may be is chosen for this customer alone, the older ones stand behind a button, and the places open from the same line.
+  const ageing = row("SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = 'conor' AND q.state = 'ready-to-decide' AND q.reason IS NULL AND m.review_cv_id IS NULL AND m.closed_at IS NULL LIMIT 1").id, born = row('SELECT created_at AS at FROM matches WHERE id = ?', ageing).at;
+  const age = (value) => page.run(`(() => { const box = document.querySelector('#job-search select'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`), days = (id) => JSON.parse(row('SELECT settings_json AS text FROM engine_settings WHERE candidate_id = ?', id)?.text || '{}')['gh.job_days'];
+  put('UPDATE matches SET created_at = ? WHERE id = ?', iso(-4), ageing);
+  await age(3); await page.sees('#app-toast', 'Older jobs are left out'); await page.sees('#jobs-old', '1 job is older than 3 days'); assert.deepEqual([days('conor'), days('sunita')], [3, undefined], 'for this customer alone');
+  await page.click('#jobs-list .filter .btn', 'To approve'); await page.sees('#jobs-list .job'); assert.equal(await page.run(`Boolean(document.querySelector('.job[data-role="${ageing}"]'))`), false, 'the old one is not in the list');
+  await look(page, 'jobs-old'); await page.click('#jobs-old .btn', 'Show them'); await page.sees(`.job[data-role="${ageing}"]`); await page.click('#jobs-old .btn', 'Hide them'); await page.gone(`.job[data-role="${ageing}"]`);
+  await age(5); await page.gone('#jobs-old'); await page.sees(`.job[data-role="${ageing}"]`); put('UPDATE matches SET created_at = ? WHERE id = ?', born, ageing);
+  await page.sees('#job-search', 'Ireland'); await page.click('#job-search .btn', 'Places'); await page.sees('dialog[open] .land-row', 'Ireland'); await page.click('dialog[open] .btn', 'Cancel'); await page.gone('dialog[open]');
   await page.click('#jobs-list .filter .btn', 'To approve');
   const low = row("SELECT m.id, m.company FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE v.ats_score = 78 AND m.candidate_id = 'conor'"), job = (id) => `.job[data-role="${id}"]`;
   await page.sees(job(low.id), '78');

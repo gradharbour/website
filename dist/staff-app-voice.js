@@ -14,7 +14,7 @@ const KEEP = 'gh-voice', LANGS = { 'en-IE': 'Ireland', 'en-GB': 'United Kingdom'
 // SILENT: then the microphone goes off by itself. It hears a room, so it does not stay on when nobody speaks to it: sooner where the sound leaves this device.
 // LONG: so long a text of the AI waits for its yes.
 const STEADY = 200, HOLD = 350, WISH = 20000, LONG = 900000, SILENT = { here: 600000, service: 60000 }, QUIET = 6000;
-const SAY = [['Look around', ['Rooms', 'Customers', 'Your turn', 'Live', 'Back', 'Close', 'Scroll down']], ['A customer', ['Open Maria', 'Maria’s passwords', 'LinkedIn of Maria', 'Only Maria', 'How is Maria doing?']], ['Your turn', ['Read it', 'Approve', 'Not this one, wrong level', 'Format two', 'Next', 'Open the form']],
+const SAY = [['Look around', ['Rooms', 'Customers', 'Your turn', 'Live', 'Back', 'Close', 'Scroll down']], ['A customer', ['Open Maria', 'Maria’s passwords', 'LinkedIn of Maria', 'Only Maria', 'How is Maria doing?']], ['Your turn', ['Read it', 'Approve', 'Skip', 'Not this one, wrong level', 'Format two', 'Next', 'Open the form']],
   ['The work', ['Run now', 'Run Maria', 'Pause', 'Start', 'Goal 8 for Maria', 'Switch Maria off', 'Undo']], ['Any text', ['Replace cold calls with outbound calls', 'Delete the last sentence', 'Add SQL to the skills', 'The subject is …', 'Dictate', 'Save', 'Undo', 'Redo']], ['In your own words', ['Make it shorter', 'Make the ending warmer', 'Mention my driving licence', 'Translate it into German']],
   ['Everything else', ['Numbers', 'Press goals and rules', 'Set the pay to 45,000', 'How many sent today?', 'Answer aloud', 'Stop listening']]];
 
@@ -455,7 +455,8 @@ export function voice(app, ear) {
     // "Computer, open Word": another program of this computer does it in any window, and says here what came of it.
     whole: async ({ text }) => { if (!app.whole) return 'That works in the app on the computer, not from here.'; return wholeSaid(await app.whole({ what: 'say', text })); },
     page({ page }) { leave(); location.hash = '#' + page; return PAGES[page]; },
-    next: () => step(['Skip', 'The next form', 'The next one'], 'There is no next one here. Say “your turn”.'),
+    next: () => step(['The next form', 'The next one', ...(reader() ? ['Skip'] : [])], 'There is no next one here. Say “your turn”.'),
+    skip: () => step(['Skip'], 'There is nothing to skip here. Say “your turn”.'),
     before: () => step(['The one before'], 'There is none before this one.'),
     back() { const box = document.querySelector('dialog[open]') || formOpen(); if (box) { leave(); return 'Back.'; } const one = called(['Back']); if (one) press(one); else app.back(); return 'Back.'; },
     close() { if (!document.querySelector('dialog[open]') && !formOpen()) return 'Nothing is open.'; leave(); return 'Closed.'; },

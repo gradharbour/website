@@ -506,6 +506,10 @@ async function applydeskTaker(db, staffEmail, candidateId) {
   return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_queue WHERE candidate_id = ? AND taken_by = ? AND taken_at > ? LIMIT 1', candidateId, staffEmail, takeCutoff()).first());
 }
 
+// A role that waited too long for its first CV (gh.job_days): nobody asked for its CV, and it came on the list before the days that count. It is kept, and it stands behind the fresh ones. q: the row of the
+// queue, day: SQL of today.
+const roleOld = (day) => `(q.state = 'ready-to-decide' AND q.reason IS NULL AND EXISTS (SELECT 1 FROM matches o WHERE o.id = q.match_id AND o.review_cv_id IS NULL AND o.created_at < date(${day}, '-' || ${engineJobDays('q.candidate_id')} || ' days'))
+  AND NOT EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = q.candidate_id AND n.kind = 'cv' AND n.match_id = q.match_id AND n.state IN ('waiting', 'taken')))`;
 const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)'; // nobody works for a customer who is being deleted
 // The row of a role. fitScore: how well it fits the customer's wishes (the run's own number); atsScore: the score of the CV under review, with the
 // scorer it comes from. own: its own person, lead: the lead of its customer, dueOn: the day it should be finished; who does it today is worked
@@ -641,7 +645,10 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
   const search = searchWays((wish('search') || '').trim().slice(0, 120));
   const found = search && JSON.stringify((await all(stmt(db, `SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
     WHERE ${QUEUE_SHOWN} AND ${searchIn(`concat_ws(' ', COALESCE(${CUSTOMER_NAME}, c.email), m.company, m.role, CASE WHEN q.taken_at > ?2 THEN q.taken_by END)`, '?1')}`, search, takeCutoff()))).map((row) => row.id));
-  const narrow = [customer && ['q.candidate_id = ??', customer], found && ['q.match_id IN (SELECT value FROM json_each(??))', found], whose, scope].filter(Boolean);
+  // old=0: without the roles that waited too long for a CV. old=1: only those.
+  const old = wish('old');
+  if (old !== null && !['0', '1'].includes(old)) fail(422, 'Send old as 0 or 1.');
+  const narrow = [old && [(old === '1' ? '' : 'NOT ') + roleOld('??'), todayInDublin()], customer && ['q.candidate_id = ??', customer], found && ['q.match_id IN (SELECT value FROM json_each(??))', found], whose, scope].filter(Boolean);
   const only = (first) => narrow.map(([text], i) => ' AND ' + text.replaceAll('??', '?' + (first + i))).join('');
   const values = narrow.map(([, value]) => value);
 

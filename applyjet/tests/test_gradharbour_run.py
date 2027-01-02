@@ -683,7 +683,7 @@ class Hour(Agent):
 
     def test_newest_first(self):
         """the jobs of the last 30 days, and the newest come on the list and into the plan first (rules/PLAYBOOK.md, C 4)"""
-        cid, = self.customers("p-nora")
+        cid, = self.customers("p-nora", settings={"gh.job_days": 30})
         day = lambda n: (dt.date.fromisoformat(TODAY) - dt.timedelta(days=n)).isoformat()
         self.board[:] = [self.advert(f"Firm {n}", posted=day(n)) for n in range(16)[::-1]] + [self.advert("Firm 25", posted=day(25))]
         plan, = self.go("start")["plan"]
@@ -693,7 +693,7 @@ class Hour(Agent):
 
     def test_best_first(self):
         """not only the newest: the title that says it, before one that has its words, and a level that is one step off after both. Two steps off is out"""
-        self.customers("p-nora")
+        self.customers("p-nora", settings={"gh.job_days": 30})
         titles = ("Mid-level Digital Marketing Specialist", "Digital Marketing Specialist", "Digital Marketing Executive", "Senior Digital Marketing Executive", "Head of Digital Marketing", "Chief Digital Marketing Officer")
         self.board[:] = [self.advert(f"Firm {n}", title=t, posted=(dt.date.fromisoformat(TODAY) - dt.timedelta(days=10 + n)).isoformat()) for n, t in enumerate(titles)]
         plan, = self.go("start")["plan"]
@@ -953,6 +953,29 @@ class Hour(Agent):
         self.assertEqual([held(date=day(89)), held(date=day(92)), held(date=None), held(date=day(92), status="interview")], [True, False, True, True])
         apps = {"a": {"company": "Ltd", "gates_passed": True}, "b": {"company": "", "gates_passed": True}, "c": {"company": "Ltd"}}
         self.assertEqual([gh.full(apps, "c", most) for most in (1, 2, "none")], [False] * 3, "a name without a name is never one employer")
+
+    def test_fresh_jobs(self):
+        """an old role gets no CV by itself, and a person may still ask for it; an old advert is no choice; the days are the customer's own"""
+        cid, = self.customers("p-nora", settings={"gh.job_days": 3})
+        self.board.clear()
+        self.tool("pull", "--all")
+        day = lambda ago: (dt.date.fromisoformat(TODAY) - dt.timedelta(days=ago)).isoformat()
+        self.assertEqual(gh.first_day(cid, dt.date.fromisoformat(TODAY)), day(3))
+        kept = dict(status="shortlisted", gates_passed=None, resume=None, resume_md=None, letter=None, ats_score=None)
+        old, new = self.job("p-nora", "Acme Ltd", **kept), self.job("p-nora", "Globex", **kept)
+        for job, posted in ((old, day(4)), (new, day(1))):
+            self.set("p-nora", job, open_check="open", open_checked=TODAY, posted=posted)
+            self.do(cid, "jd", "https://example.com/ad", "--id", job, "--whole", "--from-file", self.ad(cid))
+            self.do(cid, "log", job, "evaluated", "--score", "4.5")
+        roles = lambda asked=(): {r["id"] for r in run.steps(self.store, cid, {"orders": [{"job": x, "kind": "cv"} for x in asked], "cvs": 9})}
+        self.assertEqual(roles() & {old, new}, {new})
+        self.assertEqual(roles([old]) & {old, new}, {old, new})
+        # What GradHarbour calls too old counts too, whatever the advert says.
+        self.push(cid)
+        there = (self.store.remote(cid, gh.CONN, "applications", new) or {}).get("remote_id")
+        if there:
+            ws.save_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid), [there])
+            self.assertNotIn(new, roles())
 
     def test_lowest_audit(self):
         """a CV under the team's lowest score of our own check is written again; without that setting the score never blocks"""

@@ -1,6 +1,7 @@
 // "Rooms" in the ApplyJet app (docs/APPLYJET-APP.md, "Rooms"): the way of every job of every customer from found to sent, side by side. At the top the goal of the day of each customer,
 // over the first two rooms the rule of the door to the next one. A card that goes on flies to its next room. What the server says comes from server/app-rooms.mjs; the forms, live, from the host.
 import { ago, button, chip, dayWords, el, empty, face, firstName, icon, many, meter, moves, note, place, round, sheet, sure, timeWords, toast, toggle, uncounted } from '/staff-app-kit.js';
+import { agePick, changeLands, than } from '/staff-app-lands.js';
 import { score } from '/staff-app-turn.js';
 
 const ROOMS = { found: ['1', 'Jobs found', 'Found'], cv: ['2', 'CV for each job', 'CVs'], apply: ['3', 'Applying', 'Applying'], you: ['4', 'Needs you', 'You'], sent: ['5', 'Sent today', 'Sent'] }; // number, name, and the short one for a phone
@@ -173,16 +174,22 @@ export function rooms(app) {
     await fresh();
   }
   const realSwitch = (one) => toggle('Real forms for ' + one.name, one.real, (on) => real(one, on), { disabled: !owner() });
+  async function ages(some, days) {
+    const { changed } = await app.api('PUT', 'app/rooms', { customers: some.map((one) => one.id), days });
+    for (const one of some) shift(one.id, { days });
+    toast(!changed ? 'It stands like this already.' : 'Older jobs are left out from now on.'); await fresh();
+  }
+  const lookWhere = (one) => button(one.places ? one.places.split(',')[0].trim() + (one.places.includes(',') || one.more ? ' +' : '') : 'Choose', 'link', () => changeLands(app, one), { 'aria-label': 'Where ' + one.name + ' looks for work', title: one.places || 'No place written down yet' });
   // Goals and rules of everybody, in one window.
   function rules() {
     const box = el('div', { class: 'rules' }), window = sheet('Goals and rules', el('p', { class: 'small', text: 'Submit is always yours. A CV under 85 never goes on.' }), box), cell = (label, ...kids) => el('span', { 'data-label': label }, kids);
     window.classList.add('tall-sheet');
     repaint = () => {
       if (!window.open) return;
-      place(box, [data.customers.map(({ id, name, jobs, pass, real: on }) => [id, name, jobs, pass, on]), owner()], () => [
-        el('div', { class: 'rule heads', 'aria-hidden': 'true' }, ['Customer', 'Goal a day', DOORS.found[3], DOORS.cv[3], 'Real forms'].map((text) => el('span', { text }))),
-        data.customers.length > 1 ? el('div', { class: 'rule everybody' }, el('b', { text: 'All ' + data.customers.length + ' customers' }), el('span'), ['found', 'cv'].map((key) => cell(DOORS[key][3], doorSwitch(key, data.customers))), el('span')) : null,
-        data.customers.map((one) => el('div', { class: 'rule', 'data-customer': one.id }, el('span', { class: 'whose' }, faceOf(one.id), el('b', { text: one.name })), cell('Goal a day', stepper(one.id)), cell(DOORS.found[3], doorSwitch('found', [one])), cell(DOORS.cv[3], doorSwitch('cv', [one])), cell('Real forms', realSwitch(one)))),
+      place(box, [data.customers.map(({ id, name, jobs, pass, real: on, days, places, more }) => [id, name, jobs, pass, on, days, places, more]), owner()], () => [
+        el('div', { class: 'rule heads', 'aria-hidden': 'true' }, ['Customer', 'Goal a day', 'Jobs from', 'Where', DOORS.found[3], DOORS.cv[3], 'Real forms'].map((text) => el('span', { text }))),
+        data.customers.length > 1 ? el('div', { class: 'rule everybody' }, el('b', { text: 'All ' + data.customers.length + ' customers' }), el('span'), cell('Jobs from', agePick({ name: 'all customers' }, new Set(data.customers.map((one) => one.days)).size === 1 ? data.customers[0].days : '', (days) => ages(data.customers, days))), el('span'), ['found', 'cv'].map((key) => cell(DOORS[key][3], doorSwitch(key, data.customers))), el('span')) : null,
+        data.customers.map((one) => el('div', { class: 'rule', 'data-customer': one.id }, el('span', { class: 'whose' }, faceOf(one.id), el('b', { text: one.name })), cell('Goal a day', stepper(one.id)), cell('Jobs from', agePick(one, one.days, (days) => ages([one], days))), cell('Where', lookWhere(one)), cell(DOORS.found[3], doorSwitch('found', [one])), cell(DOORS.cv[3], doorSwitch('cv', [one])), cell('Real forms', realSwitch(one)))),
       ]);
     };
     repaint();
@@ -410,9 +417,9 @@ export function rooms(app) {
     if (!nodes.length && offers) { const some_ = app.data.computers.length > 0; nodes.push(slot('offer:' + some_, () => el('li', { class: 'none' }, empty(some_ ? 'No computer is on' : 'No computer yet', 'A computer of the team looks for jobs, writes the CVs and fills in the forms. ' + (some_ ? 'Open ApplyJet there, or add one.' : 'Any PC can do it.'), button('Add a computer', 'soft', app.install)))).node); }
     if (!nodes.length) nodes.push(slot('none:' + key, () => el('li', { class: 'none' }, empty(...EMPTY[key]))).node);
     arrange(box, nodes);
-    const more = count - list.length;
-    flag(end, 'hidden', more <= 0);
-    if (more > 0) place(end, [more, chosen], () => el('span', { class: 'small', text: chosen ? more + ' more' : more + ' more. Choose a customer to see all.' }));
+    const more = count - list.length, left = key === 'found' ? some.reduce((sum, one) => sum + one.old, 0) : 0, same = new Set(some.filter((one) => one.old).map((one) => one.days));
+    flag(end, 'hidden', more <= 0 && !left);
+    if (more > 0 || left) place(end, [more, chosen, left, [...same]], () => el('span', { class: 'small', text: [more > 0 ? more + ' more.' + (chosen ? '' : ' Choose a customer to see all.') : '', left ? left + ' ' + (same.size === 1 ? than([...same][0]) : 'older') + (left === 1 ? ' is' : ' are') + ' left out.' : ''].filter(Boolean).join(' ') }));
   }
   function draw() {
     clearTimeout(timer); since = 0; late = held;
