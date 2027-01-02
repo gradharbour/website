@@ -523,7 +523,7 @@ async function fitAddByItself(db, people, sameJob, at, today) {
     const batchId = 'auto:' + today + ':' + row.id;
     const jobs = await list(`SELECT f.job_id AS job FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ?1 AND f.state = 'suggested' AND j.status = 'open' AND j.shelf IS NULL AND f.score >= ?2
         AND ${fitOthers('j.url', '?1')} < ?3 AND (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = ?1 AND q.state = 'ready-to-decide' AND NOT ${roleOld('?7')}) < 2 * ?4
-      ORDER BY f.score DESC, j.fresh_on DESC, f.job_id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM job_fits t WHERE t.batch_id = ?6))`, row.id, row.minFit, sameJob, row.cap, row.plan.mostToday, batchId, today);
+      ORDER BY ${ownOrder('f')}, f.score DESC, j.fresh_on DESC, f.job_id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM job_fits t WHERE t.batch_id = ?6))`, row.id, row.minFit, sameJob, row.cap, row.plan.mostToday, batchId, today);
     return { row, batchId, jobs: jobs.map(({ job }) => ({ job, match: crypto.randomUUID() })) };
   }))).filter(({ jobs }) => jobs.length);
   if (!best.length) return 0;
@@ -555,8 +555,8 @@ function fitAddStatements(db, user, kind, customer, jobs, batchId, sameJob, at) 
         AND EXISTS (SELECT 1 FROM matches m WHERE m.closed_at IS NULL AND (m.id IN (${made} WHERE v.value ->> 'job' = job_fits.job_id) OR m.id = job_fits.match_id)) RETURNING job_id AS job, match_id AS match`,
     asked, customer, batchId, kind === 'system' ? 'system' : user.email, at),
     trackActivity(db, kind, user, 'Jobs found added to the list', customer, at, { candidateId: customer, details: { batch: batchId }, afterWrite: true }),
-    stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
-      SELECT m.id, m.candidate_id, 'ready-to-decide', (SELECT v.value ->> 'note' FROM json_each(?1) v WHERE v.value ->> 'job' = f.job_id), ?4, ?4 FROM job_fits f JOIN matches m ON m.id = f.match_id
+    stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at, own_order)
+      SELECT m.id, m.candidate_id, 'ready-to-decide', (SELECT v.value ->> 'note' FROM json_each(?1) v WHERE v.value ->> 'job' = f.job_id), ?4, ?4, f.own_order FROM job_fits f JOIN matches m ON m.id = f.match_id
       WHERE f.batch_id = ?3 AND f.candidate_id = ?2 AND f.state = 'added' AND f.updated_at = ?4
       ON CONFLICT(match_id) DO UPDATE SET state = 'ready-to-decide', note = NULL, state_at = excluded.state_at, updated_at = excluded.updated_at WHERE applydesk_queue.state = 'closed'`, asked, customer, batchId, at),
   ];

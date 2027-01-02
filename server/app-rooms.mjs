@@ -68,6 +68,9 @@ function roomOf(row, form, run, real) {
 }
 const ROOM_FIRST = { now: 0, good: 1, next: 0, work: 0, answered: 0, queue: 1, paused: 1, turn: 2, off: 3, ready: 0, you: 0, ask: 0, stop: 1, person: 1, over: 2, stopped: 2, customer: 3, hand: 3 }, ROOM_LAST = 2;
 
+// What a computer has in hand keeps its place at the top, whatever somebody puts first: 0. Everything else may be put in an order: 1.
+const roomBusy = (room, card) => (card.kind === 'now' || (room === 'apply' && card.form) ? 0 : 1);
+
 async function appRooms(env, url) {
   const db = gatherReads(env.DB), at = now(), day = todayInDublin(Date.parse(at)), only = field(url.searchParams.get('customer'), 'Customer', 200) || '', mark = url.searchParams.get('mark'), words = url.searchParams.get('words') === '1';
   if (mark && !words) {
@@ -79,10 +82,10 @@ async function appRooms(env, url) {
     all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (${ROOM_PEOPLE}) ORDER BY a.running IS NOT 1, name, c.id LIMIT ${APP_CUSTOMERS}`, day)), engineSharedRow(db), applydeskSettings(db),
     // Every open role is counted by its customer and its part of the way (many), and the first ones of each are read (n): first what a computer has in hand, then the best CV or the best fit.
     all(stmt(db, `SELECT r.*, CASE WHEN r.state = 'ready-to-decide' THEN d.ats_missing_json END AS missing, CASE WHEN json_valid(d.ats_detail_json) THEN json_array_length(d.ats_detail_json, '$.matched') END AS matched, o.updated_at AS openCheckedAt
-      FROM (SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.customer, p.part ORDER BY p.live DESC, p.running DESC, CASE WHEN p.part IN ('found', 'cv') THEN -COALESCE(p.score, p.fit, 0) END, p.at, p.id) AS n, COUNT(*) OVER (PARTITION BY p.customer, p.part) AS many
+      FROM (SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.customer, p.part ORDER BY p.live DESC, p.running DESC, ${ownOrder('p')}, CASE WHEN p.part IN ('found', 'cv') THEN -COALESCE(p.score, p.fit, 0) END, p.at, p.id) AS n, COUNT(*) OVER (PARTITION BY p.customer, p.part) AS many
         FROM (SELECT x.*, CASE WHEN x.live THEN 'apply' WHEN x.state = 'ready-to-decide' THEN CASE WHEN x.cv IS NOT NULL THEN 'cv' WHEN x.reason IS NOT NULL THEN 'you' WHEN x.old AND NOT x.running THEN 'old' ELSE 'found' END WHEN x.state <> 'ready-to-apply' OR x.board THEN 'you'
               WHEN x.cv IS NULL OR x.low THEN 'cv' WHEN x.stopped OR NOT x.good THEN 'you' ELSE 'apply' END AS part
-          FROM (SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, q.route, m.company, m.role, m.location AS place, m.url, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fit,
+          FROM (SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, q.own_order, q.route, m.company, m.role, m.location AS place, m.url, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fit,
               v.id AS cv, v.created_at AS cvAt, CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN v.ats_score END AS score, ${ROOM_GOOD} AS good, ${cvTooLow('v')} AS low, v.facts_wrong AS wrong, ${ROOM_HAND} AS board, ${roomWaits('?4')} AS waits, ${ROOM_STOPPED} AS stopped,
               ${roomForm("w.state <> 'sent' AND w.seen_at > ?5")} AS live, EXISTS (SELECT 1 FROM engine_runs e WHERE e.candidate_id = q.candidate_id AND e.state = 'working' AND e.note = m.company || ', ' || m.role) AS running, ${roleOld('?1')} AS old
             FROM applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id LEFT JOIN ${ROOM_CV}
@@ -94,8 +97,8 @@ async function appRooms(env, url) {
       FROM applications a JOIN matches m ON m.id = a.match_id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id AND v.candidate_id = m.candidate_id AND v.match_id = m.id
       WHERE a.created_at >= ?1 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) = ?2) WHERE n <= ?3 ORDER BY at DESC, id LIMIT ${ROOM_ROWS}`, from, day, read)),
     // The best of each customer only, by the index: hundreds may be suggested.
-    all(stmt(db, `SELECT f.candidate_id AS customer, f.job_id AS job, f.score AS fit, f.created_at AS at, j.title AS role, j.company, j.place, j.url FROM candidates c CROSS JOIN job_fits f ON f.candidate_id = c.id AND f.job_id IN (SELECT x.job_id FROM job_fits x WHERE x.candidate_id = c.id AND x.state = 'suggested' ORDER BY x.score DESC LIMIT ${ROOM_SUGGESTED})
-      JOIN job_finds j ON j.id = f.job_id WHERE c.id IN (${ROOM_PEOPLE}) AND (?2 = '' OR c.id = ?2) AND f.state = 'suggested' AND j.status = 'open' AND j.shelf IS NULL ORDER BY f.score DESC, f.job_id LIMIT ${ROOM_ROWS}`, day, only)),
+    all(stmt(db, `SELECT f.candidate_id AS customer, f.job_id AS job, f.own_order, f.score AS fit, f.created_at AS at, j.title AS role, j.company, j.place, j.url FROM candidates c CROSS JOIN job_fits f ON f.candidate_id = c.id AND f.job_id IN (SELECT x.job_id FROM job_fits x WHERE x.candidate_id = c.id AND x.state = 'suggested' ORDER BY ${ownOrder('x')}, x.score DESC LIMIT ${ROOM_SUGGESTED})
+      JOIN job_finds j ON j.id = f.job_id WHERE c.id IN (${ROOM_PEOPLE}) AND (?2 = '' OR c.id = ?2) AND f.state = 'suggested' AND j.status = 'open' AND j.shelf IS NULL ORDER BY ${ownOrder('f')}, f.score DESC, f.job_id LIMIT ${ROOM_ROWS}`, day, only)),
     all(stmt(db, "SELECT match_id AS id FROM engine_orders WHERE kind = 'cv' AND state IN ('waiting', 'taken') AND expires_at > ?1", at)),
     // Where each of them looks for work, in the words of their form.
     all(stmt(db, `SELECT a.candidate_id AS id, CASE WHEN json_valid(a.profile_json) THEN a.profile_json ->> 'locations' END AS places, CASE WHEN json_valid(a.profile_json) THEN json_array_length(a.profile_json, '$.more') END AS more FROM application_permissions a WHERE a.candidate_id IN (${ROOM_PEOPLE})`, day)),
@@ -109,7 +112,7 @@ async function appRooms(env, url) {
 
   const runOf = new Map(news.runs.map((run) => [run.id, run])), formOf = new Map(news.forms.map((form) => [form.id, form])), asked = new Set(orders.map((order) => order.id)), told = new Map();
   const rooms = Object.fromEntries(ROOM_NAMES.map((room) => [room, { count: 0, cards: [] }]));
-  const put = (room, kind, { id, customer, company, role, place, at: since, fit = null, cv = null, score = null, note = null, reason = null }, more = {}) => rooms[room].cards.push({ id, customer, kind, company, role, place, at: since, fit, cv, score, note, reason, ...more });
+  const put = (room, kind, { id, customer, company, role, place, at: since, fit = null, cv = null, score = null, note = null, reason = null, own_order: own = null }, more = {}) => rooms[room].cards.push({ id, customer, kind, company, role, place, at: since, fit, cv, score, note, reason, own, ...more });
   const oldOf = new Map(); // roles that waited too long for a CV are counted and stand in no room
   for (const { part, n, many, url: link, route, missing, matched, cvAt, state, waits, old, ...row } of mine) {
     if (part === 'old') { if (n === 1) oldOf.set(row.customer, many); continue; }
@@ -130,8 +133,8 @@ async function appRooms(env, url) {
   for (const row of sent) if (known.has(row.customer) && (!only || row.customer === only)) { if (row.n === 1) rooms.sent.count += row.many; put('sent', 'sent', row, { url: row.url }); }
   for (const name of ROOM_NAMES) {
     const room = rooms[name], best = ['found', 'cv'].includes(name), taken = new Map();
-    // What is happening now stands first; then the best CV or fit, or whoever waits longest. The same news always comes in the same order.
-    if (name !== 'sent') room.cards.sort((a, b) => (ROOM_FIRST[a.kind] ?? ROOM_LAST) - (ROOM_FIRST[b.kind] ?? ROOM_LAST) || (best ? (b.score ?? b.fit ?? 0) - (a.score ?? a.fit ?? 0) : 0) || (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
+    // What is happening now stands first; then what somebody put in an order by hand; then the best CV or fit, or whoever waits longest. The same news always comes in the same order.
+    if (name !== 'sent') room.cards.sort((a, b) => roomBusy(name, a) - roomBusy(name, b) || (a.own === null) - (b.own === null) || a.own - b.own || (ROOM_FIRST[a.kind] ?? ROOM_LAST) - (ROOM_FIRST[b.kind] ?? ROOM_LAST) || (best ? (b.score ?? b.fit ?? 0) - (a.score ?? a.fit ?? 0) : 0) || (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
     // Nobody fills a room alone: the first card of everybody, then the second, up to a few of each. All of them when one customer is chosen.
     room.cards = room.cards.map((card, place) => ({ card, place, turn: taken.set(card.customer, (taken.get(card.customer) || 0) + 1).get(card.customer) })).filter(({ turn }) => turn <= (only ? ROOM_ONE : ROOM_EACH))
       .sort((a, b) => a.turn - b.turn || a.place - b.place).slice(0, only ? ROOM_ONE : ROOM_CARDS).sort((a, b) => a.place - b.place).map(({ card }) => card);
@@ -161,7 +164,7 @@ async function roomsPass(env, at = now()) {
   const firsts = await cvFirstLooks(env.DB, forAll, people.filter((row) => goalOf.has(row.id))), open = JSON.stringify([...goalOf.keys()].map((id) => ({ id, look: firsts.get(id) })));
   // A role that somebody holds, that looks like a duplicate or that has a reason why a person is needed stays for a person. One on a job site goes last: there a person applies.
   const free = `q.state = 'ready-to-decide' AND m.decision = 'pending' AND ${ROOM_GOOD} AND ${roomWaits('?2')} IS NULL AND ${ROOM_OPEN}`;
-  const [best, may] = await Promise.all([list(`SELECT * FROM (SELECT q.match_id AS matchId, q.candidate_id AS customer, v.id AS cv, m.url AS jobUrl, o.updated_at AS openCheckedAt, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY ${ROOM_HAND}, v.ats_score DESC, q.state_at, q.match_id) AS n
+  const [best, may] = await Promise.all([list(`SELECT * FROM (SELECT q.match_id AS matchId, q.candidate_id AS customer, v.id AS cv, m.url AS jobUrl, o.updated_at AS openCheckedAt, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY ${ROOM_HAND}, ${ownOrder('q')}, v.ats_score DESC, q.state_at, q.match_id) AS n
       FROM json_each(?1) w CROSS JOIN applydesk_queue q ON q.candidate_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
       WHERE ${free} AND (w.value ->> 'look' IS NULL OR ${cvLookSql('v')} IN ('', w.value ->> 'look'))) WHERE n <= ${ROOM_BEST} ORDER BY n, customer`, open, cutoff), applydeskEligibleFor(db, [...goalOf.keys()])]);
   if (!best.length) return [];
@@ -186,7 +189,8 @@ async function roomsPass(env, at = now()) {
 
 // ---------- The rules of the doors ----------
 async function roomsSet(request, env, user) {
-  const { customers, goal, pass, jobs, days, again } = await readJson(request, 20000);
+  const { customers, goal, pass, jobs, days, again, order, best } = await readJson(request, 40000);
+  if (order !== undefined || best !== undefined) return roomsOrder(env, user, order, best);
   if (again !== undefined) return roomsAgain(env, user, again);
   if (!Array.isArray(customers) || !customers.length || customers.length > APP_CUSTOMERS || customers.some((id) => typeof id !== 'string' || !id)) fail(422, 'Choose 1 to ' + APP_CUSTOMERS + ' customers.');
   if (goal !== undefined && !ROOM_GOALS.includes(goal)) fail(422, 'Choose a goal: ' + ROOM_GOALS.join(', ') + '.');
@@ -203,6 +207,35 @@ async function roomsSet(request, env, user) {
   // The age of the jobs moves no CV that is written.
   const passed = goal === undefined && pass === undefined && jobs === undefined ? [] : await roomsPass(env);
   return json({ changed: done.changed, refused: [...done.refused, ...more.refused].filter((one) => one.code !== 'same'), passed: passed.length });
+}
+
+// An order of the team's own. order: the cards of a room from the top down to the last one that has a place by hand; they become 1, 2, 3, and what had a place further down stays behind them.
+// best: the cards that go back to "the best first", and with them every other one of the same customers in the same room that the page does not show. A card is a role, or "job:<number>:<customer>".
+const ROOM_ORDER_MOST = 400;
+async function roomsOrder(env, user, order, best) {
+  const db = env.DB, ids = order ?? best, at = now();
+  if (order !== undefined && best !== undefined) fail(422, 'Send order or best.');
+  if (!Array.isArray(ids) || !ids.length || ids.length > ROOM_ORDER_MOST || ids.some((id) => typeof id !== 'string' || !id || id.length > 300)) fail(422, 'Choose 1 to ' + ROOM_ORDER_MOST + ' cards.');
+  const cards = [...new Set(ids)].map((id, n) => { const job = /^job:(\d+):(.+)$/.exec(id); return job ? { n: n + 1, job: Number(job[1]), customer: job[2] } : { n: n + 1, id }; }), list = JSON.stringify(cards);
+  // Both kinds in one list, each with its customer, its room and its place now. Only what is open.
+  const all_ = `SELECT q.match_id AS id, NULL AS job, q.candidate_id AS customer, q.own_order AS own, CASE q.state WHEN 'ready-to-decide' THEN CASE WHEN m.review_cv_id IS NULL THEN 'found' ELSE 'cv' END ELSE q.state END AS room
+      FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.state IN ('${QUEUE_OPEN.join("', '")}')`;
+  const known = await all(stmt(db, `SELECT w.value ->> 'n' AS n, k.customer, k.room FROM json_each(?1) w JOIN (${all_}) k ON k.id = w.value ->> 'id'
+    UNION ALL SELECT w.value ->> 'n', f.candidate_id, 'found' FROM json_each(?1) w JOIN job_fits f ON f.candidate_id = w.value ->> 'customer' AND f.job_id = w.value ->> 'job' WHERE f.state = 'suggested'`, list));
+  if (!known.length) fail(409, 'These cards changed a moment ago. Look at them again.');
+  const people = [...new Set(known.map((one) => one.customer))], who = JSON.stringify(people), rooms = JSON.stringify([...new Map(known.map(({ customer, room }) => [customer + ' ' + room, { customer, room }])).values()]);
+  const gone = await all(stmt(db, `SELECT d.candidate_id AS id FROM service_deletion_requests d WHERE d.candidate_id IN (SELECT value FROM json_each(?1))`, who));
+  if (gone.length) fail(409, 'This customer asked us to delete their data.');
+  const done = people.map((id) => auditStaff(db, user, order ? 'ApplyJet queue put in order' : 'ApplyJet queue back to the best first', id, at, false, { cards: known.filter((one) => one.customer === id).length }));
+  if (best) await batch(db, [
+    stmt(db, `UPDATE applydesk_queue SET own_order = NULL WHERE own_order IS NOT NULL AND match_id IN (SELECT k.id FROM (${all_}) k JOIN json_each(?1) w ON w.value ->> 'customer' = k.customer AND w.value ->> 'room' = k.room)`, rooms),
+    stmt(db, `UPDATE job_fits SET own_order = NULL WHERE own_order IS NOT NULL AND candidate_id IN (SELECT w.value ->> 'customer' FROM json_each(?1) w WHERE w.value ->> 'room' = 'found')`, rooms), ...done]);
+  else await batch(db, [
+    stmt(db, `UPDATE applydesk_queue SET own_order = COALESCE((SELECT w.value ->> 'n' FROM json_each(?1) w WHERE w.value ->> 'id' = applydesk_queue.match_id), own_order + ?3)
+      WHERE candidate_id IN (SELECT value FROM json_each(?2)) AND (own_order IS NOT NULL OR match_id IN (SELECT w.value ->> 'id' FROM json_each(?1) w))`, list, who, cards.length),
+    stmt(db, `UPDATE job_fits SET own_order = COALESCE((SELECT w.value ->> 'n' FROM json_each(?1) w WHERE w.value ->> 'job' = job_fits.job_id AND w.value ->> 'customer' = job_fits.candidate_id), own_order + ?3)
+      WHERE state = 'suggested' AND candidate_id IN (SELECT value FROM json_each(?2)) AND (own_order IS NOT NULL OR EXISTS (SELECT 1 FROM json_each(?1) w WHERE w.value ->> 'job' = job_fits.job_id AND w.value ->> 'customer' = job_fits.candidate_id))`, list, who, cards.length), ...done]);
+  return json({ cards: known.length, customers: people.length });
 }
 
 // "Fill in again": a role that waits for a person, or whose form was stopped, goes back into the line. The next computer that has room begins its form anew (WINDOW_GO, window-link.mjs).

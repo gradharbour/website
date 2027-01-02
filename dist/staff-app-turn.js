@@ -21,7 +21,7 @@ export function turn(app) {
   let reading = null, line = Promise.resolve(), waiting = 0; // reading: the CV in the reader, and its formats
   const nameOf = (one) => app.customer(one.customer)?.name || '';
   // The customer whose page is open comes first.
-  const list = () => (app.data?.turn || []).filter((one) => !done.has(keyOf(one))).sort((a, b) => (b.customer === app.shown) - (a.customer === app.shown) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (b.score || 0) - (a.score || 0));
+  const list = () => (app.data?.turn || []).filter((one) => !done.has(keyOf(one))).sort((a, b) => (b.customer === app.shown) - (a.customer === app.shown) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.own ?? Infinity) - (b.own ?? Infinity) || (b.score || 0) - (a.score || 0));
   let skipped = skippedToday(), day = today();
   const behind = (one) => skipped.has(nameOfSkip(one)), front = () => list().filter((one) => !behind(one)), count = () => front().length;
   function keep(all) { skipped = all; try { localStorage.setItem(SKIPPED, JSON.stringify({ day, list: [...all] })); } catch { /* it holds until the page is left */ } draw(); app.badge(); }

@@ -65,9 +65,9 @@ async function appBoard(env, user, past) {
     all(stmt(db, OUTREACH_CUSTOMER_SQL + ` WHERE c.id IN (SELECT candidate_id FROM customer_services WHERE service = 'hr-outreach' AND removed_at IS NULL AND expires_on >= ?1) LIMIT ${APP_CUSTOMERS}`, day)),
     all(stmt(db, APP_COMPUTERS)),
     // What waits for a person: first what stops a form, then the best CVs. One role stands here once.
-    all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, m.company, m.role, m.review_cv_id AS cv, v.ats_score AS score, ${cvTooLow('v')} AS low FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
+    all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, q.own_order AS own, m.company, m.role, m.review_cv_id AS cv, v.ats_score AS score, ${cvTooLow('v')} AS low FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
         LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE (q.state = 'needs-person' OR (q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')})) AND ${APP_OPEN}
-      ORDER BY q.state <> 'needs-person', v.ats_score DESC, q.state_at LIMIT ${APP_TURN}`)),
+      ORDER BY q.state <> 'needs-person', ${ownOrder('q')}, v.ats_score DESC, q.state_at LIMIT ${APP_TURN}`)),
     all(stmt(db, `SELECT m.id, m.candidate_id AS customer, m.company, m.answer, m.answer_at AS at, substr(m.answer_text, 1, 200) AS text FROM outreach_mails m WHERE m.candidate_id IS NOT NULL AND ${OUTREACH_WAITS} ORDER BY m.answer_at LIMIT 20`)),
     all(stmt(db, `SELECT w.match_id AS id, w.state, w.agent, w.id AS form, w.reason, w.note, w.state_at AS at FROM window_forms w WHERE w.practice = 0 AND w.state IN ('ask', 'you', 'ready', 'stop', 'work') AND w.seen_at > ?1`, windowBefore(at, WINDOW_ON_MS))),
     all(stmt(db, OUTREACH_SETTINGS_SQL)),

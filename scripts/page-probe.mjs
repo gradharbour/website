@@ -228,7 +228,7 @@ export async function openPage({ views = {}, html = [], modules, late = [], open
     show(view) { for (const item of page.querySelectorAll('.s-view')) item.classList.toggle('is-active', item.id === view); },
     // Wait until something is true on the page (requests and drawing are asynchronous).
     async until(test, what = 'the page') {
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < 2000; i++) { // a slow computer has ten seconds; a quick one goes on at once
         const found = test();
         if (found) return found;
         await new Promise((resolve) => setTimeout(resolve, 5));

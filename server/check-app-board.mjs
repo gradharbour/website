@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import { fillApp } from '../scripts/app-world.mjs';
 import { look, SIZES } from '../scripts/app-look.mjs';
 import { openBrowser } from '../scripts/browser-probe.mjs';
@@ -290,7 +291,17 @@ try {
     await ops.run(`location.hash = ${JSON.stringify('#' + place)}; 1`); await ops.until(`document.getElementById('${view}').classList.contains('is-active')`, place + ' opens ' + view); await ops.quiet();
   }
   // And back: the button to the app stands at the top of Operations.
-  await ops.click('#s-app'); await ops.sees('.top strong', 'ApplyJet'); await ops.quiet();
+  await ops.click('#s-app', 'ApplyJet'); await ops.sees('.top strong', 'ApplyJet'); await ops.quiet();
+  // On a phone too, with its name and on every page: one press, no picture to scan and no second log-in. The bar stays one row, and nothing is cut off.
+  for (const width of [320, 360, 390, 430]) {
+    const pocket = await browser.open('owner', '/staff', { width, height: 800, theme: width === 390 ? 'dark' : 'light', phone: true });
+    await pocket.sees('#s-app'); await pocket.quiet();
+    const bar = await pocket.run(`(() => { const all = [...document.querySelectorAll('.s-top .wordmark, #s-search, #s-app, #s-bell, #staff-account-button')].filter((one) => one.checkVisibility()).map((one) => one.getBoundingClientRect()); return { many: all.length, cut: all.some((box) => box.left < 0 || box.right > innerWidth), rows: Math.max(...all.map((box) => box.top)) >= Math.min(...all.map((box) => box.bottom)), over: all.some((a, n) => all.some((b, m) => m > n && a.left < b.right - 1 && b.left < a.right - 1)), high: document.getElementById('s-app').offsetHeight, wide: document.documentElement.scrollWidth > innerWidth }; })()`);
+    assert.deepEqual(bar, { many: 5, cut: false, rows: false, over: false, high: 44, wide: false }, 'the top bar of Operations at ' + width);
+    if (width > 345) assert.ok(await pocket.run("document.querySelector('#s-app span').getBoundingClientRect().width > 40"), 'the button says its name');
+    if (process.env.PICTURES) await writeFile(`${process.env.PICTURES}/ops-button-${width}.png`, Buffer.from((await pocket.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    await pocket.click('#s-app'); await pocket.until("location.pathname === '/staff/app'"); await pocket.sees('.goal'); await pocket.quiet(); seen.push(pocket);
+  }
 
   assert.deepEqual(seen.flatMap((each) => each.problems), [], 'nothing went wrong unseen');
   assert.deepEqual(seen.flatMap((each) => each.dialogs), []);

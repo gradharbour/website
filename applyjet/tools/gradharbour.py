@@ -867,6 +867,11 @@ def first_day(cid, today):
     return (today - dt.timedelta(days=int(engine(cid).get("gh.job_days") or 7))).isoformat()
 
 
+def team_order(cid):
+    """The place of each role at GradHarbour that the team put first by hand: {its id there: 0, 1, 2} (pull_jobs)."""
+    return {match: n for n, match in enumerate(ws.read_json(ws.path("data", "settings", "gradharbour-order.json", cid=cid)) or [])}
+
+
 def too_old(cid):
     """The roles at GradHarbour that waited too long for a first CV: they get none unless a person asks (pull_jobs)."""
     return set(ws.read_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid)) or [])
@@ -980,6 +985,7 @@ def our_part(ctx):
 def pull_jobs(store, cid, ctx, out):
     part = our_part(ctx)
     ws.save_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid), ctx.get("tooOld") or [])
+    ws.save_json(ws.path("data", "settings", "gradharbour-order.json", cid=cid), ctx.get("order") or [])
     for d, t, mark in pairs(store, cid, jobs_there(ctx)):
         if not t:
             continue

@@ -510,6 +510,8 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 // queue, day: SQL of today.
 const roleOld = (day) => `(q.state = 'ready-to-decide' AND q.reason IS NULL AND EXISTS (SELECT 1 FROM matches o WHERE o.id = q.match_id AND o.review_cv_id IS NULL AND o.created_at < date(${day}, '-' || ${engineJobDays('q.candidate_id')} || ' days'))
   AND NOT EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = q.candidate_id AND n.kind = 'cv' AND n.match_id = q.match_id AND n.state IN ('waiting', 'taken')))`;
+// The order somebody of the team gave the roles of a customer by hand goes before every other one. a: the alias of the row that has the place.
+const ownOrder = (a) => `${a}.own_order IS NULL, ${a}.own_order`;
 const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)'; // nobody works for a customer who is being deleted
 // The row of a role. fitScore: how well it fits the customer's wishes (the run's own number); atsScore: the score of the CV under review, with the
 // scorer it comes from. own: its own person, lead: the lead of its customer, dueOn: the day it should be finished; who does it today is worked
@@ -610,7 +612,7 @@ const QUEUE_ROWS = 200; // the most rows of a state in one answer, and what come
 const QUEUE_COUNTED = 1000;
 const QUEUE_SORTS = { wait: '', fit: 'fitScore IS NULL, fitScore DESC,', cv: "atsScore IS NULL, atsKind <> 'ats-hound', atsScore DESC," };
 const QUEUE_PAUSED = `q.candidate_id IN (SELECT candidate_id FROM applydesk_autopilot WHERE running <> 1 AND started_at IS NOT NULL UNION ALL SELECT candidate_id FROM application_permissions WHERE mode <> 'active')`;
-const queueOrder = (state, sort) => (!QUEUE_OPEN.includes(state) ? 'q.state_at DESC' : QUEUE_PAUSED + ', ' + (sort === 'wait' && state === 'ready-to-decide' ? 'm.review_cv_id IS NULL, ' : QUEUE_SORTS[sort]) + ' q.state_at');
+const queueOrder = (state, sort) => (!QUEUE_OPEN.includes(state) ? 'q.state_at DESC' : QUEUE_PAUSED + ', ' + (sort === 'wait' ? (state === 'ready-to-decide' ? 'm.review_cv_id IS NULL, ' : '') + ownOrder('q') + ',' : QUEUE_SORTS[sort]) + ' q.state_at');
 const QUEUE_READ_ORDER = ['needs-person', ...QUEUE_STATES.filter((state) => state !== 'needs-person')]; // a person needed: before all the rest
 
 // The roles still to do, for each customer and state: how many there are (n), and how many of them wait for a person while nobody holds them and

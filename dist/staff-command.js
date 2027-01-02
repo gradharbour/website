@@ -1315,6 +1315,7 @@ function commands(typed) {
   }
 
   for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) add(rest, 'Page', (link.querySelector('.s-tab-name') || link).textContent.trim(), '', () => link.click());
+  if (document.querySelector('#s-app:not([hidden])')) add(rest, 'Page', 'ApplyJet app', 'Rooms, forms, CVs', () => location.assign('/staff/app'));
   if (typed) {
     for (const [label, key] of [['For the firm', 'firm'], ['Behind on their plan', 'behind'], ['Calls, next 7 days', 'bookings']]) add(rest, 'Page', label, 'Overview', () => goTo(key));
     add(rest, 'Page', 'Leads board', '', () => leadsFrom('all'));

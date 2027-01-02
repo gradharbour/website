@@ -236,8 +236,85 @@ export function rooms(app) {
   function all() {
     const forms = app.forms.list(), live = Map.groupBy(forms.filter((one) => !one.practice), (one) => one.match), list = Object.entries(data.rooms).flatMap(([key, one]) => one.cards.map((card) => where(card, key, live)));
     if (!chosen) for (const form of forms) if (form.practice && FORMS[form.state] && form.state !== 'sent') list.push({ id: 'practice:' + form.id, customer: '', person: form.person, company: form.company, role: form.role, room: FORMS[form.state], kind: form.state, note: form.note, reason: form.reason, live: form, practice: true });
-    return list.filter((card) => card.room !== 'gone' && (!chosen || card.customer === chosen));
+    const shown_ = list.filter((card) => card.room !== 'gone' && (!chosen || card.customer === chosen));
+    if (!orders.size) return shown_;
+    return [...Map.groupBy(shown_, (card) => card.room).values()].flatMap((some) => { const [set, rest] = [[], []]; for (const card of some) (mayMove(card) && ownOf(card) ? set : rest).push(card); const busy = rest.filter((card) => !mayMove(card)); return [...busy, ...set.sort((a, b) => ownOf(a) - ownOf(b)), ...rest.filter(mayMove)]; });
   }
+  // ---------- An order of your own ----------
+  // A card is dragged by any part of it that is no button, with a finger by its handle, and with the arrow keys on the handle. What stands above the place where it was let go keeps that place too, so an order
+  // is always a whole one from the top; everything below goes on by the best. The server keeps it (roomsOrder in server/app-rooms.mjs), and the computers work by it.
+  const orders = new Map(), NEXT = { found: 'CVs are written in this order.', cv: 'They go to their forms in this order.', apply: 'The forms open in this order.', you: 'This is your order.' }; // orders: what was put in an order here, until the server has it
+  let lining = Promise.resolve(), turns = 0, drag = null;
+  const ownOf = (card) => (orders.has(card.id) ? orders.get(card.id) : card.own), mayMove = (card) => card.room !== 'sent' && !card.practice && card.kind !== 'now' && !(card.room === 'apply' && (card.live || card.form));
+  const inLine = (key) => [...parts.get(key).list.children].map((one) => cards.get(one.dataset.job)).filter((it) => it?.card && mayMove(it.card));
+  function keep(ask, said) {
+    const mine = turns += 1;
+    draw(); toast(said);
+    lining = lining.then(async () => {
+      try { await app.api('PUT', 'app/rooms', ask); } catch (error) { toast(error.message, 'stop'); orders.clear(); }
+      if (mine === turns) await fresh();
+      if (mine === turns && orders.size) { orders.clear(); draw(); }
+    });
+  }
+  function arrange_(key, id, to) {
+    const before = inLine(key).map((it) => it.card), from = before.findIndex((card) => card.id === id), list = before.filter((card) => card.id !== id);
+    list.splice(to, 0, before[from]);
+    if (from < 0 || list.every((card, n) => card === before[n])) return;
+    const line = list.slice(0, Math.max(to, list.findLastIndex((card) => ownOf(card))) + 1);
+    line.forEach((card, n) => orders.set(card.id, n + 1));
+    keep({ order: line.map((card) => card.id) }, NEXT[key]);
+  }
+  const usual = (key) => { const some = inLine(key).map((it) => it.card); for (const card of some) orders.set(card.id, null); keep({ best: some.map((card) => card.id) }, key === 'you' ? 'Who waits longest stands first again.' : 'The best stands first again.'); };
+  const grip = (card) => el('button', { type: 'button', class: 'grip', 'aria-label': 'Move ' + card.company + ', ' + card.role, title: 'Drag it to its place. Or press the arrow keys.', onkeydown: (event) => {
+    const it = cards.get(card.id), list = inLine(it.room), at = list.indexOf(it), to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: list.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault(); if (to >= 0 && to < list.length) arrange_(it.room, card.id, to);
+  } });
+  hall.addEventListener('pointerdown', (event) => {
+    const handle = event.target.closest('.grip'), it = cards.get(event.target.closest('.slot[data-job]')?.dataset.job);
+    if (drag || event.button || !it?.card || !mayMove(it.card) || (!handle && (event.pointerType !== 'mouse' || event.target.closest('.acts, .screen')))) return;
+    drag = { it, pointer: event.pointerId, x: event.clientX, y: event.clientY, at: event.clientY };
+  });
+  addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const [x, y] = [event.clientX - drag.x, event.clientY - drag.y];
+    if (!drag.ghost) { if (Math.hypot(x, y) < 6) return; lift(); }
+    event.preventDefault(); drag.at = event.clientY; drag.ghost.style.transform = `translate(${x}px, ${y}px) rotate(1deg)`; aim();
+  }, { passive: false });
+  function lift() {
+    const { node: card } = drag.it, at = card.getBoundingClientRect(), list = parts.get(drag.it.room).list;
+    drag.ghost = card.cloneNode(true); drag.ghost.classList.add('flies'); drag.ghost.setAttribute('aria-hidden', 'true'); drag.ghost.inert = true;
+    for (const key of ['left', 'top', 'width', 'height']) drag.ghost.style.setProperty(key, at[key] + 'px');
+    drag.mark = el('li', { class: 'drop', 'aria-hidden': 'true' }); drag.scroll = list.scrollHeight > list.clientHeight + 1 && getComputedStyle(list).overflowY === 'auto' ? list : node;
+    document.body.append(drag.ghost); card.classList.add('lifted'); document.documentElement.classList.add('dragging'); getSelection()?.removeAllRanges();
+    const roll = () => { // near an end the list goes on
+      if (!drag?.ghost) return;
+      const box = drag.scroll.getBoundingClientRect(), by = drag.at < box.top + 48 ? -9 : drag.at > box.bottom - 48 ? 9 : 0;
+      if (by) { drag.scroll.scrollTop += by; aim(); }
+      requestAnimationFrame(roll);
+    };
+    requestAnimationFrame(roll);
+  }
+  // Where it would stand if it was let go now: a line between two cards.
+  function aim() {
+    const others = inLine(drag.it.room).filter((it) => it !== drag.it), to = others.findIndex(({ node: one }) => { const box = one.getBoundingClientRect(); return drag.at < box.top + box.height / 2; });
+    drag.to = to < 0 ? others.length : to;
+    if (others.length) { if (to < 0) { if (others.at(-1).node.nextSibling !== drag.mark) others.at(-1).node.after(drag.mark); } else if (others[to].node.previousSibling !== drag.mark) others[to].node.before(drag.mark); }
+  }
+  function letGo(yes) {
+    const { it, ghost, mark, to } = drag;
+    drag = null;
+    if (!ghost) return;
+    ghost.remove(); mark.remove(); it.node.classList.remove('lifted'); document.documentElement.classList.remove('dragging');
+    const no = (event) => { event.preventDefault(); event.stopPropagation(); }; addEventListener('click', no, { capture: true, once: true }); setTimeout(() => removeEventListener('click', no, true), 60); // the press that ends here opens nothing
+    held = false;
+    if (yes && to !== undefined) arrange_(it.room, it.card.id, to);
+    if (late) draw();
+  }
+  addEventListener('pointerup', (event) => { if (drag && event.pointerId === drag.pointer) letGo(true); });
+  addEventListener('pointercancel', (event) => { if (drag && event.pointerId === drag.pointer) letGo(false); });
+  addEventListener('keydown', (event) => { if (drag?.ghost && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); letGo(false); } }, true);
+  addEventListener('blur', (event) => { if (event.target === window && drag) letGo(false); });
   // A card goes on at once. If that did not work it is back where it was, and the message says why.
   async function press(card, change, work) {
     const mine = { at: new Date().toISOString(), ...change, done: false };
@@ -334,7 +411,7 @@ export function rooms(app) {
     const name = card.person || nameOf(card.customer), number = card.room === 'found' ? null : card.score, advert = card.job ? pageOf(card) : '', picture = app.forms.picture && card.live && ['work', ...WAITS].includes(card.kind);
     it.time = card.at && card.room !== 'sent' ? el('time', { class: 'small', datetime: card.at, text: age(card.at) }) : null;
     if (picture && it.form !== card.live.id) { it.form = card.live.id; it.screen = el('button', { type: 'button', class: 'screen', 'aria-label': 'Open the form of ' + card.company, on: () => app.forms.show(it.card.live, it.card) }, icon('live')); }
-    return [el('div', { class: 'whose' }, card.customer ? faceOf(card.customer) : face(name || '?', 'little'), el('span', { class: 'grow', text: card.practice ? 'Practice · ' + name : name }), card.room === 'sent' ? el('span', { class: 'small good' }, icon('check'), timeWords(card.at)) : it.time),
+    return [el('div', { class: 'whose' }, card.customer ? faceOf(card.customer) : face(name || '?', 'little'), el('span', { class: 'grow', text: card.practice ? 'Practice · ' + name : name }), card.room === 'sent' ? el('span', { class: 'small good' }, icon('check'), timeWords(card.at)) : it.time, mayMove(card) ? grip(card) : null),
       el('div', { class: 'what' }, el('button', { type: 'button', class: 'job-name grow', disabled: card.practice || (Boolean(card.job) && !advert), 'aria-label': card.company + ', ' + card.role + (card.job ? ': open the advert' : ': what happened so far'), on: () => (card.job ? app.open(advert, card.customer) : story(card)) }, el('b', { text: card.company }), el('span', { class: 'small', text: card.role })),
         number ? score(number, 'little') : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...(SAYS[card.kind] || (() => []))(card)];
   }
@@ -408,8 +485,8 @@ export function rooms(app) {
       return it.node;
     });
     for (const card of list) {
-      const it = slot(card.id, () => el('li', { class: 'slot', 'data-job': card.id, 'data-customer': card.customer })), one = who(card.customer), { live, at, now, done, ...rest } = card;
-      it.card = card; it.room = key; put(it.node, 'data-kind', card.kind);
+      const it = slot(card.id, () => el('li', { class: 'slot', 'data-job': card.id, 'data-customer': card.customer })), one = who(card.customer), { live, at, now, done, own: place_, ...rest } = card;
+      it.card = card; it.room = key; put(it.node, 'data-kind', card.kind); it.node.classList.toggle('placed', mayMove(card) && Boolean(ownOf(card)));
       place(it.node, [rest, live?.id, now?.step, key === 'sent' ? at : Boolean(at), one && [one.name, restOf(one), one.pass, one.real, one.facts, one.sent + one.line >= goalOf(one)], reasons[card.id], owner(), app.data?.computers.map((each) => each.on && each.works)], () => body(card, it));
       if (it.time && at) { put(it.time, 'datetime', at); say(it.time, age(at)); }
       nodes.push(it.node);
@@ -418,8 +495,9 @@ export function rooms(app) {
     if (!nodes.length) nodes.push(slot('none:' + key, () => el('li', { class: 'none' }, empty(...EMPTY[key]))).node);
     arrange(box, nodes);
     const more = count - list.length, left = key === 'found' ? some.reduce((sum, one) => sum + one.old, 0) : 0, same = new Set(some.filter((one) => one.old).map((one) => one.days));
-    flag(end, 'hidden', more <= 0 && !left);
-    if (more > 0 || left) place(end, [more, chosen, left, [...same]], () => el('span', { class: 'small', text: [more > 0 ? more + ' more.' + (chosen ? '' : ' Choose a customer to see all.') : '', left ? left + ' ' + (same.size === 1 ? than([...same][0]) : 'older') + (left === 1 ? ' is' : ' are') + ' left out.' : ''].filter(Boolean).join(' ') }));
+    const mine = list.some((card) => mayMove(card) && ownOf(card));
+    flag(end, 'hidden', more <= 0 && !left && !mine);
+    if (more > 0 || left || mine) place(end, [more, chosen, left, [...same], mine], () => [mine ? button(key === 'you' ? 'Longest wait first' : 'Best first', 'link', () => usual(key), { title: 'Takes your own order away' }) : null, more <= 0 && !left ? null : el('span', { class: 'small', text: [more > 0 ? more + ' more.' + (chosen ? '' : ' Choose a customer to see all.') : '', left ? left + ' ' + (same.size === 1 ? than([...same][0]) : 'older') + (left === 1 ? ' is' : ' are') + ' left out.' : ''].filter(Boolean).join(' ') })]);
   }
   function draw() {
     clearTimeout(timer); since = 0; late = held;

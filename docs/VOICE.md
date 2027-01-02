@@ -9,6 +9,7 @@ Press the microphone or the key V to switch it on and off, or hold V while you s
 | --- | --- |
 | "Rooms", "Open Maria", "Maria's LinkedIn" | Goes there, before the sentence is over |
 | "Approve", "Not this one, wrong level", "Goal 8 for Maria", "Run now", "Pause" | Does it once the sentence is over, for the customer that was named or stands on the screen |
+| "Put Stripe first", "Move Stripe up", "Move Stripe to the end" | Moves the card of that company within its room, as dragging does |
 | "Format two", "Next format", "Approve it in format three" | Flips a CV that is open through the formats of its customer. What is shown is what Approve takes |
 | "Press goals and rules", "Numbers", "Five" | Any button, by its name or its number. Also in a part that is folded away |
 | "Set the pay to 45,000", "The subject is …", "Tick with the CV" | A field, by its name: words, a choice, a day, a number, a tick |

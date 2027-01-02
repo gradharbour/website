@@ -456,6 +456,15 @@ export function voice(app, ear) {
     whole: async ({ text }) => { if (!app.whole) return 'That works in the app on the computer, not from here.'; return wholeSaid(await app.whole({ what: 'say', text })); },
     page({ page }) { leave(); location.hash = '#' + page; return PAGES[page]; },
     next: () => step(['The next form', 'The next one', ...(reader() ? ['Skip'] : [])], 'There is no next one here. Say “your turn”.'),
+    // A card of the rooms, to another place in its own room: the same as the arrow keys on its handle.
+    arrange({ job, way }) {
+      const grips = [...document.querySelectorAll('.rooms.here .slot .grip')].filter((node) => node.checkVisibility()), { best } = among(job, grips, (node) => node.getAttribute('aria-label').slice(5).split(', ')[0]);
+      if (!best.length) throw new Error(document.querySelector('.rooms.here') ? 'No such job stands in the rooms now.' : 'Say “rooms” first.');
+      const key = { up: 'ArrowUp', down: 'ArrowDown', first: 'Home', last: 'End' }[way], [one] = best, name = one.getAttribute('aria-label').slice(5);
+      if (best.length > 1) throw new Error('There are ' + best.length + ' jobs like that. Move it with its handle.');
+      one.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      return name + ': ' + { up: 'one up', down: 'one down', first: 'first', last: 'last' }[way] + '.';
+    },
     skip: () => step(['Skip'], 'There is nothing to skip here. Say “your turn”.'),
     before: () => step(['The one before'], 'There is none before this one.'),
     back() { const box = document.querySelector('dialog[open]') || formOpen(); if (box) { leave(); return 'Back.'; } const one = called(['Back']); if (one) press(one); else app.back(); return 'Back.'; },

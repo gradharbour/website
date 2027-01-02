@@ -38,6 +38,13 @@ body.staff-page .s-seek:focus-visible { outline: 2.5px solid var(--focus); outli
   body.staff-page .s-seek span { display: none; }
   body.staff-page .s-top .c-icons > :not(#s-app, #s-bell) { display: none; }
 }
+/* The way into the ApplyJet app, with its name, on every page and on a phone: one press, and it opens there. */
+html:root[data-theme] body.customer-page.dash.staff-page .s-top .s-app { display: inline-flex; align-items: center; gap: 7px; flex: none; min-width: 0; min-height: 0; height: 38px; margin: 0 4px 0 0; padding: 0 14px 0 11px; border-radius: 999px; font: 650 14px/1 var(--font); white-space: nowrap; }
+html:root[data-theme] body.customer-page.dash.staff-page .s-top .s-app[hidden] { display: none; }
+body.staff-page .s-app svg { flex: none; width: 17px; height: 17px; fill: currentColor; stroke: none; }
+@media (pointer: coarse) { html:root[data-theme] body.customer-page.dash.staff-page .s-top .s-app { height: 44px; } }
+/* On the narrowest phones, and with very wide letters, the sign alone. */
+@media (max-width: 345px) { html:root[data-theme] body.customer-page.dash.staff-page .s-top .s-app { width: 44px; margin: 0; padding: 0; justify-content: center; } body.staff-page .s-app span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 
 html:root[data-theme] body.customer-page.dash.staff-page .c-user .c-avatar { background: var(--k-fill) var(--k); color: var(--k-ink); }
 

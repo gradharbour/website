@@ -950,7 +950,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
   if (person.deleting) return json({ person: summary, knowledgeVersion: await knowledgeVersion({ ...env, DB: db }) });
-  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules, templates, adverts, tooOld] = await Promise.all([
+  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules, templates, adverts, tooOld, ordered] = await Promise.all([
     knowledgeVersion({ ...env, DB: db }),
     all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
@@ -972,6 +972,7 @@ async function agentContext(request, env, candidateId, since = null) {
     all(stmt(db, WRITER_RULES_SQL)), cvTemplatesOf(db, person.candidateId),
     all(stmt(db, `SELECT d.match_id AS id, d.read_at AS at, ${ADVERT_PASTED()} AS pasted FROM matches m JOIN role_adverts d ON d.match_id = m.id WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, `SELECT q.match_id AS id FROM applydesk_queue q WHERE q.candidate_id = ?1 AND ${roleOld('?2')}`, person.candidateId, todayInDublin())),
+    all(stmt(db, `SELECT q.match_id AS id FROM applydesk_queue q WHERE q.candidate_id = ? AND q.own_order IS NOT NULL AND q.state IN ('ready-to-decide', 'ready-to-apply') ORDER BY q.own_order, q.match_id LIMIT 500`, person.candidateId)),
   ]);
   // waitsFor: why the last run left a role without a CV to a person. A computer that keeps nothing reads it here, and does not begin the role again.
   // When no true CV was good enough, that lasts until the facts or the settings change, and all of it until a person pasted the advert. waitsApp: the version of the program that gave up.
@@ -996,6 +997,7 @@ async function agentContext(request, env, candidateId, since = null) {
     // applicationEmail: the address for the CV and the forms. email stays the one that names the person in every call.
     person: { ...summary, applicationEmail: parts?.applicationEmail || person.email, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     tooOld: tooOld.map((row) => row.id), // the roles that waited too long for a first CV (gh.job_days): they get none unless a person asks
+    order: ordered.map((row) => row.id), // the roles somebody of the team put first by hand, in that order (own_order)
     applications: applications.filter((application) => fresh(application.matchId)).map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     // queue: where the role stands in the team's queue, or null. addedBy: 'tool' for a role an agent brought, else 'team'.

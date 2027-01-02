@@ -964,7 +964,8 @@ class Hour(Agent):
         kept = dict(status="shortlisted", gates_passed=None, resume=None, resume_md=None, letter=None, ats_score=None)
         old, new = self.job("p-nora", "Acme Ltd", **kept), self.job("p-nora", "Globex", **kept)
         for job, posted in ((old, day(4)), (new, day(1))):
-            self.set("p-nora", job, open_check="open", open_checked=TODAY, posted=posted)
+            self.set("p-nora", job, open_check="open", open_checked=TODAY, notes=f"posted {posted}")
+            run.clients.sync(self.store, cid)
             self.do(cid, "jd", "https://example.com/ad", "--id", job, "--whole", "--from-file", self.ad(cid))
             self.do(cid, "log", job, "evaluated", "--score", "4.5")
         roles = lambda asked=(): {r["id"] for r in run.steps(self.store, cid, {"orders": [{"job": x, "kind": "cv"} for x in asked], "cvs": 9})}
@@ -976,6 +977,27 @@ class Hour(Agent):
         if there:
             ws.save_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid), [there])
             self.assertNotIn(new, roles())
+
+    def test_team_order(self):
+        """a role that the team put first by hand gets its CV first, also a worse one; one that a person asked for still goes before it"""
+        cid, = self.customers("p-nora")
+        self.board.clear()
+        self.tool("pull", "--all")
+        kept = dict(status="shortlisted", gates_passed=None, resume=None, resume_md=None, letter=None, ats_score=None)
+        good, fair = self.job("p-nora", "Acme Ltd", **kept), self.job("p-nora", "Globex", **kept)
+        for job, score in ((good, "4.8"), (fair, "4.2")):
+            self.set("p-nora", job, open_check="open", open_checked=TODAY, posted=TODAY)
+            run.clients.sync(self.store, cid)
+            self.do(cid, "jd", "https://example.com/ad", "--id", job, "--whole", "--from-file", self.ad(cid))
+            self.do(cid, "log", job, "evaluated", "--score", score)
+        self.push(cid)
+        line = lambda asked=(): [r["id"] for r in run.steps(self.store, cid, {"orders": [{"job": x, "kind": "cv"} for x in asked], "cvs": 9}) if r["id"] in (good, fair)]
+        self.assertEqual(line(), [good, fair])
+        there = (self.store.remote(cid, gh.CONN, "applications", fair) or {}).get("remote_id")
+        self.assertTrue(there)
+        ws.save_json(ws.path("data", "settings", "gradharbour-order.json", cid=cid), [there])
+        self.assertEqual(line(), [fair, good])
+        self.assertEqual(line([good]), [good, fair])
 
     def test_lowest_audit(self):
         """a CV under the team's lowest score of our own check is written again; without that setting the score never blocks"""

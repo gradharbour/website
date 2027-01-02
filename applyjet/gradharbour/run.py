@@ -251,12 +251,12 @@ def steps(store, cid, run):
     old, since = gh.too_old(cid), day_of(gh.first_day(cid, run_schedule.today()))
     there = lambda x: (store.remote(cid, gh.CONN, "applications", x) or {}).get("remote_id")
     out = [x for x in out if x["asked"] or apps[x["id"]].get("gates_passed") or apps[x["id"]].get("resume") or not (there(x["id"]) in old or 0 < day_of(says(apps[x["id"]])) < since)]
-    off = level_off(store, cid)
+    off, first = level_off(store, cid), gh.team_order(cid)       # what the team put first by hand goes before what we think is best
 
     def suits(d):                                                # as in search(): between roles that nobody has judged yet, the one whose title, town and day fit best
         return companies.rank({"title": d.get("role"), "company": d.get("company"), "location": d.get("location"), "posted": says(d).removeprefix("posted ")}, me)[0] - off(d.get("role"))
     for x in out:
-        x["rank"] = (not x["asked"], x["id"] in no, x["id"] in late, apps[x["id"]].get("eval_verdict") != "build", *x["rank"])      # judged as worth a CV, by a run that ended before it was made
+        x["rank"] = (not x["asked"], first.get(there(x["id"]), len(first)), x["id"] in no, x["id"] in late, apps[x["id"]].get("eval_verdict") != "build", *x["rank"])      # judged as worth a CV, by a run that ended before it was made
     with ws.acting(cid):
         out.sort(key=lambda x: (*x["rank"], -suits(apps[x["id"]]), -day_of(says(apps[x["id"]]))))
     # Of equal rank, what waits on the customer's list and what was found today take turns. A new one has a day and a point for it, so the list would wait for ever.
