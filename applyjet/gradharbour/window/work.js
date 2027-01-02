@@ -221,6 +221,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       const kind = (name) => paper.files[name] && { kind: name, filename: paper.files[name].name, contentType: paper.files[name].type };
       const done = await filler.fill(job.session, { fields, bank, cv: kind('cv'), letter: kind('letter'), coverLetter: paper.letter, given: given() });
       for (const one of done.typed) typed(one.key, one.field, one.value);
+      for (const text of done.said || []) if (!job.steps.some((one) => one.text === 'The page said: ' + text)) did(job, 'The page said: ' + text);
       if (done.typed.length) did(job, 'Filled in ' + done.typed.length + (done.typed.length === 1 ? ' box' : ' boxes'));
       stop();
       // A page where somebody else is signed in fills in their address, name and phone by itself: that form is never sent.
@@ -237,7 +238,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       job.print = await inPage(job, BROWSER_PRINT);
       did(job, 'Everything is filled in');
       if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'The tick is good for about two minutes, so read first.', reason: 'captcha' });
-      if (paper.sends === true && !job.pressed) return sendIt(job, filler);
+      if (paper.sends === true && !job.pressed && !done.busy) return sendIt(job, filler);
       return set(job, 'ready', 'Filled in. Read it, then press Submit yourself');
     }
   }

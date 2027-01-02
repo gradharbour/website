@@ -438,6 +438,14 @@ export function rooms(app) {
     acts.append(it);
     return says;
   }
+  // The CV that goes with the form, and its letter: on every card from "Applying" to "Sent".
+  function withCv(card, says) {
+    if (!card.cv || !['apply', 'you', 'sent'].includes(card.room)) return says;
+    const it = button('Read the CV', 'link', () => app.turn.read(asTurn(card, 'decide')), { 'aria-label': 'Read the CV for ' + card.company + ', ' + card.role }), acts = says.findLast((one) => one?.classList?.contains('acts'));
+    if (!acts) return [...says, row('', it)];
+    acts.append(it);
+    return says;
+  }
   const age = (iso) => ago(iso).replace(' ago', '');
   // The first two lines of every card: whose it is and since when, the job and its number. The name of a job opens what happened with it; that of a suggested one opens its advert.
   function body(card, it) {
@@ -446,7 +454,7 @@ export function rooms(app) {
     if (picture && it.form !== card.live.id) { it.form = card.live.id; it.screen = el('button', { type: 'button', class: 'screen', 'aria-label': 'Open the form of ' + card.company, on: () => app.forms.show(it.card.live, it.card) }, icon('live')); }
     return [el('div', { class: 'whose' }, card.customer ? faceOf(card.customer) : face(name || '?', 'little'), el('span', { class: 'grow', text: card.practice ? 'Practice · ' + name : name }), card.room === 'sent' ? el('span', { class: 'small good' }, icon('check'), timeWords(card.at)) : it.time, mayMove(card) ? grip(card) : null),
       el('div', { class: 'what' }, el('button', { type: 'button', class: 'job-name grow', disabled: card.practice || (Boolean(card.job) && !advert), 'aria-label': card.company + ', ' + card.role + (card.job ? ': open the advert' : ': what happened so far'), on: () => (card.job ? app.open(advert, card.customer) : story(card)) }, el('b', { text: card.company }), el('span', { class: 'small', text: card.role })),
-        number ? score(number, 'little', who(card.customer)?.floor) : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...withSkip(card, (SAYS[card.kind] || (() => []))(card))];
+        number ? score(number, 'little', who(card.customer)?.floor) : card.fit ? chip('Fit ' + card.fit) : null), picture ? it.screen : null, ...withSkip(card, withCv(card, (SAYS[card.kind] || (() => []))(card)))];
   }
 
   // ---------- What happened with a job so far ----------

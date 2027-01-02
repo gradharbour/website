@@ -213,7 +213,7 @@ async function engineBeat(request, env, agent) {
     // what (team-work.mjs) is no news either, else one share-out would make the tool read every customer again.
     since === null ? [] : list(`SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 AND action NOT IN (${workActions()}) ORDER BY staff_activity.id LIMIT ` + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),
-    list(`SELECT o.id, o.kind, o.candidate_id AS candidateId, ${computerKept('o.candidate_id', '?2', '?1', '?3')} AS kept FROM engine_orders o WHERE o.state = 'waiting' OR (o.state = 'taken' AND o.lease_until <= ?1) ORDER BY o.kind <> 'answers', o.bulk, o.id LIMIT 200`, at, agent.name, computerSince(at)),
+    list(`SELECT o.id, o.kind, o.candidate_id AS candidateId, ${computerOfOrder('?2', '?1', '?3')} AS kept FROM engine_orders o WHERE o.state = 'waiting' OR (o.state = 'taken' AND o.lease_until <= ?1) ORDER BY o.kind <> 'answers', o.bulk, o.id LIMIT 200`, at, agent.name, computerSince(at)),
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
     one("SELECT value FROM crm_settings WHERE key = 'spend'"),
     one("SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)),

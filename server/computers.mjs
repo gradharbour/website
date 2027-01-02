@@ -62,6 +62,9 @@ const computerFree = (at) => `(k.problem_json IS NULL OR k.problem_json ->> 'cod
 // keeps nobody waiting: the first one that is free takes over. byItself: for the hourly work, which one that works only when asked does not do.
 const computerKept = (customer, me, at, since, byItself = false) => `(SELECT k.name FROM applydesk_autopilot z JOIN agent_keys k ON k.name = z.computer WHERE z.candidate_id = ${customer} AND k.name <> ${me} AND k.revoked_at IS NULL
     AND k.works ${byItself ? "= 'auto'" : "<> 'paused'"} AND k.last_seen_at > ${since} AND ${computerFree(at)})`;
+// An order for a letter: the letter goes with a CV, and only the computer that brought the CV can add it there (agentCvCoverLetter). The others leave it, also while that one is off.
+const computerOfOrder = (me, at, since) => `NULLIF(COALESCE(CASE WHEN o.kind = 'letter' THEN (SELECT CASE WHEN k.name = ${me} THEN '' ELSE k.name END FROM matches m JOIN agent_records r ON r.candidate_id = m.candidate_id AND r.kind = 'cv' AND r.result_id = m.review_cv_id
+    JOIN agent_keys k ON k.name = r.agent WHERE m.id = o.match_id AND k.revoked_at IS NULL LIMIT 1) END, ${computerKept('o.candidate_id', me, at, since)}), '')`;
 const computerSince = (at) => engineLater(at, -COMPUTER_ON_MINUTES);
 
 // The orders that this key holds go back to the others. That was no failed try.

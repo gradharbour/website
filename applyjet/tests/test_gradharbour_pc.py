@@ -772,6 +772,8 @@ class Computers(day.Day):
         self.board[:] = self.board[:1]
         self.ready("p-nora", "p-omar")
         self.may |= {"p-nora", "p-omar"}
+        for id in ("p-nora", "p-omar"):
+            self.op("settings", id=id, settings={"gh.letter": "asked"})  # this one is about the CV
         gpt, a = codex(self), self.computer()
         self.says("", "limit")
         self.turn(a)

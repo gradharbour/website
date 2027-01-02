@@ -36,6 +36,8 @@ export function formView({ desk, person, practice, turn, byHand, beside, whole }
     moves(); job = next; page = null; clearTimeout(timer);
     if (paper?.cv || paper?.score) papers.set(job.id, paper);
     document.body.classList.add('in-form'); node.hidden = false; body.scrollTop = 0; draw();
+    // Whoever opens a form wants it filled in: no press on "Start" (Deepak, 2 January 2027). One that could not begin says why, and there "Start" tries again. In Practice a person looks first.
+    if (job.state === 'new' && !job.note && !job.board && !practice()) desk.start([job]);
     if (last && last !== job && !job.tab) await desk.hide(last);
   }
   async function close(back = true) {

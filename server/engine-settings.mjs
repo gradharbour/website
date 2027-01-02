@@ -95,7 +95,8 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'gh.formats', 'More than one CV format', 'switch', false, { by: 'server', hint: 'On: a CV that waits can be read in up to three formats, and Approve takes the one that is shown. The template is number 1, and only that one goes by itself.' }),
   engineOwn('cv', 'gh.format_2', 'CV format 2', 'choice', 'none', { choices: [{ value: 'none', label: 'None' }, ...CV_LOOK_CHOICES], by: 'server' }),
   engineOwn('cv', 'gh.format_3', 'CV format 3', 'choice', 'none', { choices: [{ value: 'none', label: 'None' }, ...CV_LOOK_CHOICES], by: 'server' }),
-  engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
+  // "also cover letter if the site is asking" (Deepak, 2 January 2027). An advert seldom says that its form has a box for a letter, so each CV has one ready. The form takes it only where there is a box.
+  engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'always', { choices: [{ value: 'always', label: 'Always' }, { value: 'asked', label: 'When the advert asks' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
   engineOwn('more', 'resume.file_name', 'File name of the CV', 'choice', '{name}-CV-{company}', { choices: [...engineNames('CV'), { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),

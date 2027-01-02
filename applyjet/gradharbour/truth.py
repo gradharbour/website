@@ -53,7 +53,7 @@ import ws  # noqa: E402
 
 # What the team sends when it set nothing (server/engine-settings.mjs of the website). GradHarbour's list is always complete.
 STANDARD = {"gh.titles": "official", "gh.headline": "role", "gh.length": "by-experience", "gh.order": "by-field", "gh.summary": 40,
-            "gh.skills": 3, "gh.bullets": "full", "gh.letter": "asked", "gh.audit": 80, "gh.style": ""}
+            "gh.skills": 3, "gh.bullets": "full", "gh.letter": "always", "gh.audit": 80, "gh.style": ""}
 LETTER = (220, 300)            # words of a cover letter
 TRIES = 5                      # so many versions of one CV may fail, then a person takes it
 SHORT_BY = 10                  # so far under the lowest score a CV may be when only the customer can fill the gap, and never under 70

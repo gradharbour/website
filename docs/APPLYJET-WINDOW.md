@@ -222,6 +222,14 @@ Order of Deepak, 2 January 2027: "apply my all jobs and submit". An owner switch
 - It is pressed only when everything is filled in, no question is open and no human check waits. Right before it, GradHarbour looks at everything once more: the switch, whose form it is, a CV of 85 or more, an open job, nothing sent yet (`windowSend`).
 - It is pressed once for a role (`window_forms.pressed_at`), also after a restart or on another computer. Only the thank-you of the employer counts as **Sent**. Without one a person looks at the page.
 - A human check is never done by the program. LinkedIn, Indeed and Glassdoor stay by hand.
+- It is never pressed while the page still reads the CV.
+
+**Messages of a page.** Some pages say something in a window of their own ("Thanks for sharing your information!", CarGurus) and stand still until somebody presses OK. While the program fills in, it takes such a message itself and
+writes its words under **Step by step**. After that the page's messages are a person's again. A question with OK and Cancel is always a person's. After the CV went in, the program waits until the page has read it, at most 20 seconds,
+and fills in again what the page emptied (`BROWSER_HUSH`, `BROWSER_BUSY` in [applydesk-browser.mjs](../server/applydesk-browser.mjs)).
+
+**The phone number.** Where a list with the code of the country stands beside the box (Rippling begins at "+1 US"), the program chooses the code of our number and types the rest. A page that does not offer this code stops the form:
+"Phone number: the code of the country" is then for a person (`browserDial`). A cookie box in a closed part of the page is found and refused too (`browserShadowCookies`).
 
 **Which AI helps.** Claude, ChatGPT or a model on the computer, and with a key also GPT, Grok and Gemini ([minds.py](../applyjet/gradharbour/minds.py)): **Which AI answers the forms?** in the menu of the window. Those with a key read only
 about a customer whom an owner switched **Every linked AI** on for (`aiFor`). The privacy page does not name xAI, Google and OpenAI yet: until it does, this is for the founders themselves or for somebody who said yes.

@@ -83,6 +83,29 @@ async function browserQuiet(cdp, sessionId, most = 1500, still = 300) {
   try { await browserEval(cdp, sessionId, BROWSER_QUIET(still, most), most + 5000); } catch { await browserWait(still); /* the page went on to the next one */ }
 }
 
+// A window of the page itself ("Thanks for sharing your information!") holds the whole page up until somebody presses OK. For this long its words are only kept. After that it is
+// a person's again: who presses Submit has to see what the page says. A question with two answers (confirm) is never answered here.
+const BROWSER_HUSH = (ms) => `(() => {
+  const SAYS = Symbol.for('gh-says'), UNTIL = Symbol.for('gh-hush'), own = window.alert;
+  window[SAYS] ||= []; window[UNTIL] = Date.now() + ${ms};
+  if (own[SAYS]) return;
+  const one = (text) => { if (Date.now() < window[UNTIL]) window[SAYS].push(String(text ?? '').replace(/\\s+/g, ' ').trim().slice(0, 300)); else own.call(window, text); };
+  one[SAYS] = true; window.alert = one;
+})()`;
+const BROWSER_SAID = `(window[Symbol.for('gh-says')] || []).filter((one, i, all) => one && all.indexOf(one) === i)`;
+// Something on the page turns or fills up: it still reads the file that it has just got.
+const BROWSER_BUSY = `[...document.querySelectorAll('[aria-busy=true], [role=progressbar], [aria-label=loading i], [class*=loader i], [class*=loading i], [class*=spinner i]')].some((el) => {
+  const named = [...el.classList].some((name) => /(?:^|[-_])(?:loader|loading|spinner)$/i.test(name)), r = el.getBoundingClientRect(), s = getComputedStyle(el);
+  return (named || el.matches('[aria-busy=true], [role=progressbar], [aria-label=loading i]')) && r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0';
+})`;
+// At most this long. A page where something turns for ever is looked at as it is. Returns whether it still does.
+async function browserRead(cdp, sessionId, most = 20000) {
+  for (const until = Date.now() + most; Date.now() < until; await browserWait(300)) {
+    try { if (!await browserEval(cdp, sessionId, BROWSER_BUSY, 5000)) return false; } catch { /* the page went on to the next one */ }
+  }
+  return true;
+}
+
 // Waits until the page has loaded (or the time is up: a slow page is looked at as it is).
 async function browserSettle(cdp, sessionId, ms = 15000) {
   const until = Date.now() + ms;
@@ -480,9 +503,11 @@ const BROWSER_OPTIONS = (id) => `(() => {${BROWSER_HELPERS}
   const texts = found.map((o) => (o.innerText || o.textContent || '').replace(/\\s+/g, ' ').trim());
   // A long list draws only the options in sight and says how many there are.
   const size = Math.max(0, ...found.map((o) => Number(o.getAttribute('aria-setsize')) || 0));
-  return { options: texts, part: size > found.length, busy: found.length < 2 && /^(loading|searching)/i.test(texts[0] || lists[0]?.innerText || '') };
+  return { options: texts, own: inside.length > 0, part: size > found.length, busy: found.length < 2 && /^(loading|searching)/i.test(texts[0] || lists[0]?.innerText || '') };
 })()`;
 const BROWSER_PICKED = (id) => `(() => {${BROWSER_HELPERS} const el = document.querySelector('[data-gh-q="${id}"]'); return el ? picked(el) : ''; })()`;
+// What stands in the box already ("+1 US") is written over by the search.
+const BROWSER_OVER = (id) => `(() => { const el = document.querySelector('[data-gh-q="${id}"]'); if (el && el.matches('input') && el.value) el.select(); })()`;
 // Closes the list and takes back what was typed to search it.
 const BROWSER_UNTYPE = (id) => `(() => {
   const el = document.querySelector('[data-gh-q="${id}"]');
@@ -497,27 +522,35 @@ async function browserClick(cdp, sessionId, find) {
 async function browserKey(cdp, sessionId, key, keyCode) {
   for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: keyCode }, sessionId);
 }
-// Opens the list of a question, asks decide(options) which one says the answer, and clicks it. search: the words to type when the list is
+// Opens the list of a question, asks decide(options, part) which one says the answer, and clicks it. search: the words to type when the list is
 // empty or does not show it. Returns { option } once the page shows it as chosen, else { options } with the list closed again, and missed when the list does not know those words.
 async function browserPick(cdp, sessionId, question, search, decide) {
   const find = `[data-gh-q="${question.id}"]`, typing = question.typing === true;
+  // Some lists stay open until somebody clicks elsewhere (Rippling): what stood there before the click belongs to another question.
+  const left = (await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || { options: [] }).options.join('|');
   const read = async (ms, ready) => {
     const until = Date.now() + ms;
     let seen = { options: [] };
-    do { seen = await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || seen; if (!seen.busy && ready(seen)) break; await browserWait(120); } while (Date.now() < until);
+    do {
+      seen = await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || seen;
+      if (left && !seen.own && seen.options.join('|') === left) seen = { options: [] };
+      if (!seen.busy && ready(seen)) break;
+      await browserWait(120);
+    } while (Date.now() < until);
     return seen;
   };
   if (!await browserClick(cdp, sessionId, find)) return { options: [] };
   let seen = await read(1200, (now) => now.options.length > 0);
   if (!seen.options.length && !typing) { await browserKey(cdp, sessionId, 'ArrowDown', 40); seen = await read(800, (now) => now.options.length > 0); }
-  let option = decide(seen.options);
+  let option = decide(seen.options, seen.part);
   const first = seen;
   if (option === null && typing && search) {
+    await browserEval(cdp, sessionId, BROWSER_OVER(question.id));
     await cdp.send('Input.insertText', { text: search }, sessionId);
     // The page may ask its own server for them: up to 4 seconds, and until the list has stopped changing.
     let last = '';
-    seen = await read(4000, (now) => { const text = now.options.join('|'), same = text === last; last = text; option = decide(now.options); return now.options.length > 0 && text !== first.options.join('|') && (option !== null || same); });
-    option = decide(seen.options);
+    seen = await read(4000, (now) => { const text = now.options.join('|'), same = text === last; last = text; option = decide(now.options, now.part); return now.options.length > 0 && text !== first.options.join('|') && (option !== null || same); });
+    option = decide(seen.options, seen.part);
   }
   if (option !== null) {
     const index = seen.options.findIndex((one) => formClean(one) === option);
@@ -532,6 +565,55 @@ async function browserPick(cdp, sessionId, question, search, decide) {
   // All that a person can choose from, or nothing when only a part of the list was seen: they type it then.
   const all = first.options.length ? first : seen;
   return { options: all.part ? [] : all.options, ...(option === null && typing && search ? { missed: search } : {}) };
+}
+
+// ---------- The code of the country in front of a phone number ----------
+// Some forms keep it in a list of its own that begins at the USA (Rippling). Our number in the box beside it would then belong to somebody in America.
+// digits: our number with the code of its country. Returns what the list shows, or null when no such list stands beside our number.
+const BROWSER_DIAL = (digits) => `(() => {${BROWSER_HELPERS}
+  for (const old of document.querySelectorAll('[data-gh-q="dial"], [data-gh-tel]')) { if (old.getAttribute('data-gh-q') === 'dial') old.removeAttribute('data-gh-q'); old.removeAttribute('data-gh-tel'); }
+  const LISTS = 'select, button[aria-haspopup=listbox], [role=combobox], [aria-haspopup=listbox]';
+  const code = (el) => /\\+\\s?(\\d{1,4})\\b/.exec(el.matches('select') ? el.selectedOptions[0]?.text || '' : picked(el))?.[1];
+  for (const el of place().querySelectorAll('input')) {
+    if (!['tel', 'text'].includes(el.type) || combo(el) || !fillable(el) || !(el.type === 'tel' || /phone|mobile|telephone/.test(describe(el)))) continue;
+    const has = el.value.replace(/\\D/g, '');
+    if (has.length < 6 || !${JSON.stringify(digits)}.endsWith(has.replace(/^0+/, ''))) continue;
+    for (let box = el.parentElement, i = 0; box && i < 6; box = box.parentElement, i++) {
+      if ([...box.querySelectorAll('input, textarea')].some((one) => one !== el && fillable(one) && !combo(one))) break;
+      const list = [...box.querySelectorAll(LISTS)].find((one) => shown(one) && !one.disabled && code(one));
+      if (!list) continue;
+      list.setAttribute('data-gh-q', 'dial'); el.setAttribute('data-gh-tel', '');
+      return { code: code(list), kind: list.matches('select') ? 'select' : 'combobox', typing: list.matches('input') && !list.readOnly, options: list.matches('select') ? [...list.options].filter((o) => !o.disabled).map((o) => o.text.trim()) : [] };
+    }
+  }
+  return null;
+})()`;
+const BROWSER_TEL = (number) => `(() => {
+  const el = document.querySelector('[data-gh-tel]');
+  if (!el) return;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(number)});
+  for (const name of ['input', 'change', 'focusout']) el.dispatchEvent(new Event(name, { bubbles: true }));
+})()`;
+// Chooses the code that the number begins with and leaves the rest of the number in its box. Returns { option } when one was chosen, { wrong } when the page keeps another one, else null.
+async function browserDial(cdp, sessionId, phone, from) {
+  const number = String(phone || '').trim(), digits = number.replace(/\D/g, '');
+  if (!number.startsWith('+')) return null;
+  const at = await browserEval(cdp, sessionId, BROWSER_DIAL(digits));
+  if (!at) return null;
+  let chosen = null, now = at;
+  if (!digits.startsWith(at.code)) {
+    const which = (options, part) => { const one = formOption(options, { dial: '+' + digits, from }); return one !== null && !(part && from && !formCountries(one).includes(from)) ? one : null; };
+    const dial = [...(formLands || formLandsRead()).codes.values()].map((land) => String(land.dial || '')).filter((one) => one && digits.startsWith(one)).sort((a, b) => b.length - a.length)[0];
+    if (at.kind === 'select') { chosen = which(at.options); if (chosen) await browserEval(cdp, sessionId, BROWSER_ANSWER([{ id: 'dial', kind: 'select', option: chosen }])); }
+    else chosen = (await browserPick(cdp, sessionId, { id: 'dial', typing: at.typing }, dial ? '+' + dial : null, which)).option || null;
+    await browserQuiet(cdp, sessionId, 600, 150);
+    now = await browserEval(cdp, sessionId, BROWSER_DIAL(digits));
+  }
+  if (!now || !digits.startsWith(now.code)) return { wrong: true };
+  let rest = number.slice(1);
+  for (const one of now.code) rest = rest.slice(rest.indexOf(one) + 1);
+  await browserEval(cdp, sessionId, BROWSER_TEL(rest.replace(/^[\s()-]+/, '')));
+  return chosen ? { option: chosen } : null;
 }
 
 // ---------- A code that was emailed to the customer ----------
@@ -580,7 +662,7 @@ const BROWSER_PRESS = `(() => {${BROWSER_HELPERS}
   return true;
 })()`;
 // A page fingerprint: address and visible text. A submit that changes neither did not send the form.
-const BROWSER_PRINT = `location.href + '\\n' + (document.body ? document.body.innerText : '')`;
+const BROWSER_PRINT = `[location.href, document.body ? document.body.innerText : '', ...${BROWSER_SAID}].join('\\n')`;
 // After Submit: is the application form gone, and does the page show a field error (an invalid field or a shown error message)?
 const BROWSER_AFTER = `(() => {${BROWSER_HELPERS}
   const invalid = [...document.querySelectorAll('input, select, textarea')].some((el) => shown(el) && (el.getAttribute('aria-invalid') === 'true'
@@ -601,6 +683,30 @@ function applydeskSubmitConfirmed(before, after, form = {}) {
   const path = (url) => { try { const u = new URL(url); return u.pathname + u.search; } catch { return ''; } };
   if (afterUrl !== beforeUrl && BROWSER_CONFIRM_URL.test(path(afterUrl)) && !BROWSER_CONFIRM_URL.test(path(beforeUrl))) return true;
   return Boolean(form.formGone && !form.invalid && !form.errors);
+}
+
+// A cookie box in a part of the page that is closed to scripts, or has a tree of its own (Transcend at Rippling, Usercentrics): looked for from outside, and clicked with the
+// mouse, because such a box hears nothing else. Only inside something that calls itself a cookie or consent box. Returns whether something was clicked.
+const COOKIE_REJECT = /^(?:(?:reject|decline|refuse|deny)(?: all)?(?: (?:non[- ]?(?:necessary|essential)|unnecessary|optional|additional))?(?: cookies)?|(?:(?:use|accept|allow) )?(?:only )?(?:strictly )?(?:necessary|essential)(?: cookies)?(?: only)?)$/i;
+const COOKIE_ACCEPT = /^(?:accept(?: all)?(?: cookies)?|allow all|agree|ok|got it|i agree)$/i;
+const COOKIE_HOSTS = `[...document.querySelectorAll('[id*=consent i], [id*=cookie i], [id*=usercentrics i], [id*=didomi i], [class*=consent i], [class*=cookie i]')].some((el) => el.shadowRoot || !el.childElementCount)`;
+async function browserShadowCookies(cdp, sessionId) {
+  if (!await browserEval(cdp, sessionId, COOKIE_HOSTS, 5000)) return false;
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, sessionId, 10000);
+  const buttons = [], words = (node) => (node.nodeType === 3 ? node.nodeValue : (node.children || []).map(words).join(' '));
+  const walk = (node, cookies) => {
+    if (cookies && node.nodeName === 'BUTTON') buttons.push({ id: node.backendNodeId, text: words(node).replace(/\s+/g, ' ').trim() });
+    for (const inner of node.shadowRoots || []) walk(inner, cookies || /cookie|consent|usercentrics|didomi/i.test((node.attributes || []).join(' ') + ' ' + node.nodeName));
+    for (const child of node.children || []) walk(child, cookies);
+  };
+  walk(root, false);
+  const button = buttons.find(({ text }) => COOKIE_REJECT.test(text)) || buttons.find(({ text }) => COOKIE_ACCEPT.test(text));
+  if (!button) return false;
+  const { quads } = await cdp.send('DOM.getContentQuads', { backendNodeId: button.id }, sessionId, 5000);
+  if (!quads?.[0]) return false;
+  const [x1, y1, , , x2, y2] = quads[0], x = (x1 + x2) / 2, y = (y1 + y2) / 2;
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, sessionId);
+  return true;
 }
 
 // Cookie and consent banners (founder rule: reject or accept, get rid of it as soon as possible). Reject-first: a visible
@@ -721,7 +827,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
   };
   // Clears a cookie banner if there is one. Never fails a step: a page that cannot be scripted is looked at as it is.
   const dismiss = async (cdp, page) => {
-    try { if (await browserEval(cdp, page.sessionId, BROWSER_DISMISS, 5000)) await browserWait(600); } catch { /* looked at as it is */ }
+    try { if (await browserEval(cdp, page.sessionId, BROWSER_DISMISS, 5000) || await browserShadowCookies(cdp, page.sessionId)) await browserWait(600); } catch { /* looked at as it is */ }
   };
   // Many pages draw their form a moment after they have loaded (Ashby, BambooHR): goes on as soon as there is a box to fill.
   const formThere = async (cdp, page, most = 8000) => {
@@ -822,7 +928,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
     // team answered (applydeskFormPlan: dropdowns, lists that open on a click, radio buttons, Yes and No buttons, check boxes, text, numbers and
     // days). A multi-step form is followed with its Next button (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a
     // required question that nobody answered: { unanswered } names them as a person reads them, and the session waits. byHand: what the page insists
-    // on and only a person can do there. typed: what went into each field, for the audit trail. As long as the page is not loaded
+    // on and only a person can do there. said: what the page said in windows of its own. busy: it still reads the CV. typed: what went into each field, for the audit trail. As long as the page is not loaded
     // anew, the CV does not go into another box too, only because that is the one that is left ("Anything else?").
     async fill(sessionId, { fields = [], cv = null, letter = null, coverLetter = null, bank = null, given = {} } = {}) {
       const packed = async (file) => {
@@ -839,10 +945,11 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
         const sid = page.sessionId;
         await dismiss(cdp, page);
         const words = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
-        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], byHand: [], steps: 1 };
+        const total = { filled: 0, cv: false, coverLetter: false, typed: [], said: [], busy: false, unanswered: [], byHand: [], steps: 1 };
         for (let step = 0; step < BROWSER_STEPS; step++) {
           // A later page that asks for a sign-in, a code or a CAPTCHA is never filled: the session pauses on it (applydeskCloudDrive).
           if (step && applydeskCloudCheck(await browserEval(cdp, sid, BROWSER_LOOK))) break;
+          await browserEval(cdp, sid, BROWSER_HUSH(90000));
           const result = await browserEval(cdp, sid, BROWSER_FILL({ fields: safe, cv: total.cv ? null : file, coverLetter: total.coverLetter ? null : words })) || {};
           total.filled += result.filled || 0;
           total.cv ||= Boolean(result.cv);
@@ -853,6 +960,15 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
             if (attached) { total.coverLetter = true; total.typed.push({ ...attached, step }); }
           }
           await browserQuiet(cdp, sid, 2500); // uploads and field checks that run on change
+          // Many pages read the CV and write into the boxes what they found: then what they emptied is filled in again.
+          if (result.cv) {
+            total.busy = await browserRead(cdp, sid);
+            await browserQuiet(cdp, sid, 1500);
+            const again = await browserEval(cdp, sid, BROWSER_FILL({ fields: safe })) || {};
+            for (const t of again.typed || []) if (!total.typed.some((one) => one.step === step && one.field === t.field)) { total.typed.push({ ...t, step }); total.filled++; }
+          }
+          const dial = await browserDial(cdp, sid, [safe.find((field) => field.key === 'phone')?.value, bank && formPhoneWhole(bank)].find((one) => one && /^\+/.test(one.trim())), bank ? formLives(bank) : null);
+          if (dial?.option) total.typed.push({ field: 'Country code of the phone number', kind: 'select', key: 'dial', value: dial.option, step });
           const put = new Map(), closed = new Map(); // what went into each question of this page, and the lists that need a person
           let asks = [], byHand = [];
           // Again after every round: an answer can show a follow-up question (a "yes" that asks which permit).
@@ -883,7 +999,9 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           total.typed.push(...put.values());
           total.unanswered = [...new Map(asks.map((ask) => [ask.key, ask])).values()];
           total.byHand = [...new Set(byHand)];
-          if (asks.length || byHand.length) break;
+          for (const text of await browserEval(cdp, sid, BROWSER_SAID) || []) if (!total.said.includes(text)) total.said.push(text);
+          if (dial?.wrong) total.byHand.push('Phone number: the code of the country');
+          if (asks.length || byHand.length || dial?.wrong) break;
           const before = await browserEval(cdp, sid, BROWSER_PAGE_MARK);
           if (!await browserEval(cdp, sid, BROWSER_NEXT)) break;
           await browserSettle(cdp, sid, 10000);
@@ -891,6 +1009,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           if (await browserEval(cdp, sid, BROWSER_PAGE_MARK) === before) break; // the page did not move on: a person looks
           total.steps++;
         }
+        await browserEval(cdp, sid, BROWSER_HUSH(total.busy ? 20000 : 0)).catch(() => {});
         return total;
       });
     },
@@ -922,6 +1041,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
     submit(sessionId) {
       return withPage(sessionId, async (cdp, page) => {
         const before = await print(cdp, page);
+        await browserEval(cdp, page.sessionId, BROWSER_HUSH(40000)); // what the page says in a window of its own counts as its words (BROWSER_PRINT)
         if (!await browserEval(cdp, page.sessionId, BROWSER_PRESS)) throw new Error('No submit button on the page.');
         // Wait for the confirmation: a new address or new page text, up to 20 seconds. No change means nothing was sent.
         const until = Date.now() + 20000;
@@ -936,6 +1056,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
         let after = '';
         let form = { formGone: false, invalid: true, errors: true };
         try { after = await print(cdp, page); form = await browserEval(cdp, page.sessionId, BROWSER_AFTER, 5000) || form; } catch { /* read as unconfirmed */ }
+        await browserEval(cdp, page.sessionId, BROWSER_HUSH(0), 5000).catch(() => {});
         const confirmed = applydeskSubmitConfirmed(before, after, form);
         // JPEG keeps the answer well under the 1 MB WebSocket message limit on image-heavy pages.
         const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false }, page.sessionId, 30000);

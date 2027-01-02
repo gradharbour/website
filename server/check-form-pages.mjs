@@ -79,8 +79,34 @@ Object.assign(pages, {
     <form novalidate onsubmit="return false"><fieldset><legend>You are applying for</legend>${[['firstName', 'First Name'], ['lastName', 'Last Name'], ['email', 'Email'], ['phoneNumber', 'Phone']].map(([id, words]) => `<div><label for="${id}">${words}<span class="required" aria-hidden="true">*</span></label><input aria-label="${words}" required id="${id}" type="text" aria-required="true"></div>`).join('')}
     <div><div><label>Cover Letter</label><div><div id="cover_letter"><ul><li><div role="button" tabindex="0"></div></li><li><div>Or</div></li><li><div><label role="presentation"><span>Upload file</span><input id="letter" type="file" style="display:none"></label></div></li></ul></div></div></div></div></fieldset>
     <button type="submit" aria-label="Submit">Submit</button></form></div>
-    <footer><h2>Join our talent community</h2><form onsubmit="return false"><label for="news">Email address</label><input id="news" type="email"><button>Send</button></form></footer>`,
+    <footer><h2>Join our talent community</h2><form onsubmit="return false"><label for="news">Email address</label><input id="news" type="email"><button>Send</button></form></footer>
+    <div class="widget-loader" role="alert" aria-label="loading" style="display:none;width:40px;height:40px"></div>
+    <script>front.onchange = () => { const wheel = document.querySelector('.widget-loader'); wheel.style.display = 'block';
+      setTimeout(() => { lastName.value = ''; alert('Thanks for sharing  your information!'); wheel.style.display = 'none'; document.body.dataset.read = 1; }, 4000); };</script>`,
   // No sign-up: the address is the first step of the application itself.
+  // Rippling: the cookie box stands in a closed part of the page and hears only a real click, the phone number has a list of codes of its own that begins at the USA and draws only the rows
+  // in sight, a search box calls itself "textbox" for a screen reader, and a list stays open until somebody clicks elsewhere.
+  '/rippling': `<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><form novalidate onsubmit="return false">
+    ${[['r1', 'First name'], ['r2', 'Last name'], ['r3', 'Email'], ['r4', 'Current company']].map(([id, words]) => `<div><div><span id="${id}-l">${words}</span><span>*</span></div><input id="${id}" aria-required="true" aria-labelledby="${id}-l" placeholder="${words}"></div>`).join('')}
+    <div><div><span id="r6-l">Phone number</span><span>*</span></div><div><div><input id="r5" aria-required="true" placeholder="Search" aria-label="Search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" value="+1 US"></div><div><input id="r6" aria-required="true" placeholder="Phone number" aria-labelledby="r6-l"></div></div></div>
+    <div><div><span id="r7-l">Location</span><span>*</span></div><input id="r7" aria-required="true" aria-label="textbox" aria-labelledby="r7-l" aria-autocomplete="list" aria-haspopup="listbox"></div>
+    <div><div><p>Are you willing to work from the office 3 days per week?</p></div><div><div id="r8" role="combobox" aria-haspopup="listbox" aria-label="Select" aria-required="true" tabindex="0"><p>Select</p></div></div></div>
+    <button type="submit">Apply</button></form><script>(() => {
+      const LISTS = { r5: ['+247 AC - Ascension Island', '+376 AD - Andorra', '+1 AG - Antigua & Barbuda', '+353 IE - Ireland', '+44 GB - United Kingdom', '+1 US - United States'], r7: ['Dublin, Ireland', 'Dublin, CA, USA', 'Dublin, OH, USA', 'Cork, Ireland'], r8: ['Yes', 'No. I am based elsewhere'] };
+      let open = null;
+      const shut = () => { if (open) { open.list.remove(); open.el.removeAttribute('aria-controls'); open = null; } };
+      const show = (el, rows, all) => { shut(); const list = document.createElement('ul'); list.setAttribute('role', 'listbox'); list.id = el.id + '-list'; list.style.cssText = 'position:fixed;left:0;top:0;background:#fff';
+        for (const text of rows) { const row = document.createElement('li'); row.setAttribute('role', 'option'); row.setAttribute('aria-setsize', all); row.textContent = text;
+          row.onclick = () => { if (el.matches('input')) el.value = el.id === 'r5' ? text.split(' - ')[0] : text; else el.firstChild.textContent = text; el.dataset.chosen = text; shut(); }; list.append(row); }
+        document.body.append(list); el.setAttribute('aria-controls', list.id); open = { el, list }; };
+      const at = (el) => { const find = el.value.toLowerCase(), rows = LISTS[el.id].filter((one) => one.toLowerCase().includes(find)); if (rows.length) show(el, rows.slice(0, 3), rows.length); else shut(); };
+      r5.onclick = () => show(r5, LISTS.r5.slice(0, 3), LISTS.r5.length); r5.oninput = () => at(r5); r8.onclick = () => show(r8, LISTS.r8, 2);
+      r7.oninput = () => setTimeout(() => r7.value ? at(r7) : shut(), 300); r6.oninput = () => { r6.value = r6.value.replace(/\\D/g, ''); };
+      document.addEventListener('mousedown', (event) => { const was = open; if (was && !was.list.contains(event.target)) setTimeout(() => { if (open === was) shut(); }, 400); });
+      const host = document.createElement('div'); host.id = 'made-up-consent-manager'; host.style.cssText = 'position:fixed;z-index:99'; document.documentElement.append(host);
+      const box = host.attachShadow({ mode: 'closed' }); box.innerHTML = '<div style="position:fixed;left:0;right:0;bottom:0;height:60vh;background:#eee"><p>Cookies</p><button><span>Accept all</span></button><button><span>Reject all</span></button></div>';
+      box.querySelectorAll('button').forEach((one, i) => { one.onclick = (event) => { if (event.isTrusted) { document.body.dataset.cookies = i ? 'rejected' : 'accepted'; host.remove(); } }; });
+    })()</script>`,
   '/email-first': `<!doctype html><title>Sales Associate</title><h1>Apply as a Sales Associate</h1><p>We email you updates. Stay in touch.</p><form onsubmit="return false"><label for="first">Email address *</label><input id="first" type="email" required><button type="submit">Next</button></form>`,
   // Adverts that only a real browser gets to see: behind a check of the visitor, behind "Show more", as data for search engines, in the frame of a board, as a whole inside a form.
   '/advert/slow': `<!doctype html><title>Jobs</title><header><nav>Home Jobs About us Contact Press Investors</nav></header><div id="here">Checking your browser</div>${later('here', `<main><h1>Sales Associate, Dublin</h1><p>${DUTIES}</p><button type="button" onclick="this.nextElementSibling.hidden = false">Show more</button><p hidden>At the end stands the pay.</p><form><p>Stay in touch and get our news by email every week</p><input type="email"></form></main><footer>Imprint and privacy of this company</footer>`, 2000)}`,
@@ -222,6 +248,33 @@ try {
     assert.deepEqual(await peek(sessionId, "[...['firstName', 'lastName', 'email', 'phoneNumber', 'news'].map((id) => document.getElementById(id).value), ...['front', 'letter'].map((id) => document.getElementById(id).files[0]?.name || '')]"),
       ['Eva', 'Example', 'eva@example.com', '+353 85 000 0001', '', 'Eva-Example.docx', '']);
     assert.equal((await provider.look(sessionId)).atReview, true);
+    // The page reads the CV for four seconds, empties a box and says thank you in a window of its own, which would hold everything up until somebody presses OK.
+    assert.equal(await peek(sessionId, 'document.body.dataset.read'), '1', 'the page has read the CV before the form counts as filled in');
+    assert.deepEqual(done.said, ['Thanks for sharing your information!'], 'what the page said in a window of its own is kept for the person');
+    assert.equal(done.typed.filter((one) => one.key === 'last-name').length, 1, 'a box that the page emptied is filled in again, and told once');
+  });
+  await test('a phone number gets the code of its country, a search box gets the town, no list takes the answers of another, and a cookie box in a closed part of the page goes away', async () => {
+    const { sessionId, asks } = await seen('/rippling');
+    assert.ok(asks.includes('combobox* Location'), 'what the page says to a screen reader about the kind of a box is no part of the question: ' + asks.join(' | '));
+    assert.equal(await peek(sessionId, 'document.body.dataset.cookies'), 'rejected');
+    const bank = inside.bank({ authorised: 'yes', sponsorship: 'no', visaType: 'stamp-1g', city: 'Dublin 9', phone: '+353 85 000 0001' });
+    const done = await provider.fill(sessionId, { ...PERSON, fields: [...PERSON.fields, { key: 'current-employer', value: 'Example Shop' }], bank });
+    assert.deepEqual(await peek(sessionId, "['r5', 'r6', 'r7'].map((id) => document.getElementById(id).value)"), ['+353 IE', '850000001', 'Dublin, Ireland']);
+    assert.deepEqual(done.unanswered.map((ask) => [ask.question, ask.options]), [['Are you willing to work from the office 3 days per week?', ['Yes', 'No. I am based elsewhere']]]);
+    assert.deepEqual(done.byHand, []);
+    // A list without this country: nothing goes on with a number that belongs to somebody in America.
+    const other = await seen('/rippling');
+    const wrong = await provider.fill(other.sessionId, { ...PERSON, fields: PERSON.fields.map((field) => (field.key === 'phone' ? { ...field, value: '+49 151 0000001' } : field)), bank: null });
+    assert.ok(wrong.byHand.some((words) => /code of the country/.test(words)), JSON.stringify(wrong.byHand));
+  });
+  await test('a message of the page is a person’s again as soon as the form is filled in, and counts after Submit', async () => {
+    const { sessionId } = await seen('/alerts');
+    await peek(sessionId, "window.alert = (text) => { document.body.dataset.own = text; }");
+    await provider.fill(sessionId, PERSON);
+    await peek(sessionId, "alert('Is this your phone?')");
+    assert.equal(await peek(sessionId, 'document.body.dataset.own'), 'Is this your phone?', 'the window of the page itself, not ours');
+    await peek(sessionId, "document.querySelector('form').onsubmit = () => { setTimeout(() => alert('Thank you for applying'), 500); return false; }");
+    assert.equal((await provider.submit(sessionId)).confirmed, true);
   });
   await test('an address that an application asks for first is no sign-up', async () => {
     const { sessionId } = await seen('/email-first');

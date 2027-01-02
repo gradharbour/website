@@ -502,6 +502,7 @@ dialog.wide .pages > .paper { flex: 1; min-height: 0; }
 .cvf-pages[hidden] { display: none; }
 .cvf-said { color: var(--soft); font-size: 14px; }
 dialog.wide .words { overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px; border-left: 1px solid var(--hair); display: grid; gap: 12px; align-content: start; }
+.letter > summary { min-height: 44px; padding: 10px 0; font-weight: 600; cursor: pointer; }
 .advert { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
 .read-tabs { align-items: center; justify-content: space-between; gap: 10px; padding-right: 14px; }
 .only-narrow { display: none; }
@@ -628,7 +629,7 @@ dialog.ll[open] { display: grid; grid-template: auto auto minmax(0, 1fr) auto / 
 .ll [hidden] { display: none; }
 @media (pointer: coarse) { .ll .button { min-height: 42px; } }
 @media (max-width: 600px) { .ll-words { flex-basis: calc(100% - 104px); } }
-@media (max-width: 380px) { .ll > .ll-top { flex-wrap: wrap; gap: 2px 12px; } .ll-top > div { flex-basis: calc(100% - 100px); } .ll-top > .ll-state { order: 1; } }
+@media (max-width: 520px) { .ll > .ll-top { flex-wrap: wrap; gap: 2px 12px; } .ll-top > div { flex-basis: calc(100% - 100px); } .ll-top > .ll-state, .ll-top > .ll-cv { order: 1; } }
 /* A phone on its side: every line counts, so all of it stands in one row. */
 @media (max-height: 480px) { .ll > .ll-top { min-height: 44px; padding-block: 2px; } .ll-help { overflow: hidden; padding-bottom: 4px; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; } .ll-foot { flex-wrap: nowrap; padding-block: 6px; } .ll-foot label { flex: 0 1 auto; max-width: 96px; margin: 0; line-height: 1.2; } .ll-words { flex-basis: 120px; min-height: 38px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }

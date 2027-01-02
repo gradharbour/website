@@ -75,7 +75,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 
 ## 4. Cover letters, in every field
 
-- Only when the form or the advert asks for one, or it clearly helps (setting: `gh.letter`: when asked, always, never).
+- Every CV gets one, so that it is there when the form has a box for it (setting: `gh.letter`: always, when the advert asks, never). The form takes it only where there is a box.
 - 220 to 300 words (checked), as the customer speaks. "I" is fine.
 - Name the role and the company (checked). Two or three real facts that answer the advert, and one honest line about a must-have that they do not have.
 - The person who sends it puts the whole text into the field at once, never key by key, and reads it back.

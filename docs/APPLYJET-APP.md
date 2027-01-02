@@ -118,6 +118,11 @@ The app asks one small question every few seconds. Only when something moved doe
 
 Nothing moves away from under a finger or the mouse: news waits until it rests. A press counts at once, and when the server refuses it the card goes back and the message says why.
 
+### Read the CV
+
+**Read the CV** stands on every card from "Applying" to "Sent", and at the top of the live view: the CV that goes with the form, its cover letter and the advert. Once it was sent it is only read. Where there is no letter yet, **Write the letter** orders it.
+Every CV gets its letter along with it (the setting **Cover letter**, `gh.letter`: always, when the advert asks, never). The form takes it only where it has a box for one.
+
 ### Skip and the job filter
 
 - **Skip** stands on every card that no computer has in its hand. The card goes at once, and "Undo" stands below for six seconds; only then does the server hear of it (`POST /api/staff/apply-queue/:id/skip`). The role is over for good, also an approved one that was not sent. No reason is kept, so jobs like it do not count for less. That is what "Not this one" is for, which asks why.

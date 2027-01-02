@@ -112,7 +112,7 @@ await tell([form({ state: 'ask', note: '2 questions for you', asks: ASKS }), for
 let { forms: list, live } = await forms();
 assert.equal(live, false);
 assert.deepEqual(list.map(({ id, since, ...row }) => row), [{ form: 'practice-eva:everleigh', practice: true, customerId: null, matchId: null, person: 'Eva Example', company: 'Everleigh Foods', role: 'Data analyst', state: 'ask', reason: null, note: '2 questions for you',
-  answered: false, computer: 'One', asks: ASKS, on: true, mine: true, holder: 'olga@example.com' }, { ...list[1], id: undefined, since: undefined, company: 'Aldermoor' }].map(({ id, since, ...row }) => row));
+  cv: null, answered: false, computer: 'One', asks: ASKS, on: true, mine: true, holder: 'olga@example.com' }, { ...list[1], id: undefined, since: undefined, company: 'Aldermoor' }].map(({ id, since, ...row }) => row));
 assert.deepEqual((await forms('anna')).forms.map((row) => row.mine), [false, false], 'an admin sees the forms of a colleague');
 const eva = list[0].id, answer = (answers, status, id = eva, who) => call('/api/staff/window/forms/' + id + '/answers', post({ answers }, who), status);
 await answer([{ key: 'w:car', answer: 'Yes' }], 422);

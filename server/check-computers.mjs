@@ -254,6 +254,15 @@ assert.equal((await row('mate-macbook-von-mate', other)).may, false);
   await switchTo({ action: 'cap', dailyCap: 6, computer: null });
   assert.equal(await elsewhere(key2), false);
   put("DELETE FROM engine_orders"); put("DELETE FROM agent_leases");
+  // A letter goes with a CV: its order waits for the computer that brought the CV, also while that one is off.
+  put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES ('m-letter', 'brian', 'Alder', 'Analyst', 'Dublin', 'https://alder.example/1', '', 'approved', ?)", minutes(0));
+  put("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('cv-letter', 'brian', 'm-letter', 'cv.pdf', 10, ?)", minutes(0)); put("UPDATE matches SET review_cv_id = 'cv-letter' WHERE id = 'm-letter'");
+  put("INSERT INTO agent_records (key, candidate_id, kind, agent, result_id, created_at) VALUES (?, 'brian', 'cv', 'owner-desk-pc', 'cv-letter', ?)", 'ab'.repeat(16), minutes(0));
+  await order('o4'); put("UPDATE engine_orders SET kind = 'letter', match_id = 'm-letter'");
+  put("UPDATE agent_keys SET last_seen_at = ? WHERE name = 'owner-desk-pc'", minutes(-9));
+  assert.equal((await beat(key2, { take: 5 })).orders.length, 0, 'another computer can not add it to this CV');
+  assert.equal((await beat(key1, { take: 5 })).orders.length, 1);
+  put("DELETE FROM engine_orders"); put("DELETE FROM agent_leases"); put("DELETE FROM agent_records WHERE result_id = 'cv-letter'"); put("UPDATE matches SET review_cv_id = NULL WHERE id = 'm-letter'"); put("DELETE FROM application_cv_versions WHERE id = 'cv-letter'"); put("DELETE FROM matches WHERE id = 'm-letter'");
 }
 
 // ---------- The email with the steps ----------

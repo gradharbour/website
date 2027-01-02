@@ -191,6 +191,7 @@ export function startApp(host, born = () => {}) {
     } catch (error) { toast(error.message, 'stop'); }
   }
   addEventListener('hashchange', () => { if (FORM.test(location.hash)) return arrive(); draw(); if (where().part === 'rooms') parts.rooms.open(); });
+  host.forms.reader?.((one) => parts.turn.read(one));
   host.forms.changed(async () => { await calm(); draw(); });
   host.engine.changed?.(async () => { await calm(); if (app.data) drawTop(); });
   if (ear) setTimeout(() => listener().catch(() => {}), 1500); // from now on the key V works

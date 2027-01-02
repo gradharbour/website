@@ -527,12 +527,20 @@ said('at the same moment two computers, two people, and three people with two co
     await page.click('[data-room=you] .door button', 'Alerts'); await page.opens('/staff#your-alerts');
     // A form, live: the one of this card.
     const ready = roles('sean', 'ready-to-apply').find((id) => row("SELECT 1 AS yes FROM window_forms WHERE match_id = ? AND state = 'ready'", id));
-    await page.in('you', ready, 'Read it, press Submit'); await page.click(at(ready), 'See it live'); await page.sees(`dialog.ll[aria-label="Live: ${companyOf(ready)}"]`); await page.click('dialog.ll button', 'Close'); await page.gone('dialog');
+    await page.in('you', ready, 'Read it, press Submit'); await page.click(at(ready), 'See it live'); await page.sees(`dialog.ll[aria-label="Live: ${companyOf(ready)}"]`);
+    // The CV that goes with this form, from the live view and from the card, and a letter for it.
+    await page.click('dialog.ll button', 'Read the CV'); await page.sees('dialog.wide h2', companyOf(ready)); await page.sees('dialog.wide footer', 'This CV goes with the form'); await page.press('Escape'); await page.gone('dialog.wide');
+    await page.click('dialog.ll button', 'Close'); await page.gone('dialog');
+    await page.click(at(ready), 'Read the CV'); await page.sees('dialog.wide h2', companyOf(ready)); await page.sees('dialog.wide .words', 'No cover letter yet.'); await page.fine('read-form', '.sheet');
+    assert.equal(await page.run("[...document.querySelectorAll('dialog.wide footer button')].length"), 0, 'what is in its form is only read');
+    await page.click('dialog.wide .words button', 'Write the letter'); await page.said('Ordered.'); assert.equal(row("SELECT COUNT(*) AS n FROM engine_orders WHERE kind = 'letter' AND match_id = ? AND candidate_id = 'sean'", ready).n, 1);
+    await page.press('Escape'); await page.gone('dialog');
     // Real forms, from the card that waits for them.
     await page.in('apply', off, 'Real forms are off'); await page.click(at(off), 'Switch on'); await page.sees('dialog h2', 'Real forms for Omar Byhand?'); await page.click('dialog button', 'Cancel'); await page.gone('dialog'); assert.ok(!real().includes('omar'));
     await page.click(at(off), 'Switch on'); await page.click('dialog button', 'Switch on'); await page.said('Real forms are on for Omar. You press Submit.'); await page.in('apply', off, 'Next in line'); assert.ok(real().includes('omar'));
     // The story of a job: what happened with it, its CV and its page, and "Not this one".
     const [, , third] = roles('conor', 'ready-to-decide'), sentCard = rows("SELECT match_id AS id FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = 'sunita' AND a.submitted_on = ?", day(0))[0].id;
+    await page.click(at(sentCard), 'Read the CV'); await page.sees('dialog.wide footer', 'This CV was sent'); await page.press('Escape'); await page.gone('dialog');
     await page.click(`.slot[data-job="${sentCard}"] .job-name`); await page.sees('dialog h2', companyOf(sentCard)); await page.sees('.story li'); await page.fine('story', '.sheet'); await page.click('dialog button', 'Open the job'); await page.opens(link(sentCard));
     await page.click('dialog button', 'Read the CV and the advert'); await page.sees('dialog.wide h2', NAMES.sunita); await page.press('Escape'); await page.gone('dialog');
     await page.click(`.slot[data-job="${third}"] .job-name`); await page.click('dialog button', 'Not this one'); await page.sees('dialog h2', 'Why not ' + companyOf(third)); await page.click('dialog button', 'Wrong level'); await page.said('Declined.'); await page.away(third);
@@ -613,7 +621,7 @@ said('at the same moment two computers, two people, and three people with two co
     const desk = await open('admin', { width: 1536, height: 639, theme: 'dark' }), chosenRing = (id) => tile(id) + '.here';
     const quietly = (one) => assert.deepEqual(one.problems.filter((text) => !/status of (?:409|503)|favicon/.test(text)), [], 'no fault but the refusals that were asked for');
     await compared(desk); await desk.fine('all');
-    assert.deepEqual(await desk.run(`[document.querySelectorAll('[data-room=apply] .door button').length, [...document.querySelectorAll('.slot[data-job="${off}"] .acts button')].map((one) => one.textContent.trim()).join()]`), [0, 'Skip'], 'no way to the real forms, only Skip'); await desk.in('apply', off, 'Real forms are off');
+    assert.deepEqual(await desk.run(`[document.querySelectorAll('[data-room=apply] .door button').length, [...document.querySelectorAll('.slot[data-job="${off}"] .acts button')].map((one) => one.textContent.trim()).join()]`), [0, 'Read the CV,Skip'], 'no way to the real forms, only its CV and Skip'); await desk.in('apply', off, 'Real forms are off');
     await desk.click(tile('conor') + ' .open'); await desk.sees(chosenRing('conor')); await desk.quiet(); assert.ok(await desk.run(`document.querySelector('.own [aria-label^="Real forms for"]').disabled`)); await desk.fine('one customer');
     await desk.click('.goal.all .round'); await desk.sees('.rules'); assert.ok(await desk.run(`[...document.querySelectorAll('.rules [aria-label^="Real forms for"]')].every((one) => one.disabled)`));
     for (let n = 0; n < 2; n += 1) await desk.click(line('liam') + ' .stepper button[aria-label^="One less"]');

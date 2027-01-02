@@ -71,7 +71,15 @@ export function turn(app) {
       for (const part of body.children) part.classList.toggle('here', part.dataset.show === what);
       for (const tab of looks.children) tab.setAttribute('aria-selected', String(tab === event.currentTarget));
     }, text: what === 'cv' ? 'CV' : 'Advert' })));
-    window.querySelector('header').after(el('div', { class: 'read-tabs only-narrow' }, looks, button('Change the CV', 'link', () => edit(one))));
+    const sent = () => one.room === 'sent', change = button('Change the CV', 'link', () => edit(one));
+    window.querySelector('header').after(el('div', { class: 'read-tabs only-narrow' }, looks, change));
+    // The letter that goes along where the form has a box for one. Before the job is applied for it can be ordered here.
+    const letterOf = (mine, text, waits) => (text ? el('details', { class: 'letter', open: !waits }, el('summary', { text: 'Cover letter' }), el('div', { class: 'advert', text })) : sent() ? el('p', { class: 'small', text: 'No cover letter went with it.' })
+      : el('div', { class: 'acts' }, el('span', { class: 'small grow', text: 'No cover letter yet.' }), button('Write the letter', 'soft', async () => {
+        const { refused } = await app.api('POST', 'engine/orders', { kind: 'letter', customers: [mine.customer], matchId: mine.id });
+        if (refused?.length) throw new Error(refused[0].why);
+        app.wake?.(); toast('Ordered. The computer writes the letter next.');
+      })));
     // Who skips a CV goes on through the list, and it comes again when somebody reads the next time.
     const passed = new Set(), all = () => front().filter((other) => other.kind === 'decide'), rest = () => all().filter((other) => !passed.has(other.id)), next = () => rest().find((other) => other.id !== one.id);
     const skip = () => { passed.add(one.id); go(next()); };
@@ -88,7 +96,9 @@ export function turn(app) {
       const formats = names && files !== undefined ? cvFormats({ names, files, place: paper, real, ask: () => app.api('GET', 'cvs/' + encodeURIComponent(mine.cv) + '/layout'), look: 'tabs', pressed: (byMouse) => { if (byMouse) window.focus({ preventScroll: true }); } }) : null;
       reading = { id: one.id, formats, window };
       title.replaceChildren(one.company + ', ' + one.role, ' ', el('span', { class: 'small', text: nameOf(one) }));
-      foot.replaceChildren(score(one.score, 'little', app.customer(one.customer)?.floor), el('span', { class: 'small grow', text: rest().length + ' left' }), button('Skip', 'link', skip), ...(list().some((other) => other.kind === 'decide' && other.id === one.id) ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
+      const waits = list().some((other) => other.kind === 'decide' && other.id === one.id); // else it is only read: it is approved, in its form or sent
+      change.hidden = sent();
+      foot.replaceChildren(score(one.score, 'little', app.customer(one.customer)?.floor), el('span', { class: 'small grow', text: waits ? rest().length + ' left' : sent() ? 'This CV was sent' : 'This CV goes with the form' }), waits ? button('Skip', 'link', skip) : '', ...(waits ? [button('Not this one', 'soft', async () => { const other = next(); if (await decline(mine)) go(other); }),
         button('Approve', 'main large', async () => {
           const other = next(), makes = formats?.chosen().makes, going = approve(mine);
           if (makes) going.catch((error) => toast(error.message, 'stop')); else await going; // the next one is read while the files of this one are made
@@ -101,7 +111,8 @@ export function turn(app) {
       const [cv, advert] = await Promise.allSettled([app.api('GET', 'cvs/' + encodeURIComponent(mine.cv)), app.api('GET', `roles/${id}/advert`)]);
       if (mine !== one || !window.open) return;
       const url = cv.value?.role.jobUrl, missing = cv.value?.score.missing || [], found = cv.value?.score.matched || [];
-      words.replaceChildren(el('div', { class: 'acts' }, url ? button('Open the job page', 'soft', () => app.open(url, mine.customer), { sign: 'open' }) : null, button('Change the CV', 'link', () => edit(mine))),
+      words.replaceChildren(el('div', { class: 'acts' }, url ? button('Open the job page', 'soft', () => app.open(url, mine.customer), { sign: 'open' }) : null, sent() ? null : button('Change the CV', 'link', () => edit(mine))),
+        ...(cv.value ? [letterOf(mine, cv.value.cv.letter, waits)] : []),
         ...(found.length || missing.length ? [el('p', { class: 'small' }, el('b', { text: 'Words of the advert in the CV: ' }), found.length + ' of ' + (found.length + missing.length) + (missing.length ? '. Not in it: ' + missing.slice(0, 12).join(', ') : ''))] : []),
         advert.value?.body ? el('div', { class: 'advert', text: advert.value.body }) : note(advert.reason?.message || 'The text of this advert was not kept.'));
     }
