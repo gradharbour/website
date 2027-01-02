@@ -79,7 +79,10 @@ Object.assign(pages, {
     <form novalidate onsubmit="return false"><fieldset><legend>You are applying for</legend>${[['firstName', 'First Name'], ['lastName', 'Last Name'], ['email', 'Email'], ['phoneNumber', 'Phone']].map(([id, words]) => `<div><label for="${id}">${words}<span class="required" aria-hidden="true">*</span></label><input aria-label="${words}" required id="${id}" type="text" aria-required="true"></div>`).join('')}
     <div><div><label>Cover Letter</label><div><div id="cover_letter"><ul><li><div role="button" tabindex="0"></div></li><li><div>Or</div></li><li><div><label role="presentation"><span>Upload file</span><input id="letter" type="file" style="display:none"></label></div></li></ul></div></div></div></div></fieldset>
     <button type="submit" aria-label="Submit">Submit</button></form></div>
-    <footer><h2>Join our talent community</h2><form onsubmit="return false"><label for="news">Email address</label><input id="news" type="email"><button>Send</button></form></footer>`,
+    <footer><h2>Join our talent community</h2><form onsubmit="return false"><label for="news">Email address</label><input id="news" type="email"><button>Send</button></form></footer>
+    <div class="widget-loader" role="alert" aria-label="loading" style="display:none;width:40px;height:40px"></div>
+    <script>front.onchange = () => { const wheel = document.querySelector('.widget-loader'); wheel.style.display = 'block';
+      setTimeout(() => { lastName.value = ''; alert('Thanks for sharing  your information!'); wheel.style.display = 'none'; document.body.dataset.read = 1; }, 4000); };</script>`,
   // No sign-up: the address is the first step of the application itself.
   '/email-first': `<!doctype html><title>Sales Associate</title><h1>Apply as a Sales Associate</h1><p>We email you updates. Stay in touch.</p><form onsubmit="return false"><label for="first">Email address *</label><input id="first" type="email" required><button type="submit">Next</button></form>`,
   // Adverts that only a real browser gets to see: behind a check of the visitor, behind "Show more", as data for search engines, in the frame of a board, as a whole inside a form.
@@ -222,6 +225,19 @@ try {
     assert.deepEqual(await peek(sessionId, "[...['firstName', 'lastName', 'email', 'phoneNumber', 'news'].map((id) => document.getElementById(id).value), ...['front', 'letter'].map((id) => document.getElementById(id).files[0]?.name || '')]"),
       ['Eva', 'Example', 'eva@example.com', '+353 85 000 0001', '', 'Eva-Example.docx', '']);
     assert.equal((await provider.look(sessionId)).atReview, true);
+    // The page reads the CV for four seconds, empties a box and says thank you in a window of its own, which would hold everything up until somebody presses OK.
+    assert.equal(await peek(sessionId, 'document.body.dataset.read'), '1', 'the page has read the CV before the form counts as filled in');
+    assert.deepEqual(done.said, ['Thanks for sharing your information!'], 'what the page said in a window of its own is kept for the person');
+    assert.equal(done.typed.filter((one) => one.key === 'last-name').length, 1, 'a box that the page emptied is filled in again, and told once');
+  });
+  await test('a message of the page is a person’s again as soon as the form is filled in, and counts after Submit', async () => {
+    const { sessionId } = await seen('/alerts');
+    await peek(sessionId, "window.alert = (text) => { document.body.dataset.own = text; }");
+    await provider.fill(sessionId, PERSON);
+    await peek(sessionId, "alert('Is this your phone?')");
+    assert.equal(await peek(sessionId, 'document.body.dataset.own'), 'Is this your phone?', 'the window of the page itself, not ours');
+    await peek(sessionId, "document.querySelector('form').onsubmit = () => { setTimeout(() => alert('Thank you for applying'), 500); return false; }");
+    assert.equal((await provider.submit(sessionId)).confirmed, true);
   });
   await test('an address that an application asks for first is no sign-up', async () => {
     const { sessionId } = await seen('/email-first');

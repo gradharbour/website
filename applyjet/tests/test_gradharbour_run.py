@@ -633,6 +633,25 @@ class Hour(Agent):
                 self.assertEqual((there["cvs"][-1]["runId"], roles[-1]["fit"]["score"]), (last["id"], 84))
         self.assertEqual({x["company"] for x in self.there("p-omar")["matches"] if not x["closedAt"]}, {"Umbra Foods", "Hooli"})
 
+    def test_each_cv_goes_at_once(self):
+        """a finished CV is at GradHarbour while the next one is written: the customer stays ours, nothing goes twice, and the end reports them all"""
+        cid, = self.customers("p-nora")
+        plan, = self.go("start")["plan"]
+        first, second = plan["roles"][:2]
+        before = self.op("state")["leases"]
+        self.work("p-nora", first)
+        self.assertEqual(len(self.there("p-nora")["cvs"]), 0)
+        self.assertTrue(self.go("send", cid)["ok"])
+        there = self.there("p-nora")
+        self.assertEqual((len(there["cvs"]), there["working"][-1]["state"], there["runs"]), (1, "working", []))
+        self.assertEqual((self.op("state")["leases"], [x["step"] for x in self.store.leases()]), (before, [run.batch.WORK]), "the customer is still ours, there and here")
+        self.assertEqual(self.go("send", cid)["sent"], 0, "nothing goes twice")
+        self.work("p-nora", second)
+        for other in plan["roles"][2:]:
+            self.work("p-nora", other, score="2.5")
+        done = self.go("finish", cid)["clients"][0]
+        self.assertEqual((done["problems"], done["report"]["built"], len(self.there("p-nora")["cvs"])), ([], 2, 2))
+
     def test_jobs_found_is_the_servers(self):
         """a job of the page Jobs found comes from the customer's list only: Suggest waits for a person, Add goes on to the CV, Off is nothing"""
         self.customers("p-nora", "p-omar", "p-mei")

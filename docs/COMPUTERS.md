@@ -82,6 +82,8 @@ Whichever of the two is logged in on the computer, Claude first. When one reache
 One when less than 1.5 GB of memory is free, two below 4 GB, else three, and never more than **Control** allows at once. The computer looks when a customer begins. Each of them has a folder of its own, a
 conversation of its own with the AI, and programs that read only this one customer (`GRADHARBOUR_ONLY`). LibreOffice and the lists of the job boards work for one after the other.
 
+Each finished CV goes to GradHarbour at once (`run.py send`), so its form can open while the next CV is written. The end of the run sends what did not go.
+
 **Run now** begins beside the others with the next look, within two minutes, when a place is free. **Pause**, `stop` and a limit end all of them: what is ready is sent, and the customers go back. A fault with one customer lets only that one wait.
 
 `now.json` in the folder of the program says what is done at this moment, for the app on the same computer: a line for each customer, with their ID and never a name. The file `wake` beside it is **Start**: the

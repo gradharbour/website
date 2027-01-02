@@ -686,6 +686,9 @@ class Line(Work):
             want = "EVALUATION" if what == "fit" else "LETTER" if "WRITE THE LETTER:" in page else "CV"
             message = self.whole(page, cid, role)
             p = self.answered(talk, cid, what, role, want, message)
+            if p.get("roles") and role not in {x["id"] for x in p["roles"]}:         # this one is done, and others wait: its form need not wait for them
+                with contextlib.suppress(Failed):                # the end of the run sends what did not go now
+                    self.program("run.py", "send", cid, "--json")
 
     def answered(self, talk, cid, what, role, want, message):
         """Ask until the tool takes the answer. Returns its next page."""

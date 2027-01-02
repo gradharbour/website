@@ -4,6 +4,7 @@
   python gradharbour/run.py next [<client>]           reads the next advert and prints everything about it on one page. No client: whoever has work left
   python gradharbour/run.py fit <client> <role>       takes the judgement of the model about it, and prints what to write
   python gradharbour/run.py check <client> <role>     builds the CV (and the letter), runs every check and prints only what is wrong, else the next page
+  python gradharbour/run.py send <client>             sends what is ready already. The run goes on (the program of a team computer does this after every role)
   python gradharbour/run.py finish <client>|--all [--failed "what went wrong"] [--cloud]
                                                       send the roles, scores and CVs, report the run and give the customer back
   python gradharbour/run.py watch --run "command"     on a computer that stays on: `start` every hour and for every order of the team, and the
@@ -775,6 +776,28 @@ def finish_one(link, store, cid, failed=None, cloud=False):
     return out
 
 
+def send(a):
+    """What is ready of a run that goes on: each CV goes as soon as it passed, so its form can begin while the next CV is written. Nothing is over by that: finish sends the
+    rest, and whatever did not go now, and reports."""
+    link = gh.Link(*gh.settings(a.agent))
+    with contextlib.closing(db.Store()) as store:
+        cid, run = a.name, gh.run_now(store, a.name)
+        if not run.get("id") or run.get("ended") or progress.halted(gh, store, cid):
+            rows = {"did": [], "waits": [], "error": None}
+        else:
+            row = next((p for p in gh.on_roster(link)["people"] if p["candidateId"] == gh.linked(store)[cid]["id"]), {})
+            store.release(cid, batch.WORK, run["id"])            # push() takes them itself
+            try:
+                rows = push(link, store, cid, row)
+            finally:
+                batch.claim(store, run["id"], cid, seconds=progress.WORK_TIME, any_time=True)
+    if a.json:
+        print(json.dumps({"ok": not rows["error"], "sent": len(rows["did"]), "error": rows["error"]}, ensure_ascii=False))
+    else:
+        print(f"{cid}: {rows['error'] or db.count(len(rows['did']), 'thing') + ' sent. The run goes on.'}")
+    return 1 if rows["error"] else 0
+
+
 def finish(a):
     link = gh.Link(*gh.settings(a.agent))
     with contextlib.closing(db.Store()) as store:
@@ -1114,6 +1137,8 @@ def main(argv=None):
         p = sub.add_parser(name, parents=[every], help=what)
         p.add_argument("name", metavar="client")
         p.add_argument("role", help="the id of the role, as the page says it")
+    p = sub.add_parser("send", parents=[every], help="send what is ready already. The run goes on")
+    p.add_argument("name", metavar="client")
     p = sub.add_parser("finish", parents=[every], help="send, report and give the customer back")
     p.add_argument("name", nargs="?", metavar="client")
     p.add_argument("--all", action="store_true", help="every customer with a run on this computer")
@@ -1125,7 +1150,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     POOL.clear()
     try:
-        return {"start": start, "next": after, "fit": fit, "check": check, "finish": finish, "watch": watch}[a.cmd](a)
+        return {"start": start, "next": after, "fit": fit, "check": check, "send": send, "finish": finish, "watch": watch}[a.cmd](a)
     except (gh.LinkError, db.DbError, SystemExit) as e:
         problem = str(e)
     except KeyboardInterrupt:

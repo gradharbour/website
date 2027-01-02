@@ -83,6 +83,29 @@ async function browserQuiet(cdp, sessionId, most = 1500, still = 300) {
   try { await browserEval(cdp, sessionId, BROWSER_QUIET(still, most), most + 5000); } catch { await browserWait(still); /* the page went on to the next one */ }
 }
 
+// A window of the page itself ("Thanks for sharing your information!") holds the whole page up until somebody presses OK. For this long its words are only kept. After that it is
+// a person's again: who presses Submit has to see what the page says. A question with two answers (confirm) is never answered here.
+const BROWSER_HUSH = (ms) => `(() => {
+  const SAYS = Symbol.for('gh-says'), UNTIL = Symbol.for('gh-hush'), own = window.alert;
+  window[SAYS] ||= []; window[UNTIL] = Date.now() + ${ms};
+  if (own[SAYS]) return;
+  const one = (text) => { if (Date.now() < window[UNTIL]) window[SAYS].push(String(text ?? '').replace(/\\s+/g, ' ').trim().slice(0, 300)); else own.call(window, text); };
+  one[SAYS] = true; window.alert = one;
+})()`;
+const BROWSER_SAID = `(window[Symbol.for('gh-says')] || []).filter((one, i, all) => one && all.indexOf(one) === i)`;
+// Something on the page turns or fills up: it still reads the file that it has just got.
+const BROWSER_BUSY = `[...document.querySelectorAll('[aria-busy=true], [role=progressbar], [aria-label=loading i], [class*=loader i], [class*=loading i], [class*=spinner i]')].some((el) => {
+  const named = [...el.classList].some((name) => /(?:^|[-_])(?:loader|loading|spinner)$/i.test(name)), r = el.getBoundingClientRect(), s = getComputedStyle(el);
+  return (named || el.matches('[aria-busy=true], [role=progressbar], [aria-label=loading i]')) && r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0';
+})`;
+// At most this long. A page where something turns for ever is looked at as it is. Returns whether it still does.
+async function browserRead(cdp, sessionId, most = 20000) {
+  for (const until = Date.now() + most; Date.now() < until; await browserWait(300)) {
+    try { if (!await browserEval(cdp, sessionId, BROWSER_BUSY, 5000)) return false; } catch { /* the page went on to the next one */ }
+  }
+  return true;
+}
+
 // Waits until the page has loaded (or the time is up: a slow page is looked at as it is).
 async function browserSettle(cdp, sessionId, ms = 15000) {
   const until = Date.now() + ms;
@@ -580,7 +603,7 @@ const BROWSER_PRESS = `(() => {${BROWSER_HELPERS}
   return true;
 })()`;
 // A page fingerprint: address and visible text. A submit that changes neither did not send the form.
-const BROWSER_PRINT = `location.href + '\\n' + (document.body ? document.body.innerText : '')`;
+const BROWSER_PRINT = `[location.href, document.body ? document.body.innerText : '', ...${BROWSER_SAID}].join('\\n')`;
 // After Submit: is the application form gone, and does the page show a field error (an invalid field or a shown error message)?
 const BROWSER_AFTER = `(() => {${BROWSER_HELPERS}
   const invalid = [...document.querySelectorAll('input, select, textarea')].some((el) => shown(el) && (el.getAttribute('aria-invalid') === 'true'
@@ -822,7 +845,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
     // team answered (applydeskFormPlan: dropdowns, lists that open on a click, radio buttons, Yes and No buttons, check boxes, text, numbers and
     // days). A multi-step form is followed with its Next button (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a
     // required question that nobody answered: { unanswered } names them as a person reads them, and the session waits. byHand: what the page insists
-    // on and only a person can do there. typed: what went into each field, for the audit trail. As long as the page is not loaded
+    // on and only a person can do there. said: what the page said in windows of its own. busy: it still reads the CV. typed: what went into each field, for the audit trail. As long as the page is not loaded
     // anew, the CV does not go into another box too, only because that is the one that is left ("Anything else?").
     async fill(sessionId, { fields = [], cv = null, letter = null, coverLetter = null, bank = null, given = {} } = {}) {
       const packed = async (file) => {
@@ -839,10 +862,11 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
         const sid = page.sessionId;
         await dismiss(cdp, page);
         const words = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
-        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], byHand: [], steps: 1 };
+        const total = { filled: 0, cv: false, coverLetter: false, typed: [], said: [], busy: false, unanswered: [], byHand: [], steps: 1 };
         for (let step = 0; step < BROWSER_STEPS; step++) {
           // A later page that asks for a sign-in, a code or a CAPTCHA is never filled: the session pauses on it (applydeskCloudDrive).
           if (step && applydeskCloudCheck(await browserEval(cdp, sid, BROWSER_LOOK))) break;
+          await browserEval(cdp, sid, BROWSER_HUSH(90000));
           const result = await browserEval(cdp, sid, BROWSER_FILL({ fields: safe, cv: total.cv ? null : file, coverLetter: total.coverLetter ? null : words })) || {};
           total.filled += result.filled || 0;
           total.cv ||= Boolean(result.cv);
@@ -853,6 +877,13 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
             if (attached) { total.coverLetter = true; total.typed.push({ ...attached, step }); }
           }
           await browserQuiet(cdp, sid, 2500); // uploads and field checks that run on change
+          // Many pages read the CV and write into the boxes what they found: then what they emptied is filled in again.
+          if (result.cv) {
+            total.busy = await browserRead(cdp, sid);
+            await browserQuiet(cdp, sid, 1500);
+            const again = await browserEval(cdp, sid, BROWSER_FILL({ fields: safe })) || {};
+            for (const t of again.typed || []) if (!total.typed.some((one) => one.step === step && one.field === t.field)) { total.typed.push({ ...t, step }); total.filled++; }
+          }
           const put = new Map(), closed = new Map(); // what went into each question of this page, and the lists that need a person
           let asks = [], byHand = [];
           // Again after every round: an answer can show a follow-up question (a "yes" that asks which permit).
@@ -883,6 +914,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           total.typed.push(...put.values());
           total.unanswered = [...new Map(asks.map((ask) => [ask.key, ask])).values()];
           total.byHand = [...new Set(byHand)];
+          for (const text of await browserEval(cdp, sid, BROWSER_SAID) || []) if (!total.said.includes(text)) total.said.push(text);
           if (asks.length || byHand.length) break;
           const before = await browserEval(cdp, sid, BROWSER_PAGE_MARK);
           if (!await browserEval(cdp, sid, BROWSER_NEXT)) break;
@@ -891,6 +923,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           if (await browserEval(cdp, sid, BROWSER_PAGE_MARK) === before) break; // the page did not move on: a person looks
           total.steps++;
         }
+        await browserEval(cdp, sid, BROWSER_HUSH(total.busy ? 20000 : 0)).catch(() => {});
         return total;
       });
     },
@@ -922,6 +955,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
     submit(sessionId) {
       return withPage(sessionId, async (cdp, page) => {
         const before = await print(cdp, page);
+        await browserEval(cdp, page.sessionId, BROWSER_HUSH(40000)); // what the page says in a window of its own counts as its words (BROWSER_PRINT)
         if (!await browserEval(cdp, page.sessionId, BROWSER_PRESS)) throw new Error('No submit button on the page.');
         // Wait for the confirmation: a new address or new page text, up to 20 seconds. No change means nothing was sent.
         const until = Date.now() + 20000;
@@ -936,6 +970,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
         let after = '';
         let form = { formGone: false, invalid: true, errors: true };
         try { after = await print(cdp, page); form = await browserEval(cdp, page.sessionId, BROWSER_AFTER, 5000) || form; } catch { /* read as unconfirmed */ }
+        await browserEval(cdp, page.sessionId, BROWSER_HUSH(0), 5000).catch(() => {});
         const confirmed = applydeskSubmitConfirmed(before, after, form);
         // JPEG keeps the answer well under the 1 MB WebSocket message limit on image-heavy pages.
         const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false }, page.sessionId, 30000);
