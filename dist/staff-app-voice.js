@@ -14,7 +14,7 @@ const KEEP = 'gh-voice', LANGS = { 'en-IE': 'Ireland', 'en-GB': 'United Kingdom'
 // SILENT: then the microphone goes off by itself. It hears a room, so it does not stay on when nobody speaks to it: sooner where the sound leaves this device.
 // LONG: so long a text of the AI waits for its yes.
 const STEADY = 200, HOLD = 350, WISH = 20000, LONG = 900000, SILENT = { here: 600000, service: 60000 }, QUIET = 6000;
-const SAY = [['Look around', ['Rooms', 'Customers', 'Your turn', 'Live', 'Back', 'Close', 'Scroll down']], ['A customer', ['Open Maria', 'Maria’s passwords', 'LinkedIn of Maria', 'Only Maria', 'How is Maria doing?']], ['Your turn', ['Read it', 'Approve', 'Not this one, wrong level', 'Format two', 'Next', 'Open the form']],
+const SAY = [['Look around', ['Rooms', 'Customers', 'Your turn', 'Live', 'Back', 'Close', 'Scroll down']], ['A customer', ['Open Maria', 'Maria’s passwords', 'LinkedIn of Maria', 'Only Maria', 'How is Maria doing?']], ['Your turn', ['Read it', 'Approve', 'Skip', 'Not this one, wrong level', 'Format two', 'Next', 'Open the form']],
   ['The work', ['Run now', 'Run Maria', 'Pause', 'Start', 'Goal 8 for Maria', 'Switch Maria off', 'Undo']], ['Any text', ['Replace cold calls with outbound calls', 'Delete the last sentence', 'Add SQL to the skills', 'The subject is …', 'Dictate', 'Save', 'Undo', 'Redo']], ['In your own words', ['Make it shorter', 'Make the ending warmer', 'Mention my driving licence', 'Translate it into German']],
   ['Everything else', ['Numbers', 'Press goals and rules', 'Set the pay to 45,000', 'How many sent today?', 'Answer aloud', 'Stop listening']]];
 
@@ -455,7 +455,17 @@ export function voice(app, ear) {
     // "Computer, open Word": another program of this computer does it in any window, and says here what came of it.
     whole: async ({ text }) => { if (!app.whole) return 'That works in the app on the computer, not from here.'; return wholeSaid(await app.whole({ what: 'say', text })); },
     page({ page }) { leave(); location.hash = '#' + page; return PAGES[page]; },
-    next: () => step(['Skip', 'The next form', 'The next one'], 'There is no next one here. Say “your turn”.'),
+    next: () => step(['The next form', 'The next one', ...(reader() ? ['Skip'] : [])], 'There is no next one here. Say “your turn”.'),
+    // A card of the rooms, to another place in its own room: the same as the arrow keys on its handle.
+    arrange({ job, way }) {
+      const grips = [...document.querySelectorAll('.rooms.here .slot .grip')].filter((node) => node.checkVisibility()), { best } = among(job, grips, (node) => node.getAttribute('aria-label').slice(5).split(', ')[0]);
+      if (!best.length) throw new Error(document.querySelector('.rooms.here') ? 'No such job stands in the rooms now.' : 'Say “rooms” first.');
+      const key = { up: 'ArrowUp', down: 'ArrowDown', first: 'Home', last: 'End' }[way], [one] = best, name = one.getAttribute('aria-label').slice(5);
+      if (best.length > 1) throw new Error('There are ' + best.length + ' jobs like that. Move it with its handle.');
+      one.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      return name + ': ' + { up: 'one up', down: 'one down', first: 'first', last: 'last' }[way] + '.';
+    },
+    skip: () => step(['Skip'], 'There is nothing to skip here. Say “your turn”.'),
     before: () => step(['The one before'], 'There is none before this one.'),
     back() { const box = document.querySelector('dialog[open]') || formOpen(); if (box) { leave(); return 'Back.'; } const one = called(['Back']); if (one) press(one); else app.back(); return 'Back.'; },
     close() { if (!document.querySelector('dialog[open]') && !formOpen()) return 'Nothing is open.'; leave(); return 'Closed.'; },

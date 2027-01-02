@@ -822,7 +822,7 @@ OUR_SITES = {"sources.sites.workable.on", "sources.sites.personio.on"}      # sw
 
 
 # The settings that our own code reads (gradharbour/), and those that only the website reads. A new one is added here with the code that uses it.
-OUR_SETTINGS = {"gh." + k for k in ("at_employer", "titles", "headline", "length", "order", "summary", "skills", "bullets", "audit", "letter", "note", "sections",
+OUR_SETTINGS = {"gh." + k for k in ("job_days", "at_employer", "titles", "headline", "length", "order", "summary", "skills", "bullets", "audit", "letter", "note", "sections",
                                     "jobs", "jobs_most", "day_goal", "pass", "follow_days", "formats", "format_2", "format_3")} | {f"schedule.{k}" for k in RHYTHM} | OUR_SITES
 # The settings of ApplyJet that GradHarbour has, or leaves out on purpose. Every other one is new (it does not send those without a value).
 SEEN = re.compile(r"resume\.(template|font|size\.\w+|page|margin\.\w+|space|name_align|heading_caps|heading_line|color2?|layout|sections\.(summary|skills|experience|projects|education|certifications)\.\w+"
@@ -860,6 +860,21 @@ def only_one_side(cid):
 def engine(cid):
     """The team's settings for this customer (Operations > Control) as GradHarbour sent them last: {key: value}."""
     return (ws.read_json(ws.path("data", "settings", "gradharbour.json", cid=cid)) or {}).get("settings") or {}
+
+
+def first_day(cid, today):
+    """The first day that counts as fresh for this customer (gh.job_days), as "2027-01-02"."""
+    return (today - dt.timedelta(days=int(engine(cid).get("gh.job_days") or 7))).isoformat()
+
+
+def team_order(cid):
+    """The place of each role at GradHarbour that the team put first by hand: {its id there: 0, 1, 2} (pull_jobs)."""
+    return {match: n for n, match in enumerate(ws.read_json(ws.path("data", "settings", "gradharbour-order.json", cid=cid)) or [])}
+
+
+def too_old(cid):
+    """The roles at GradHarbour that waited too long for a first CV: they get none unless a person asks (pull_jobs)."""
+    return set(ws.read_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid)) or [])
 
 
 def apply_settings(store, cid, new, rev, out, writer=None):
@@ -969,6 +984,8 @@ def our_part(ctx):
 
 def pull_jobs(store, cid, ctx, out):
     part = our_part(ctx)
+    ws.save_json(ws.path("data", "settings", "gradharbour-old.json", cid=cid), ctx.get("tooOld") or [])
+    ws.save_json(ws.path("data", "settings", "gradharbour-order.json", cid=cid), ctx.get("order") or [])
     for d, t, mark in pairs(store, cid, jobs_there(ctx)):
         if not t:
             continue

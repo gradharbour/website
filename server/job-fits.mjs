@@ -237,6 +237,8 @@ function fitPerson(profile, today) {
 // The roles of a customer the team said no to, newest first ([{ company, role, location, reason }]), as a job is compared with them.
 const fitDeclinedKeys = (roles) => roles.map((role) => ({ reason: role.reason, company: applydeskCompanyKey(role.company), words: fitCore(fitTokens(role.role)).join(' '), level: fitLevelOf(role.role), place: jfTown(role.location).toLowerCase() }));
 
+// How old a job may be for them (gh.job_days): the first day that counts.
+const fitFresh = (person, settings) => Object.assign(person, { days: settings['gh.job_days'], since: accessAddDays(person.today, -settings['gh.job_days']) });
 // What the database can sort out before a job costs any processor time here: levels two steps off and places in another country or town. Never
 // stricter than fitJob, which sees whatever is left (check-job-fits.mjs compares the two). null: no limit.
 const FIT_LEVEL_SIGNS = { intern: ['intern', 'interns', 'internship'], graduate: ['graduate', 'trainee', 'grad'], junior: ['junior', 'jr', 'jnr', 'entry level'], mid: ['mid', 'intermediate', 'ii'], senior: ['senior', 'sr', 'snr', 'iii', 'iv', 'experienced'], lead: ['principal', 'lead', 'leader', 'supervisor'], head: ['director', 'head of', 'vice president', 'vp', 'general manager'] };
@@ -323,6 +325,7 @@ function fitDeclined(job, person, level) {
 // query (closed, past its date, the title without the words) and the one behind it is the employer and title within 90 days (jobsFillTick).
 function fitJob(job, person) {
   if (job.validUntil && job.validUntil < person.today) return { stop: 'past its date' };
+  if (person.since && job.freshOn < person.since) return { stop: 'older than ' + person.days + (person.days === 1 ? ' day' : ' days') };
   const level = job.level || fitLevelOf(job.title), title = fitTitle(job.title, person.roles, level);
   if (!title.points) return { stop: 'another job' };
   if (person.leftOut.some(({ key, words }) => applydeskCompanyKey(job.company) === key || jfWords(job.company).startsWith(words))) return { stop: 'employer left out' };
@@ -395,7 +398,7 @@ const FIT_LINK_SITES = { 'sources.sites.linkedin.on': /(?:^|\.)linkedin\.com$/, 
   'sources.sites.jobsie.on': /(?:^|\.)jobs\.ie$/ };
 const fitSitesOff = (settings) => Object.entries(FIT_LINK_SITES).filter(([key]) => settings[key] === false).map(([, host]) => host);
 const FIT_SITES_REV = Object.keys(FIT_LINK_SITES).map((key) => `COALESCE(e.settings_json ->> '$."${key}"', '')`).join(' || ');
-const FIT_REV = `s.revision || '.' || COALESCE(e.settings_json ->> '$."schedule.min_fit"', ?4) || '.' || COALESCE(e.settings_json ->> '$."gh.jobs"', ?5) || ${FIT_SITES_REV} || ?8`;
+const FIT_REV = `s.revision || '.' || COALESCE(e.settings_json ->> '$."schedule.min_fit"', ?4) || '.' || COALESCE(e.settings_json ->> '$."gh.jobs"', ?5) || ${FIT_SITES_REV} || ?8 || '.' || ${engineJobDays('s.candidate_id')}`;
 
 const fitRows = (text) => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
 const fitSave = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
@@ -406,7 +409,7 @@ const fitSave = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (
 // only suggested so far does not count. The title comes first and without a list to unfold for every job, so a job costs one read row.
 const fitTitleHas = (needles) => needles.map((words, way) => '(' + words.map((word, at) => `instr(j.title_words, ?6 ->> '$[${way}][${at}]') > 0`).join(' AND ') + ')').join(' OR ');
 const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, most, needles = fitNeedles(person)) => list(`SELECT ${FIT_JOB} FROM job_finds j WHERE (j.updated_at, j.id) > (?1, ?2) AND (j.updated_at, j.id) <= (?3, ?4)
-    AND +j.status = 'open' AND j.shelf IS NULL AND (j.valid_until IS NULL OR j.valid_until >= ?5)
+    AND +j.status = 'open' AND j.shelf IS NULL AND (j.valid_until IS NULL OR j.valid_until >= ?5) AND j.fresh_on >= ?11
     AND (${fitTitleHas(needles) || '0'})
     AND (CASE WHEN j.level IS NOT NULL THEN j.level NOT IN (SELECT value FROM json_each(?10, '$.off'))
       ELSE NOT EXISTS (SELECT 1 FROM json_each(?10, '$.offWords') w WHERE instr(j.title_words, w.value) > 0) OR EXISTS (SELECT 1 FROM json_each(?10, '$.keepWords') w WHERE instr(j.title_words, w.value) > 0) END)
@@ -416,7 +419,7 @@ const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, 
       OR (EXISTS (SELECT 1 FROM json_each(?10, '$.lands') w WHERE instr(j.more_words, w.value) > 0) AND NOT EXISTS (SELECT 1 FROM json_each(?10, '$.towns') w WHERE instr(j.more_words, w.value) > 0)))
     AND NOT EXISTS (SELECT 1 FROM job_fits f WHERE f.candidate_id = ?7 AND f.job_id = j.id AND (?9 = 0 OR f.state <> 'suggested'))
     AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.url = j.url AND m.candidate_id = ?7)
-  ORDER BY j.updated_at, j.id LIMIT ?8`, since, after, newest.at, newest.id, person.today, JSON.stringify(needles), id, most, again ? 1 : 0, JSON.stringify(fitSieve(person)));
+  ORDER BY j.updated_at, j.id LIMIT ?8`, since, after, newest.at, newest.id, person.today, JSON.stringify(needles), id, most, again ? 1 : 0, JSON.stringify(fitSieve(person)), person.since || '');
 const fitDeclinedFor = (list, id) => list(`SELECT company, role, location, decline_reason AS reason FROM matches WHERE candidate_id = ?1 AND decision = 'declined' AND decline_reason IS NOT NULL
   ORDER BY decided_at DESC LIMIT ${FIT_DECLINED_READ}`, id);
 // What was suggested to them before, as jobs to compare a new one with: the same job is often advertised twice, and the employer's name is then
@@ -441,7 +444,7 @@ async function jobsFillTick(env, at = now()) {
   if (!newest) return null;
   const last = fitRows(mark?.value), forAll = engineShared(shared?.value), everybody = engineMerge(forAll, {}), { sameJob } = engineTeamValues(forAll);
   const sitesOff = fitSitesOff(everybody).map(String).join('');
-  const seen = { job: newest.at + '|' + newest.id, values: everybody['schedule.min_fit'] + '.' + everybody['gh.jobs'] + sitesOff, day: today, log };
+  const seen = { job: newest.at + '|' + newest.id, values: everybody['schedule.min_fit'] + '.' + everybody['gh.jobs'] + sitesOff + '.' + everybody['gh.job_days'], day: today, log };
   // Every customer is looked at when there is a new job, a new day or a new value for all, or when somebody is left from the last run. Else only
   // those that a line of the activity log is about: every change of a customer writes one.
   const everyone = Boolean(last.more) || ['job', 'values', 'day'].some((key) => last[key] !== seen[key]);
@@ -458,7 +461,8 @@ async function jobsFillTick(env, at = now()) {
     ORDER BY COALESCE(k.updated_at, ''), s.candidate_id LIMIT ${FIT_CUSTOMERS + 1}`, everyone ? 1 : 0, newest.at, newest.id, String(everybody['schedule.min_fit']), everybody['gh.jobs'], today, last.log || 0, sitesOff)]);
   const chosen = waiting.slice(0, FIT_CUSTOMERS);
   // An advert whose last day has passed is no suggestion any more: looked for once a day. A closed one is taken out when that is said (jfReceive).
-  const tidy = last.day === today ? [] : [stmt(db, "DELETE FROM job_fits WHERE state = 'suggested' AND job_id IN (SELECT id FROM job_finds WHERE status = 'open' AND valid_until < ?1)", today)];
+  // So is one that became older than its customer wants.
+  const tidy = last.day === today ? [] : [stmt(db, `DELETE FROM job_fits WHERE state = 'suggested' AND job_id IN (SELECT j.id FROM job_finds j WHERE j.id = job_fits.job_id AND j.fresh_on < date(?1, '-' || ${engineJobDays('job_fits.candidate_id')} || ' days'))`, today), stmt(db, "DELETE FROM job_fits WHERE state = 'suggested' AND job_id IN (SELECT id FROM job_finds WHERE status = 'open' AND valid_until < ?1)", today)];
   const markNow = () => fitSave(db, FIT_MARK, { ...seen, read: before + read, more: waiting.length > FIT_CUSTOMERS || chosen.some((row) => row.more) }, at);
   if (!chosen.length) { await batch(db, [...tidy, markNow()]); return { customers: 0, suggested: 0, added: 0 }; }
 
@@ -469,7 +473,7 @@ async function jobsFillTick(env, at = now()) {
     row.minFit = settings['schedule.min_fit'];
     row.plan = jobFitsPlan(settings, row.cap);
     row.again = Boolean(row.state) && state.rev !== row.rev;
-    const person = fitPerson(fitRows(row.profile), today);
+    const person = fitFresh(fitPerson(fitRows(row.profile), today), settings);
     if (row.plan.mode === 'off' || !person.roles.length) return;
     const [jobs, declined] = await Promise.all([fitJobsFor(list, row.id, person, row.again, state.rev === row.rev ? state : {}, newest, most), fitDeclinedFor(list, row.id)]);
     let keys;
@@ -518,8 +522,8 @@ async function fitAddByItself(db, people, sameJob, at, today) {
   const best = (await Promise.all(people.map(async (row) => {
     const batchId = 'auto:' + today + ':' + row.id;
     const jobs = await list(`SELECT f.job_id AS job FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ?1 AND f.state = 'suggested' AND j.status = 'open' AND j.shelf IS NULL AND f.score >= ?2
-        AND ${fitOthers('j.url', '?1')} < ?3 AND (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = ?1 AND q.state = 'ready-to-decide') < 2 * ?4
-      ORDER BY f.score DESC, f.job_id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM job_fits t WHERE t.batch_id = ?6))`, row.id, row.minFit, sameJob, row.cap, row.plan.mostToday, batchId);
+        AND ${fitOthers('j.url', '?1')} < ?3 AND (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = ?1 AND q.state = 'ready-to-decide' AND NOT ${roleOld('?7')}) < 2 * ?4
+      ORDER BY ${ownOrder('f')}, f.score DESC, j.fresh_on DESC, f.job_id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM job_fits t WHERE t.batch_id = ?6))`, row.id, row.minFit, sameJob, row.cap, row.plan.mostToday, batchId, today);
     return { row, batchId, jobs: jobs.map(({ job }) => ({ job, match: crypto.randomUUID() })) };
   }))).filter(({ jobs }) => jobs.length);
   if (!best.length) return 0;
@@ -551,8 +555,8 @@ function fitAddStatements(db, user, kind, customer, jobs, batchId, sameJob, at) 
         AND EXISTS (SELECT 1 FROM matches m WHERE m.closed_at IS NULL AND (m.id IN (${made} WHERE v.value ->> 'job' = job_fits.job_id) OR m.id = job_fits.match_id)) RETURNING job_id AS job, match_id AS match`,
     asked, customer, batchId, kind === 'system' ? 'system' : user.email, at),
     trackActivity(db, kind, user, 'Jobs found added to the list', customer, at, { candidateId: customer, details: { batch: batchId }, afterWrite: true }),
-    stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
-      SELECT m.id, m.candidate_id, 'ready-to-decide', (SELECT v.value ->> 'note' FROM json_each(?1) v WHERE v.value ->> 'job' = f.job_id), ?4, ?4 FROM job_fits f JOIN matches m ON m.id = f.match_id
+    stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at, own_order)
+      SELECT m.id, m.candidate_id, 'ready-to-decide', (SELECT v.value ->> 'note' FROM json_each(?1) v WHERE v.value ->> 'job' = f.job_id), ?4, ?4, f.own_order FROM job_fits f JOIN matches m ON m.id = f.match_id
       WHERE f.batch_id = ?3 AND f.candidate_id = ?2 AND f.state = 'added' AND f.updated_at = ?4
       ON CONFLICT(match_id) DO UPDATE SET state = 'ready-to-decide', note = NULL, state_at = excluded.state_at, updated_at = excluded.updated_at WHERE applydesk_queue.state = 'closed'`, asked, customer, batchId, at),
   ];
@@ -650,7 +654,7 @@ async function fitStaffAdd(env, user, row, shared, ids, at) {
   const db = env.DB, { sameJob } = engineTeamValues(engineShared(shared?.value)), { list } = readTogether(db), asked = JSON.stringify(ids);
   const [jobs, declined, before] = await Promise.all([list(`SELECT ${FIT_JOB}, j.status, f.state, ${fitOthers('j.url', '?1')} AS others, (SELECT json_object('closed', m.closed_at, 'why', m.closed_reason, 'decision', m.decision) FROM matches m WHERE m.url = j.url AND m.candidate_id = ?1 LIMIT 1) AS mine
       FROM json_each(?2) v JOIN job_finds j ON j.id = v.value LEFT JOIN job_fits f ON f.candidate_id = ?1 AND f.job_id = j.id WHERE j.shelf IS NULL`, row.id, asked), fitDeclinedFor(list, row.id), applydeskJobsBefore(list, row.id, '', at)]);
-  const person = fitPerson(fitRows(row.profile), todayInDublin());
+  const person = fitFresh(fitPerson(fitRows(row.profile), todayInDublin()), engineMerge(engineShared(shared?.value), engineParse(row.own)));
   person.declined = fitDeclinedKeys(declined);
   const left = ids.filter((id) => !jobs.some((job) => job.id === id)).map((job) => ({ job, why: 'This job was not found.' })), good = [], fresh = [];
   for (const job of jobs) {

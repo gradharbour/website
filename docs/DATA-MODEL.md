@@ -277,3 +277,4 @@ What each file in `drizzle/` added, in the order in which they run. The numbers 
 | `0080_wishes` | What somebody says to the ApplyJet app ("make the summary shorter") on its way to a computer of the team and back: `app_wishes`. A row lives a minute. An older version of the site does not know them, and nothing waits there |
 | `0081_missed_answers` | `missed` on `form_questions`: what was typed into the list of an employer’s page and is not in it. An older version of the site asks the same again without saying why |
 | `0082_cv_facts` | `facts_wrong` on `application_cv_versions`: what a CV says about a job that the confirmed facts do not say. An older version of the site does not look at it, and such a CV could be approved there |
+| `0083_queue_order` | `own_order` on `applydesk_queue` and `job_fits`: the place that the team gave to a role by hand in the Rooms. An older version of the site does not look at it: there the best goes first, as before |

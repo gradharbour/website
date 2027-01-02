@@ -178,7 +178,7 @@ function browser(one) {
 
 // ---------- More ----------
 const address = () => (now.url || 'https://gradharbour.com') + '/staff/app';
-const phone = () => sheet('On your phone', el('div', { class: 'on-phone' }, qr(address()), el('div', {}, el('p', { text: 'Point the camera of your phone at this picture and log in as you do in Operations. You see the same app: every customer, the rooms, and each form live. You can tap and type in it.' }),
+const phone = () => sheet('On your phone', el('div', { class: 'on-phone' }, qr(address()), el('div', {}, el('p', { text: 'Point the camera of your phone at this picture and log in as you do in Operations. You see the same app: every customer, the rooms, and each form live. You can tap and type in it.' }), el('p', { text: 'Without a picture: open Operations on your phone and press ApplyJet at the top.' }),
   el('p', { class: 'small', text: address().replace(/^https?:\/\//, '') }), el('p', { class: 'small', text: 'Tip: put it on the home screen, and switch on "Your alerts" there.' })))).classList.add('small-sheet');
 function more() {
   const go = (work) => async () => { box.close(); await work(); };

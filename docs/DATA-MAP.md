@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 131 tables with 1,458 columns, after the migration `0082_cv_facts`.
+State: 131 tables with 1,460 columns, after the migration `0083_queue_order`.
 
 ## How to read this page
 
@@ -1503,6 +1503,7 @@ Which found job suits which customer. Only the team sees it. A job that was skip
 | `changed_by` | text | yes | Who changed it last: a teammate, an agent, or system. |
 | `created_at` | text | yes | When it was first suggested. |
 | `updated_at` | text | yes | When it last changed. |
+| `own_order` | integer | no | The place that the team gave to this job by hand, from 1. It takes it along onto the list. Empty: the best goes first. |
 
 ### job_searches
 
@@ -2116,6 +2117,7 @@ The Apply queue: how far the work on a role is, and who has it in hand. A role c
 | `assignee_email` | text | no | The teammate it was given to. Empty: the one who looks after the customer. |
 | `due_on` | text | no | The day it should be done. Empty: counted from state_at. |
 | `given_by` | text | no | Who gave it to them. |
+| `own_order` | integer | no | The place that the team gave to this role by hand, from 1. These go first. Empty: the best goes first. |
 
 ### applydesk_autopilot
 

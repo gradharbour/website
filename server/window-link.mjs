@@ -278,7 +278,7 @@ async function windowWork(env, agent) {
   const db = env.DB;
   const chosen = await windowFor(db), next = await windowNext(db, chosen);
   if (!chosen.length) return json({ live: false, people: [], next });
-  const rows = await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, q.route, m.company, m.role, m.url, ${WINDOW_GO()} AS go ${windowRoles()} ORDER BY q.state_at, q.match_id LIMIT 300`, ...windowMine(agent, now())));
+  const rows = await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, q.route, m.company, m.role, m.url, ${WINDOW_GO()} AS go ${windowRoles()} ORDER BY ${ownOrder('q')}, q.state_at, q.match_id LIMIT 300`, ...windowMine(agent, now())));
   const eligible = await applydeskEligibleFor(db, [...new Set(rows.map((row) => row.person))]), people = new Map();
   for (const { person, route, go, ...role } of rows) {
     if (!eligible.get(person)?.ok || applydeskIsBoard(route, role.url)) continue;

@@ -253,9 +253,9 @@ function person(id, profile = {}, { mode = 'active', service = 'application-supp
 let number = 0;
 function find(title, extra = {}) {
   number++;
-  const job = { company: 'Employer ' + number, place: 'Dublin, Ireland', way: 'hybrid', url: 'https://jobs.example.com/' + number, level: null, visa: null, until: null, status: 'open', ...extra };
+  const job = { company: 'Employer ' + number, place: 'Dublin, Ireland', way: 'hybrid', url: 'https://jobs.example.com/' + number, level: null, visa: null, until: null, status: 'open', fresh: day(1), ...extra };
   put(`INSERT INTO job_finds (id, link, studio_id, title, company, place, way, url, fresh_on, title_words, more_words, level, visa, valid_until, status, sent_by, received_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scrape-studio', ?, ?)`,
-    number, job.url, 'x:' + number, title, job.company, job.place, job.way, job.url, day(1), P.words(title), P.words(job.company, job.place), job.level, job.visa, job.until, job.status, time(), time());
+    number, job.url, 'x:' + number, title, job.company, job.place, job.way, job.url, job.fresh, P.words(title), P.words(job.company, job.place), job.level, job.visa, job.until, job.status, time(), time());
   return number;
 }
 // One run, and how many calls and written rows it took.
@@ -421,6 +421,19 @@ put("UPDATE applydesk_autopilot SET daily_cap = 2 WHERE candidate_id = 'c3'");
 await tick(24 * 60);
 for (let i = 0; i < 3; i++) await tick();
 assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'c3'"), 10, 'enough roles wait for a decision: none is added');
+// Roles that waited too long for a CV hold no place: fresh jobs come in again. And an advert older than the days of this customer never does.
+const ago = (days) => new Date(clock - days * 86400000).toISOString();
+put("UPDATE matches SET created_at = ? WHERE candidate_id = 'c3'", ago(9));
+setting('c3', { 'gh.jobs': 'add', 'gh.jobs_most': 5, 'gh.job_days': 3 });
+const stale = find('Data Analyst', { company: 'Stale Advert', fresh: ago(4).slice(0, 10) }), brandNew = find('Data Analyst', { company: 'Brand New Advert', fresh: ago(0).slice(0, 10) });
+for (let i = 0; i < 4; i++) await tick();
+assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'c3'"), 15, 'old roles do not keep fresh jobs out');
+put("UPDATE applydesk_autopilot SET daily_cap = 8 WHERE candidate_id = 'c3'");
+await tick(24 * 60);
+for (let i = 0; i < 4; i++) await tick();
+assert.equal(count("SELECT COUNT(*) AS n FROM job_fits WHERE candidate_id = 'c3' AND state = 'added' AND job_id = ?", brandNew), 1, 'of jobs that fit alike the newest goes first');
+assert.equal(count("SELECT COUNT(*) AS n FROM job_fits WHERE candidate_id = 'c3' AND job_id = ?", stale), 0, 'older than 3 days');
+assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'c3' AND company = 'Stale Advert'"), 0);
 
 // The database sorts out only what the score would stop too: 9 kinds of customers, 24 titles in 22 places, asked both ways.
 {

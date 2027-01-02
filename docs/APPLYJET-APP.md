@@ -8,7 +8,7 @@ It is the same app in two places, made of the same files:
 | **On a computer of the team**, in its own window ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)) | Everything. It has a browser for each customer: the forms are filled in there, and "Open the form" puts the real page beside the app |
 | **On the website**, at `/staff/app`: a phone, a tablet, any browser | Everything but filling in. It sees the forms on the computers live and lends them a hand ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)) |
 
-Owners and admins open it: the button at the top of Operations, or `/staff/app`. Everybody else gets the usual refusal. How it gets a window of its own, there and on a computer: [Install](#install).
+Owners and admins open it: the button "ApplyJet" at the top of Operations, on every page and on a phone too, or `/staff/app`. Whoever is logged in to Operations is logged in there. Everybody else gets the usual refusal. How it gets a window of its own, there and on a computer: [Install](#install).
 
 By voice: [VOICE.md](VOICE.md).
 
@@ -59,6 +59,15 @@ The first page. Every job goes through five rooms from left to right, and every 
 
 The strip at the top has a tile for each customer: sent today, on the way, and the goal a day with − and +. A press on a tile shows only that customer, with "Works for them", "Real forms" and "Open". "Goals and rules" (the round button in the first tile) has all of it for everybody in one window.
 
+### An order of your own
+
+In every room a card can be dragged to another place: with the mouse anywhere on it, with a finger by the dots at its corner, or with the arrow keys on them (Home and End: first and last). Escape puts it back.
+- The order belongs to the role, so every customer has their own. With all customers on the screen it is one line, and it can hold cards of several customers.
+- The computers go by it: the first card is the next one to get its CV, to go through the door of its room, or to have its form filled in. What nobody moved comes after that, the best first ("Needs you": who waits longest). "Your turn" goes by it within each kind of work.
+- "Best first" at the end of a room (in "Needs you": "Longest wait first") takes the order of that room back, only for the customers that are on the screen.
+- It does not move: what a computer has in its hand right now, which always stands first, and "Sent today".
+- It is kept in `own_order` of `applydesk_queue` and `job_fits` (1, 2, 3 …; empty: no place by hand), by `PUT /api/staff/app/rooms {order}` or `{best}` with the ids of the cards, and written down in the activity. A suggested job takes its place along when it comes on the list.
+
 ### The two doors
 
 - **Best jobs get a CV** is the setting "Jobs found" of the engine (`gh.jobs`: `add` or `suggest`).
@@ -98,6 +107,10 @@ Files: `server/cv-formats.mjs`, `dist/staff-cv-formats.js` (the row `1 2 3` and 
 The app asks one small question every few seconds. Only when something moved does the page read the rooms, and then it sends the mark of its last answer: while nothing about the rooms happened the server says so after a few rows. How far a computer is comes with the small question. Why a job has no CV yet (`words=1`) reads much more, so the page asks for it at most every five minutes, or right after somebody helped. At most 8 cards of each customer stand in the view of all, and up to 80 a room when one customer is chosen. The numbers above the rooms are always the full ones.
 
 Nothing moves away from under a finger or the mouse: news waits until it rests. A press counts at once, and when the server refuses it the card goes back and the message says why.
+
+How old a job may be (`gh.job_days`) and where a customer looks for work stand in "Goals and rules", for one customer or the age for all at once, and in the line "Job search" in the tab Jobs. Older roles without a CV are counted at the end of "Jobs found" and, in the tab Jobs, shown by "Show them".
+
+"Skip" on the card "Your turn" puts a role behind until tomorrow, on this screen only. It decides nothing, and "Show again" brings it back.
 
 Files: `server/app-rooms.mjs` (the address `/api/staff/app/rooms`, its contract is at the top), `dist/staff-app-rooms.js`, the block "Rooms" in `dist/staff-app.css`. The check is `server/check-app-rooms.mjs`: made-up customers, first the server, then every button in a real browser.
 

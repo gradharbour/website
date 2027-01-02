@@ -83,7 +83,7 @@ const scoresOf = (site, ids) => ids.map((id) => site.row('SELECT v.ats_score AS 
     return { found: (one.next || 0) - now + Math.min(5, one.found || 0), cv: (one.decide || []).length + (one.low || []).length + now, apply: (one.fill || 0) - waits, you: (one.person ? 1 : 0) + waits, sent: one.sent?.[0] || 0 };
   };
   const plan = new Map(PEOPLE.filter((one) => one.services.includes('application-support')).map((one) => [one.id, expected(one)]));
-  plan.set('rita', { found: 0, cv: 20, apply: 0, you: 0, sent: 0 }).set('mixed', { found: 1, cv: 0, apply: 0, you: 0, sent: 1 }).set('ada', { found: 2, cv: 1, apply: 0, you: 0, sent: 0 });
+  plan.set('rita', { found: 0, cv: 20, apply: 0, you: 0, sent: 0 }).set('mixed', { found: 1, cv: 0, apply: 0, you: 0, sent: 1 }).set('ada', { found: 1, cv: 1, apply: 0, you: 0, sent: 0 });
   assert.deepEqual(data.customers.map((one) => one.id).sort(), [...plan.keys()].sort(), 'only who has a live service that covers applying, and nobody who asked to be deleted');
   for (const room of names) assert.equal(data.rooms[room].count, [...plan.values()].reduce((sum, one) => sum + one[room], 0), 'the number of ' + room);
   for (const room of names) for (const [id, mine] of Map.groupBy(data.rooms[room].cards, (card) => card.customer)) assert.equal(mine.length, Math.min(8, plan.get(id)[room]), room + ': ' + id + ' has a few cards in the view of all');
@@ -91,6 +91,9 @@ const scoresOf = (site, ids) => ids.map((id) => site.row('SELECT v.ats_score AS 
   assert.deepEqual([of('conor').goal, of('conor').sent, of('conor').pass, of('conor').real, of('conor').line], [10, 3, 'auto', true, 2]);
   assert.deepEqual([of('sean').goal, of('sean').sent, of('sean').pass, of('sean').line, of('rita').pass, of('rita').real], [5, 1, 'person', 2, 'person', false], 'by itself the door is closed, and so are the real forms');
   assert.deepEqual([of('liam').on, of('liam').paused, of('aoife').on, of('aoife').paused, of('maria').facts, of('liam').facts], [false, day(5), false, null, 'check', 'none']);
+
+  // A role that waited longer than the days of its customer is counted and stands in no room, until somebody asks for its CV or chooses more days.
+  assert.deepEqual([of('ada').old, of('ada').days, of('conor').old], [1, 7, 0]);
 
   // One customer alone: all of theirs, and nothing of anybody else.
   for (const id of ['rita', 'conor', 'sunita', 'mixed', 'ada']) {
@@ -143,7 +146,7 @@ const scoresOf = (site, ids) => ids.map((id) => site.row('SELECT v.ats_score AS 
   const site = await makeWorld(['use']), { call, count } = site;
   await fill(site, Array.from({ length: 16 }, (_, n) => ({ ...applying, id: 'c' + n, name: 'C' + String.fromCharCode(97 + n) + ' Many', goal: 5, decide: Array(18).fill(90), low: Array(6).fill(70), next: 20, found: 5 })));
   const from = performance.now(), data = await call(ROOMS), took = performance.now() - from;
-  assert.deepEqual([data.rooms.found.count, data.rooms.cv.count, data.customers.length], [16 * 25 + 2, 16 * 24 + 1, 17], 'nobody is left out');
+  assert.deepEqual([data.rooms.found.count, data.rooms.cv.count, data.customers.length], [16 * 25 + 1, 16 * 24 + 1, 17], 'nobody is left out');
   assert.deepEqual([new Set(data.rooms.found.cards.map((card) => card.customer)).size >= 16, new Set(data.rooms.cv.cards.map((card) => card.customer)).size >= 16, data.rooms.cv.cards.length <= 40], [true, true, true], 'everybody has a card in the first two rooms');
   assert.ok(count.calls <= 4, count.calls + ' database calls');
   said(`704 open roles of 17 customers: ${Math.round(took)} ms, ${count.calls} database calls, ${Math.round(JSON.stringify(data).length / 1024)} KB`);
@@ -248,7 +251,7 @@ said('at the same moment two computers, two people, and three people with two co
   }
   for (const method of ['POST', 'DELETE', 'PATCH']) await call(ROOMS, { method, data: { customers: ['aoife'] } }, 405);
   for (const [data, words] of [[{}, /Choose 1 to 200 customers/], [{ customers: [], goal: 5 }, /Choose 1 to 200/], [{ customers: Array.from({ length: 201 }, (_, n) => 'c' + n), goal: 5 }, /Choose 1 to 200/], [{ customers: [7], goal: 5 }, /Choose 1 to 200/], [{ customers: 'conor', goal: 5 }, /Choose 1 to 200/],
-    [{ customers: ['conor'], goal: 21 }, /Choose a goal: 1, 2, 3/], [{ customers: ['conor'], goal: '5' }, /Choose a goal/], [{ customers: ['conor'], pass: 'yes' }, /Choose auto or person/], [{ customers: ['conor'], jobs: 'all' }, /Choose add or suggest/], [{ customers: ['conor'] }, /Nothing to change/], [{ again: 7 }, /Choose/]])
+    [{ customers: ['conor'], goal: 21 }, /Choose a goal: 1, 2, 3/], [{ customers: ['conor'], goal: '5' }, /Choose a goal/], [{ customers: ['conor'], pass: 'yes' }, /Choose auto or person/], [{ customers: ['conor'], jobs: 'all' }, /Choose add or suggest/], [{ customers: ['conor'], days: 4 }, /Choose how old a job may be: 1, 2, 3, 5, 7, 14, 30 days/], [{ customers: ['conor'] }, /Nothing to change/], [{ again: 7 }, /Choose/]])
     assert.match((await put_(data, 422)).error, words, JSON.stringify(data).slice(0, 80));
   assert.deepEqual((await put_({ customers: ['conor', 'nobody-here'], goal: 12 })).refused.map((one) => [one.id, one.why]), [['nobody-here', 'No customer has this ID.']]);
 
@@ -261,6 +264,14 @@ said('at the same moment two computers, two people, and three people with two co
   assert.deepEqual([cap('sunita'), cap('conor'), own('sunita')['gh.day_goal']], [15, 15, 2]);
   await put_({ customers: ['tomasz'], jobs: 'add', pass: 'person' });
   assert.deepEqual([own('tomasz')['gh.jobs'], own('tomasz')['gh.pass'], own('tomasz')['gh.day_goal']], ['add', 'person', 4], 'the other settings stay');
+  // More days let a role that waited too long come in, and so does somebody who asks for its CV.
+  {
+    const ada = async () => { const { rooms, customers } = await call(ROOMS + '?customer=ada'); return [rooms.found.count, rooms.cv.count, customers.find((one) => one.id === 'ada').old]; }, save = (days) => call(ROOMS, { method: 'PUT', data: { customers: ['ada'], days } });
+    assert.deepEqual(await ada(), [1, 1, 1]); await save(30); assert.deepEqual(await ada(), [2, 1, 0]); await save(7); assert.deepEqual(await ada(), [1, 1, 1]);
+    const late = row("SELECT m.id FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE q.candidate_id = 'ada' AND q.state = 'ready-to-decide' AND m.review_cv_id IS NULL AND m.created_at < ?", day(-7)).id;
+    site.add('engine_orders', { id: 9001, candidate_id: 'ada', kind: 'cv', match_id: late, state: 'waiting', asked_by: 'owner@example.com', asked_at: iso(0), expires_at: iso(1) });
+    const asked = await ada(); assert.equal(asked[2], 0, 'somebody asked for it: ' + asked); site.put("DELETE FROM engine_orders WHERE id = 9001");
+  }
 
   // "Fill in again": a role that waits for a person goes back into the line, so that a computer begins its form anew.
   const waiting = (id) => row("SELECT match_id AS id FROM applydesk_queue WHERE candidate_id = ? AND state = 'needs-person'", id).id, state = (id) => row('SELECT state, reason, note, taken_by AS holder FROM applydesk_queue WHERE match_id = ?', id);
@@ -385,6 +396,8 @@ said('at the same moment two computers, two people, and three people with two co
 
   try {
     // ---------- What stands on the page ----------
+    put('UPDATE matches SET created_at = ? WHERE id = ?', iso(-1), 'ada-m2'); // fresh enough to stand in a room
+    put("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.locations') WHERE candidate_id = 'tomasz'"); // nobody wrote down where he looks
     const page = await open('owner', { width: 1536, height: 780, theme: 'light' });
     assert.deepEqual(page.requests.filter((one) => one.includes('app/rooms')), ['GET /api/staff/app/rooms', 'GET /api/staff/app/rooms?words=1'], 'the rooms are read once, and once with the words why a CV is missing');
     said(`${(await compared(page)).length} cards on the page, each with its own customer, job and score`);
@@ -573,6 +586,12 @@ said('at the same moment two computers, two people, and three people with two co
     const inside = (label) => page.click(`.rules [aria-label="${label}"]`);
     await inside(door1 + ' for Omar Byhand'); await page.said('The best jobs get a CV by themselves.'); assert.deepEqual(on('omar'), [true, false]);
     await inside('Real forms for Omar Byhand'); await page.said('Real forms are off for Omar.'); assert.ok(!real().includes('omar'));
+    const choose = (who, value) => page.run(`(() => { const box = document.querySelector('.rules [aria-label="Jobs from, for ${who}"]'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await choose('Omar Byhand', 2); await page.said('Older jobs are left out from now on.'); assert.deepEqual([own('omar')['gh.job_days'], own('nora')['gh.job_days']], [2, undefined]);
+    await choose('all customers', 5); await page.said('Older jobs are left out from now on.'); assert.deepEqual([own('omar')['gh.job_days'], own('nora')['gh.job_days']], [5, 5]);
+    await choose('all customers', 7); await page.said('Older jobs are left out from now on.'); assert.equal(own('omar')['gh.job_days'], 7);
+    await page.click('.rules [aria-label="Where Omar Byhand looks for work"]'); await page.sees('.land-sheet', 'Where Omar lives and looks for work'); await page.click('.land-sheet .btn', 'Cancel'); await page.gone('.land-sheet');
+    await page.click(line('tomasz') + ' button', 'Choose'); await page.sees('.land-sheet', 'Where Tomasz lives'); await page.press('Escape'); await page.gone('.land-sheet');
     const all_ = Object.keys(NAMES).filter((id) => id !== 'eva' && id !== 'ben'), every = (n) => all_.filter((id) => !on(id)[n]);
     await inside(door1 + ' for all customers'); await page.sees('dialog.small-sheet', `This is for all ${all_.length} customers.`); await page.click('dialog.small-sheet button', 'Cancel'); await page.gone('dialog.small-sheet'); assert.ok(every(0).length > 5, 'Cancel changes nothing');
     await inside(door1 + ' for all customers'); await page.click('dialog.small-sheet button', 'Switch on for all'); await page.said('The best jobs get a CV by themselves.'); assert.deepEqual(every(0), []);
@@ -635,9 +654,9 @@ said('at the same moment two computers, two people, and three people with two co
     said('A tablet and a phone: every room in light and dark, the finger, the way back when the rooms do not open');
 
     // ---------- Nothing was left out ----------
-    // Every button that the page can draw was pressed above. "Open the form" is only there on a computer of the team, where the form stands beside the page. "Add a computer" is pressed in check-app-install.mjs.
+    // Every button that the page can draw was pressed above. "Open the form" is only there on a computer of the team, where the form stands beside the page. "Add a computer" is pressed in check-app-install.mjs, the two ways back to the usual order in check-app-order.mjs.
     const drawn = [...(await readFile('dist/staff-app-rooms.js', 'utf8')).matchAll(/\b(?:button|write|facts|round|sure)\(([^\n]{0,260})/g)].flatMap(([, rest]) => [...rest.split(/, (?:'(?:main|soft|link)'|look|async|\(\) =>|rules)/)[0].matchAll(/'([A-Z][^']+)'/g)].map(([, text]) => text));
-    assert.deepEqual([...new Set(drawn)].filter((text) => !['Open the form', 'Add a computer'].includes(text) && !/[.?]$|^Did you|^Real forms for|^It is written|^The form of/.test(text) && !pressed.some((one) => one.includes(text))), [], 'every button was pressed');
+    assert.deepEqual([...new Set(drawn)].filter((text) => !['Open the form', 'Add a computer', 'Best first', 'Longest wait first'].includes(text) && !/[.?]$|^Did you|^Real forms for|^It is written|^The form of/.test(text) && !pressed.some((one) => one.includes(text))), [], 'every button was pressed');
     quietly(page);
   } finally { clearInterval(calls); await browser.close(); }
 }

@@ -43,11 +43,15 @@ const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + wo
 
 const CV_LOOK_CHOICES = [{ value: 'gradharbour', label: 'GradHarbour' }, { value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }];
 const ENGINE_DAY_GOALS = [...Array.from({ length: 20 }, (_, index) => index + 1), 25, 30, 40, 50];
+const ENGINE_JOB_DAYS = [1, 2, 3, 5, 7, 14, 30];
 const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'look', label: 'Look' }, { id: 'sections', label: 'Sections' },
   { id: 'letter', label: 'Letter' }, { id: 'more', label: 'Files' }, { id: 'team', label: 'Defaults' }];
 const ENGINE_CATALOGUE = [
   engineOwn('rhythm', 'running', 'Running', 'switch', false, { home: 'applydesk_autopilot.running', by: 'server' }),
   engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.', by: 'both' }),
+  // "always get fresh jobs and add options to choose minimum date to scrape" (Deepak, 2 January 2027).
+  engineOwn('search', 'gh.job_days', 'Jobs from', 'choice', 7, { choices: ENGINE_JOB_DAYS.map((days) => ({ value: days, label: days === 1 ? 'Since yesterday' : 'The last ' + days + ' days' })), by: 'both',
+    hint: 'An older advert is not suggested, and a role that waited longer without a CV gets none by itself. A person may still ask for its CV.' }),
   engineOwn('search', 'gh.at_employer', 'At one employer at most', 'choice', 2, { choices: [...engineChoices([1, 2, 3]), { value: 'none', label: 'No limit' }], by: 'both',
     hint: 'Open applications, and CVs that wait for a decision. One more waits until one of them closes or had no answer for 90 days, or until a person asks for its CV.' }),
   engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }], by: 'server',
@@ -270,6 +274,9 @@ function engineRev(parts, services, sharedAt) {
 // The parts of it that can change what a CV may say: the form, the CV, the facts, the settings and the writer's rules. Not the switch, the goal or the services.
 const engineCvRev = (rev) => String(rev || '').split('.').filter((part) => /^[pcfewd]/.test(part)).join('.');
 
+// How old a job may be (gh.job_days), in the same way.
+const engineJobDays = (customer) => `COALESCE((SELECT json_extract(jo.settings_json, '$."gh.job_days"') FROM engine_settings jo WHERE jo.candidate_id = ${customer}),
+  (SELECT json_extract(ja.value, '$.customer."gh.job_days"') FROM crm_settings ja WHERE ja.key = 'engine'), ${ENGINE_BY_KEY.get('gh.job_days').standard})`;
 // After how many days without an answer the team follows up with an employer (gh.follow_days), as SQL: the customer's own value, else the
 // one for everybody, else the standard. It gives a number, or 'never', from which date() makes no date. customer: SQL of the customer's id.
 const engineFollowDays = (customer) => `COALESCE((SELECT json_extract(fo.settings_json, '$."gh.follow_days"') FROM engine_settings fo WHERE fo.candidate_id = ${customer}),

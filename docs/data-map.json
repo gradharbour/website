@@ -1310,7 +1310,8 @@
         "batch_id": "The same for all jobs that were added in one go, so that they can be taken off in one go.",
         "changed_by": "Who changed it last: a teammate, an agent, or system.",
         "created_at": "When it was first suggested.",
-        "updated_at": "When it last changed."
+        "updated_at": "When it last changed.",
+        "own_order": "The place that the team gave to this job by hand, from 1. It takes it along onto the list. Empty: the best goes first."
       }
     },
     "job_searches": {
@@ -1837,7 +1838,8 @@
         "updated_at": "When it was last changed.",
         "assignee_email": "The teammate it was given to. Empty: the one who looks after the customer.",
         "due_on": "The day it should be done. Empty: counted from state_at.",
-        "given_by": "Who gave it to them."
+        "given_by": "Who gave it to them.",
+        "own_order": "The place that the team gave to this role by hand, from 1. These go first. Empty: the best goes first."
       }
     },
     "applydesk_autopilot": {

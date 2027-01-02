@@ -1,7 +1,7 @@
 // The jobs of one customer in the ApplyJet app: from the advert to "Sent", with what can be done at each step. The words and rules are those of the Apply queue in Operations.
-import { button, chip, el, empty, firstName, forget, icon, line, note, place, sheet, toggle } from '/staff-app-kit.js';
+import { button, chip, el, empty, firstName, forget, icon, line, note, place, sheet, toast, toggle } from '/staff-app-kit.js';
 import { cvMissing } from '/staff-apply-queue-rules.js';
-import { lands } from '/staff-app-lands.js';
+import { agePick, changeLands, lands, than } from '/staff-app-lands.js';
 import { score } from '/staff-app-turn.js';
 
 const STATES = { 'needs-person': 'Need you', 'ready-to-decide': 'To approve', 'ready-to-apply': 'To fill in', 'waiting-customer': 'Asked the customer', applied: 'Sent', reply: 'Answered', closed: 'Closed' };
@@ -17,22 +17,27 @@ export async function draw(app, one, box) {
   // Asked anew when something of this customer changed.
   const key = JSON.stringify([app.presses, jobs, one.cv, app.data.turn.filter((each) => each.customer === one.id).map((each) => [each.id, each.kind, each.form?.state])]);
   if (key !== mine.key) {
-    const [queue, service] = await Promise.all([app.api('GET', 'apply-queue?customer=' + id), app.api('GET', `candidates/${id}/autopilot`)]);
-    Object.assign(mine, { key, items: queue.items, counts: queue.counts, service: service.autopilot, more: {} });
+    const [queue, service] = await Promise.all([app.api('GET', 'apply-queue?old=0&customer=' + id), app.api('GET', `candidates/${id}/autopilot`)]);
+    Object.assign(mine, { key, items: queue.items, counts: queue.counts, service: service.autopilot, more: {}, old: null });
   }
   if (!box.isConnected) return;
   show(); setting();
-  await lands(app, one, where, key);
+  mine.where = await lands(app, one, where, key);
+  if (box.isConnected) show();
 
   function show() {
     const { counts, items } = mine, there = Object.keys(STATES).filter((state) => counts[state]);
     if (!there.includes(mine.state)) mine.state = there[0] || '';
     const { state } = mine, rows = [...items.filter((item) => item.state === state), ...(mine.more[state] || [])];
-    place(list, [state, counts, rows, app.data.real.includes(one.id)], () => [
+    place(list, [state, counts, rows, app.data.real.includes(one.id), jobs.days, jobs.old, mine.where, mine.old], () => [
       el('div', { class: 'card-head' }, el('h2', { text: 'Jobs' }), el('div', { class: 'filter acts', role: 'group', 'aria-label': 'Show' }, there.map((each) => el('button', { type: 'button', class: 'btn', 'aria-pressed': String(each === state), on: () => { mine.state = each; show(); } }, STATES[each] + ' ', el('span', { class: 'num', text: String(counts[each]) }))))),
+      el('div', { class: 'line search', id: 'job-search' }, el('div', { class: 'grow' }, el('b', { text: 'Job search' }), el('span', { class: 'small', text: mine.where || 'Looks where the customer wants to work' })), el('div', { class: 'acts' }, agePick(one, jobs.days, ages), button('Places', 'soft', () => changeLands(app, one), { 'aria-label': 'Change where ' + one.name + ' looks for work' }))),
       rows.length ? rows.map(row) : empty(jobs.on ? 'No jobs yet' : 'Applying is switched off', jobs.on ? 'The computer looks for jobs with every run. "Run now" starts one.' : 'Switch it on above, and the computer begins to look for jobs.'),
-      rows.length < counts[state] ? el('div', { class: 'acts' }, button('Show more', 'link', async () => { const { items: next } = await app.api('GET', `apply-queue?customer=${id}&state=${state}&from=${rows.length}`); mine.more[state] = [...(mine.more[state] || []), ...next]; show(); })) : null]);
+      rows.length < counts[state] ? el('div', { class: 'acts' }, button('Show more', 'link', async () => { const { items: next } = await app.api('GET', `apply-queue?old=0&customer=${id}&state=${state}&from=${rows.length}`); mine.more[state] = [...(mine.more[state] || []), ...next]; show(); })) : null,
+      jobs.old ? el('div', { class: 'line', id: 'jobs-old' }, el('div', { class: 'grow' }, el('b', { text: jobs.old + (jobs.old === 1 ? ' job is ' : ' jobs are ') + than(jobs.days) }), el('span', { class: 'small', text: 'No CV unless you ask for one.' })), button(mine.old ? 'Hide them' : 'Show them', 'link', async () => { mine.old = mine.old ? null : (await app.api('GET', `apply-queue?old=1&customer=${id}&state=ready-to-decide`)).items; show(); })) : null,
+      jobs.old && mine.old ? mine.old.map(row) : null]);
   }
+  async function ages(days) { await app.api('PUT', 'app/rooms', { customers: [one.id], days }); mine.key = ''; app.changed(); toast('Older jobs are left out from now on.'); }
   function row(item) {
     const turn = { kind: 'decide', id: item.matchId, customer: one.id, company: item.company, role: item.role, cv: item.cvId, score: item.atsScore, reason: item.reason, note: item.note }, [words, tone, ...acts] = whatNow(item, turn);
     return el('div', { class: 'line job', 'data-role': item.matchId }, item.atsScore ? score(item.atsScore, 'little') : el('span', { class: 'sign' }, icon('jobs')), el('div', { class: 'grow' }, el('b', { text: item.company + ', ' + item.role }), el('span', { class: 'small ' + (tone || ''), text: words })), el('div', { class: 'acts' }, acts));

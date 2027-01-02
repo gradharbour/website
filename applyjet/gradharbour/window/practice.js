@@ -50,7 +50,7 @@ export function rehearsal(desk, people, changed, rests = () => false) {
     ['POST', /^job-fits$/, ({ action, jobs: some }) => { for (const id of some) stage.set(id, action === 'skip' ? 'gone' : 'cv'); flow(); return {}; }],
     ['POST', /^apply-queue\/(.+)\/decide$/, ({ decision }, id) => { if (decision === 'approve') begin(job(id)); else stage.set(id, 'gone'); return {}; }],
     ['POST', /^apply-queue\/(.+)\/gone$/, (_, id) => { stage.set(id, 'gone'); return {}; }],
-    ['GET', /^apply-queue\?customer=([^&]+)/, (_, id) => { const items = jobs(id).map(item), counts = {}; for (const one of items) counts[one.state] = (counts[one.state] || 0) + 1; return { items, counts }; }],
+    ['GET', /^apply-queue\?(?:old=\d&)?customer=([^&]+)/, (_, id) => { const items = jobs(id).map(item), counts = {}; for (const one of items) counts[one.state] = (counts[one.state] || 0) + 1; return { items, counts }; }],
     ['GET', /^apply-queue\/([^?]+)$/, (_, id) => ({ item: item(job(id)) })],
     ['GET', /^candidates\/([^/]+)\/autopilot$/, (_, id) => autopilot(id)],
     ['PUT', /^candidates\/([^/]+)\/autopilot$/, ({ action, dailyCap }, id) => { if (action === 'cap') ruleOf(id).goal = dailyCap; else if (action === 'pause') { off.add(id); desk.pause(jobs(id)); } else { off.delete(id); desk.start(jobs(id).filter((one) => one.state === 'paused')); } flow(); return autopilot(id); }],
