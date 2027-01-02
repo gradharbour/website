@@ -201,7 +201,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
         await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         await ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
         await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
-        if (tries > 4 || !await run('globalThis.missed ? !(globalThis.missed = false) : false').catch(() => false)) return;
+        if (tries > 15 || !await run('globalThis.missed ? !(globalThis.missed = false) : false').catch(() => false)) return;
         await sleep(320);
       }
     }

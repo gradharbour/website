@@ -200,7 +200,7 @@ class Day(hours.Agent):
 
     def test_a_finished_cv_is_never_lost(self):
         """a CV that passed and can't go to GradHarbour stays here, the team reads why, and it goes with the next look. For a while it was deleted without a word"""
-        cid, = self.customers("p-nora")
+        cid, = self.customers("p-nora", settings={"gh.letter": "asked"})
         self.board[:] = self.board[:1]
         page = self.go("next", self.go("start")["plan"][0]["client"])
         job = page["roles"][0]["id"]
@@ -270,7 +270,7 @@ class Day(hours.Agent):
 
     def test_two_roles_at_one_employer(self):
         """two roles at one employer are two adverts and two judgements. One is left out: the team sees why, and no other computer reads it again"""
-        cid, = self.customers("p-nora", settings={"schedule.max_per_run": 2})
+        cid, = self.customers("p-nora", settings={"schedule.max_per_run": 2, "gh.letter": "asked"})
         self.board[:] = [self.advert("Acme Foods"), self.advert("Acme Foods", title="Email Content Marketing Officer", url="https://job-boards.greenhouse.io/acme-foods/jobs/2")]
         self.go("start")
         page = self.cv(cid, self.go("next", cid))
