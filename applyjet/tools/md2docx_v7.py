@@ -143,7 +143,10 @@ def _rows(add, S, sections, headline, contact):
             degree = 'education' in docstyle.keys_of(title)
             color, bold = {'co': (second, True), 'proj': (second, True), 'job': (dark, True), 'comp': (first, False),
                            'row': (dark if degree else ink, degree)}.get(kind, (ink, False))
-            p = add('p' if kind == 'comp' else kind, left, color, bold=bold)
+            via = docstyle.VIA.fullmatch(left) if kind == 'co' else None
+            p = add('p' if kind == 'comp' else kind, via[1] if via else left, color, bold=bold)
+            if via:
+                runs(p, via[2], body, grey)
             if middle:
                 runs(p, small + middle, body, grey)
             if right:
@@ -196,11 +199,11 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
         return p
 
     if S.rows:
-        _rows(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _rows(add, S, sections, ours.headline(sections, role=role, said=docstyle.headline(text)) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
     else:
         add('name', C.display_name(), bold=True)
-        if ours and ours.headline(sections, role=role):
-            add('contact', ours.headline(sections, role=role), bold=True)
+        if ours and ours.headline(sections, role=role, said=docstyle.headline(text)):
+            add('contact', ours.headline(sections, role=role, said=docstyle.headline(text)), bold=True)
         add('contact', docstyle.contact_line(relocate))
         for title, lines in sections:
             p = add('h', title.upper() if S.caps else title, RGBColor.from_string(S.color), bold=True)

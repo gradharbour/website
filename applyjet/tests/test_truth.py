@@ -677,6 +677,7 @@ class Files(unittest.TestCase):
 
     def test_word_file(self):
         """the builder sets the order, prints the job they apply for under the name, and leaves nothing about the program in the file"""
+        team(gh_headline="role")
         lines = self.text(self.build())
         self.assertEqual(lines[1], f"Applying for: {ROLE}")
         heads = [x for x in lines if x.isupper()]
@@ -714,9 +715,9 @@ class Files(unittest.TestCase):
         """the line under the name is the present title; with the bracket of its heading only when the team allows that"""
         fit = truth.sections_of(CV.replace("**Digital Marketing Executive**", "**Digital Marketing Executive (Email campaigns)**"))
         with ws.acting(ME):
-            for mode, line in (("official", "Digital Marketing Executive"), ("official-fit", "Digital Marketing Executive (Email campaigns)"), ("none", "")):
+            for mode, line in (("official", "Digital Marketing Executive"), ("official-fit", "Digital Marketing Executive (Email campaigns)"), ("none", ""), ("kind", "Digital Marketing")):
                 team(gh_headline=mode)
-                self.assertEqual(truth.headline(fit, role="Sales Rep"), line)
+                self.assertEqual(truth.headline(fit, role="Sales Rep", said="Digital Marketing"), line)
             team(gh_headline="role")
             for role, line in (("Enterprise Business Development Rep", "Applying for: Enterprise Business Development Representative"), ("Account Executive, SMB (DACH)", "Applying for: Account Executive"),
                                ("Account Executive - Capital IM- Blanchardstown", "Applying for: Account Executive"), ("Manager, Account Executives", "Applying for: Manager, Account Executives"), ("", "Digital Marketing Executive")):
@@ -824,6 +825,28 @@ class Files(unittest.TestCase):
             clean.sections[0].header.paragraphs[0].text = "Head of Marketing"
             clean.save(path)
             self.assertIn("a table, a header or a text box that the builder does not make", truth.read_back(str(path), truth.sections_of(CV), ROLE))
+
+    def test_company_first(self):
+        """the format of 2 January 2027: the kind of work under the name, the strongest skills in one line, the company first with the one who pays the wage beside it in
+        grey, the groups of skills near the end and the small facts last. Every gate takes it, and the line under the name says no rank and nothing that no fact says"""
+        self.addCleanup((self.home / "resumes_md" / "Fernway.md").write_text, CV, encoding="utf-8", newline="\n")
+        groups = CV[CV.index("- **Email and"):CV.index("## Professional Experience")].strip()
+        new = ("Headline: Digital Marketing\n\n" + CV.replace("## Key Skills\n\n" + groups, "## Core Competencies\n\nEmail campaigns | SEO | Google Ads | Google Analytics | Copywriting | WordPress")
+               .replace("## Key Optimizations", "## Skills\n\n" + groups.replace("- **", "**") + "\n\n## Additional Information\n\n**Languages:** English\n\n## Key Optimizations"))
+        path = self.build_of(new)
+        lines, looks = self.text(path), docx.Document(path).paragraphs
+        self.assertEqual(lines[1].lower(), "digital marketing")
+        self.assertEqual([x for x in lines[2:] if x.isupper()], ["PROFESSIONAL SUMMARY", "CORE COMPETENCIES", "PROFESSIONAL EXPERIENCE", "EDUCATION", "SKILLS", "ADDITIONAL INFORMATION"])
+        rows = {r["gate"]: r for r in json.loads(self.do("gates", "resumes_md/Fernway.md", "jobs/jd_FernwaySoftware.txt", str(path), "--id", JOB, "--json", code=None))["gates"]}
+        self.assertEqual([(k, r["detail"]) for k, r in rows.items() if r["status"] == "FAIL" and k != "length"], [])                 # length: without LibreOffice nobody counts pages
+        with ws.acting(ME):
+            s = truth.sections_of(new.replace(" | WordPress", ""))
+            self.assertIn("5 core competencies", " ".join(truth.form(s, truth.record())))
+            rec = truth.record()
+            for said, wrong in (("Digital Marketing", ""), ("", "is missing"), ("Senior Digital Marketing", "no rank"), ("Digital Marketing by Phone and Email", "6 words"), ("Nuclear Physics", "no fact says")):
+                self.assertIn(wrong, " ".join(truth.kind_of_work(said, rec)))
+            self.assertEqual(truth.kind_of_work("Digital Marketing", rec), [])
+        self.assertEqual(truth.docstyle.VIA.fullmatch("Electric Example (via FMI)")[1], "Electric Example")
 
     def build_of(self, text):
         (self.home / "resumes_md" / "Fernway.md").write_text(text, encoding="utf-8", newline="\n")

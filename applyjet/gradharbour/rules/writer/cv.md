@@ -9,7 +9,8 @@ Jobs and length
 - The space follows the proof. The job that proves the most of this advert gets the most bullets, inside these limits: the job now {bullets_now}, {bullets_before}.
 Summary and skills
 - Summary: 2 or 3 sentences, {summary_words} words at most, without "I". The real title, the years only when the facts say them, and the best proof for the deciding things. When the facts have a strong result for this advert, one stands here. Never the title of the advert, never a rank that no official title has. It must be wrong for any other person: when it would fit a hundred others, write it again.
-- Key Skills: exactly {skill_groups} groups with 5 to {skills_in_group} skills each, named in the words of the advert and the field. The deciding skills come first in the first group. Only skills that the facts prove. A search word of the customer is no skill.
+- "Core Competencies" stands right behind the summary and is one line: the 6 to 8 strongest phrases of the advert that a bullet or a line of the facts proves, 1 to 4 words each, with " | " between them. No soft skill, no gap.
+- "Skills" stands near the end, with the groups: exactly {skill_groups} groups with 5 to {skills_in_group} skills each, one line for each group, "**Name:** skill, skill". They are named in the words of the advert and the field, and the deciding skills come first in the first group. Only skills that the facts prove. A search word of the customer is no skill.
 Bullets
 - Write them anew for this advert, in its words where that stays true. The first bullet of each job answers the advert best. A reader who sees only the first bullet of each job must already know why this person fits.
 - Each one says what they did, with what or for whom, and what it led to. When the facts have a result, begin with it and then say how and how large, in one bullet and not in two. When they have none, stop after the work: scope, customer and system are enough. Never end on an effect that the facts do not say, such as "improving efficiency".
@@ -23,7 +24,8 @@ Projects, certificates and the last section
 - "Additional Information" is always the last section and has two lines at most: **Driving licence:** and **Languages:**, as the facts have them, when they help for this advert. A licence or a language that the job depends on stands higher up, where the field wants it. No interests, no references, no other section of small facts.
 - Never a wish or a plan: no "willing to", no "looking for", no qualification that is only planned, no hours, start date, notice period or availability. The form asks for those. An exam that has begun is a fact and may stand with its state.
 Build
-- The order of the sections, the contact line and the line under the name are set by the builder. Do not write a headline. No table, no icon.
+- {headline_rule}
+- The order of the file: Professional Summary, Core Competencies, Professional Experience, Projects, Education, Certifications, Skills, Additional Information. The builder puts licences or education higher up where the field wants it, and writes the name and the contact line. No table, no icon.
 - The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones. A word with a number behind it stands so often in the advert: use it in as many true lines, each about another thing, and never twice in one line. The lowest score decides whether the team may apply at all.
 Before you hand it over
 - Read the top third of page one for ten seconds as the person who hires. Are the deciding things there, with proof? If not, move the proof up.

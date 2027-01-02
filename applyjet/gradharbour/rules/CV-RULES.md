@@ -37,9 +37,9 @@ Something is missing? Build the CV from what is confirmed. Write under `## Key O
 
 ### Length and look
 - **Up to 5 years of work: one full page. More: at most two full pages** (setting: `gh.length`, by experience; checked). A page two never has only education and certificates (checked): cut, or fill it with real work.
-- **Order:** name and contact, headline, summary, key skills, then experience and education as the field and level want it. Licences near the top where the field needs one. The builder sorts the sections, and the team can switch a section off.
+- **Order:** name, headline and contact, summary, core competencies, then experience, projects, education and certificates as the field and level want it, the skill groups near the end, and the small facts last. Licences near the top where the field needs one. The builder sorts the sections, and the team can switch a section off.
 - **Contact in one line:** city, phone, email, short LinkedIn link (`linkedin.com/in/<name>`).
-- **Headline:** "Applying for:" and the title of the advert (setting: `gh.headline`: that, the real title of the job now or of the last one, the real title with a word in brackets that says what fits, or none). It never says that somebody had this job. The builder writes it.
+- **Headline:** the kind of work in 2 to 4 words, as the jobs prove it, such as "Sales and Customer Service" (setting: `gh.headline`: that, "Applying for:" and the title of the advert, the real title of the job now or of the last one, the real title with a word in brackets that says what fits, or none). The writer says the kind of work, without a rank, a number or a wish (checked), and the builder writes all the others.
 - **A4, one clear font, no tables, columns, photos, icons or graphics.** The builder does it, and the Word file is read back to be sure (checked).
 
 ### Summary

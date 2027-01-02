@@ -88,6 +88,8 @@ const STOP = /^key optimi[sz]ations?\b/i;
 // A CV never names a visa or a work permit: a sentence that does is left out, as the tool leaves it out.
 const PERMIT = /\b(?:stamp\s?(?:1\s?g?|2|3|4)|h-?1b|(?:hold|have)\s+an?\s+(?:[\w-]+\s+){0,2}(?:visa|permit)|work(?:ing)?\s+(?:permit|visa|rights)|(?:student|graduate|work|valid|critical skills)\s+(?:visa|permit)|visa\s+(?:status|sponsorship|required|holder|support)|right\s+to\s+work|(?:work|employment)\s+authori[sz]ation|(?:eligible|authori[sz]ed|permission)\s+to\s+work)\b/i;
 const cleaned = (text) => (PERMIT.test(text) ? (text.match(/.+?(?:[.!?](?=\s|$)\s*|$)/g) || []).filter((part) => !PERMIT.test(part)).join('').trim() : text);
+// "Acme (via Payroll Ltd)": who pays the wage stands small and grey beside the company in the layouts with short rows. As VIA in applyjet/tools/docstyle.py.
+const VIA = /^(.+?)( \(via (?:[^()]|\([^()]*\))+\))$/i;
 const BAR = '  |  ', cells = (text) => text.split('|').map((part) => part.trim());
 
 function headlineOf(lines) {
@@ -178,6 +180,8 @@ export function cvDraw({ name, headline: known = '', contact, source, sections =
     for (const item of rows ? dressed(section.items, section.keys[0] || '', !company) : section.items) {
       const strong = ['job', 'proj', 'co'].includes(item.t) && !(item.t === 'co' && !rows) || (item.t === 'row' && section.keys.includes('education'));
       const runs = ['li', 'p', 'comp'].includes(item.t) ? boldRuns(item.x) : [plainRun(item.x, strong ? { bold: true } : {})];
+      const via = rows && item.t === 'co' && VIA.exec(item.x);
+      if (via) runs.splice(0, 1, { ...runs[0], x: via[1] }, { x: via[2], quiet: true });
       if (item.more) runs.push({ x: BAR + item.more, quiet: true });
       if (item.right && layout.dates === 'inline') runs.push({ x: BAR + item.right, quiet: true });
       out.push({ t: item.t, runs, ...(item.right && layout.dates === 'right' ? { right: item.right } : {}), ...(item.first ? { first: true } : {}), ...(item.alone ? { alone: true } : {}) });
