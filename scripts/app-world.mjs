@@ -66,6 +66,7 @@ let find = 900; // the number of the next job found
 
 export async function fillApp({ add, put, files }, people = PEOPLE) {
   add('agent_keys', { name: 'pc-made-up', label: 'The laptop', scope: 'all', key_hash: 'k'.repeat(64), holder: 'owner@example.com', works: 'auto', created_by: 'owner@example.com', created_at: iso(-10), last_seen_at: iso(0), app_version: 'made-up' });
+  put("UPDATE matches SET created_at = ? WHERE id = 'ada-m3'", iso(-3)); // approved, without a CV, and fresh: an old one is left out by the job filter
   let job = 0;
   for (const one of people) {
     const { id } = one, first = one.name.split(' ')[0].toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');

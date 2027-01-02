@@ -508,11 +508,13 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 
 // A role that nobody decided and that the job filter of its customer leaves out. It is kept, it stands behind the others, and it goes nowhere by itself. Too old (gh.job_days): it came on the list, and its CV was
 // written, before the days that count. Without a CV: its fit is under the lowest one. And by the words of its title, unless a person once asked for its CV. What waits for an order is never left out.
+// Only the age counts for a role whose page no program can read, and for an approved one that is stuck: without a CV, or with one that is too low to go out (cvTooLow). An approved one with a good CV goes on.
 // q: the row of the queue, day: SQL of today.
 const roleOrdered = (states) => `EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = q.candidate_id AND n.kind IN ('cv', 'edit') AND n.match_id = q.match_id${states})`;
-const roleOut = (day) => `(q.state = 'ready-to-decide' AND q.reason IS NULL AND NOT ${roleOrdered(" AND n.state IN ('waiting', 'taken')")} AND EXISTS (SELECT 1 FROM matches o LEFT JOIN application_cv_versions ov ON ov.id = o.review_cv_id WHERE o.id = q.match_id
+const roleOut = (day) => `(q.state IN ('ready-to-decide', 'ready-to-apply') AND NOT ${roleOrdered(" AND n.state IN ('waiting', 'taken')")} AND EXISTS (SELECT 1 FROM matches o LEFT JOIN application_cv_versions ov ON ov.id = o.review_cv_id WHERE o.id = q.match_id
+  AND (q.state = 'ready-to-decide' OR ov.id IS NULL OR ${cvTooLow('ov')})
   AND (max(o.created_at, COALESCE(ov.created_at, '')) < date(${day}, '-' || ${engineJobDays('q.candidate_id')} || ' days')
-    OR ((${engineTitleOut('o.role', 'q.candidate_id')} OR (o.review_cv_id IS NULL AND CASE WHEN json_valid(o.fit_json) THEN o.fit_json ->> 'score' END < ${engineMinFit('q.candidate_id')})) AND NOT ${roleOrdered('')}))))`;
+    OR (q.state = 'ready-to-decide' AND q.reason IS NULL AND (${engineTitleOut('o.role', 'q.candidate_id')} OR (o.review_cv_id IS NULL AND CASE WHEN json_valid(o.fit_json) THEN o.fit_json ->> 'score' END < ${engineMinFit('q.candidate_id')})) AND NOT ${roleOrdered('')}))))`;
 // The order somebody of the team gave the roles of a customer by hand goes before every other one. a: the alias of the row that has the place.
 const ownOrder = (a) => `${a}.own_order IS NULL, ${a}.own_order`;
 const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)'; // nobody works for a customer who is being deleted
