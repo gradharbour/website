@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-import worker from '../dist/server/index.js';
+import { durable } from '../scripts/socket-stand-in.mjs';
+import worker, { LiveLine } from '../dist/server/index.js';
 
 // The link between the ApplyJet window on a computer and Operations (server/window-link.mjs), and the alerts on a phone (server/push.mjs): who may read and
 // say what, that a real role goes nowhere unless an owner switched this very customer on, how questions and answers travel, one look at a form, and which phones hear of it.
@@ -45,6 +46,7 @@ const files = new Map();
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_RESEND_KEY: 're_test_' + 'x'.repeat(24), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
   BUCKET: { put() {}, delete() {}, async get(key) { return files.has(key) ? { arrayBuffer: async () => files.get(key).buffer } : { arrayBuffer: async () => new TextEncoder().encode('%PDF-made-up').buffer }; } } };
 
+env.LINE = durable(LiveLine);
 const origin = 'https://gradharbour.example', person = (id) => ({ origin, 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
 let ip = 0;
 async function ask(path, { method = 'GET', data, headers = person('olga') } = {}) {
@@ -506,7 +508,7 @@ const first = await look({ offer: 'v=0 phone' }, 201);
 assert.deepEqual(await looked(first.id), {});
 assert.deepEqual((await tell([], [], second)).looks, []);
 let heard = await tell([]);
-assert.deepEqual([heard.looks, heard.line], [[{ id: first.id, offer: 'v=0 phone', by: 'olga', form: 'practice-eva:everleigh' }], [{ urls: ['stun:stun.cloudflare.com:3478'] }]]);
+assert.deepEqual([heard.looks, heard.line], [[{ id: first.id, offer: 'v=0 phone', by: 'olga', form: 'practice-eva:everleigh', at: 'wss://gradharbour.example/api/live-line' }], [{ urls: ['stun:stun.cloudflare.com:3478'] }]]);
 await tell([], [{ id: first.id, answer: 'v=0 wrong' }], second);
 assert.deepEqual(await looked(first.id), {}, 'only the computer of this form answers');
 await tell([], [{ id: first.id, answer: 'v=0 computer' }]);
@@ -519,16 +521,24 @@ assert.deepEqual(await looked(no.id), { no: 'This form has no page open just now
 await look({ offer: 'v=0 phone' }, 201);
 run('UPDATE window_looks SET asked_at = ?', minutes(-2));
 assert.deepEqual([(await tell([])).looks, one('SELECT COUNT(*) AS n FROM window_looks').n], [[], 0], 'gone after a minute');
-// The relay for mobile data: an owner puts its key in, it is tried at once and kept encrypted. A key in the settings of the site comes before it.
-const relay = (method, data, who = 'olga', status = 200) => call('/api/staff/window/relay', { method, ...(data ? { data } : {}), headers: person(who) }, status), KEY = { id: 'ab12'.repeat(8), token: 'k1' + 'Zz9_'.repeat(12) };
-assert.match(JSON.stringify((await call('/api/staff/window/line')).line), /^\[\{"urls":\["stun:/); assert.equal((await push('GET')).relay, null); assert.equal((await push('GET', '', undefined, 'anna')).relay, undefined);
-await relay('PUT', KEY, 'anna', 403); await relay('DELETE', undefined, 'anna', 403); await relay('PUT', { ...KEY, id: 'x' }, 'olga', 422); await relay('PUT', { ...KEY, token: 'short' }, 'olga', 422); assert.equal(relays.length, 0, 'nothing is asked with a key that cannot be one');
-assert.match((await relay('PUT', { ...KEY, token: 'wrong'.repeat(10) }, 'olga', 422)).error, /does not know this key/); assert.equal((await push('GET')).relay, null);
-await relay('PUT', { id: ' ' + KEY.id, token: KEY.token + '\n' }); assert.deepEqual([(await push('GET')).relay, relays.at(-1)], ['here', [KEY.id, 'Bearer ' + KEY.token]]);
-assert.equal((await call('/api/staff/window/line')).line[0].credential, 'c');
-for (const table of ['automation_state', 'staff_activity']) assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM ' + table).all()).includes(KEY.token.slice(4)), 'the token stands nowhere: ' + table);
-Object.assign(env, { GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't' }); await call('/api/staff/window/line'); assert.deepEqual([(await push('GET')).relay, relays.at(-1)], ['settings', ['k', 'Bearer t']]);
-await relay('DELETE'); assert.equal((await call('/api/staff/window/line')).line[0].credential, 'c');
+// A TURN key of Cloudflare in the settings of the site, where there is one. Nobody needs it: the second way does the same.
+assert.match(JSON.stringify((await call('/api/staff/window/line')).line), /^\[\{"urls":\["stun:/);
+Object.assign(env, { GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't' }); assert.equal((await call('/api/staff/window/line')).line[0].credential, 'c'); assert.deepEqual(relays, [['k', 'Bearer t']]);
+// The second way (live-line.mjs): one line for a look, one place for each side, and only for these two.
+const lineLook = await look({ offer: 'v=0 phone' }, 201), lineAt = async (path, { id = lineLook.id, from, who, word = 'gradharbour-look', upgrade = 'websocket' }) => (await worker.fetch(new Request(origin + path, { headers: { ...(who ? person(who) : {}), origin: from || '',
+  ...(upgrade ? { Upgrade: upgrade } : {}), 'Sec-WebSocket-Protocol': word + ', ' + id } }), env));
+const PHONE_LINE = '/api/staff/window/looks/line', DESK_LINE = '/api/live-line', window_ = 'http://127.0.0.1:50123', state = async (...words) => (await lineAt(...words)).status;
+assert.deepEqual([await state(PHONE_LINE, { from: origin, who: 'olga', upgrade: '' }), await state(PHONE_LINE, { from: 'https://elsewhere.example', who: 'olga' }), await state(PHONE_LINE, { from: origin }), await state(PHONE_LINE, { from: origin, who: 'anna' }), await state(PHONE_LINE, { from: origin, who: 'olga', word: 'other' })], [426, 403, 401, 404, 404], 'only who asked for this look, from the site itself');
+assert.deepEqual([await state(DESK_LINE, { from: origin }), await state(DESK_LINE, {}), await state(DESK_LINE, { from: window_ + '.evil.example' }), await state(DESK_LINE, { from: window_, id: crypto.randomUUID() }), await state(DESK_LINE, { from: window_, id: "x' OR 1=1" })], [403, 403, 403, 404, 404], 'only the window of a computer, with the number of the look');
+const phoneEnd = (await lineAt(PHONE_LINE, { from: origin, who: 'olga' })).webSocket, deskEnd = (await lineAt(DESK_LINE, { from: window_ })).webSocket, over = [], read = [];
+phoneEnd.hears = (data) => read.push(['phone', Buffer.from(data).toString()]); deskEnd.hears = (data) => read.push(['computer', Buffer.from(data).toString()]); phoneEnd.ends = () => over.push('phone'); deskEnd.ends = () => over.push('computer');
+const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+phoneEnd.send(new TextEncoder().encode('a').buffer); deskEnd.send(new TextEncoder().encode('b').buffer); await settle();
+assert.deepEqual(read, [['computer', 'a'], ['phone', 'b']], 'what one side sends, the other one gets');
+assert.deepEqual([await state(PHONE_LINE, { from: origin, who: 'olga' }), await state(DESK_LINE, { from: window_ })], [409, 409], 'nobody else gets in');
+deskEnd.close(); await settle(); assert.deepEqual(over, ['phone'], 'when one leaves, it is over for both');
+const big = (await lineAt(PHONE_LINE, { from: origin, who: 'olga' })).webSocket; big.ends = (code) => over.push(code); big.send(new ArrayBuffer(1000001)); await settle(); assert.equal(over.at(-1), 1009, 'nothing larger than a picture');
+run('UPDATE window_looks SET asked_at = ?', minutes(-2)); assert.equal(await state(DESK_LINE, { from: window_ }), 404, 'a minute after it was asked for, nobody comes in any more');
 assert.ok(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet: opened a form on a computer live'").n >= 3, 'every look stands in the activity');
 run('UPDATE window_forms SET seen_at = ?', minutes(-3));
 await look({ offer: 'v=0 phone' }, 409);

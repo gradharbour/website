@@ -92,6 +92,15 @@ class Window(unittest.TestCase):
     def both(*people):
         return {desk.short(one) + end for one in people for end in ("", "-work")}
 
+    def test_the_line_of_a_live_look(self):
+        """the window may open a line to our own server and to no other, whatever stands in the address"""
+        window = desk.Desk(self.box)
+        self.addCleanup(window.server.server_close)
+        self.addCleanup(window.server.shutdown)
+        for url, line in (("https://gradharbour.com", " wss://gradharbour.com"), ("http://127.0.0.1:8080/", " ws://127.0.0.1:8080"), ("https://a b; script-src *", ""), ("", ""), (None, "")):
+            self.box.state["url"] = url
+            self.assertEqual(window.line(), line, url)
+
     def test_real_customers(self):
         """the customers of the list, with the address they apply with. No form of theirs can be filled in here yet"""
         window = desk.Desk(self.box)

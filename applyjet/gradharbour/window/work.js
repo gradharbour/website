@@ -440,7 +440,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
     tab: inTab,
     // Somebody looks at this form from another device (look.js). end: closes that look.
     watched(job, by, on, end) {
-      if (on) job.watch.set(by, end); else job.watch.delete(by);
+      if (on) { job.watch.get(by)?.('You opened it on another device.'); job.watch.set(by, end); } else if (job.watch.get(by) === end) job.watch.delete(by); else return;
       did(job, by + (on ? ' looks at this form live' : ' has closed the live look'));
     },
   };

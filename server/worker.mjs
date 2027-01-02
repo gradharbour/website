@@ -122,6 +122,8 @@ async function api(request, env, url) {
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   // ApplyJet agents sign each call with their own key and never use a person's session (agents.mjs).
   if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
+  // The computer's side of a live look (live-line.mjs): no log-in, the number of the look is the key.
+  if (pathname === '/api/live-line') return liveLineOpen(request, env, 'computer');
   const user = seeAs(request, await canonicalUser(env, await accountUser(request, env, url)));
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
@@ -384,6 +386,7 @@ export function createWorker(assets) {
         response = securityText(500, 'GradHarbour is temporarily unavailable. Please try again.');
         response.headers.set('X-Request-Id', requestId);
       }
+      if (response.webSocket) return response; // an open line (live-line.mjs) has no page and no headers
       const url = new URL(request.url), secured = securityHeaders(response, url);
       // Every answer names the release it comes from. A page that is open longer than a release goes over to the new one by itself (dist/newer.js).
       if (url.pathname.startsWith('/api/') && typeof SITE_BUILD === 'object' && SITE_BUILD.commit) secured.headers.set('X-Site-Build', SITE_BUILD.commit.slice(0, 12));

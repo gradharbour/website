@@ -79,11 +79,11 @@ async function tgTo(env, letters) {
 
 // How this person hears of forms, for the window "Your alerts".
 async function alertWays(env, user) {
-  const [row, bot, relay, settings, computer] = await Promise.all([stmt(env.DB, `SELECT mail, telegram_chat AS chat, telegram_name AS name, telegram_since AS since, ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, user.email).first(), tgBot(env), user.isOwner ? windowRelay(env) : null,
+  const [row, bot, settings, computer] = await Promise.all([stmt(env.DB, `SELECT mail, telegram_chat AS chat, telegram_name AS name, telegram_since AS since, ${ALERT_HEARD} FROM staff_alerts WHERE email = ?`, user.email).first(), tgBot(env),
     user.isOwner && waConnected(env) ? applydeskSettings(env.DB) : null,
     // Their own computer, the one that was on last: the forms stand there ("Try the whole way").
     stmt(env.DB, 'SELECT label, last_seen_at AS seenAt, last_seen_at > ?2 AS "on" FROM agent_keys WHERE holder = ?1 AND revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT 1', user.email, computerSince(now())).first()]);
-  return { computer: computer && { ...computer, on: Boolean(computer.on) }, mail: row?.mail !== 0, about: alertAbout(row), telegram: { bot: bot?.name ?? null, ...(bot && row?.chat ? { name: row.name || 'Your chat', since: row.since } : {}) }, ...(user.isOwner ? { owner: true, whatsapp: settings && { to: settings.ownerWhatsapp && waShow(settings.ownerWhatsapp) }, relay: relay ? (relay.fixed ? 'settings' : 'here') : null } : {}) };
+  return { computer: computer && { ...computer, on: Boolean(computer.on) }, mail: row?.mail !== 0, about: alertAbout(row), telegram: { bot: bot?.name ?? null, ...(bot && row?.chat ? { name: row.name || 'Your chat', since: row.since } : {}) }, ...(user.isOwner ? { owner: true, whatsapp: settings && { to: settings.ownerWhatsapp && waShow(settings.ownerWhatsapp) } } : {}) };
 }
 
 async function staffAlertWaysRoute(request, env, url, user) {

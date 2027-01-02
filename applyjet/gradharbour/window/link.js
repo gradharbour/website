@@ -5,7 +5,7 @@ import { lookAt } from '/look.js';
 
 const UNDER_WAY = ['work', 'ask', 'you', 'ready'], MOST = 60, STILL = 3 * 3600000;
 export function link(desk, { names, practice, changed }) {
-  const told = new Map(), answers = [];
+  const told = new Map(), answers = [], seen = new Set();
   let last = 0, late = 0, going = false, moved = 0, before = '', state = { on: null, why: '' };
   const question = ({ key, question: text, kind, options, keep, missed, answer }) => ({ key, question: text, kind, options: options || [], keep: Boolean(keep), ...(missed ? { missed } : {}), ...(answer === undefined ? {} : { answer }) });
   // While the program fills a form in, its small steps are nobody's news.
@@ -44,6 +44,8 @@ export function link(desk, { names, practice, changed }) {
         if (job?.state === 'ask' && job.asks.every((asked) => by.has(asked.key))) desk.answer(job, job.asks.map((asked) => ({ ask: { ...asked, keep: asked.keep && by.get(asked.key).keep }, answer: by.get(asked.key).answer })), 'Operations');
       }
       for (const one of said.looks || []) {
+        if (seen.has(one.id)) continue; // its answer is on the way
+        seen.add(one.id);
         const job = jobOf(one.form);
         lookAt(job, one, said.line, desk).then((answer) => answers.push({ id: one.id, answer }), (error) => answers.push({ id: one.id, no: error.message }));
       }

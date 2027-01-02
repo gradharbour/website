@@ -777,6 +777,12 @@ class Desk:
             return self.computer.call("GET", "/api/agent/window")
         return {"people": []}
 
+    def line(self):
+        """The one address beside its own that the window may open: our server passes a live look on where no direct line works (look.js)."""
+        kind, _, host = str(self.computer.state.get("url") or "").partition("://")
+        host = host.split("/")[0]
+        return f" {'wss' if kind == 'https' else 'ws'}://{host}" if re.fullmatch(r"[\w.-]+(:\d+)?", host) else ""
+
     def link(self, d):
         """What the window tells Operations, and what comes back. A practice form always says that it is one."""
         self.up_till = time.monotonic() + 90 if d.get("awake") is True else 0          # the window calls at least every 30 seconds
@@ -1126,7 +1132,7 @@ class Desk:
                     return self.give(404, b"")
                 kind = "text/javascript" if name.endswith((".js", ".mjs")) else mimetypes.guess_type(name)[0] or "text/plain"
                 return self.give(200, desk.files[name], kind + "; charset=utf-8", {
-                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'" + desk.line() + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
 
             def do_POST(self):

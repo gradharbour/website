@@ -30,6 +30,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { serveSockets } from './socket-stand-in.mjs';
 
 const PLACES = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
@@ -79,6 +80,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
       }
     });
     await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    serveSockets(server, worker, env, identity);
     servers[who] = server;
   }
   const base = (who) => 'http://127.0.0.1:' + servers[who].address().port;

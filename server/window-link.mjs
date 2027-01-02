@@ -25,7 +25,7 @@
 //   POST /api/staff/window/forms/:id/answers        { answers: [{ key, answer, keep }] }, practice only: a real role is answered in the Apply queue
 //   POST /api/staff/window/forms/:id/look           { offer } -> { id };  GET /api/staff/window/looks/:id -> { answer } or { no }
 //   GET  /api/staff/window/line                     the servers that help two browsers to find each other
-//   PUT  /api/staff/window/relay                    { id, token }: an owner puts in the key of Cloudflare's relay, for mobile data. DELETE takes it away
+//   GET  /api/staff/window/looks/line               the phone's side of the second way, where no direct line works (live-line.mjs)
 // Tables: window_forms, window_looks (0069).
 const WINDOW_STATES = ['queue', 'work', 'ask', 'you', 'ready', 'paused', 'stop', 'sent'];
 const WINDOW_WAITS = "('ask', 'you', 'ready')";
@@ -153,7 +153,7 @@ async function windowTold(request, env, agent) {
   for (const { form } of off) if (!refused.some((one) => one.form === form)) refused.push({ form, why: WINDOW_OFF });
   await windowAlert(env, agent, at);
   // live: with nobody switched on, the window stops all its real forms by itself (link.js).
-  return json({ live: chosen.length > 0, answers: given, looks: asked.length ? asked.map((one) => ({ ...one, by: one.by.split('@')[0] })) : [], refused, ...(asked.length ? { line: await windowLine(env) } : {}) });
+  return json({ live: chosen.length > 0, answers: given, looks: asked.map((one) => ({ ...one, by: one.by.split('@')[0], at: liveLineAddress(request) })), refused, ...(asked.length ? { line: await windowLine(env) } : {}) });
 }
 
 // Forms that wait for a person longer than a moment: an alert on the phones and on Telegram, WhatsApp to the owner, and an email. For practice only the person of this
@@ -393,46 +393,22 @@ async function windowAgentRoute(request, env, url, agent) {
 }
 
 // ---------- Operations ----------
-// The browsers find each other over a public helper of Cloudflare. With a TURN key of Cloudflare, its relay, the line also stands where a phone network lets nothing in.
-const RELAY_KEY = 'live-relay';
-// The key of the relay: from the site's settings, else the one that an owner put in under "Your alerts" (kept encrypted).
-async function windowRelay(env) {
-  if (env.GRADHARBOUR_TURN_KEY_ID && env.GRADHARBOUR_TURN_TOKEN) return { id: env.GRADHARBOUR_TURN_KEY_ID, token: env.GRADHARBOUR_TURN_TOKEN, fixed: true };
-  const kept = await sealedRead(env, RELAY_KEY);
-  return kept && { id: kept.name, token: kept.secret };
-}
-// Its addresses, with a log-in that is good for an hour: { line }, or { status } of the refusal.
-async function relayAsk({ id, token }) {
+// The browsers find each other over a public helper of Cloudflare. A TURN key of Cloudflare in the site's settings lets more of the direct lines stand; without one the
+// second way does it (live-line.mjs).
+async function relayAsk({ GRADHARBOUR_TURN_KEY_ID: id, GRADHARBOUR_TURN_TOKEN: token }) {
+  if (!id || !token) return null;
   try {
     const answer = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(id)}/credentials/generate-ice-servers`, { method: 'POST', signal: AbortSignal.timeout(5000),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 3600 }) });
     const { iceServers } = await answer.json().catch(() => ({}));
-    if (answer.ok && Array.isArray(iceServers) && iceServers.length) return { line: iceServers };
+    if (answer.ok && Array.isArray(iceServers) && iceServers.length) return iceServers;
     console.error('TURN refused:', answer.status);
-    return { status: answer.status };
-  } catch (error) { console.error('TURN failed:', error?.name || 'Error'); return { status: 0 }; }
+  } catch (error) { console.error('TURN failed:', error?.name || 'Error'); }
+  return null;
 }
 async function windowLine(env) {
-  const relay = await windowRelay(env);
-  return (relay && (await relayAsk(relay)).line) || [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+  return await relayAsk(env) || [{ urls: ['stun:stun.cloudflare.com:3478'] }];
 }
-// PUT { id, token }: an owner puts the key of the relay in, and it is tried at once. DELETE takes it away.
-async function windowRelayRoute(request, env, user, at) {
-  const db = env.DB;
-  if (!user.isOwner) fail(403, 'Only an owner can change the relay.');
-  if (request.method === 'DELETE') {
-    await batch(db, [stmt(db, 'DELETE FROM automation_state WHERE key = ?', RELAY_KEY), auditStaff(db, user, 'ApplyJet: took the relay of the live view away', null, at, true)]);
-    return json({ relay: null });
-  }
-  const data = await readJson(request, 1000), [id, token] = [data.id, data.token].map((one) => (typeof one === 'string' ? one.trim() : ''));
-  if (!/^[0-9a-f]{32}$/i.test(id)) fail(422, 'This is not the ID of a TURN key: it has 32 letters and numbers.');
-  if (!/^[\w.~+/=-]{40,200}$/.test(token)) fail(422, 'This is not the token of a TURN key. Cloudflare shows it once, when the key is made.');
-  const { line, status } = await relayAsk({ id, token });
-  if (!line) fail(422, [400, 401, 403, 404].includes(status) ? 'Cloudflare does not know this key. Copy both again.' : 'Cloudflare did not answer. Try again in a moment.');
-  await batch(db, [await sealedKeep(env, RELAY_KEY, id, token, at), auditStaff(db, user, 'ApplyJet: put the relay of the live view in', null, at, true)]);
-  return json({ relay: 'here' });
-}
-
 async function windowForms(env, user) {
   const db = env.DB, at = now();
   const [rows, settings] = await Promise.all([all(stmt(db, `SELECT w.id, w.form, w.practice, w.candidate_id AS customerId, w.match_id AS matchId, COALESCE(${CUSTOMER_NAME}, c.email, w.person) AS person, COALESCE(m.company, w.company) AS company,
@@ -450,7 +426,7 @@ async function staffWindowRoute(request, env, url, user) {
   const { pathname } = url, method = request.method, db = env.DB, at = now();
   if (pathname === '/api/staff/window' && method === 'GET') return json(await windowForms(env, user));
   if (pathname === '/api/staff/window/line' && method === 'GET') return json({ line: await windowLine(env) });
-  if (pathname === '/api/staff/window/relay' && ['PUT', 'DELETE'].includes(method)) return windowRelayRoute(request, env, user, at);
+  if (pathname === '/api/staff/window/looks/line') return liveLineOpen(request, env, 'phone', user.email);
   if (pathname === '/api/staff/window/next' && method === 'GET') {
     const [{ forms }, heard] = await Promise.all([windowForms(env, user), alertHeard(env, user.email)]);
     const waits = forms.filter((one) => one.on && alertsOf(one).some((about) => heard[about]) && !one.answered && (!one.practice || one.mine));

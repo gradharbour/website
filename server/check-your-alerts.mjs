@@ -28,10 +28,9 @@ if (!browser) { console.log('SKIP every button of the window Your alerts: no Chr
 const pictures = process.env.PICTURES;
 if (pictures) await mkdir(pictures, { recursive: true });
 
-// Google's part has a stand-in: this Chrome gets an address. Nothing answers as a relay here, until the check says so.
+// Google's part has a stand-in: this Chrome gets an address.
 const MADE_UP = `let kept = null; PushManager.prototype.getSubscription = async () => kept;
   PushManager.prototype.subscribe = async (options) => { globalThis.pushKey = options.applicationServerKey.length; return kept = { endpoint: 'https://fcm.googleapis.com/fcm/send/' + innerWidth, unsubscribe: async () => { kept = null; return true; } }; };`;
-const RELAY = "globalThis.RTCPeerConnection = class extends EventTarget { createDataChannel() {} createOffer() {} close() {} async setLocalDescription() { this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { type: 'relay' } })); } }; 1";
 // Letters are wider on some computers, on GitHub's among them: the window has to hold with those too.
 const letters = (wide) => `document.adoptedStyleSheets = [new CSSStyleSheet()]; document.adoptedStyleSheets[0].replaceSync('${wide ? '* { font-family: Verdana, "DejaVu Sans" !important; }' : ''}'); 1`;
 const UNDER = "[...document.querySelectorAll('.ph-ways > li')].filter((one) => one.querySelector('.cd-cv-side')?.getBoundingClientRect().top >= one.querySelector('.cd-cv-main').getBoundingClientRect().bottom).map((one) => one.textContent)";
@@ -112,13 +111,6 @@ for (const [width, height] of [[1536, 639], [390, 844]]) {
   }
   await page.click('.ph summary', 'The bot for everybody'); await page.click(at('bot') + ' button', 'Take the bot away'); await page.sees('.ph .cd-said', 'The bot is taken away.');
   await page.sees(at('telegram') + ' button', 'Set it up'); assert.equal(telegram.at(-1)[0], 'deleteWebhook');
-  // Mobile data: the key of the relay, tried on this device, taken away again.
-  await page.click('.ph summary', 'Live view on mobile data'); await page.type('#ph-relay-id', 'ab12'.repeat(8)); await page.type('#ph-relay', 'k1' + 'Zz9_'.repeat(12)); await picture('alerts-relay');
-  await press('relay', 'Save', 'The relay is set up. The live view now works on mobile data too.');
-  await press('relay', 'Test it on this device', 'This device does not reach the relay. Try it on another network, or put the key in again.');
-  await page.run('globalThis.realPeer = RTCPeerConnection; ' + RELAY);
-  await press('relay', 'Test it on this device', 'This device reaches the relay: the live view works on mobile data too.'); await page.run('globalThis.RTCPeerConnection = realPeer; 1');
-  await press('relay', 'Take the key away', 'The key is taken away.');
   // Another device, taken off the list.
   put("INSERT INTO push_devices (id, email, endpoint, label, added_at) VALUES (?, 'owner@example.com', 'https://web.push.apple.com/old', 'iPad', '2026-07-01T10:00:00.000Z')", crypto.randomUUID());
   await hide(); await show(); await page.click('.ph summary', 'Your other devices'); await page.click(at('others') + ' button', 'Remove'); await page.sees('.ph > .cd-said', 'Removed.'); await page.gone(at('others'));
