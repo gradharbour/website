@@ -4,7 +4,7 @@
 // Every form has a window of its own, out of sight until somebody wants it. For one customer one form is filled in at a time, several customers go side by side. While a form
 // waits for a person the next one begins, as many as this computer has memory for, and whoever has the fewest open comes first: one customer's trouble never stops the others.
 // Log-ins, new accounts and codes on career pages are in enter.js, and only where an owner switched them on for the customer. A page that the filler does not know is in pilot.js.
-// What the program never does: solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor, press Submit.
+// What the program never does: solve a CAPTCHA, give consent without a person, work on LinkedIn, Indeed or Glassdoor. It presses Submit only for a customer whom an owner switched that on for, and once.
 import { enter } from '/enter.js';
 import { pilot } from '/pilot.js';
 import { BROWSER_PRINT, applydeskBrowserProvider, applydeskCloudCheck, applydeskFormBank, applydeskIsBoard, applydeskSubmitConfirmed, browserEval, browserPage, cdpClient, formForAi, formStranger } from '/engine.js';
@@ -237,8 +237,21 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       job.print = await inPage(job, BROWSER_PRINT);
       did(job, 'Everything is filled in');
       if (after.human) return set(job, 'ready', 'Filled in. Read it, do the human check, then press Submit yourself', { help: 'The tick is good for about two minutes, so read first.', reason: 'captcha' });
+      if (paper.sends === true && !job.pressed) return sendIt(job, filler);
       return set(job, 'ready', 'Filled in. Read it, then press Submit yourself');
     }
+  }
+  // An owner lets ApplyJet send for this customer. GradHarbour says yes once for a role (windowSend, server/window-link.mjs). Without a clear thank-you of the employer a person looks: it is never pressed twice.
+  async function sendIt(job, filler) {
+    try { await ask('send', { person: job.person, role: job.role }); } catch (error) { return set(job, 'ready', 'Filled in. Read it, then press Submit yourself', { help: error.message }); }
+    if (job.stopped) throw new Error(STOPPED);
+    job.pressed = true; job.note = 'Presses Submit'; changed();
+    let sure = false;
+    // Words of thanks or the address of such a page, as when a person pressed it. That the form is gone is not enough here.
+    try { await filler.submit(job.session); sure = applydeskSubmitConfirmed(job.print, await inPage(job, BROWSER_PRINT)); } catch { /* a person looks */ }
+    if (sure) { did(job, 'ApplyJet sent it. The employer has it'); set(job, 'sent', 'Sent'); return sent(job); }
+    did(job, 'Submit was pressed, and the page did not say thank you');
+    set(job, 'you', 'Submit was pressed. Look whether the employer has it', { help: 'The page did not say thank you. Put right what it asks for, or do its human check, and press Submit there yourself.', reason: 'look' });
   }
   // A step that is a person's. Nothing is typed or read out of a box meanwhile: only whether the page still asks for it. own: the form's own human check.
   // Until it is done the customer's next form goes on. over and note, from enter.js: what else ends it, and what to do in this case.
@@ -281,6 +294,28 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
       leave(job);
     }
   }
+  // ---------- Adverts that no program can read ----------
+  // The page of such an advert is opened in the customer's own browser, out of sight, and its text goes to GradHarbour as if a person had pasted it (window-link.mjs). One page
+  // at a time, beside the forms. A page that did not open is tried three times; what it says instead of an advert is told, and then it is a person's.
+  const READ_TRIES = 3, READ_AGAIN_MS = 60000, readTries = new Map();
+  let toRead = [], reads = null;
+  async function readNext() {
+    if (reads || holds) return;
+    const one = toRead.find((role) => (readTries.get(role.id)?.after || 0) <= Date.now());
+    if (!one) return;
+    const n = (readTries.get(one.id)?.n || 0) + 1, page = { person: one.person, role: one.id, lines: new Set(), tab: null, session: null };
+    readTries.set(one.id, { n, after: n < READ_TRIES ? Date.now() + READ_AGAIN_MS * n : Infinity });
+    reads = one; idle.delete(one.person); changed();
+    let said = null;
+    try { await ask('work', { person: one.person }); said = await browser(page).read({ url: one.url, role: one.role }); } catch { if (n >= READ_TRIES) said = { no: 'The page did not open.' }; } finally {
+      page.lines.forEach((line) => line.close());
+      await shut(page);
+    }
+    if (said) try { await ask('advert', { person: one.person, role: one.id, ...said }); readTries.set(one.id, { n, after: Infinity }); } catch { /* without a connection it is read again */ }
+    reads = null; changed();
+    if (!mine(one.person).some((job) => job.running || job.tab)) idle.set(one.person, Date.now());
+    readNext();
+  }
   // Who is next. After the forms whose person is done, the one that has its page open already. A new one needs room, and the customer with the fewest forms open comes first.
   const open = (job) => job.running || (job.tab && ['queue', 'ask', 'you', 'ready'].includes(job.state));
   function next() {
@@ -300,7 +335,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
   async function watch() {
     for (;;) {
       await wait(2000);
-      const filled = (one) => one.print && ['ready', 'stop'].includes(one.state), crowded = () => all().some((job) => job.state === 'queue' && !job.held && !job.tab) && all().filter(open).length >= most(); // asked anew for each page: only as many close as others need
+      const filled = (one) => one.print && (['ready', 'stop'].includes(one.state) || (one.pressed && one.state === 'you')), crowded = () => all().some((job) => job.state === 'queue' && !job.held && !job.tab) && all().filter(open).length >= most(); // asked anew for each page: only as many close as others need
       for (const job of all().filter((one) => one.tab && !one.running)) {
         if (filled(job)) {
           const now = await inPage(job, BROWSER_PRINT).catch(() => null);
@@ -315,7 +350,7 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
           if (['you', 'ready'].includes(job.state)) { set(job, 'stop', 'The page of this form was closed', { help: 'Go on opens it again and fills it in again.' }); did(job, job.note); }
         }
       }
-      next();
+      next(); readNext();
       for (const [person, since] of idle) if (Date.now() - since > IDLE_MS) { idle.delete(person); ask('shut', { person, use: 'work' }).catch(() => {}); }
       for (const person of new Set(all().map((job) => job.person))) {
         const busy = mine(person).some((job) => job.running || job.tab || job.state === 'queue');
@@ -348,6 +383,9 @@ export function office({ changed, slots = () => 3, most = () => 4, aside = () =>
         for (const job of own.filter((one) => one.go && one.state === 'new' && !one.board).slice(0, Math.max(0, room))) { did(job, 'Begins by itself, because the role was approved'); queue(job, true); }
       }
     },
+    // The adverts to read, as the program gives them. reading: the one that is read just now.
+    read(list) { toRead = list; readNext(); },
+    reading: () => reads,
     start(list) { for (const job of list) if ((job.held || ['new', 'paused', 'stop', 'you'].includes(job.state)) && !job.board && !job.running) { job.rested = false; queue(job); } },
     // Stops at once, in the middle of a form too. What stands in the form stays, and Go on fills in the rest.
     pause(list) {

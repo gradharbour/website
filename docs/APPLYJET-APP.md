@@ -100,7 +100,7 @@ Files: `server/cv-formats.mjs`, `dist/staff-cv-formats.js` (the row `1 2 3` and 
 
 - **A question** is answered on the card. After that the job stands in room 3 again: "the form goes on by itself".
 - **"Fill in again"** puts a job back in line whose form was stopped, or that waited for a person while its form was closed. Only for a CV of 85 or more, on an employer's own page, with real forms on, and not while its form is open on a computer.
-- **"Paste the advert"** when no program can read the page of a job. **"Add facts"** when the confirmed facts are too thin for a job.
+- **"Reads the page next"**: no program can read the page of a job, so the window of a computer opens it in the customer's browser and reads it there ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#an-advert-that-no-program-can-read)). **"Paste the advert"** when that did not help either. **"Add facts"** when the confirmed facts are too thin for a job.
 
 ### How it stays quick
 

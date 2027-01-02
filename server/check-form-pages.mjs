@@ -46,6 +46,7 @@ const bamboo = `<form id="job-application-form" novalidate>
   <div><div><p>Resume*</p><div><div><button type="button">Choose file</button><p>No file selected</p><input type="file" name="file-input" style="display:none"></div></div></div></div>
   <button type="submit">Submit Application</button></form>`;
 const card = (words, needed, control) => `<li class="application-question"><div><div class="application-label full-width"><div class="text">${words}${needed ? '<span class="required">✱</span>' : ''}</div></div><div class="application-field${needed ? ' required-field' : ''}">${control}</div></div></li>`;
+const DUTIES = Array.from({ length: 12 }, (_, n) => 'You call ' + (n + 2) + ' customers a day and write down each of the sales.').join(' ');
 const pages = {
   '/ashby': '<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><p>You help our customers on the phone.</p><a href="/ashby/application">Apply for this Job</a>',
   '/ashby/application': `<!doctype html><title>Sales Associate</title><style>[class*="_required_"]::after { content: "*"; }</style><div id="root"></div>${later('root', ashby, 2600)}`,
@@ -81,6 +82,13 @@ Object.assign(pages, {
     <footer><h2>Join our talent community</h2><form onsubmit="return false"><label for="news">Email address</label><input id="news" type="email"><button>Send</button></form></footer>`,
   // No sign-up: the address is the first step of the application itself.
   '/email-first': `<!doctype html><title>Sales Associate</title><h1>Apply as a Sales Associate</h1><p>We email you updates. Stay in touch.</p><form onsubmit="return false"><label for="first">Email address *</label><input id="first" type="email" required><button type="submit">Next</button></form>`,
+  // Adverts that only a real browser gets to see: behind a check of the visitor, behind "Show more", as data for search engines, in the frame of a board, as a whole inside a form.
+  '/advert/slow': `<!doctype html><title>Jobs</title><header><nav>Home Jobs About us Contact Press Investors</nav></header><div id="here">Checking your browser</div>${later('here', `<main><h1>Sales Associate, Dublin</h1><p>${DUTIES}</p><button type="button" onclick="this.nextElementSibling.hidden = false">Show more</button><p hidden>At the end stands the pay.</p><form><p>Stay in touch and get our news by email every week</p><input type="email"></form></main><footer>Imprint and privacy of this company</footer>`, 2000)}`,
+  '/advert/data': `<!doctype html><title>Jobs</title><script type="application/ld+json">${JSON.stringify({ '@graph': [{ '@type': 'Organization', name: 'Example' }, { '@type': 'JobPosting', title: 'Sales Associate', description: '&lt;p&gt;Research &amp;amp; sales.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;' + DUTIES + '&lt;/li&gt;&lt;/ul&gt;' }] }).replaceAll('<', '\\u003c')}</script><div id="app">Loading</div>`,
+  '/advert/in-form': `<!doctype html><title>Sales Associate</title><form id="aspnet"><h1>Sales Associate</h1><p>${DUTIES}</p></form>`,
+  '/advert/other': `<!doctype html><title>Our jobs</title><h1>Warehouse driver</h1><p>${DUTIES.replaceAll('sales', 'vans')}</p>`,
+  '/advert/short': '<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><p>Coming soon.</p>',
+  '/advert/login': '<!doctype html><title>Sales Associate</title><h1>Sales Associate</h1><p>Please sign in to view this job.</p><input type="password">',
   '/gone': '<!doctype html><title>Careers</title><h1>We couldn’t find this job</h1><p>It may have been filled. Have a look at our other jobs.</p><input type="search" aria-label="Search jobs">',
   '/robots': '<!doctype html><title>Just a moment</title><h1>jobs.example</h1><p>Performing security verification</p><p>This page is displayed while the website verifies you are not a bot.</p>',
 });
@@ -223,6 +231,20 @@ try {
   await test('a job that is gone is named so, an advert with its form is not', async () => {
     assert.equal((await provider.look((await seen('/gone')).sessionId)).gone, true);
     assert.equal((await provider.look((await seen('/lever')).sessionId)).gone, false);
+  });
+  await test('an advert is read as a person sees it, and nothing else of its page', async () => {
+    const read = (path, role = 'Sales Associate (Inbound)') => provider.read({ url: site + path, role });
+    const slow = (await read('/advert/slow')).text;
+    assert.ok(slow?.startsWith('Sales Associate, Dublin') && slow.includes('You call 13 customers') && slow.includes('At the end stands the pay.'), slow);
+    assert.ok(!/Checking|Press Investors|Imprint|Stay in touch/.test(slow), slow);
+    const data = (await read('/advert/data')).text;
+    assert.ok(data?.startsWith('Sales Associate\n\nResearch & sales.\n') && data.includes('- You call 2 customers'), data);
+    assert.match((await read('/advert/in-form')).text, /You call 13 customers/);
+  });
+  const NONE = { '/advert/other': 'The page does not name this job.', '/advert/short': 'The page shows no advert.', '/advert/login': 'The page asks for a log-in.', '/gone': 'The page says that this job is gone.', '/robots': 'The page asks whether you are human.' };
+  await test('a page without the advert is not taken for one, and says why', async () => {
+    for (const [path, no] of Object.entries(NONE)) assert.deepEqual(await provider.read({ url: site + path, role: 'Sales Associate' }), { no }, path);
+    assert.deepEqual(await provider.read({ url: 'javascript:alert(1)', role: 'x' }), { no: 'Its link is not a web address.' });
   });
   await test('a page that looks for robots waits for a person', async () => {
     const { sessionId } = await seen('/robots');

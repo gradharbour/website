@@ -284,6 +284,12 @@ said('at the same moment two computers, two people, and three people with two co
   assert.deepEqual([(await goes(sean))?.go, row("SELECT status FROM staff_tasks WHERE id = 't-use'").status, row("SELECT COUNT(*) AS n FROM window_forms WHERE id = 'form-old'").n], [true, 'done', 0], 'a computer begins it by itself, and the task for a person is done');
   assert.equal(row("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet moved a role to Ready to apply' AND details ->> 'role' = ?", sean).n, 1);
   assert.match((await put_({ again: sean }, 409)).error, /in line/);
+  // ApplyJet pressed Submit in it and heard no thank-you: it may be filled in again, and that it was pressed stays known, so it is never sent twice.
+  put("UPDATE applydesk_queue SET state = 'needs-person', reason = 'unreadable' WHERE match_id = ?", sean);
+  add('window_forms', { id: 'form-pressed', agent: 'pc-other', form: sean, practice: 0, candidate_id: 'sean', match_id: sean, state: 'you', note: 'Look', asks_json: '[]', state_at: iso(-1), seen_at: iso(-1), pressed_at: iso(-1) });
+  await put_({ again: sean });
+  assert.deepEqual([(await goes(sean))?.go, row("SELECT pressed_at IS NOT NULL AS pressed FROM window_forms WHERE id = 'form-pressed'").pressed], [true, 1]);
+  put("DELETE FROM window_forms WHERE id = 'form-pressed'");
   const stopped = row("SELECT match_id AS id FROM applydesk_queue WHERE candidate_id = 'conor' AND state = 'ready-to-apply' AND match_id NOT IN (SELECT match_id FROM window_forms)").id;
   add('window_forms', { id: 'form-stop', agent: 'pc-other', form: stopped, practice: 0, candidate_id: 'conor', match_id: stopped, state: 'stop', note: 'Closed', asks_json: '[]', state_at: iso(-1), seen_at: iso(-1) });
   const shown = (await call(ROOMS + '?customer=conor')).rooms.you.cards.find((card) => card.id === stopped);

@@ -27,13 +27,14 @@ import pc
 # customers: whether it may read the facts of a real customer. Only who stands on the privacy notice, or a model that sends nothing out of this computer.
 # One line more here needs the company's name in dist/privacy.html of the website first, and a founder's written OK (AGENTS.md).
 # "listed": only of a customer whom an owner switched it on for ("gpt": true in GradHarbour's list of customers).
+# "any": only of a customer whom an owner allowed every linked AI for ("ai": true). Order of Deepak, 2 January 2027: "powered by claude or gpt or grok any ai".
 MINDS = {
     "claude": {"label": "Claude", "maker": "Anthropic", "key": False, "customers": True},
     "chatgpt": {"label": "ChatGPT", "maker": "OpenAI", "key": False, "customers": "listed"},
-    "gpt": {"label": "GPT", "maker": "OpenAI", "key": True, "customers": False, "base": "https://api.openai.com/v1", "keys": "platform.openai.com/api-keys",
+    "gpt": {"label": "GPT", "maker": "OpenAI", "key": True, "customers": "any", "base": "https://api.openai.com/v1", "keys": "platform.openai.com/api-keys",
             "chat": r"(?:gpt|o\d|chatgpt)", "not": r"audio|realtime|image|tts|transcribe|search|embed|instruct|moderation"},
-    "grok": {"label": "Grok", "maker": "xAI", "key": True, "customers": False, "base": "https://api.grok.com/v1", "keys": "console.x.ai", "chat": r"grok", "not": r"image|video|voice|vision"},
-    "gemini": {"label": "Gemini", "maker": "Google", "key": True, "customers": False, "base": "https://generativelanguage.googleapis.com/v1beta/openai", "keys": "aistudio.google.com/apikey",
+    "grok": {"label": "Grok", "maker": "xAI", "key": True, "customers": "any", "base": "https://api.grok.com/v1", "keys": "console.x.ai", "chat": r"grok", "not": r"image|video|voice|vision"},
+    "gemini": {"label": "Gemini", "maker": "Google", "key": True, "customers": "any", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "keys": "aistudio.google.com/apikey",
                "chat": r"(?:models/)?gemini", "not": r"embed|image|tts|live|audio|vision|robotics|computer"},
     "local": {"label": "On this computer", "maker": "Ollama, LM Studio or llama.cpp", "key": False, "customers": True, "ports": (11434, 1234, 8080), "chat": r"", "not": r"embed|whisper|rerank"},
 }

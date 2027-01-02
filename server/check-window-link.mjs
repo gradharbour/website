@@ -452,6 +452,29 @@ await watch(201);
 // One of two customers: the forms of the other go on.
 await agent('/roles/b-1/open', {});
 await tell([real({ state: 'work' }), { ...real({ state: 'work' }), form: 'b-1' }]);
+// ApplyJet presses Submit itself only where an owner switched that on for this customer, with a CV of 85 or more, and once for a role.
+const sends = (data, status = 200, who = 'olga') => call('/api/staff/applydesk/send', { method: 'PUT', data, headers: person(who) }, status);
+assert.equal((await agent('/roles/b-1/send', {}, 409)).error, 'For this customer a person presses Submit.');
+await sends({ customer: 'ben', on: true }, 403, 'anna'); await sends({ customer: 'ben', on: true }); await settings({}, 'olga', 200);
+assert.deepEqual([(await agent('/roles/b-1/open', {})).sends, (await agent('/roles/a-1/open', {})).sends], [true, undefined], 'a save of the other settings does not forget it');
+assert.equal((await agent('/roles/a-1/send', {}, 409)).error, 'For this customer a person presses Submit.');
+await agent('/roles/nothing/send', {}, 404);
+const scored = (score, kind) => run("UPDATE application_cv_versions SET ats_score = ?, ats_kind = ? WHERE id = (SELECT review_cv_id FROM matches WHERE id = 'b-1')", score, kind);
+const before = one("SELECT ats_score AS score, ats_kind AS kind FROM application_cv_versions WHERE id = (SELECT review_cv_id FROM matches WHERE id = 'b-1')");
+for (const [score, kind] of [[null, null], [84, 'ats-hound'], [95, 'requirements']]) { scored(score, kind); await agent('/roles/b-1/send', {}, 409); }
+scored(90, 'ats-hound');
+assert.deepEqual(await agent('/roles/b-1/send', {}), { press: true });
+assert.match((await agent('/roles/b-1/send', {}, 409)).error, /^Submit was pressed for this job before/);
+scored(before.score, before.kind);
+await sends({ customer: 'ben', on: false });
+assert.equal((await agent('/roles/b-1/send', {}, 409)).error, 'For this customer a person presses Submit.');
+// Every linked AI: the computers hear of it, and ChatGPT is one of them.
+const allowed = async () => (await call('/api/agent/roster', { headers: { authorization: 'Bearer ' + key } })).people.find((row) => row.candidateId === 'ben');
+await call('/api/staff/applydesk/ai', { method: 'PUT', data: { customer: 'ben', on: true }, headers: person('anna') }, 403);
+await call('/api/staff/applydesk/ai', { method: 'PUT', data: { customer: 'ben', on: true }, headers: person('olga') });
+assert.deepEqual([(await allowed())?.ai, (await allowed())?.gpt], [true, true]);
+await call('/api/staff/applydesk/ai', { method: 'PUT', data: { customer: 'ben', on: false }, headers: person('olga') });
+assert.deepEqual([(await allowed())?.ai, (await allowed())?.gpt], [undefined, undefined]);
 await switched('ada', false, 200);
 await watch(409);
 const half = await tell([]);
@@ -605,6 +628,39 @@ assert.equal((await call('/api/staff/window/next')).count, 0, 'no alert for a wi
   assert.deepEqual([await list(), await beat()], ['', undefined], 'a customer who is paused: nothing either');
   run("UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = 'ben'");
   run("UPDATE applydesk_queue SET state = 'closed' WHERE candidate_id = 'ben'"); run("DELETE FROM window_forms WHERE form LIKE 'b-%'");
+}
+
+// ---------- An advert that no program can read: the browser of a computer reads it, once ----------
+{
+  const text = 'We look for an Analyst who likes numbers. ' + 'You write clear reports for our team in Dublin every week. '.repeat(10), waits = (id, more = {}) => {
+    put('matches', { id, candidate_id: 'ben', company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: more.url || 'https://careers.example/' + id, notes: '', created_at: at });
+    put('applydesk_queue', { match_id: id, candidate_id: 'ben', state: 'ready-to-decide', reason: 'unreadable', note: 'A program can’t read the page', route: 'company-portal', assignee_email: 'olga@example.com', state_at: more.since || at, updated_at: at });
+  };
+  const list = async (by) => ((await agent('', undefined, 200, by)).reads || []).map(({ id }) => id).sort().join(' '), kept = (id) => one('SELECT body, agent FROM role_adverts WHERE match_id = ?', id);
+  const beat = async () => (await call('/api/agent/beat', { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', app: 'v1', take: 0 }, headers: { authorization: 'Bearer ' + key } })).fill;
+  const since = minutes(-5);
+  waits('r-1', { since }); waits('r-2'); waits('r-3'); waits('r-4', { url: 'https://www.linkedin.com/jobs/view/4' }); waits('r-5');
+  run("UPDATE applydesk_queue SET taken_by = 'anna@example.com', taken_at = ? WHERE match_id = 'r-5'", minutes(-1));
+  assert.deepEqual((await agent('')).reads.find((row) => row.id === 'r-1'), { id: 'r-1', person: 'ben', company: 'Company r-1', role: 'Analyst', url: 'https://careers.example/r-1' });
+  assert.equal(await list(), 'r-1 r-2 r-3', 'not a job site, and not what a colleague has in hand');
+  assert.match((await agent('/roles/r-1/advert', { text: 'Too short.' }, 422)).error, /not the whole advert/);
+  await agent('/roles/r-1/advert', { text }, 201);
+  assert.deepEqual([kept('r-1').body, kept('r-1').agent.startsWith('browser:'), queue('r-1').reason, queue('r-1').note, queue('r-1').state], [text.trim(), true, null, null, 'ready-to-decide']);
+  // Why there was none is told once, and then it is a person's. What a person pasted is never written over.
+  await agent('/roles/r-2/advert', { no: 'The page asks for a log-in.' }, 200);
+  assert.deepEqual([queue('r-2').reason, queue('r-2').note], ['unreadable', 'In the browser: The page asks for a log-in.']);
+  await call('/api/staff/roles/r-3/advert', { method: 'PUT', data: { text: 'Pasted. ' + text }, headers: person('olga') }, 201);
+  run("UPDATE applydesk_queue SET reason = 'unreadable' WHERE match_id IN ('r-1', 'r-3')");
+  for (const id of ['r-1', 'r-2', 'r-3', 'r-4', 'r-5']) assert.equal((await agent('/roles/' + id + '/advert', { text }, 409)).error, 'Nobody waits for this advert any more.', id);
+  assert.match(kept('r-3').body, /^Pasted/);
+  assert.equal(await list(), '', 'each page once');
+  // The program that runs all day opens the window for it, not for a customer who is switched off or paused.
+  waits('r-6', { since }); assert.deepEqual([await list(), await beat()], ['r-6', since]);
+  run("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'ben'"); assert.deepEqual([await list(), await beat()], ['', undefined]);
+  run("UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = 'ben'"); await switched('ben', false, 200); assert.deepEqual([await list(), await beat()], ['', undefined]);
+  assert.equal((await agent('/roles/r-6/advert', { text }, 409)).error, 'Nobody waits for this advert any more.');
+  await switched('ben', true, 200);
+  run("UPDATE applydesk_queue SET state = 'closed' WHERE candidate_id = 'ben'");
 }
 
 // ---------- What goes, goes ----------

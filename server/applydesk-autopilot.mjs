@@ -118,7 +118,7 @@ async function applydeskSettings(db) {
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
   const people = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === 'string') : []); // nobody, until an owner puts one on it (applydeskPutOn)
   return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null,
-    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowFor: people(saved.windowFor), gptFor: people(saved.gptFor), ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
+    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowFor: people(saved.windowFor), gptFor: people(saved.gptFor), sendFor: people(saved.sendFor), aiFor: people(saved.aiFor), ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
 // What stops a customer starting, in plain words, and the state name. Shared by the one-customer view and the Customers list.
@@ -346,7 +346,7 @@ async function applydeskSettingsSave(request, env, user) {
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
-      ON CONFLICT(key) DO UPDATE SET value = json_set(excluded.value, '$.windowFor', json(COALESCE(crm_settings.value -> '$.windowFor', '[]')), '$.gptFor', json(COALESCE(crm_settings.value -> '$.gptFor', '[]'))), updated_by = excluded.updated_by, updated_at = excluded.updated_at
+      ON CONFLICT(key) DO UPDATE SET value = json_set(excluded.value, '$.windowFor', json(COALESCE(crm_settings.value -> '$.windowFor', '[]')), '$.gptFor', json(COALESCE(crm_settings.value -> '$.gptFor', '[]')), '$.sendFor', json(COALESCE(crm_settings.value -> '$.sendFor', '[]')), '$.aiFor', json(COALESCE(crm_settings.value -> '$.aiFor', '[]'))), updated_by = excluded.updated_by, updated_at = excluded.updated_at
       WHERE ?4 IS NULL OR crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(value), user.email, at, data.version ?? null),
     trackActivity(env.DB, 'staff', user, 'Changed ApplyJet settings', 'applydesk', at, { afterWrite: true, details: { before: applydeskSettingsLog(before), after: applydeskSettingsLog(value) } }),
   ]);
@@ -354,10 +354,12 @@ async function applydeskSettingsSave(request, env, user) {
   return applydeskSettingsView(env);
 }
 
-// Two lists of customers, with nobody on them until an owner puts one there. windowFor: whose real forms the ApplyJet window on the team's computers may fill in
-// (window-link.mjs). gptFor: whose confirmed facts may also go to OpenAI (agentRoster tells the computers). Only this changes a list, in the database itself, so that
+// Four lists of customers, with nobody on them until an owner puts one there. windowFor: whose real forms the ApplyJet window on the team's computers may fill in
+// (window-link.mjs). gptFor: whose confirmed facts may also go to OpenAI (agentRoster tells the computers). sendFor: for whom the window also presses Submit (windowSend).
+// aiFor: whose facts every linked AI may read, also OpenAI, xAI and Google. Only this changes a list, in the database itself, so that
 // no other save brings back a customer who was just taken off.
-const APPLYDESK_LISTS = { window: { list: '$.windowFor', log: 'ApplyJet window: switched real forms ' }, gpt: { list: '$.gptFor', log: 'Changed the engine settings: GPT (OpenAI) ' } };
+const APPLYDESK_LISTS = { window: { list: '$.windowFor', log: 'ApplyJet window: switched real forms ' }, gpt: { list: '$.gptFor', log: 'Changed the engine settings: GPT (OpenAI) ' },
+  send: { list: '$.sendFor', log: 'ApplyJet window: switched sending by itself ' }, ai: { list: '$.aiFor', log: 'Changed the engine settings: every linked AI ' } };
 async function applydeskPutOn(request, env, user, { list, log }) {
   const db = env.DB, { customer, on } = await readJson(request, 2000), at = now();
   if (typeof customer !== 'string' || !customer || typeof on !== 'boolean') fail(422, 'Send customer, and on as true or false.');
@@ -1501,7 +1503,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     if (request.method === 'PUT') return applydeskSettingsSave(request, env, user);
     fail(405, 'Use GET or PUT for the ApplyJet settings.');
   }
-  if (url.pathname === '/api/staff/applydesk/window' || url.pathname === '/api/staff/applydesk/gpt') {
+  if (/^\/api\/staff\/applydesk\/(?:window|gpt|send|ai)$/.test(url.pathname)) {
     if (request.method !== 'PUT') fail(405, 'Use PUT to switch this for a customer.');
     return applydeskPutOn(request, env, user, APPLYDESK_LISTS[url.pathname.slice('/api/staff/applydesk/'.length)]);
   }

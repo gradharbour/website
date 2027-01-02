@@ -128,7 +128,7 @@ class Pages(unittest.TestCase):
             asked = []
             with unittest.mock.patch.object(minds, "Mind", Mind):
                 self.window.computer.choice.use("gpt", "gpt-5.6")
-                self.assertRegex(self.pilot(person="c-one")["none"], "works with made-up customers only")
+                self.assertRegex(self.pilot(person="c-one")["none"], "not allowed for this customer yet")
                 self.assertEqual(asked, [])
                 self.window.computer.choice.use("local", "llama3.3", 11434)
                 self.assertEqual(self.pilot(person="c-two"), {**ON, "by": minds.MINDS["local"]["label"]})

@@ -52,7 +52,7 @@ A browser at work closes a minute after its last form. When something in it asks
 
 ## Filling in forms
 
-**By itself, after Approve.** Somebody approves a CV, at this computer, on a phone or in Operations, or the door "85+ goes to the form" does it. A few seconds later its form begins on a computer of the team, and stops at Submit:
+**By itself, after Approve.** Somebody approves a CV, at this computer, on a phone or in Operations, or the door "85+ goes to the form" does it. A few seconds later its form begins on a computer of the team, and stops at Submit, unless an owner switched on that ApplyJet sends for this customer ([below](#submit-by-itself)):
 
 | | |
 | --- | --- |
@@ -70,7 +70,7 @@ A browser at work closes a minute after its last form. When something in it asks
 | Filling in | **Stop** stops at once, what stands there stays |
 | Question | Nobody knows the answer: not the saved details, not an earlier answer, and the AI found no proof in the facts. Asked once for all forms of the customer, today and later |
 | Your turn | A human check (CAPTCHA) in front of the form, or an account, a sign-in or an emailed code that the window may not or can not do by itself ([PASSWORDS.md](PASSWORDS.md)). Do it in the browser of the customer, and the form goes on by itself |
-| Submit it | Everything is filled in. Read it and press Submit yourself. The window sees the thank-you page and says **Sent**. When the form has a human check of its own, that is left for you too: read first, then do the check and press Submit, one right after the other. The tick is good for about two minutes |
+| Submit it | Everything is filled in, and a person presses Submit for this customer. Read it and press Submit yourself. The window sees the thank-you page and says **Sent**. When the form has a human check of its own, that is left for you too: read first, then do the check and press Submit, one right after the other. The tick is good for about two minutes |
 | Stopped | **Go on** fills in only what is still empty. What a person wrote is never changed |
 | Look here | Something went wrong, in one sentence |
 
@@ -87,6 +87,16 @@ customer lives in a town in Ireland (`server/applydesk-forms.mjs`).
 carry the customer and the role they are for; with any other name nothing is filled in.
 
 **What it filled in** shows every answer and where it comes from: the saved details, you, the AI with the line of the facts that proves it, or the saved details, put in by the AI.
+
+## An advert that no program can read
+
+Order of Deepak, 2 January 2027: "all jobs should be read and auto applied by AI via browser control". Before a CV can be written, the advert has to be read. Some pages answer only a real browser (Rippling refuses every program), and until now a person pasted them.
+
+- The window opens such a page in the customer's own browser, out of sight, one at a time, also while forms are filled in. It clears the cookie banner, presses "Show more", waits until the text stands still and sends it to GradHarbour (`POST /api/agent/window/roles/:id/advert`). It counts as if a person had pasted it, so the next run writes the CV from it. After the door of 85 the form begins by itself.
+- It reads what the page says of its one job for search engines, else the visible text of its main part, without menus and forms. If the advert stands on a Greenhouse board or in a frame of the applicant system, it goes there.
+- A text is taken only with 60 words or more, and only if it names the job. The run on the computer checks it once more (`not_whole`, run.py).
+- Each page once. If it asks for a log-in or whether you are human, if it says that the job is gone, or if it shows no advert, the card says so and a person pastes the advert, as before.
+- LinkedIn, Indeed and Glassdoor are never opened for this. Neither is a role that a teammate has in hand, or that of a customer who is paused or without real forms.
 
 ## A page that our filler does not know
 
@@ -205,11 +215,22 @@ While the window is open, Operations shows its forms at the top of the **Apply q
 | The numbers of today | For every customer: adverts judged, CVs written, how many of them are good enough, approved, declined and sent (`GET /api/agent/window/day`) |
 | Deciding, facts, questions | The same as in Operations, in the name of the person of this computer ([COMPUTERS.md](COMPUTERS.md#what-the-app-may-do-for-its-person)) |
 
+### Submit by itself
+
+Order of Deepak, 2 January 2027: "apply my all jobs and submit". An owner switches it on for one customer at a time: the app, the customer, **Jobs**, **Submit by itself** (`PUT /api/staff/applydesk/send`; the list is `sendFor`, empty by itself).
+
+- It is pressed only when everything is filled in, no question is open and no human check waits. Right before it, GradHarbour looks at everything once more: the switch, whose form it is, a CV of 85 or more, an open job, nothing sent yet (`windowSend`).
+- It is pressed once for a role (`window_forms.pressed_at`), also after a restart or on another computer. Only the thank-you of the employer counts as **Sent**. Without one a person looks at the page.
+- A human check is never done by the program. LinkedIn, Indeed and Glassdoor stay by hand.
+
+**Which AI helps.** Claude, ChatGPT or a model on the computer, and with a key also GPT, Grok and Gemini ([minds.py](../applyjet/gradharbour/minds.py)): **Which AI answers the forms?** in the menu of the window. Those with a key read only
+about a customer whom an owner switched **Every linked AI** on for (`aiFor`). The privacy page does not name xAI, Google and OpenAI yet: until it does, this is for the founders themselves or for somebody who said yes.
+
 **Real roles.** Only of the customers whom an owner switched on, one by one: in the app at the tile of the customer, under **Goals and rules** or **Jobs**, or in Control > the customer > Settings (`PUT /api/staff/applydesk/window`; the list is `windowFor`,
 empty by itself). Nobody can switch everybody on at once. Control > Defaults says for how many customers it is on. For them the window lists the roles that are ready to
 apply, have a CV and go through the employer's own form. A role of anybody else is refused, whatever a computer asks for: its list, its details, its CV and letter, its answers and a live view.
 Opening one takes it for the person of that computer, as **Take** does. Its questions go to "Forms ask for an answer", its state to the Apply queue, and **Applied** is written when the
-employer's page has said thank you after a person pressed Submit. LinkedIn, Indeed and Glassdoor are not on that list: they stay by hand.
+employer's page has said thank you after Submit. LinkedIn, Indeed and Glassdoor are not on that list: they stay by hand.
 
 **The computer stays awake** while a form is under way or waits for somebody, until nothing has moved for three hours. The screen may go dark. A laptop still sleeps when its lid is closed or its
 battery runs low, so it stays open and plugged in.

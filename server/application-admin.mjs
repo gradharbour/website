@@ -256,8 +256,8 @@ async function serviceDeleteAccount(env,user,id) {
   const queries = [
     ...elsewhere,
     ...outreachForgetCustomer(db,id,now()),
-    // The lists of customers whose real forms the ApplyJet window fills in, and whose facts may also go to OpenAI (applydeskPutOn).
-    stmt(db,`UPDATE crm_settings SET value=json_replace(value,${['$.windowFor','$.gptFor'].map(list=>`'${list}',json((SELECT json_group_array(j.value) FROM json_each(crm_settings.value,'${list}') j WHERE j.value<>?1))`).join()}) WHERE key='applydesk' AND instr(value,?1)>0`,id),
+    // The lists of customers whose real forms the ApplyJet window fills in, for whom it presses Submit, and whose facts may also go to another AI (applydeskPutOn).
+    stmt(db,`UPDATE crm_settings SET value=json_replace(value,${['$.windowFor','$.gptFor','$.sendFor','$.aiFor'].map(list=>`'${list}',json((SELECT json_group_array(j.value) FROM json_each(crm_settings.value,'${list}') j WHERE j.value<>?1))`).join()}) WHERE key='applydesk' AND instr(value,?1)>0`,id),
     ...forgetChatRows(db,chats.ids),
     ...texts.queries,
     ...contacts.apart.map(row=>stmt(db,'UPDATE crm_people SET merged_into=NULL,candidate_id=? WHERE id=?',row.account,row.id)),

@@ -625,7 +625,7 @@ try {
   // Another AI: a model on this computer. It is tested first, and one that does not know what the facts say is not used.
   const mind = (kind) => page.click(`dialog[open] label.pick:has(input[value=${kind}])`), test = async (name) => { await page.pick('dialog[open] select', name); await page.click('dialog[open] button', 'Test and use'); };
   await more('AI for the forms'); await page.sees('dialog[open] h2', 'Which AI answers the forms?');
-  await mind('gpt'); await page.sees('dialog[open] .note', 'For made-up customers only'); await page.sees('dialog[open] input[type=password]'); await looks('ai', ['laptop', 'ipad', 'beside', 'phone-sideways', 'small']);
+  await mind('gpt'); await page.sees('dialog[open] .note', 'For made-up customers and those an owner allowed every linked AI for'); await page.sees('dialog[open] input[type=password]'); await looks('ai', ['laptop', 'ipad', 'beside', 'phone-sideways', 'small']);
   await mind('local'); await page.until(`document.querySelectorAll('dialog[open] select option').length === 2`, 'the two models');
   await test('says-yes'); await page.sees('dialog[open] .result.stop', 'Not used:'); assert.match(await page.text('dialog[open] .result.stop'), /Not used: [0-3] of 8 right/);
   await test('reads-well'); await page.sees('dialog[open] .result.good', 'Passed: 8 of 8 right'); await shutSheet();

@@ -1,6 +1,6 @@
 // The ApplyJet app on the website, at /staff/app: for a phone, a tablet or any browser. It asks the server as the person who is logged in here. The forms stand on the computers of the
 // team; this page sees them live and lends them a hand (staff-live-look.js, server/window-link.mjs).
-import { round, sheet, el, button } from '/staff-app-kit.js';
+import { round, sheet, el, button, toast } from '/staff-app-kit.js';
 import { MORE, startApp } from '/staff-app.js';
 import { release } from '/newer.js';
 import { installWindow } from '/staff-app-install.js'; // from the start: the browser says only then that it can install these pages
@@ -20,7 +20,14 @@ const operations = (place) => outside('/staff' + (place && '#' + place));
 let list = [], tell = () => {};
 const readForms = () => api('GET', 'window').then(({ forms }) => { list = forms.map(({ form, ...rest }) => ({ ...rest, customer: rest.customerId, match: rest.matchId })); tell(); }, () => {}); // without its number on that computer (form)
 const forms = { list: () => list.filter((form) => form.on), read: readForms, changed: (hear) => { tell = hear; }, // read: the app hears that a form changed (staff-app.js, news)
-  show: async (form) => { const known = list.find((one) => [form.form, form.id].includes(one.id)); if (!known) throw new Error('This form is not open any more.'); (await import('/staff-live-look.js')).liveLook(known, readForms); } };
+  show: async (form, item) => {
+    const known = list.find((one) => [form?.form, form?.id].includes(one.id)), match = form?.match || item?.id;
+    if (known && known.on !== false) return (await import('/staff-live-look.js')).liveLook(known, readForms);
+    // No computer has its page any more: it goes back into the line, and the next one that is free fills it in again (roomsAgain).
+    if (!match) throw new Error('This form is not open any more.');
+    await api('PUT', 'app/rooms', { again: match });
+    toast('Its page was closed. A computer opens it again and fills it in.'); tell();
+  } };
 
 // What somebody says to the app ("make the summary shorter"): a computer of the team answers (server/app-wishes.mjs). It always ends with an answer: a fault is a reason too.
 // The server keeps each question open for a moment, so it is heard as soon as it is there.

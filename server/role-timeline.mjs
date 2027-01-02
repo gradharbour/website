@@ -29,7 +29,7 @@ const TIMELINE_LOG = Object.fromEntries(Object.entries({
 // name who did it, and an update that changed something else than the status or the note is nowhere else.
 const TIMELINE_AGAIN = timelineNames(['Match added', 'Application recorded', 'Past application imported', 'Application submitted by the engine', 'Application emailed to the employer', 'Employer update recorded', 'Support message sent', 'Support reply sent',
   'Tailored CV added', 'Asked the engine', 'Run summary', 'ApplyJet moved a role to Applied', 'Session booked', 'Created task', 'Task moved to', 'Automation: created task', 'ApplyJet: created', 'Hiring contact email sent by hand', 'Outreach email sent', 'Outreach answer read', 'Outreach answer decided', 'Job closed',
-  'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept', 'Advert pasted']);
+  'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept', 'Advert pasted', 'ApplyJet read an advert', 'ApplyJet could not read an advert']);
 // Who only looked: with the log-ins, and in no other list.
 const TIMELINE_LOOKS = ['Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Base CV read'];
 const TIMELINE_ALERTS = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
@@ -344,13 +344,19 @@ const ADVERT_LEAST = 60; // words, as LEAST in applyjet/gradharbour/run.py: with
 const advertText = (text) => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
 const ADVERT_KEPT = `INSERT INTO role_adverts (match_id, body, agent, read_at) SELECT id, ?2, ?3, ?4 FROM matches WHERE id = ?1
       ON CONFLICT(match_id) DO UPDATE SET body = excluded.body, agent = excluded.agent, read_at = excluded.read_at`;
-// A text whose agent is an email address was pasted by that person: the tool then takes it before the page (agentContext, advertBy).
-function ADVERT_PASTED() { return "instr(d.agent, '@') > 0"; }
+// A text whose agent is an email address was pasted by that person, and one with this start was read in the browser of a computer, as a person sees the page
+// (window-link.mjs): the tool then takes it before the page (agentContext, advertBy).
+const ADVERT_BROWSER = 'browser:';
+function ADVERT_PASTED() { return "(instr(d.agent, '@') > 0 OR d.agent LIKE 'browser:%')"; }
 
 // Some pages let no program read them, and nothing goes around that. A person opens the page, copies the advert and pastes it here. The role is no longer
 // "Page unreadable", and the tool hears of the change with the next look at the customer's list.
 async function roleAdvertPaste(request, env, user, role) {
   const db = env.DB, { text } = await readJson(request, ADVERT_MOST * 4);
+  return advertGiven(db, text, role, user.email, (at) => trackActivity(db, 'staff', user, 'Advert pasted', role.id, at, { candidateId: role.customer, details: { role: role.id }, afterWrite: true }));
+}
+// by: who gave the text, as it is kept. line: the line of the log for it.
+async function advertGiven(db, text, role, by, line) {
   if (typeof text !== 'string') fail(422, 'Send the text of the advert.');
   const body = advertText(text), words = body.split(/\s+/).filter(Boolean).length;
   if (words < ADVERT_LEAST) fail(422, 'This is not the whole advert: it has only ' + words + (words === 1 ? ' word.' : ' words.') + ' Copy all of it.');
@@ -358,10 +364,9 @@ async function roleAdvertPaste(request, env, user, role) {
   if (role.leaving) fail(409, 'This customer asked us to delete their data. Nothing can be written any more.');
   if (role.application) fail(409, 'This role is already applied for. What was sent stays as it is.');
   const at = now();
-  await batch(db, [stmt(db, ADVERT_KEPT, role.id, body, user.email, at),
+  await batch(db, [stmt(db, ADVERT_KEPT, role.id, body, by, at),
     stmt(db, `UPDATE applydesk_queue SET reason = CASE WHEN state = 'ready-to-decide' AND reason = 'unreadable' THEN NULL ELSE reason END, note = CASE WHEN state = 'ready-to-decide' AND reason = 'unreadable' THEN NULL ELSE note END,
-      updated_at = ?2 WHERE match_id = ?1`, role.id, at),
-    trackActivity(db, 'staff', user, 'Advert pasted', role.id, at, { candidateId: role.customer, details: { role: role.id }, afterWrite: true })]);
+      updated_at = ?2 WHERE match_id = ?1`, role.id, at), line(at)]);
   return json({ advert: { readAt: at, size: body.length } }, 201);
 }
 

@@ -146,6 +146,21 @@ class Window(unittest.TestCase):
         with self.assertRaisesRegex(desk.Busy, "not on the list"):
             window.role("c-omar", "m-1")                         # the role of another customer
 
+    def test_adverts(self):
+        """the window gets the pages of adverts that no program could read, and what it found there goes to GradHarbour once, only of that customer"""
+        page = {"id": "m-7", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/7"}
+        self.site.update({"": (200, {"live": True, "people": [], "next": [], "reads": [{**page, "person": "c-nora"}]}), "/roles/m-7/advert": (201, {"advert": {}})})
+        window = self.desk()
+        self.assertEqual([p["reads"] for p in window.state()["people"]], [[page], []])
+        for who in ("c-omar", "somebody"):
+            with self.assertRaisesRegex(desk.Busy, "not on the list"):
+                window.do("advert", {"person": who, "role": "m-7", "text": "An advert"})
+        window.do("advert", {"person": "c-nora", "role": "m-7", "text": "An advert"})
+        self.assertEqual([x for x in self.told if x[0]], [("/roles/m-7/advert", {"text": "An advert"})])
+        self.assertEqual([p["reads"] for p in window.state()["people"]], [[], []])                    # each page once
+        with self.assertRaisesRegex(desk.Busy, "not on the list"):
+            window.do("advert", {"person": "c-nora", "role": "m-7", "no": "The page shows no advert."})
+
     def test_whose_papers(self):
         """what goes into a form says whose it is. The papers of another customer, or of another role, are never used"""
         role, answer = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}, {"fields": [], "facts": {"facts": "- Python"}}
