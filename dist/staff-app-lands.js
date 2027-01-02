@@ -43,7 +43,7 @@ export function jobFilter(app, people, id, saved) {
   const show = () => {
     const was = Object.fromEntries(['days', 'fit', 'only', 'never'].map((key) => [key, same(key)])), now = { ...was }, one = chosen && some()[0], out = some().reduce((sum, each) => sum + (each.old || 0), 0);
     const pick = (key, choices, label) => field(label, select(mixed(key) ? { ...NOT_SAME, ...choices } : choices, was[key], (value) => { now[key] = value && Number(value); }));
-    const words = (key, label) => field(label, el('input', { type: 'text', maxlength: '300', autocomplete: 'off', value: was[key], placeholder: mixed(key) ? NOT_SAME[''] : null, 'data-list': 'commas', oninput: (event) => { now[key] = event.currentTarget.value; } }));
+    const words = (key, label) => field(label + (mixed(key) ? ' (not the same)' : ''), el('input', { type: 'text', maxlength: '300', autocomplete: 'off', value: was[key], 'data-list': 'commas', oninput: (event) => { now[key] = event.currentTarget.value; } }));
     whose.replaceChildren(...all ? [field('For', select({ '': 'All ' + people.length + ' customers', ...Object.fromEntries(people.map((each) => [each.id, each.name])) }, chosen, (value) => { chosen = value; show(); }))] : []);
     box.replaceChildren(el('div', { class: 'pair' }, pick('days', AGES, 'Jobs from'), pick('fit', FITS, 'Fit')), words('only', 'Only titles with'), words('never', 'Never titles with'),
       el('p', { class: 'small', text: 'Put commas between words.' + (out ? ' Left out now: ' + many(out, 'job') + '.' : '') }),

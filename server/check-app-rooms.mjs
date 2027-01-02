@@ -625,7 +625,8 @@ said('at the same moment two computers, two people, and three people with two co
     const reads = `(() => { const list = document.querySelector('[data-room=found] > ul'), top = list.getBoundingClientRect().top, one = [...list.children].find((it) => it.getBoundingClientRect().top >= top); return [one.dataset.job, Math.round(one.getBoundingClientRect().top)]; })()`;
     await desk.run("document.querySelector('[data-room=found] > ul').scrollTop = 420; 1"); await sleep(120);
     const above = await desk.run("[...document.querySelectorAll('[data-room=found] .slot[data-kind=next]')][0].dataset.job"), place_ = await desk.run(reads); assert.notEqual(place_[0], above);
-    await call(decide(above), { method: 'POST', data: { decision: 'decline', reason: 'level' } }); await desk.news(); await desk.away(above); assert.deepEqual(await desk.run(reads), place_, 'the place in a list stays');
+    await call(decide(above), { method: 'POST', data: { decision: 'decline', reason: 'level' } }); await desk.news(); await desk.away(above); const after = await desk.run(reads);
+    assert.ok(after[0] === place_[0] && Math.abs(after[1] - place_[1]) <= 1, `the place in a list stays, but for the rounding of one pixel: ${place_}, then ${after}`);
     // Wide letters, as GitHub and some phones have them.
     await desk.run(`document.adoptedStyleSheets = [new CSSStyleSheet()]; document.adoptedStyleSheets[0].replaceSync('* { font-family: Verdana, "DejaVu Sans" !important; }'); 1`);
     await desk.fine('wide letters'); await desk.click(tile('maria') + ' .open'); await desk.sees(chosenRing('maria')); await desk.quiet(); await desk.fine('wide letters, one customer');

@@ -41,6 +41,9 @@ assert.equal((await call('/api/staff/app/pulse?since=' + news)).moved, true, 'an
 put("DELETE FROM engine_orders");
 assert.equal((await call('/api/staff/app/pulse?since=999999')).moved, true, 'a number from before a restored copy of the database');
 
+// The computer that holds the made-up forms calls every few seconds, as a real one does: after a minute without a call its forms count as closed.
+const calls = setInterval(() => put('UPDATE window_forms SET seen_at = ? WHERE seen_at > ?', iso(0), iso(-0.02)), 5000);
+calls.unref();
 const browser = await openBrowser('the ApplyJet app', { worker, env: site.env, people: { owner: as('owner'), admin: as('admin') } });
 if (!browser) { console.log('Skipped the ApplyJet app in a browser: no Chrome on this computer.'); process.exit(0); }
 const seen = [];

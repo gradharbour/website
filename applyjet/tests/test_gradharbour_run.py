@@ -981,6 +981,7 @@ class Hour(Agent):
     def test_title_words(self):
         """the words of a title that the team wants or never wants: whole words, also with an s, whatever signs stand between them"""
         cid, = self.customers("p-nora", settings={"gh.title_never": "Senior, Part time, intern"})
+        self.tool("pull", cid)
         out = lambda *titles: [gh.title_out(cid)(t) for t in titles]
         self.assertEqual(out("Senior Analyst", "Analyst (Part-Time)", "Interns, Data", "Internal Auditor", "International Sales", ""), [True, True, True, False, False, False])
         job = lambda title: {"url": f"https://example.com/{len(title)}", "company": "Initech", "title": title, "text": "", "posted": TODAY, "location": "Dublin"}

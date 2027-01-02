@@ -278,3 +278,4 @@ What each file in `drizzle/` added, in the order in which they run. The numbers 
 | `0081_missed_answers` | `missed` on `form_questions`: what was typed into the list of an employer’s page and is not in it. An older version of the site asks the same again without saying why |
 | `0082_cv_facts` | `facts_wrong` on `application_cv_versions`: what a CV says about a job that the confirmed facts do not say. An older version of the site does not look at it, and such a CV could be approved there |
 | `0083_queue_order` | `own_order` on `applydesk_queue` and `job_fits`: the place that the team gave to a role by hand in the Rooms. An older version of the site does not look at it: there the best goes first, as before |
+| `0084_orders_by_role` | An index, for the job filter of the ApplyJet app: `engine_orders_role`. An older version of the site needs nothing of it |
