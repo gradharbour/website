@@ -347,8 +347,8 @@ async function windowSend(env, agent, matchId) {
   await applydeskRequireEligible(db, user, row.candidate_id);
   await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireScore(db, matchId);
-  // A CV without this score waits for a person, as at the door of the rooms.
-  if (!(await stmt(db, `SELECT ${ROOM_GOOD} AS good FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN ${ROOM_CV} WHERE q.match_id = ?`, matchId).first())?.good) fail(409, 'Its CV has no score of ' + AGENT_ATS_FLOOR + ' or more on ATS Hound, so a person presses Submit.');
+  // A CV without this score waits for a person, as at the door of the rooms. So does one under 85 of a customer with a lower lowest score: nobody decided that such a CV goes unread.
+  if (!(await stmt(db, `SELECT ${ROOM_GOOD} AND v.ats_score >= ${AGENT_ATS_FLOOR} AS good FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN ${ROOM_CV} WHERE q.match_id = ?`, matchId).first())?.good) fail(409, 'Its CV has no score of ' + AGENT_ATS_FLOOR + ' or more on ATS Hound, so a person presses Submit.');
   const at = now();
   const [pressed] = await batch(db, [
     stmt(db, `UPDATE window_forms SET pressed_at = ?3 WHERE agent = ?1 AND form = ?2 AND practice = 0 AND NOT EXISTS (SELECT 1 FROM window_forms o WHERE o.match_id = ?2 AND o.pressed_at IS NOT NULL)

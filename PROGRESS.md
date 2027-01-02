@@ -331,4 +331,4 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - An owner may now give one customer a lowest ATS score of 75 or 80 on the page of that customer. Not for everybody, not for many, not by copying settings. An admin gets a refusal, and may take it away. [docs/APPLYJET-APP.md](docs/APPLYJET-APP.md#the-lowest-score)
 - It counts at every door: upload, Approve, "goes to the form", the form, and the record of the application. The program on the computer goes by the score that the website names.
 - A new check, `server/check-low-score.mjs`, and a new test in `applyjet/tests/test_gradharbour_run.py`. No migration.
-- Real submissions are as they were: Submit is a person's press, and `GRADHARBOUR_SUBMISSIONS_ENABLED` stays false.
+- Submit by itself (#227, a switch per customer that only an owner turns on) keeps 85 for everybody: a CV of 75 to 84 waits for a person to press Submit. `GRADHARBOUR_SUBMISSIONS_ENABLED` stays false.

@@ -109,6 +109,14 @@ const [lena77, lena76, lena74, otto90, otto77] = [role('lena', 77), role('lena',
   const work = await agent('/api/agent/window'), begins = (customer) => (work.people.find((one) => one.id === customer)?.roles || []).filter((one) => one.go).map(({ id }) => id).sort();
   assert.deepEqual([begins('lena'), begins('otto')], [[lena77.id, lena76.id].sort(), [otto90.id]], 'their forms begin by themselves');
   assert.equal((await agent('/api/agent/window/roles/' + lena76.id + '/open', { method: 'POST', data: {} })).whose.role, lena76.id);
+  // ApplyJet presses Submit by itself from 85 on, for everybody: with a lower score a person looks at the form first.
+  const sends = (customer, on) => call('/api/staff/applydesk/send', { method: 'PUT', data: { customer, on } }), press = (id, status) => agent(`/api/agent/window/roles/${id}/send`, { method: 'POST', data: {} }, status);
+  await sends('lena', true); await sends('otto', true);
+  assert.match((await press(lena76.id, 409)).error, /no score of 85 or more on ATS Hound, so a person presses Submit/);
+  assert.equal(rows('SELECT pressed_at AS at FROM window_forms WHERE match_id = ?', lena76.id).some(({ at }) => at), false, 'and nothing says that it was pressed');
+  await agent('/api/agent/window/roles/' + otto90.id + '/open', { method: 'POST', data: {} });
+  assert.deepEqual(await press(otto90.id, 200), { press: true });
+  await sends('lena', false); await sends('otto', false);
   // Approved long ago, or by another way: with 77 no form of Otto opens.
   put("UPDATE matches SET decision = 'approved', decided_at = ? WHERE id = ?", iso(0), otto77.id); put("UPDATE applydesk_queue SET state = 'ready-to-apply' WHERE match_id = ?", otto77.id);
   assert.match((await agent('/api/agent/window/roles/' + otto77.id + '/open', { method: 'POST', data: {} }, 409)).error, /under 85/);

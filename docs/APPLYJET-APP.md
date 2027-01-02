@@ -74,6 +74,7 @@ Nothing under 85 on ATS Hound goes to an employer. That is a founder's rule, and
 
 - Only an **owner** may give **one customer** a lower one: 75 or 80. It stands in that customer's settings in Operations, "Lowest ATS score". An admin may take it away, and nobody can set it for everybody or for many at once. Copying the settings of a customer leaves it behind.
 - It then counts everywhere for this customer: a CV that is uploaded, Approve, the door to the form, the form itself and the record of the application. The card, the switch ("75+ goes to the form") and "Goals and rules" say that number.
+- Where an owner lets ApplyJet press Submit by itself, 85 stays for everybody: a CV of 75 to 84 is filled in and waits for a person, who reads the form and presses Submit.
 - It changes no word of a CV. What the confirmed facts do not prove stays out, and a lower score only means that more of the advert is missing in the CV.
 - In the code: `ENGINE_ATS_OWN` (`server/engine-settings.mjs`), `atsFloor`, `atsEnough` and `atsFloorOf` (`server/agents.mjs`). `server/check-low-score.mjs` proves it.
 
