@@ -41,6 +41,16 @@ console.log('Skip on the server: who may, a role with and without a CV, an appro
   await save({ customers: ['conor'], goal: 20, pass: 'auto' }); assert.deepEqual([stands(best).state, stands(second).state], ['ready-to-decide', 'ready-to-apply'], 'the door lets the fresh one through, and not the old one');
   ago(best, 11, 0.1); await save({ customers: ['conor'], pass: 'person' }); assert.deepEqual(await list(), [best], 'a person asked for a new CV: it is back'); ago(best, 11);
   put("INSERT INTO engine_orders (id, candidate_id, kind, match_id, state, asked_by, asked_at, expires_at) VALUES (9001, 'conor', 'cv', ?, 'waiting', 'owner@example.com', ?, ?)", best, iso(0), iso(1)); assert.deepEqual(await list(), [best], 'its new CV is ordered'); put('DELETE FROM engine_orders WHERE id = 9001');
+  // An approved job with a good CV goes on, however old it is. One that is stuck, because its CV is too low, leaves, and so does one whose page no program can read. More days bring both back.
+  {
+    const everywhere = async () => Object.values((await view('conor')).rooms).flatMap((room) => room.cards.map((card) => card.id)), was = stands(second).state, score = (n) => put('UPDATE application_cv_versions SET ats_score = ? WHERE match_id = ?', n, second);
+    assert.equal(was, 'ready-to-apply'); ago(second, 11); assert.ok((await everywhere()).includes(second), 'approved and good: it goes on');
+    score(66); assert.ok(!(await everywhere()).includes(second), 'approved, but its CV is too low to go out'); ago(second, 3); assert.ok((await everywhere()).includes(second), 'a fresh one stays and waits for a better CV'); ago(second, 11);
+    await save({ customers: ['conor'], days: 14 }); assert.ok((await everywhere()).includes(second)); await save({ customers: ['conor'], days: 7 }); score(91); ago(second, 1);
+    put("UPDATE applydesk_queue SET reason = 'unreadable' WHERE match_id = ?", best); put('UPDATE matches SET review_cv_id = NULL WHERE id = ?', best); const cv = rows('SELECT id FROM application_cv_versions WHERE match_id = ?', best).at(-1).id;
+    assert.ok(!(await everywhere()).includes(best), 'an old one that no program can read'); ago(best, 2); assert.ok((await everywhere()).includes(best)); ago(best, 11);
+    put('UPDATE applydesk_queue SET reason = NULL WHERE match_id = ?', best); put('UPDATE matches SET review_cv_id = ? WHERE id = ?', cv, best);
+  }
   await save({ customers: ['conor'], days: 14 }); assert.deepEqual(await list(), [best]); await save({ customers: ['conor'], days: 7 }); assert.deepEqual(await list(), []);
 
   // What is no answer is said, and the words are kept clean.
