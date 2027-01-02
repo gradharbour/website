@@ -68,9 +68,11 @@ const template = (name, values, customer = null) => call('/api/staff/cv-template
 // ---------- The choice ----------
 {
   const role = waiting('c1'), first = await call(FORMATS('c1'));
-  assert.deepEqual([first.on, first.places, first.customer, first.cv.id, first.looks.map((look) => look.id)], [false, ['gradharbour'], { id: 'c1', name: NAMES[0] }, role.cv, Object.keys(LOOKS)]);
+  assert.deepEqual([first.on, first.places, first.customer, first.cv.id, first.looks.map((look) => look.id)], [false, ['recruiter'], { id: 'c1', name: NAMES[0] }, role.cv, Object.keys(LOOKS)]);
   assert(first.page.source.includes('Mark-of-c1') && first.page.contact.includes('nora@example.com'), 'the pictures show the words of this customer');
   assert(count.calls <= 6, 'a few reads: ' + count.calls);
+  // The rest of this check is about customers whose team has another look as its standard.
+  await call('/api/staff/engine/defaults', { method: 'PUT', data: { version: (await call('/api/staff/engine/defaults')).version, change: { customer: { 'resume.template': 'gradharbour' } } } });
   const before = settingsOf('c1'), chosen = await choose('c1', { on: true, places: ['gradharbour', 'modern', 'recruiter'] }, 200, 'admin');
   assert.deepEqual([chosen.on, chosen.places], [true, ['gradharbour', 'modern', 'recruiter']]);
   assert.deepEqual(settingsOf('c1'), { ...before, 'gh.formats': true, 'gh.format_2': 'modern', 'gh.format_3': 'recruiter' }, 'number 1 stays what it was: the template for everybody');

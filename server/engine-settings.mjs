@@ -37,7 +37,7 @@ const ENGINE_COLOURS = [['000000', 'Black'], ['404040', 'Dark grey'], ['1F3864',
 const engineSection = (id, label, names, optional = true) => [...(optional ? [engineOwn('sections', 'resume.sections.' + id + '.on', label, 'switch', true, { part: 'Sections' })] : []),
   engineOwn('sections', 'resume.sections.' + id + '.l', 'Name of "' + label + '"', 'choice', names[0], { choices: engineChoices(names) })];
 const ENGINE_SECTIONS = [engineSection('summary', 'Summary', ['Professional Summary', 'Summary', 'Profile', 'Professional Profile']), engineSection('skills', 'Skills', ['Key Skills', 'Skills', 'Core Skills', 'Skills and Tools']),
-  engineSection('experience', 'Experience', ['Professional Experience', 'Work Experience', 'Experience', 'Employment History'], false), engineSection('projects', 'Projects', ['Selected Projects', 'Projects', 'Key Projects']),
+  engineSection('experience', 'Experience', ['Professional Experience', 'Work Experience', 'Experience', 'Employment History'], false), engineSection('projects', 'Projects', ['Projects', 'Selected Projects', 'Key Projects']),
   engineSection('education', 'Education', ['Education', 'Academic Background', 'Qualifications']), engineSection('certifications', 'Certifications', ['Certifications', 'Certificates', 'Licences and Certificates'])].flat();
 const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + word + '-{company}-{role}', 'Company-Role'], ['-' + word + '-{company}-{date}', 'Company-Date'], ['-' + word + '-{company}-{role}-{date}', 'Company-Role-Date']]
   .map(([pattern, words]) => ({ value: '{name}' + pattern, label: 'Name-' + word + '-' + words }));
@@ -76,7 +76,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),
   engineOwn('rhythm', 'schedule.max_per_run', 'CVs in one run', 'choice', 3, { choices: engineChoices([1, 2, 3, 5, 8, 10]) }),
   engineOwn('cv', 'gh.titles', 'Job titles', 'choice', 'official', { choices: [{ value: 'official', label: 'The real title' }, { value: 'official-fit', label: 'The real title and one true bracket' }] }),
-  engineOwn('cv', 'gh.headline', 'Headline', 'choice', 'role', { choices: [{ value: 'role', label: 'The job they apply for' }, { value: 'official', label: 'The real present title' },
+  engineOwn('cv', 'gh.headline', 'Headline', 'choice', 'kind', { choices: [{ value: 'kind', label: 'The kind of work' }, { value: 'role', label: 'The job they apply for' }, { value: 'official', label: 'The real present title' },
     { value: 'official-fit', label: 'The real title and one true bracket' }, { value: 'none', label: 'None' }] }),
   engineOwn('cv', 'gh.length', 'Length', 'choice', 'by-experience', { choices: [{ value: 'by-experience', label: 'By experience' }, { value: '1', label: 'One page' }, { value: '2', label: 'Two pages' }],
     hint: 'By experience: one page up to about 5 years, then two' }),
@@ -90,7 +90,8 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 90, { choices: engineSteps(ENGINE_ATS_LOWEST, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
-  engineOwn('cv', 'resume.template', 'Template', 'choice', 'gradharbour', { choices: CV_LOOK_CHOICES, by: 'both' }),
+  // "i beleive applyjets new cv format was this right?" (Deepak, 2 January 2027): the company first, as their own ApplyJet prints it.
+  engineOwn('cv', 'resume.template', 'Template', 'choice', 'recruiter', { choices: CV_LOOK_CHOICES, by: 'both' }),
   // "for a single customer i can have multiple resume format and this option can turned off and on" (Deepak, 31 December 2026): cv-formats.mjs.
   engineOwn('cv', 'gh.formats', 'More than one CV format', 'switch', false, { by: 'server', hint: 'On: a CV that waits can be read in up to three formats, and Approve takes the one that is shown. The template is number 1, and only that one goes by itself.' }),
   engineOwn('cv', 'gh.format_2', 'CV format 2', 'choice', 'none', { choices: [{ value: 'none', label: 'None' }, ...CV_LOOK_CHOICES], by: 'server' }),

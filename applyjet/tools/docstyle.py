@@ -65,6 +65,8 @@ WORDS = {"summary": r"summary|profile|objective|about me", "skills": r"skill|com
          "experience": r"experience|employment|(?:work|career) history", "projects": r"project",
          "education": r"educat|qualification|academic", "certifications": r"certif|licen[cs]e|training|course"}
 STOP = re.compile(r"key optimi[sz]ations?\b", re.I)  # this heading and all after it stay in the .md
+# "Acme (via Payroll Ltd)": who pays the wage. In the layouts with short rows it stands small and grey beside the company, never highlighted
+VIA = re.compile(r"(.+?)( \(via (?:[^()]|\([^()]*\))+\))", re.I)
 
 
 def template(name):

@@ -52,7 +52,7 @@ import world  # noqa: E402
 import ws  # noqa: E402
 
 # What the team sends when it set nothing (server/engine-settings.mjs of the website). GradHarbour's list is always complete.
-STANDARD = {"gh.titles": "official", "gh.headline": "role", "gh.length": "by-experience", "gh.order": "by-field", "gh.summary": 40,
+STANDARD = {"gh.titles": "official", "gh.headline": "kind", "gh.length": "by-experience", "gh.order": "by-field", "gh.summary": 40,
             "gh.skills": 3, "gh.bullets": "full", "gh.letter": "always", "gh.audit": 80, "gh.style": ""}
 LETTER = (220, 300)            # words of a cover letter
 TRIES = 5                      # so many versions of one CV may fail, then a person takes it
@@ -399,7 +399,7 @@ def unsupported(md, rec, role="", company="", letter=False):
                     claim(company)
                 for target in sorted(filter(None, (role, company)), key=len, reverse=True):
                     text = re.sub(r"(?<!\w)" + re.escape(target) + r"(?!\w)", "", text, flags=re.I)
-            if "|" in text:
+            if "|" in text and "skills" not in keys:             # the strongest skills in one line (competencies) are skills, each for itself
                 claim(*[x for x in text.split("|")[:2] if not in_one_line(x, rec)])
             elif "certifications" in keys and len(knows(words_in(text, 3), rec.raw)) < len(words_in(text, 3)):
                 claim(text)
@@ -714,6 +714,11 @@ def bullets_allowed(sections, rec, kind="full", today=None):
     return out
 
 
+def competencies(text):
+    """Whether this line is the one of the strongest skills: "Phone Sales | Outbound Calls | Negotiation"."""
+    return ":" not in text and text.count("|") >= 2
+
+
 def form(sections, rec, words=40, groups=3, bullets="full"):
     """Summary, skills and bullets against the settings of the team."""
     out = []
@@ -723,6 +728,11 @@ def form(sections, rec, words=40, groups=3, bullets="full"):
         if "summary" in keys and n > words:
             out.append(f"the summary has {n} words: cut {n - words + 5} of them or more, at most {words} are set")       # 5 more than needed: a writer does not count to the word
         if "skills" in keys:
+            short = [t for t in texts if competencies(t)]
+            out += [f"{n} core competencies, and 6 to 8 stand in that line: the ones that this advert asks for first" for n in (len(t.split("|")) for t in short) if not 6 <= n <= 8]
+            texts = [t for t in texts if t not in short]
+            if short and not texts:
+                continue
             if len(texts) != groups:
                 more = " and ".join(f"\"{t.split(':')[0][:40]}\"" for t in texts[groups:])
                 out.append(f"{len(texts)} skill groups, and {groups} are set" + (f": take out the whole line {more} (a skill of it that this advert asks for may go into another line, at most {MOST_IN_GROUP} in each)" if more else ""))
@@ -750,6 +760,7 @@ def page_problems(pages, sections, rec, length="by-experience"):
 
 
 # ------------------------------------------------------------------ order and headline -------
+COMPETENCIES = "Core Competencies"
 ORDER = {"standard": "summary skills experience projects education certifications", "graduate": "summary skills education certifications projects experience",
          "experienced": "summary experience projects skills education certifications", "regulated": "summary certifications skills experience projects education"}
 
@@ -768,9 +779,17 @@ def order_for(role, rec, choice="by-field"):
 
 
 def layout(sections, role="", rec=None):
-    """The sections of a CV in the order that the team set: their own (gh.sections), else one of ours. A section of another name stays behind the ones we know."""
+    """The sections of a CV in the order that the team set: their own (gh.sections), else one of ours. A section of another name stays behind the ones we know.
+    Where the strongest skills have a line of their own, that one stands at the place of the skills, and their groups stand behind everything but the small facts."""
     place = {k: n for n, k in enumerate(setting("gh.sections") or ORDER[order_for(role, rec or record(), setting("gh.order"))].split())}
-    return sorted(sections, key=lambda s: min([place[k] for k in docstyle.keys_of(s[0]) if k in place] or [99]))
+    skills = ["skills" in docstyle.keys_of(title) for title, _ in sections]
+    short = [known and bool(lines) and all(competencies(t) for _, t in lines) for known, (_, lines) in zip(skills, sections)]
+    if any(short) and sum(skills) > 1:                               # both are skills for docstyle.arrange, which may give both the same name
+        sections = [(COMPETENCIES if one else title, lines) for one, (title, lines) in zip(short, sections)]
+        groups = {id(s[1]) for known, one, s in zip(skills, short, sections) if known and not one}
+    else:
+        groups = set()
+    return sorted(sections, key=lambda s: 98 if id(s[1]) in groups else min([place[k] for k in docstyle.keys_of(s[0]) if k in place] or [99]))
 
 
 def role_name(role):
@@ -781,10 +800,12 @@ def role_name(role):
     return re.sub(r"\bRep\b\.?", "Representative", text)[:60].strip(" -,/|")
 
 
-def headline(sections, rec=None, role=""):
-    """The line under the name: the job they apply for, said as that, or the real title of the job now (or the last one), with the bracket of its heading when the
-    team allows one."""
+def headline(sections, rec=None, role="", said=""):
+    """The line under the name: the kind of work in 2 to 4 words, which the writer says (said, the line "Headline: ..." above the first section), the job they apply
+    for, said as that, or the real title of the job now (or the last one), with the bracket of its heading when the team allows one."""
     mode, jobs = setting("gh.headline"), (rec or record()).jobs
+    if mode == "kind" and said.strip():
+        return " ".join(said.split())
     if mode == "role" and role_name(role):
         return f"Applying for: {role_name(role)}"
     if mode == "none" or not jobs:
@@ -793,6 +814,23 @@ def headline(sections, rec=None, role=""):
     first = next((h for h, company, _, _ in job_blocks(sections) if guard._names(company) & guard._names(now["company"])), "")
     same = normal(first) == normal(now["title"])                    # as the CV writes it: "Sales Assistant" for "sales assistant" in the facts
     return first if same or mode == "official-fit" and normal(first).startswith(normal(now["title"]) + " (") else now["title"]
+
+
+NO_KIND = re.compile(r"\b(?:senior|sr|junior|lead|head|chief|principal|director|manager|vp|expert|specialist|professional|experienced|years?|applying|seeking|looking)\b|\d", re.I)
+
+
+def kind_of_work(said, rec):
+    """What is wrong with the line under the name that the writer said: it names the kind of work in 2 to 4 words, as the jobs prove it."""
+    words = re.findall(r"[^\W\d_][\w&'\u2019+-]*", said)
+    if setting("gh.headline") != "kind":
+        return []
+    if not said.strip():
+        return ["the line \"Headline: ...\" above the first section is missing: the kind of work in 2 to 4 words, such as \"Sales and Customer Service\""]
+    out = [f"the headline has {len(words)} words: 2 to 4 that name the kind of work, not how it is done"] if not 2 <= len(words) <= 4 else []
+    if NO_KIND.search(said):
+        out.append(f"the headline says \"{NO_KIND.search(said).group()}\": only the kind of work, no rank, no number and no wish")
+    strange = [w for w in words if len(w) > 3 and not in_facts(w, rec) and w.lower()[:5] not in rec.raw.lower()]
+    return out + ([f"the headline says what no fact says: {', '.join(strange)}"] if strange else [])
 
 
 # ------------------------------------------------------- what stays out of a CV -------
@@ -902,7 +940,7 @@ def on_paper(sections):
             for title, lines in docstyle.dress(sections, "company" if s.company else "title")]
 
 
-def read_back(docx, sections, role=""):
+def read_back(docx, sections, role="", said=""):
     """Read the Word file as an employer's system does. Everything that the .md has must be there, and nothing of our own notes."""
     text = ats_hound.read(docx)
     flat, out = squash(re.sub(r"^- ", "", text, flags=re.M)), []
@@ -918,7 +956,7 @@ def read_back(docx, sections, role=""):
     if NOTES.search(text):
         out.append(f"a note of ours is in the file: {NOTES.search(text).group()[:40]}")
     # the other way round: a Word file that was not built again still says what was taken out of the text
-    known = squash(" ".join([config.author(), config.display_name(), headline(sections, role=role), docstyle.contact_line(True), *(t.replace("**", "") for title, lines in printed for t in (title, *lines))]))
+    known = squash(" ".join([config.author(), config.display_name(), headline(sections, role=role, said=said), docstyle.contact_line(True), *(t.replace("**", "") for title, lines in printed for t in (title, *lines))]))
     out += [f"in the Word file and not in the text, build it again: {x.strip()[:60]}" for x in re.sub(r"^- ", "", text, flags=re.M).splitlines() if squash(x) and squash(x) not in known and not NOTES.search(x)]
     with zipfile.ZipFile(docx) as z:
         parts = {n: z.read(n) for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)}
@@ -1123,10 +1161,11 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
         if r["gate"] == "ats_hound" and r["status"] == "FAIL":
             more = ats_room(text, jd, rec)[1]
             r["detail"] += ". " + to_lift(more)
-    bad["read_back"] = read_back(docx, printed, role)
+    said = docstyle.headline(md.splitlines())
+    bad["read_back"] = read_back(docx, printed, role, said)
     same = twins(sections)
     bad["wording"] = wording(prose(sections), allowed, [bullets for *_, bullets in job_blocks(sections)]) + ([f"{same} lines stand in the CV of another customer too: write them anew"] if same else [])
-    bad["format"] = form(printed, rec, setting("gh.summary"), setting("gh.skills"), setting("gh.bullets")) + outside(printed)
+    bad["format"] = form(printed, rec, setting("gh.summary"), setting("gh.skills"), setting("gh.bullets")) + outside(printed) + kind_of_work(said, rec)
     bad["details"], bad["length"] = details(docx), ["LibreOffice made no PDF, so the pages can't be read"]
     with contextlib.suppress(Exception, SystemExit):
         pdf, pages = make_pdf(docx)
@@ -1283,6 +1322,8 @@ def how(kind):
                       if s("gh.titles") == "official-fit" else "Nothing is added to it.",
                       length="one full page" if pages_allowed(rec, s("gh.length")) == 1 else "at most two full pages",
                       summary_words=s("gh.summary"), skill_groups=s("gh.skills"), skills_in_group=MOST_IN_GROUP, bullets_now=f"{now - 2} to {now}",
+                      headline_rule="Above the first section stands one line \"Headline: ...\", printed under the name: the kind of work in 2 to 4 plain words, in the words of the advert as far as the jobs prove it, such as \"Sales and Customer Service\" or \"Account Management\". It names the work and never says how it is done. No rank, no number, no \"Applying for\"."
+                      if s("gh.headline") == "kind" else "The builder writes the line under the name: do not write a headline.",
                       bullets_before=f"earlier ones 3 to {recent}, a job that ended more than {OLD} years ago one line or none" if full else f"the job before it the same, older ones 1 or {old}",
                       keyword_share=f"{config.limits()['keywords']:g}", tries=TRIES), *words, *like, *note, *locked()]
 

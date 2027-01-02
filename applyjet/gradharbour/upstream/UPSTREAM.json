@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "e008b3aa997115b4de2dc726a574d7be4cb78a7bffd0a1978cc716ac2ac5379b",
-  "changes.txt": "743717f592aae3760989ee5952033f3370b15ebabc8621115d2df66a4e5dc17a"
+  "changes.txt": "fd9f09d124f37a881e89d756b19171e89e1e9fbb1b31015f2e9d62b34f7526a6"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "c8f5200ca888fdba5297dcdc0d0e6a69b21974ccdafe95b41d17541f47f42bc7",
@@ -137,7 +137,7 @@
   "tools/db.py": "9c6abe45e0b5962e1bcf7f875b2e2fb258ea22d2fd6efd770a15b09cd6f7d2aa",
   "tools/db_sync.py": "d346778c17689ce50fc80a9322d88867242c46154140d088047dd2de3bd09cec",
   "tools/docmeta.py": "8776ce4c12555d5f881bdf205b508008379d921988636d2402d2921507ad9a4f",
-  "tools/docstyle.py": "5d0d2b27ef4fcec76cd255cac332d51192109065a864cbe216ae6d3aff2d8b0a",
+  "tools/docstyle.py": "0cd1837f1d173cda60c59729629c43f597bd5d92c6daf5dec00198b1910026a7",
   "tools/export_crm.py": "a7c13f9c309e648bdbf653aba1fdd83cf9430799a1d301281cc61f92d804107e",
   "tools/find_board.py": "f03b0cef3f8fc5e0d083e8b8facbc8ac59ebf45bd455f82f0791f2b890631884",
   "tools/find_jobs.py": "a597b3324e986d7a3b9cdd93cc45a1f63b3977bbf904c83041773145ae0d9e50",
@@ -149,7 +149,7 @@
   "tools/keyword_score.py": "5c211f9b898855f61ea6dc2a493e6afef88e37079964c9c0d6d4c62a87f0fe7c",
   "tools/letter2docx.py": "9394ddea36fed9bc85871437f6bd42135909b19408228441b7f845455602050c",
   "tools/linkedin_scan.py": "655f197a41800b243b421bfb2be7c9b1120ce5a0df766c84a900ce736d262bdd",
-  "tools/md2docx_v7.py": "a1ba06bdc57cea02d1f6ab4a8f2e219272eadb8818a0e4526fe429bf2fd35f3c",
+  "tools/md2docx_v7.py": "112e01cda894ebedd6bf566ad3111c9a7a3ba50cd8f3d1b4b3dffc81ef486c51",
   "tools/netcall.py": "45e8e1cbd6d864087cdf81d82f249dddf7b25b478acac01569efb9d8e33e12ae",
   "tools/open_check.py": "d01e33a8e9b8511880e6efed954ddad626c59566bbc30f1dd8a12911577e7155",
   "tools/page_fill.py": "65466aa17de3ac075b04049ad31ca20f73ca1420161c641913030aad64883a07",

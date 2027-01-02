@@ -589,11 +589,11 @@ why: for a customer of GradHarbour the team sets the order of the sections and t
     else:
         add('name', C.display_name(), bold=True)
 ====
-        _company(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _company(add, S, sections, ours.headline(sections, role=role, said=docstyle.headline(text)) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
     else:
         add('name', C.display_name(), bold=True)
-        if ours and ours.headline(sections, role=role):
-            add('contact', ours.headline(sections, role=role), bold=True)
+        if ours and ours.headline(sections, role=role, said=docstyle.headline(text)):
+            add('contact', ours.headline(sections, role=role, said=docstyle.headline(text)), bold=True)
 >>>>
 
 === tools/md2docx_v7.py
@@ -2621,10 +2621,10 @@ why: the look GradHarbour, our standard, and its layout: the job title first wit
 why: the look GradHarbour, our standard, and its layout: the job title first with the dates
 <<<<
     if S.company:
-        _company(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _company(add, S, sections, ours.headline(sections, role=role, said=docstyle.headline(text)) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
 ====
     if S.rows:
-        _rows(add, S, sections, ours.headline(sections, role=role) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+        _rows(add, S, sections, ours.headline(sections, role=role, said=docstyle.headline(text)) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
 >>>>
 
 === docs/resume_rules.md
@@ -2792,4 +2792,29 @@ why: a settings folder that an interrupted run left behind stops LibreOffice eve
                 raise
         shutil.rmtree(office_home(ws.client()), ignore_errors=True)
     return out
+>>>>
+
+# --- the look with the company first, as the owner's own ApplyJet prints it since 30 December 2026 (2 January 2027)
+
+=== tools/docstyle.py
+why: "Acme (via Payroll Ltd)": who pays the wage stands small and grey beside the company
+<<<<
+STOP = re.compile(r"key optimi[sz]ations?\b", re.I)  # this heading and all after it stay in the .md
+====
+STOP = re.compile(r"key optimi[sz]ations?\b", re.I)  # this heading and all after it stay in the .md
+# "Acme (via Payroll Ltd)": who pays the wage. In the layouts with short rows it stands small and grey beside the company, never highlighted
+VIA = re.compile(r"(.+?)( \(via (?:[^()]|\([^()]*\))+\))", re.I)
+>>>>
+
+=== tools/md2docx_v7.py
+why: "Acme (via Payroll Ltd)": who pays the wage stands small and grey beside the company
+<<<<
+            p = add('p' if kind == 'comp' else kind, left, color, bold=bold)
+            if middle:
+====
+            via = docstyle.VIA.fullmatch(left) if kind == 'co' else None
+            p = add('p' if kind == 'comp' else kind, via[1] if via else left, color, bold=bold)
+            if via:
+                runs(p, via[2], body, grey)
+            if middle:
 >>>>

@@ -11,7 +11,7 @@
 // checks of a CV and the lowest score stand in the tool's code, so no text goes round them (gradharbour/truth.py, test_no_way_round).
 const WRITER_KINDS = {
   advert: { label: 'Reading an advert', words: { lowest_score: 'Lowest fit', letter_rule: 'Cover letters' } },
-  cv: { label: 'CV', words: { title_rule: 'Job titles', length: 'Length', summary_words: 'Summary', skill_groups: 'Skill groups', skills_in_group: 'the most skills in a group', bullets_now: 'Bullets, the job now',
+  cv: { label: 'CV', words: { title_rule: 'Job titles', length: 'Length', summary_words: 'Summary', headline_rule: 'Headline', skill_groups: 'Skill groups', skills_in_group: 'the most skills in a group', bullets_now: 'Bullets, the job now',
     bullets_before: 'Bullets, earlier jobs', keyword_share: 'the share of the advert\'s words', tries: 'how often a CV is tried' } },
   letter: { label: 'Letter', words: { letter_mode: 'Cover letters', letter_words: 'how many words a letter has' } },
   words: { label: 'Human wording', words: { never_words: 'the words that sound like a machine' } },
