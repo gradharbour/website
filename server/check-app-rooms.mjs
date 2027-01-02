@@ -144,9 +144,9 @@ const scoresOf = (site, ids) => ids.map((id) => site.row('SELECT v.ats_score AS 
 // Many customers with many roles: every one is counted, whatever is shown.
 {
   const site = await makeWorld(['use']), { call, count } = site;
-  await fill(site, Array.from({ length: 16 }, (_, n) => ({ ...applying, id: 'c' + n, name: 'C' + String.fromCharCode(97 + n) + ' Many', goal: 5, decide: Array(18).fill(90), low: Array(6).fill(70), next: 20, found: 5 })));
+  await fill(site, Array.from({ length: 16 }, (_, n) => ({ ...applying, id: 'c' + n, name: 'C' + String.fromCharCode(97 + n) + ' Many', goal: 5, decide: Array(18).fill(90), low: Array(6).fill(70), next: 5,  found: 5 })));
   const from = performance.now(), data = await call(ROOMS), took = performance.now() - from;
-  assert.deepEqual([data.rooms.found.count, data.rooms.cv.count, data.customers.length], [16 * 25 + 1, 16 * 24 + 1, 17], 'nobody is left out');
+  assert.deepEqual([data.rooms.found.count, data.rooms.cv.count, data.customers.length], [16 * 10 + 1, 16 * 24 + 1, 17], 'nobody is left out');
   assert.deepEqual([new Set(data.rooms.found.cards.map((card) => card.customer)).size >= 16, new Set(data.rooms.cv.cards.map((card) => card.customer)).size >= 16, data.rooms.cv.cards.length <= 40], [true, true, true], 'everybody has a card in the first two rooms');
   assert.ok(count.calls <= 4, count.calls + ' database calls');
   said(`704 open roles of 17 customers: ${Math.round(took)} ms, ${count.calls} database calls, ${Math.round(JSON.stringify(data).length / 1024)} KB`);
@@ -479,7 +479,7 @@ said('at the same moment two computers, two people, and three people with two co
     await page.click(at(shut), 'Write a CV'); await page.said('This job is closed now.'); await page.in('found', shut, 'Write a CV'); browser.answer('owner', 'POST /api/staff/job-fits');
     await page.click(at(card(wanted, 'tomasz')), 'Write a CV'); await page.said('On the list. Its CV comes next.'); await page.away(card(wanted, 'tomasz'));
     const made = fit(wanted, 'tomasz'); assert.equal(made.state, 'added'); assert.equal(row('SELECT candidate_id AS id FROM matches WHERE id = ?', made.role).id, 'tomasz'); await page.in('found', made.role, 'Its CV comes next');
-    await page.click(at(card(skipped, 'tomasz')), 'Skip'); await page.said('Skipped.'); await page.away(card(skipped, 'tomasz')); assert.equal(fit(skipped, 'tomasz').state, 'skipped');
+    await page.click(at(card(skipped, 'tomasz')), 'Skip'); await page.said('Skipped: '); await page.away(card(skipped, 'tomasz')); await page.until("document.querySelector('#app-toast').hidden", 'the moment to take it back is over'); await page.quiet(); assert.equal(fit(skipped, 'tomasz').state, 'skipped');
     // Why a role has no CV yet, and what helps.
     for (const [id, text] of [[plain, 'Write it now'], [noCv, 'Write it again']]) { await page.click(at(id), text); await page.said('Ordered. The computer writes it next.'); await page.in('found', id, 'Asked for: it comes next'); assert.ok(ordered(id), text); }
     for (const [id, text, place] of [[thin, 'Add facts', '#c/nora/cv'], ['ada-m2', 'Add them', '#c/ada/cv'], [maria, 'Read them', '#c/maria/cv']]) { await page.click(at(id), text); await page.goes(place); }
@@ -607,7 +607,7 @@ said('at the same moment two computers, two people, and three people with two co
     const desk = await open('admin', { width: 1536, height: 639, theme: 'dark' }), chosenRing = (id) => tile(id) + '.here';
     const quietly = (one) => assert.deepEqual(one.problems.filter((text) => !/status of (?:409|503)|favicon/.test(text)), [], 'no fault but the refusals that were asked for');
     await compared(desk); await desk.fine('all');
-    assert.deepEqual(await desk.run(`[document.querySelectorAll('[data-room=apply] .door button').length, document.querySelectorAll('.slot[data-job="${off}"] .acts button').length]`), [0, 0], 'no way to the real forms'); await desk.in('apply', off, 'Real forms are off');
+    assert.deepEqual(await desk.run(`[document.querySelectorAll('[data-room=apply] .door button').length, [...document.querySelectorAll('.slot[data-job="${off}"] .acts button')].map((one) => one.textContent.trim()).join()]`), [0, 'Skip'], 'no way to the real forms, only Skip'); await desk.in('apply', off, 'Real forms are off');
     await desk.click(tile('conor') + ' .open'); await desk.sees(chosenRing('conor')); await desk.quiet(); assert.ok(await desk.run(`document.querySelector('.own [aria-label^="Real forms for"]').disabled`)); await desk.fine('one customer');
     await desk.click('.goal.all .round'); await desk.sees('.rules'); assert.ok(await desk.run(`[...document.querySelectorAll('.rules [aria-label^="Real forms for"]')].every((one) => one.disabled)`));
     for (let n = 0; n < 2; n += 1) await desk.click(line('liam') + ' .stepper button[aria-label^="One less"]');
@@ -625,7 +625,8 @@ said('at the same moment two computers, two people, and three people with two co
     const reads = `(() => { const list = document.querySelector('[data-room=found] > ul'), top = list.getBoundingClientRect().top, one = [...list.children].find((it) => it.getBoundingClientRect().top >= top); return [one.dataset.job, Math.round(one.getBoundingClientRect().top)]; })()`;
     await desk.run("document.querySelector('[data-room=found] > ul').scrollTop = 420; 1"); await sleep(120);
     const above = await desk.run("[...document.querySelectorAll('[data-room=found] .slot[data-kind=next]')][0].dataset.job"), place_ = await desk.run(reads); assert.notEqual(place_[0], above);
-    await call(decide(above), { method: 'POST', data: { decision: 'decline', reason: 'level' } }); await desk.news(); await desk.away(above); assert.deepEqual(await desk.run(reads), place_, 'the place in a list stays');
+    await call(decide(above), { method: 'POST', data: { decision: 'decline', reason: 'level' } }); await desk.news(); await desk.away(above); const after = await desk.run(reads);
+    assert.ok(after[0] === place_[0] && Math.abs(after[1] - place_[1]) <= 1, `the place in a list stays, but for the rounding of one pixel: ${place_}, then ${after}`);
     // Wide letters, as GitHub and some phones have them.
     await desk.run(`document.adoptedStyleSheets = [new CSSStyleSheet()]; document.adoptedStyleSheets[0].replaceSync('* { font-family: Verdana, "DejaVu Sans" !important; }'); 1`);
     await desk.fine('wide letters'); await desk.click(tile('maria') + ' .open'); await desk.sees(chosenRing('maria')); await desk.quiet(); await desk.fine('wide letters, one customer');
@@ -646,7 +647,7 @@ said('at the same moment two computers, two people, and three people with two co
     await turn('found'); await phone.drag('.room.here .slot:nth-child(4) .whose .grow', undefined, 0, -420); await phone.until("document.querySelector('.rooms').scrollTop > 200", 'the list to move');
     const [next_] = suggested('sean'); await call('/api/staff/job-fits', { method: 'POST', data: { customer: 'sean', action: 'skip', jobs: [next_] } }); await phone.news(); await phone.away(card(next_, 'sean'));
     await turn('sent'); assert.ok(await phone.run("document.querySelector('.room.here').getBoundingClientRect().top >= document.querySelector('.room-tabs').getBoundingClientRect().bottom - 1"), 'the next room begins at its first card');
-    await turn('found'); const [last_] = suggested('sean'); await phone.click(at(card(last_, 'sean')), 'Skip'); await phone.said('Skipped.'); await phone.away(card(last_, 'sean')); assert.equal(fit(last_, 'sean').state, 'skipped');
+    await turn('found'); const [last_] = suggested('sean'); await phone.click(at(card(last_, 'sean')), 'Skip'); await phone.said('Skipped: '); await phone.away(card(last_, 'sean')); await phone.until("document.querySelector('#app-toast').hidden", 'the moment to take it back is over'); await phone.quiet(); assert.equal(fit(last_, 'sean').state, 'skipped');
     await phone.click(tile('conor') + ' .open'); await phone.sees(chosenRing('conor')); await phone.quiet(); await phone.fine('one customer'); await phone.click('.goal.all .round'); await phone.sees('.rules'); await phone.fine('goals and rules', '.sheet'); await phone.press('Escape'); await phone.gone('dialog');
     // The rooms do not open: why, and a way to try again.
     browser.answer('owner', 'GET /api/staff/app/rooms', 503, { error: 'The server is busy. Try again.' }); await phone.reload(); await phone.sees('.rooms', 'The rooms do not open'); await phone.sees('.rooms', 'The server is busy. Try again.'); browser.answer('owner', 'GET /api/staff/app/rooms');

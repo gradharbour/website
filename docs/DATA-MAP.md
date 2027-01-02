@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 131 tables with 1,460 columns, after the migration `0083_queue_order`.
+State: 131 tables with 1,460 columns, after the migration `0084_orders_by_role`.
 
 ## How to read this page
 

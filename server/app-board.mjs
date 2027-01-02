@@ -46,7 +46,7 @@ async function appBoard(env, user, past) {
   const [rows, services, shared, desk, last, roles, cvs, sent, fits, runs, orders, reports, linkedin, mails, boxes, tools, turn, answers, forms, outreach] = await Promise.all([
     all(stmt(db, `SELECT f.confirmed_text IS NOT NULL AS known, ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1) ORDER BY a.running IS NOT 1, name, c.id LIMIT ${APP_CUSTOMERS}`, day)),
     liveAccessByCustomer(db, day), engineSharedRow(db), applydeskSettings(db), stmt(db, LIVE_LAST).first(),
-    all(stmt(db, `SELECT q.candidate_id AS id, ${appSum(`q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')}`)} AS decide, ${appSum(`q.state = 'ready-to-decide' AND (m.review_cv_id IS NULL OR ${cvTooLow('v')}) AND NOT ${roleOld('?1')}`)} AS write, ${appSum(roleOld('?1'))} AS old,
+    all(stmt(db, `SELECT q.candidate_id AS id, ${appSum(`q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')} AND NOT ${roleOut('?1')}`)} AS decide, ${appSum(`q.state = 'ready-to-decide' AND (m.review_cv_id IS NULL OR ${cvTooLow('v')}) AND NOT ${roleOut('?1')}`)} AS write, ${appSum(roleOut('?1'))} AS old,
         ${appSum("q.state = 'ready-to-apply'")} AS fill, ${appSum("q.state = 'needs-person'")} AS person FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
       WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person') AND ${APP_OPEN} GROUP BY q.candidate_id`, day)),
     all(stmt(db, `SELECT candidate_id AS id, ${appSum('created_at >= ?1')} AS today, ${appSum(`created_at >= ?1 AND ${cvAtsKind('v')} = 'ats-hound' AND ats_score >= ${AGENT_ATS_FLOOR}`)} AS good, ${appSum('created_at >= ?2')} AS week,
@@ -66,8 +66,8 @@ async function appBoard(env, user, past) {
     all(stmt(db, APP_COMPUTERS)),
     // What waits for a person: first what stops a form, then the best CVs. One role stands here once.
     all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, q.own_order AS own, m.company, m.role, m.review_cv_id AS cv, v.ats_score AS score, ${cvTooLow('v')} AS low FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-        LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE (q.state = 'needs-person' OR (q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')})) AND ${APP_OPEN}
-      ORDER BY q.state <> 'needs-person', ${ownOrder('q')}, v.ats_score DESC, q.state_at LIMIT ${APP_TURN}`)),
+        LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE (q.state = 'needs-person' OR (q.state = 'ready-to-decide' AND m.review_cv_id IS NOT NULL AND NOT ${cvTooLow('v')} AND NOT ${roleOut('?1')})) AND ${APP_OPEN}
+      ORDER BY q.state <> 'needs-person', ${ownOrder('q')}, v.ats_score DESC, q.state_at LIMIT ${APP_TURN}`, day)),
     all(stmt(db, `SELECT m.id, m.candidate_id AS customer, m.company, m.answer, m.answer_at AS at, substr(m.answer_text, 1, 200) AS text FROM outreach_mails m WHERE m.candidate_id IS NOT NULL AND ${OUTREACH_WAITS} ORDER BY m.answer_at LIMIT 20`)),
     all(stmt(db, `SELECT w.match_id AS id, w.state, w.agent, w.id AS form, w.reason, w.note, w.state_at AS at FROM window_forms w WHERE w.practice = 0 AND w.state IN ('ask', 'you', 'ready', 'stop', 'work') AND w.seen_at > ?1`, windowBefore(at, WINDOW_ON_MS))),
     all(stmt(db, OUTREACH_SETTINGS_SQL)),
@@ -83,7 +83,7 @@ async function appBoard(env, user, past) {
     return { id: row.id, name: row.name, email: row.email, version: engineVersion(row), any: has.size > 0,
       jobs: { has: AGENT_STAGE_SERVICES.apply.some((service) => has.has(service)), on: row.running === 1, paused: row.pausedUntil && row.pausedUntil > day ? row.pausedUntil : null, real: desk.windowFor.includes(row.id), cap: row.dailyCap,
         goal: boardDayGoal({ live: true, running: row.running === 1, cap: row.dailyCap }, row.goal || 0, forAll, own).goalDay || row.dailyCap, sent: add((one) => one.day === day), week: past ? add((one) => one.day >= monday) : null,
-        found: fitOf.get(row.id)?.found || 0, judged: fitOf.get(row.id)?.judged || 0, decide: role?.decide || 0, write: role?.write || 0, old: role?.old || 0, days: engineMerge(forAll, own)['gh.job_days'], fill: role?.fill || 0, person: role?.person || 0,
+        found: fitOf.get(row.id)?.found || 0, judged: fitOf.get(row.id)?.judged || 0, decide: role?.decide || 0, write: role?.write || 0, old: role?.old || 0, ...engineFilter(engineMerge(forAll, own)), fill: role?.fill || 0, person: role?.person || 0,
         now: run ? { step: run.step, done: run.done, total: run.total, note: run.note, computer: run.computer, since: run.since } : null, asked: (orderOf.get(row.id) || []).some((order) => order.kind === 'run'), last: reportOf.get(row.id)?.at || null },
       cv: { facts: row.facts, known: row.known === 1, today: cv?.today || 0, good: cv?.good || 0, week: past ? cv?.week || 0 : null, score: past ? cv?.score ?? null : null, formats: formats.names.get(row.id) },
       linkedin: linkedinOf.get(row.id)?.linkedin || { has: false }, people: linkedinOf.get(row.id)?.people || { has: false },

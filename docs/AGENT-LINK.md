@@ -337,10 +337,13 @@ sections, each name once; it counts before `gh.order`.
 
 **The team's own order.** `order` in the customer's context lists the roles that the team put first by hand in the ApplyJet app, as ids, the first one first. The program writes their CVs in that order, before what it thinks is best; the forms of `GET /api/agent/window` already come in it.
 
+**The job filter** is four settings together: the age, the lowest fit (`schedule.min_fit`) and the words of a title, `gh.title_only` (a title needs one of them) and `gh.title_never` (a title with one of them is out).
+The words stand with commas between them and count whole, also with an "s" behind them, so `intern` is not "internal". The website and the search of a computer have the same rule.
+
 **Only fresh jobs** (`gh.job_days`: 1, 2, 3, 5, 7, 14 or 30, 7 unless the team says otherwise). An older advert is not suggested and not taken by the
-search of a computer. A role that waited longer than that for its first CV gets none by itself: it stands in no room, holds no place among the
-roles that wait, and its id comes in `tooOld` of the context. Nothing is closed or deleted. A person may ask for its CV at any time, and more days
-bring it back.
+search of a computer. A role that nobody decided and that is outside the filter gets no CV by itself, and an old one is out also when its CV is as
+old: it stands in no room, goes to no form by itself, holds no place among the roles that wait, and its id comes in `tooOld` of the context. Nothing
+is closed or deleted. A person may ask for its CV at any time, and a wider filter brings it back.
 
 **At one employer at most** (`gh.at_employer`: 1, 2, 3 or `none`, 2 unless the team says otherwise). Open at an employer is an application that is not
 over, or a role whose CV waits for a decision or to be sent. A role that the team closed is over, and so is an application that had no answer for

@@ -4,7 +4,7 @@
 //   GET /api/staff/app/rooms[?customer=]   { mark, at, day, floor, goals, customer, customers: [{ id, name, on, paused, goal, sent, line, pass, jobs, real, facts, now }], rooms: { found, cv, apply, you, sent: { count, cards } } }
 //       &mark=     the mark of the answer the page has: { same, mark, now } while nothing happened since, which costs a few rows. The page asks every few seconds, all day
 //       &words=1   { words: { role: { kind, text } } } too: why a role has no CV yet, as the last run said. It reads much more, so the page asks for it now and then only
-//   PUT /api/staff/app/rooms               { customers: [ids], goal?, pass?: 'auto' | 'person', jobs?: 'add' | 'suggest', days?: how old a job may be } -> { changed, refused, passed }
+//   PUT /api/staff/app/rooms               { customers: [ids], goal?, pass?: 'auto' | 'person', jobs?: 'add' | 'suggest', and the job filter, days?: how old a job may be, fit?: the lowest fit, only?, never?: words of a title } -> { changed, refused, passed }
 //                                          { again: role } -> { id }: "Fill in again", its form begins anew on the next computer that is free
 // Owners and admins (staffNeed: 'ops'). The rooms, by where a role stands:
 //   found   suggested jobs (job_fits), and roles on the list that wait for their CV         cv      the CV is being written, or it is there and waits at the door
@@ -83,11 +83,11 @@ async function appRooms(env, url) {
     // Every open role is counted by its customer and its part of the way (many), and the first ones of each are read (n): first what a computer has in hand, then the best CV or the best fit.
     all(stmt(db, `SELECT r.*, CASE WHEN r.state = 'ready-to-decide' THEN d.ats_missing_json END AS missing, CASE WHEN json_valid(d.ats_detail_json) THEN json_array_length(d.ats_detail_json, '$.matched') END AS matched, o.updated_at AS openCheckedAt
       FROM (SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.customer, p.part ORDER BY p.live DESC, p.running DESC, ${ownOrder('p')}, CASE WHEN p.part IN ('found', 'cv') THEN -COALESCE(p.score, p.fit, 0) END, p.at, p.id) AS n, COUNT(*) OVER (PARTITION BY p.customer, p.part) AS many
-        FROM (SELECT x.*, CASE WHEN x.live THEN 'apply' WHEN x.state = 'ready-to-decide' THEN CASE WHEN x.cv IS NOT NULL THEN 'cv' WHEN x.reason IS NOT NULL THEN 'you' WHEN x.old AND NOT x.running THEN 'old' ELSE 'found' END WHEN x.state <> 'ready-to-apply' OR x.board THEN 'you'
+        FROM (SELECT x.*, CASE WHEN x.live THEN 'apply' WHEN x.state = 'ready-to-decide' THEN CASE WHEN x.old AND NOT x.running THEN 'old' WHEN x.cv IS NOT NULL THEN 'cv' WHEN x.reason IS NOT NULL THEN 'you' ELSE 'found' END WHEN x.state <> 'ready-to-apply' OR x.board THEN 'you'
               WHEN x.cv IS NULL OR x.low THEN 'cv' WHEN x.stopped OR NOT x.good THEN 'you' ELSE 'apply' END AS part
           FROM (SELECT q.match_id AS id, q.candidate_id AS customer, q.state, q.reason, q.note, q.state_at AS at, q.own_order, q.route, m.company, m.role, m.location AS place, m.url, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fit,
               v.id AS cv, v.created_at AS cvAt, CASE WHEN ${cvAtsKind('v')} = 'ats-hound' THEN v.ats_score END AS score, ${ROOM_GOOD} AS good, ${cvTooLow('v')} AS low, v.facts_wrong AS wrong, ${ROOM_HAND} AS board, ${roomWaits('?4')} AS waits, ${ROOM_STOPPED} AS stopped,
-              ${roomForm("w.state <> 'sent' AND w.seen_at > ?5")} AS live, EXISTS (SELECT 1 FROM engine_runs e WHERE e.candidate_id = q.candidate_id AND e.state = 'working' AND e.note = m.company || ', ' || m.role) AS running, ${roleOld('?1')} AS old
+              ${roomForm("w.state <> 'sent' AND w.seen_at > ?5")} AS live, EXISTS (SELECT 1 FROM engine_runs e WHERE e.candidate_id = q.candidate_id AND e.state = 'working' AND e.note = m.company || ', ' || m.role) AS running, ${roleOut('?1')} AS old
             FROM applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id LEFT JOIN ${ROOM_CV}
             WHERE q.state IN ('${QUEUE_OPEN.join("', '")}') AND q.candidate_id IN (${ROOM_PEOPLE}) AND (?2 = '' OR q.candidate_id = ?2) AND ${ROOM_OPEN}) x) p) r
       LEFT JOIN application_cv_versions d ON d.id = r.cv LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || r.id WHERE r.n <= ?3 ORDER BY r.n, r.customer, r.part LIMIT ${ROOM_ROWS}`, day, only, read, takeCutoff(), windowBefore(at, WINDOW_ON_MS))),
@@ -113,7 +113,7 @@ async function appRooms(env, url) {
   const runOf = new Map(news.runs.map((run) => [run.id, run])), formOf = new Map(news.forms.map((form) => [form.id, form])), asked = new Set(orders.map((order) => order.id)), told = new Map();
   const rooms = Object.fromEntries(ROOM_NAMES.map((room) => [room, { count: 0, cards: [] }]));
   const put = (room, kind, { id, customer, company, role, place, at: since, fit = null, cv = null, score = null, note = null, reason = null, own_order: own = null }, more = {}) => rooms[room].cards.push({ id, customer, kind, company, role, place, at: since, fit, cv, score, note, reason, own, ...more });
-  const oldOf = new Map(); // roles that waited too long for a CV are counted and stand in no room
+  const oldOf = new Map(); // roles that the job filter leaves out are counted and stand in no room
   for (const { part, n, many, url: link, route, missing, matched, cvAt, state, waits, old, ...row } of mine) {
     if (part === 'old') { if (n === 1) oldOf.set(row.customer, many); continue; }
     const form = formOf.get(row.id), run = runOf.get(row.customer), hand = applydeskIsBoard(route, link), short = missing ? jsonOr(missing, []) : [];
@@ -144,7 +144,7 @@ async function appRooms(env, url) {
     customers: rows.map((row) => {
       const own = engineMerge(forAll, engineParse(row.settingsJson)), run = runOf.get(row.id);
       return { id: row.id, name: row.name, on: row.running === 1, paused: row.pausedUntil && row.pausedUntil > day ? row.pausedUntil : null, goal: roomGoal(row, forAll), sent: sentOf.get(row.id) || 0, line: lineOf.get(row.id) || 0,
-        pass: own['gh.pass'], jobs: own['gh.jobs'], days: own['gh.job_days'], old: oldOf.get(row.id) || 0, places: landOf.get(row.id)?.places || '', more: landOf.get(row.id)?.more || 0, real: desk.windowFor.includes(row.id), facts: row.facts, now: run ? { step: run.step, done: run.done, total: run.total, note: run.note, role: told.get(row.id) || null, computer: run.computer, since: run.since } : null };
+        pass: own['gh.pass'], jobs: own['gh.jobs'], ...engineFilter(own), old: oldOf.get(row.id) || 0, places: landOf.get(row.id)?.places || '', more: landOf.get(row.id)?.more || 0, real: desk.windowFor.includes(row.id), facts: row.facts, now: run ? { step: run.step, done: run.done, total: run.total, note: run.note, role: told.get(row.id) || null, computer: run.computer, since: run.since } : null };
     }) });
 }
 
@@ -163,10 +163,10 @@ async function roomsPass(env, at = now()) {
   // With more than one CV format only number 1 goes by itself. A CV in another one stays for a person, who reads it and takes the format they like.
   const firsts = await cvFirstLooks(env.DB, forAll, people.filter((row) => goalOf.has(row.id))), open = JSON.stringify([...goalOf.keys()].map((id) => ({ id, look: firsts.get(id) })));
   // A role that somebody holds, that looks like a duplicate or that has a reason why a person is needed stays for a person. One on a job site goes last: there a person applies.
-  const free = `q.state = 'ready-to-decide' AND m.decision = 'pending' AND ${ROOM_GOOD} AND ${roomWaits('?2')} IS NULL AND ${ROOM_OPEN}`;
+  const free = `q.state = 'ready-to-decide' AND m.decision = 'pending' AND ${ROOM_GOOD} AND ${roomWaits('?2')} IS NULL AND ${ROOM_OPEN} AND NOT ${roleOut('?3')}`; // nor one that the job filter leaves out
   const [best, may] = await Promise.all([list(`SELECT * FROM (SELECT q.match_id AS matchId, q.candidate_id AS customer, v.id AS cv, m.url AS jobUrl, o.updated_at AS openCheckedAt, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY ${ROOM_HAND}, ${ownOrder('q')}, v.ats_score DESC, q.state_at, q.match_id) AS n
       FROM json_each(?1) w CROSS JOIN applydesk_queue q ON q.candidate_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
-      WHERE ${free} AND (w.value ->> 'look' IS NULL OR ${cvLookSql('v')} IN ('', w.value ->> 'look'))) WHERE n <= ${ROOM_BEST} ORDER BY n, customer`, open, cutoff), applydeskEligibleFor(db, [...goalOf.keys()])]);
+      WHERE ${free} AND (w.value ->> 'look' IS NULL OR ${cvLookSql('v')} IN ('', w.value ->> 'look'))) WHERE n <= ${ROOM_BEST} ORDER BY n, customer`, open, cutoff, day), applydeskEligibleFor(db, [...goalOf.keys()])]);
   if (!best.length) return [];
   const closed = await queueAdvertsClosed(list, best), asked = [];
   for (const { matchId, customer, cv } of best) {
@@ -177,7 +177,7 @@ async function roomsPass(env, at = now()) {
   const roles = JSON.stringify(asked), system = applydeskSystem(), won = "m.decision = 'approved' AND m.decided_at = ?2";
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `UPDATE matches SET decision = 'approved', decided_at = ?4 WHERE decision = 'pending' AND closed_at IS NULL AND id IN (SELECT g.id FROM (SELECT q.match_id AS id, q.candidate_id AS customer, w.value ->> 'goal' AS goal, ROW_NUMBER() OVER (PARTITION BY q.candidate_id ORDER BY w.key) AS n
-        FROM json_each(?3) w CROSS JOIN applydesk_queue q ON q.match_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} WHERE ${free.replaceAll('?2', '?5')} AND v.id = COALESCE(w.value ->> 'cv', v.id)) g
+        FROM json_each(?3) w CROSS JOIN applydesk_queue q ON q.match_id = w.value ->> 'id' JOIN matches m ON m.id = q.match_id AND m.candidate_id = q.candidate_id JOIN ${ROOM_CV} WHERE ${free.replaceAll('?2', '?5').replaceAll('?3', '?1')} AND v.id = COALESCE(w.value ->> 'cv', v.id)) g
       LEFT JOIN (${way("SELECT value ->> 'customer' FROM json_each(?3)")}) l ON l.customer = g.customer WHERE g.n + COALESCE(l.n, 0) <= g.goal) RETURNING id, candidate_id AS customer`, day, from, roles, at, cutoff),
     stmt(env.DB, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
       SELECT w.value ->> 'track', 'agent', ?3, ?4, 'ApplyJet team rule approved a role', q.candidate_id, ?2, q.candidate_id, json_object('role', q.match_id) FROM json_each(?1) w JOIN applydesk_queue q ON q.match_id = w.value ->> 'id' AND q.state = 'ready-to-decide' JOIN matches m ON m.id = q.match_id WHERE ${won}`, roles, at, system.id, system.email),
@@ -189,7 +189,7 @@ async function roomsPass(env, at = now()) {
 
 // ---------- The rules of the doors ----------
 async function roomsSet(request, env, user) {
-  const { customers, goal, pass, jobs, days, again, order, best } = await readJson(request, 40000);
+  const { customers, goal, pass, jobs, days, fit, only, never, again, order, best } = await readJson(request, 40000);
   if (order !== undefined || best !== undefined) return roomsOrder(env, user, order, best);
   if (again !== undefined) return roomsAgain(env, user, again);
   if (!Array.isArray(customers) || !customers.length || customers.length > APP_CUSTOMERS || customers.some((id) => typeof id !== 'string' || !id)) fail(422, 'Choose 1 to ' + APP_CUSTOMERS + ' customers.');
@@ -197,14 +197,19 @@ async function roomsSet(request, env, user) {
   if (pass !== undefined && !['auto', 'person'].includes(pass)) fail(422, 'Choose auto or person.');
   if (jobs !== undefined && !['add', 'suggest'].includes(jobs)) fail(422, 'Choose add or suggest.');
   if (days !== undefined && !ENGINE_JOB_DAYS.includes(days)) fail(422, 'Choose how old a job may be: ' + ENGINE_JOB_DAYS.join(', ') + ' days.');
-  const settings = { ...(days === undefined ? {} : { 'gh.job_days': days }), ...(goal === undefined ? {} : { 'gh.day_goal': goal }), ...(pass === undefined ? {} : { 'gh.pass': pass }), ...(jobs === undefined ? {} : { 'gh.jobs': jobs }) };
+  const filter = Object.entries({ 'gh.job_days': days, 'schedule.min_fit': fit, 'gh.title_only': only, 'gh.title_never': never }).filter(([, value]) => value !== undefined);
+  for (const [key, value] of filter) if (engineValue(ENGINE_BY_KEY.get(key), value) === undefined) fail(422, engineRefusal(ENGINE_BY_KEY.get(key)));
+  const settings = { ...Object.fromEntries(filter), ...(goal === undefined ? {} : { 'gh.day_goal': goal }), ...(pass === undefined ? {} : { 'gh.pass': pass }), ...(jobs === undefined ? {} : { 'gh.jobs': jobs }) };
   if (!Object.keys(settings).length) fail(422, 'Nothing to change.');
   const ids = [...new Set(customers)], rows = await engineRowsOf(env.DB, ids), byId = new Map(rows.map((row) => [row.id, row]));
   const asked = (wanted) => wanted.map((id) => ({ id, settingsVersion: byId.get(id)?.settingsVersion ?? 0, switchVersion: byId.get(id)?.switchVersion ?? 0 }));
   const done = await engineApply(env, user, asked(ids), { kind: 'settings', value: settings });
   // As many CVs a day as applications, at least: else the goal could never be reached.
   const small = goal === undefined ? [] : rows.filter((row) => !row.deleting && row.dailyCap < goal).map((row) => row.id), more = small.length ? await engineApply(env, user, asked(small), { kind: 'dailyCap', value: goal }) : { refused: [] };
-  // The age of the jobs moves no CV that is written.
+  // What was suggested and is outside the filter now goes at once. The next look at the jobs found (jobsFillTick) fills the place, and brings back what fits again.
+  if (filter.length) await stmt(env.DB, `DELETE FROM job_fits WHERE state = 'suggested' AND candidate_id IN (SELECT value FROM json_each(?1)) AND (score < ${engineMinFit('job_fits.candidate_id')}
+    OR EXISTS (SELECT 1 FROM job_finds j WHERE j.id = job_fits.job_id AND (j.fresh_on < date(?2, '-' || ${engineJobDays('job_fits.candidate_id')} || ' days') OR ${engineTitleOut('j.title', 'job_fits.candidate_id')})))`, JSON.stringify(ids), todayInDublin()).run();
+  // The filter moves no CV that is written.
   const passed = goal === undefined && pass === undefined && jobs === undefined ? [] : await roomsPass(env);
   return json({ changed: done.changed, refused: [...done.refused, ...more.refused].filter((one) => one.code !== 'same'), passed: passed.length });
 }

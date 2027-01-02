@@ -1,6 +1,6 @@
 // Where one customer lives and looks for work, in the ApplyJet app: a line for each country with the places, the permission and the pay that count there alone, and the window that
 // changes them. The rows are those of the customer's own form (land-rows.js), and they are saved where the team's form in Operations saves them (PUT candidates/:id/details).
-import { button, chip, el, field, firstName, line, note, place, select, sheet, toast } from '/staff-app-kit.js';
+import { button, chip, el, field, firstName, line, many, note, place, select, sheet, toast } from '/staff-app-kit.js';
 import { LAND_ANSWERS, landName, landOf, landsOf } from '/countries.js';
 import { DATELESS, fillLands, landRows, moneyWords, statusWords } from '/land-rows.js';
 
@@ -32,7 +32,30 @@ function openIn(items, code, first) {
 // How old a job may be for a customer (gh.job_days in server/engine-settings.mjs), chosen in the same places as the countries.
 export const AGES = { 1: 'Since yesterday', 2: 'Last 2 days', 3: 'Last 3 days', 5: 'Last 5 days', 7: 'Last 7 days', 14: 'Last 14 days', 30: 'Last 30 days' };
 export const agePick = (one, days, change) => select(days ? AGES : { '': 'Not the same', ...AGES }, days, (value) => change(Number(value)), { class: 'pick', 'aria-label': 'Jobs from, for ' + one.name, 'data-also': 'job age|jobs from|age of the jobs' });
-export const than = (days) => 'older than ' + (days === 1 ? 'a day' : days + ' days');
+
+// The job filter of one customer, or of all at once (roomsSet in server/app-rooms.mjs): how old a job may be, how well it has to fit, the words of its title, and where. It counts for what is looked for and for what
+// the rooms show. people: [{ id, name, days, fit, only, never, old, places }], id: whose filter opens, '' for all. Only what was changed is saved, so for all of them the rest of each stays as it is.
+const FITS = { 60: '60 or more', 70: '70 or more', 80: '80 or more', 90: '90 or more' }, NOT_SAME = { '': 'Not the same' };
+export function jobFilter(app, people, id, saved) {
+  const box = el('div', { class: 'job-filter' }), all = people.length > 1, whose = el('div'), window = sheet('Job filter', whose, box);
+  let chosen = id || (all ? '' : people[0].id);
+  const some = () => (chosen ? people.filter((one) => one.id === chosen) : people), same = (key) => { const values = new Set(some().map((one) => one[key])); return values.size === 1 ? [...values][0] : ''; }, mixed = (key) => new Set(some().map((one) => one[key])).size > 1;
+  const show = () => {
+    const was = Object.fromEntries(['days', 'fit', 'only', 'never'].map((key) => [key, same(key)])), now = { ...was }, one = chosen && some()[0], out = some().reduce((sum, each) => sum + (each.old || 0), 0);
+    const pick = (key, choices, label) => field(label, select(mixed(key) ? { ...NOT_SAME, ...choices } : choices, was[key], (value) => { now[key] = value && Number(value); }));
+    const words = (key, label) => field(label + (mixed(key) ? ' (not the same)' : ''), el('input', { type: 'text', maxlength: '300', autocomplete: 'off', value: was[key], 'data-list': 'commas', oninput: (event) => { now[key] = event.currentTarget.value; } }));
+    whose.replaceChildren(...all ? [field('For', select({ '': 'All ' + people.length + ' customers', ...Object.fromEntries(people.map((each) => [each.id, each.name])) }, chosen, (value) => { chosen = value; show(); }))] : []);
+    box.replaceChildren(el('div', { class: 'pair' }, pick('days', AGES, 'Jobs from'), pick('fit', FITS, 'Fit')), words('only', 'Only titles with'), words('never', 'Never titles with'),
+      el('p', { class: 'small', text: 'Put commas between words.' + (out ? ' Left out now: ' + many(out, 'job') + '.' : '') }),
+      el('div', { class: 'acts' }, button('Save', 'main', async () => {
+        const change = Object.fromEntries(Object.entries(now).filter(([key, value]) => value !== was[key]));
+        if (!Object.keys(change).length) { window.close(); return; }
+        const { refused } = await app.api('PUT', 'app/rooms', { customers: some().map((each) => each.id), ...change }), no = refused.find((each) => each.code !== 'same');
+        window.close(); toast(no ? people.find((each) => each.id === no.id)?.name + ': ' + no.why : one ? 'Filter saved for ' + firstName(one.name) + '.' : 'Filter saved for all.', no ? 'stop' : ''); await saved();
+      }), one ? button('Places', 'soft', () => changeLands(app, one), { 'aria-label': 'Change where ' + one.name + ' looks for work' }) : null));
+  };
+  show();
+}
 
 // The card in the tab "Jobs". It gives back the countries and places in one line. key: it is asked for again when something of this customer changed.
 export async function lands(app, one, box, key) {

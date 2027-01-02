@@ -426,7 +426,7 @@ try {
   await page.click('.goal.here ' + named('Work for Liam Sample')); await toasted('On. The computer works for Liam now.');
   await page.click('.goal.here ' + named('Real forms for Liam Sample')); await toasted('That is for real customers.');
   await page.click('.strip button.open', 'All customers'); await counted({ found: 39, cv: 12 }); await page.gone('.goal.here');
-  await page.click(stands('found', LIAM + '/kestrel-bay') + ' button', 'Skip'); await toasted('Skipped.'); await counted({ found: 38 });
+  await page.click(stands('found', LIAM + '/kestrel-bay') + ' button', 'Skip'); await toasted('Skipped: '); await counted({ found: 38 });
   // The CV and its advert side by side: one press approves one CV, and the next one is there.
   await page.click(stands('cv', done) + ' button', 'Read'); await page.sees('dialog[open] h2', 'Calder Finch'); await page.sees('dialog[open] .advert', 'A made-up job of a made-up employer');
   await page.until(`document.querySelector('dialog[open] .paper canvas')?.width > 100`, 'the page of the CV');

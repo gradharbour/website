@@ -41,6 +41,9 @@ assert.equal((await call('/api/staff/app/pulse?since=' + news)).moved, true, 'an
 put("DELETE FROM engine_orders");
 assert.equal((await call('/api/staff/app/pulse?since=999999')).moved, true, 'a number from before a restored copy of the database');
 
+// The computer that holds the made-up forms calls every few seconds, as a real one does: after a minute without a call its forms count as closed.
+const calls = setInterval(() => put('UPDATE window_forms SET seen_at = ? WHERE seen_at > ?', iso(0), iso(-0.02)), 5000);
+calls.unref();
 const browser = await openBrowser('the ApplyJet app', { worker, env: site.env, people: { owner: as('owner'), admin: as('admin') } });
 if (!browser) { console.log('Skipped the ApplyJet app in a browser: no Chrome on this computer.'); process.exit(0); }
 const seen = [];
@@ -181,7 +184,7 @@ try {
   const ageing = row("SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = 'conor' AND q.state = 'ready-to-decide' AND q.reason IS NULL AND m.review_cv_id IS NULL AND m.closed_at IS NULL LIMIT 1").id, born = row('SELECT created_at AS at FROM matches WHERE id = ?', ageing).at;
   const age = (value) => page.run(`(() => { const box = document.querySelector('#job-search select'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`), days = (id) => JSON.parse(row('SELECT settings_json AS text FROM engine_settings WHERE candidate_id = ?', id)?.text || '{}')['gh.job_days'];
   put('UPDATE matches SET created_at = ? WHERE id = ?', iso(-4), ageing);
-  await age(3); await page.sees('#app-toast', 'Older jobs are left out'); await page.sees('#jobs-old', '1 job is older than 3 days'); assert.deepEqual([days('conor'), days('sunita')], [3, undefined], 'for this customer alone');
+  await age(3); await page.sees('#app-toast', 'Older jobs are left out'); await page.sees('#jobs-old', '1 job left out by the filter'); assert.deepEqual([days('conor'), days('sunita')], [3, undefined], 'for this customer alone');
   await page.click('#jobs-list .filter .btn', 'To approve'); await page.sees('#jobs-list .job'); assert.equal(await page.run(`Boolean(document.querySelector('.job[data-role="${ageing}"]'))`), false, 'the old one is not in the list');
   await look(page, 'jobs-old'); await page.click('#jobs-old .btn', 'Show them'); await page.sees(`.job[data-role="${ageing}"]`); await page.click('#jobs-old .btn', 'Hide them'); await page.gone(`.job[data-role="${ageing}"]`);
   await age(5); await page.gone('#jobs-old'); await page.sees(`.job[data-role="${ageing}"]`); put('UPDATE matches SET created_at = ? WHERE id = ?', born, ageing);

@@ -32,7 +32,7 @@ export function rehearsal(desk, people, changed, rests = () => false) {
   function rooms(only) {
     const card = (one, kind) => ({ id: one.id, customer: one.person, company: one.company, role: one.title, place: '', kind, note: one.note, reason: one.reason, at: new Date(one.since).toISOString(), fit: null, cv: one.id, score: at(one) === 'found' ? null : scoreOf(one), job: one.id, form: one.state === 'new' ? null : { id: one.id, form: one.id, state: one.state } });
     const own = all().filter((one) => !only || one.person === only), room = (test, kind) => { const cards = own.filter(test).map((one) => card(one, kind(one))); return { count: cards.length, cards: cards.slice(0, 24) }; };
-    return { at: new Date().toISOString(), day: today(), floor: 85, goals: GOALS, customers: people().map(({ id, name }) => ({ id, name, on: !off.has(id), paused: null, ...ruleOf(id), sent: sent(id), line: jobs(id).filter((one) => lines(one) || is(NEEDS, one)).length, real: true, facts: 'confirmed', now: null })),
+    return { at: new Date().toISOString(), day: today(), floor: 85, goals: GOALS, customers: people().map(({ id, name }) => ({ id, name, on: !off.has(id), paused: null, days: 7, fit: 70, only: '', never: '', old: 0, ...ruleOf(id), sent: sent(id), line: jobs(id).filter((one) => lines(one) || is(NEEDS, one)).length, real: true, facts: 'confirmed', now: null })),
       rooms: { found: room((one) => at(one) === 'found', () => 'suggested'), cv: room((one) => at(one) === 'cv', () => 'good'), apply: room(lines, (one) => (soon(one) ? 'turn' : one.state)), you: room((one) => is(NEEDS, one), (one) => one.state), sent: room((one) => one.state === 'sent', () => 'sent') } };
   }
   const STATE = (one) => ({ found: 'ready-to-decide', cv: 'ready-to-decide' })[at(one)] || (one.state === 'sent' ? 'applied' : is(NEEDS, one) ? 'needs-person' : 'ready-to-apply');
@@ -45,11 +45,11 @@ export function rehearsal(desk, people, changed, rests = () => false) {
     // Is there something new? Always: the numbers are counted here, and that costs nothing.
     ['GET', /^app\/pulse(?:\?.*)?$/, () => ({ id: 1, moved: true, runs: [], computers: computers(), forms: '' })],
     ['GET', /^app\/rooms(?:\?customer=(.*))?$/, (_, only) => rooms(only)],
-    ['PUT', /^app\/rooms$/, ({ customers, goal, pass, jobs: door }) => { for (const id of customers) Object.assign(ruleOf(id), goal && { goal }, pass && { pass }, door && { jobs: door }); flow(); return { changed: customers, refused: [], passed: 0 }; }],
+    ['PUT', /^app\/rooms$/, ({ customers, goal, pass, jobs: door, ...filter }) => { for (const id of customers || []) Object.assign(ruleOf(id), goal && { goal }, pass && { pass }, door && { jobs: door }, filter); flow(); return { changed: (customers || []).length, refused: [], passed: 0 }; }],
     ['GET', /^app\/list\?what=(\w+)/, (_, what) => ({ roles: all().filter({ good: (one) => at(one) !== 'found', decide: (one) => at(one) === 'cv', fill: lines, person: (one) => is(NEEDS, one), sent: (one) => one.state === 'sent' }[what] || (() => false)).map((one) => ({ customer: one.person, name: people().find((person) => person.id === one.person).name, company: one.company, role: one.title, score: scoreOf(one) })) })],
     ['POST', /^job-fits$/, ({ action, jobs: some }) => { for (const id of some) stage.set(id, action === 'skip' ? 'gone' : 'cv'); flow(); return {}; }],
     ['POST', /^apply-queue\/(.+)\/decide$/, ({ decision }, id) => { if (decision === 'approve') begin(job(id)); else stage.set(id, 'gone'); return {}; }],
-    ['POST', /^apply-queue\/(.+)\/gone$/, (_, id) => { stage.set(id, 'gone'); return {}; }],
+    ['POST', /^apply-queue\/(.+)\/(?:gone|skip)$/, (_, id) => { stage.set(id, 'gone'); return {}; }],
     ['GET', /^apply-queue\?(?:old=\d&)?customer=([^&]+)/, (_, id) => { const items = jobs(id).map(item), counts = {}; for (const one of items) counts[one.state] = (counts[one.state] || 0) + 1; return { items, counts }; }],
     ['GET', /^apply-queue\/([^?]+)$/, (_, id) => ({ item: item(job(id)) })],
     ['GET', /^candidates\/([^/]+)\/autopilot$/, (_, id) => autopilot(id)],

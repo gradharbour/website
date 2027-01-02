@@ -237,8 +237,8 @@ function fitPerson(profile, today) {
 // The roles of a customer the team said no to, newest first ([{ company, role, location, reason }]), as a job is compared with them.
 const fitDeclinedKeys = (roles) => roles.map((role) => ({ reason: role.reason, company: applydeskCompanyKey(role.company), words: fitCore(fitTokens(role.role)).join(' '), level: fitLevelOf(role.role), place: jfTown(role.location).toLowerCase() }));
 
-// How old a job may be for them (gh.job_days): the first day that counts.
-const fitFresh = (person, settings) => Object.assign(person, { days: settings['gh.job_days'], since: accessAddDays(person.today, -settings['gh.job_days']) });
+// The job filter: how old a job may be for them (gh.job_days), as the first day that counts, and the words of a title they want or never want.
+const fitFresh = (person, settings) => Object.assign(person, { titles: { only: titleWords(settings['gh.title_only']), never: titleWords(settings['gh.title_never']) }, days: settings['gh.job_days'], since: accessAddDays(person.today, -settings['gh.job_days']) });
 // What the database can sort out before a job costs any processor time here: levels two steps off and places in another country or town. Never
 // stricter than fitJob, which sees whatever is left (check-job-fits.mjs compares the two). null: no limit.
 const FIT_LEVEL_SIGNS = { intern: ['intern', 'interns', 'internship'], graduate: ['graduate', 'trainee', 'grad'], junior: ['junior', 'jr', 'jnr', 'entry level'], mid: ['mid', 'intermediate', 'ii'], senior: ['senior', 'sr', 'snr', 'iii', 'iv', 'experienced'], lead: ['principal', 'lead', 'leader', 'supervisor'], head: ['director', 'head of', 'vice president', 'vp', 'general manager'] };
@@ -328,6 +328,7 @@ function fitJob(job, person) {
   if (person.since && job.freshOn < person.since) return { stop: 'older than ' + person.days + (person.days === 1 ? ' day' : ' days') };
   const level = job.level || fitLevelOf(job.title), title = fitTitle(job.title, person.roles, level);
   if (!title.points) return { stop: 'another job' };
+  if (person.titles && titleLeftOut(job.title, person.titles)) return { stop: 'a title the filter leaves out' };
   if (person.leftOut.some(({ key, words }) => applydeskCompanyKey(job.company) === key || jfWords(job.company).startsWith(words))) return { stop: 'employer left out' };
   const why = [title.points > 44 ? 'Title fits' : 'Title close to ' + title.role.name];
   // Languages: every group is needed, and of a group one language is enough (studio-languages.mjs). "xx" is another language it does not name. When the
@@ -398,7 +399,7 @@ const FIT_LINK_SITES = { 'sources.sites.linkedin.on': /(?:^|\.)linkedin\.com$/, 
   'sources.sites.jobsie.on': /(?:^|\.)jobs\.ie$/ };
 const fitSitesOff = (settings) => Object.entries(FIT_LINK_SITES).filter(([key]) => settings[key] === false).map(([, host]) => host);
 const FIT_SITES_REV = Object.keys(FIT_LINK_SITES).map((key) => `COALESCE(e.settings_json ->> '$."${key}"', '')`).join(' || ');
-const FIT_REV = `s.revision || '.' || COALESCE(e.settings_json ->> '$."schedule.min_fit"', ?4) || '.' || COALESCE(e.settings_json ->> '$."gh.jobs"', ?5) || ${FIT_SITES_REV} || ?8 || '.' || ${engineJobDays('s.candidate_id')}`;
+const FIT_REV = `s.revision || '.' || COALESCE(e.settings_json ->> '$."schedule.min_fit"', ?4) || '.' || COALESCE(e.settings_json ->> '$."gh.jobs"', ?5) || ${FIT_SITES_REV} || ?8 || '.' || ${engineJobDays('s.candidate_id')} || '.' || ${engineTitleOnly('s.candidate_id')} || '.' || ${engineTitleNever('s.candidate_id')}`;
 
 const fitRows = (text) => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
 const fitSave = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
@@ -444,7 +445,7 @@ async function jobsFillTick(env, at = now()) {
   if (!newest) return null;
   const last = fitRows(mark?.value), forAll = engineShared(shared?.value), everybody = engineMerge(forAll, {}), { sameJob } = engineTeamValues(forAll);
   const sitesOff = fitSitesOff(everybody).map(String).join('');
-  const seen = { job: newest.at + '|' + newest.id, values: everybody['schedule.min_fit'] + '.' + everybody['gh.jobs'] + sitesOff + '.' + everybody['gh.job_days'], day: today, log };
+  const seen = { job: newest.at + '|' + newest.id, values: everybody['schedule.min_fit'] + '.' + everybody['gh.jobs'] + sitesOff + '.' + everybody['gh.job_days'] + '.' + everybody['gh.title_only'] + '.' + everybody['gh.title_never'], day: today, log };
   // Every customer is looked at when there is a new job, a new day or a new value for all, or when somebody is left from the last run. Else only
   // those that a line of the activity log is about: every change of a customer writes one.
   const everyone = Boolean(last.more) || ['job', 'values', 'day'].some((key) => last[key] !== seen[key]);
@@ -522,7 +523,7 @@ async function fitAddByItself(db, people, sameJob, at, today) {
   const best = (await Promise.all(people.map(async (row) => {
     const batchId = 'auto:' + today + ':' + row.id;
     const jobs = await list(`SELECT f.job_id AS job FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ?1 AND f.state = 'suggested' AND j.status = 'open' AND j.shelf IS NULL AND f.score >= ?2
-        AND ${fitOthers('j.url', '?1')} < ?3 AND (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = ?1 AND q.state = 'ready-to-decide' AND NOT ${roleOld('?7')}) < 2 * ?4
+        AND ${fitOthers('j.url', '?1')} < ?3 AND (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = ?1 AND q.state = 'ready-to-decide' AND NOT ${roleOut('?7')}) < 2 * ?4
       ORDER BY ${ownOrder('f')}, f.score DESC, j.fresh_on DESC, f.job_id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM job_fits t WHERE t.batch_id = ?6))`, row.id, row.minFit, sameJob, row.cap, row.plan.mostToday, batchId, today);
     return { row, batchId, jobs: jobs.map(({ job }) => ({ job, match: crypto.randomUUID() })) };
   }))).filter(({ jobs }) => jobs.length);
