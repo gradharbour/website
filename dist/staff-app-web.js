@@ -19,10 +19,11 @@ const operations = (place) => outside('/staff' + (place && '#' + place));
 
 let list = [], tell = () => {};
 const readForms = () => api('GET', 'window').then(({ forms }) => { list = forms.map(({ form, ...rest }) => ({ ...rest, customer: rest.customerId, match: rest.matchId })); tell(); }, () => {}); // without its number on that computer (form)
-const forms = { list: () => list.filter((form) => form.on), read: readForms, changed: (hear) => { tell = hear; }, // read: the app hears that a form changed (staff-app.js, news)
+let readCv = null; // staff-app.js lends the reader of the app
+const forms = { reader: (read) => { readCv = read; }, list: () => list.filter((form) => form.on), read: readForms, changed: (hear) => { tell = hear; }, // read: the app hears that a form changed (staff-app.js, news)
   show: async (form, item) => {
     const known = list.find((one) => [form?.form, form?.id].includes(one.id)), match = form?.match || item?.id;
-    if (known && known.on !== false) return (await import('/staff-live-look.js')).liveLook(known, readForms);
+    if (known && known.on !== false) return (await import('/staff-live-look.js')).liveLook(known, readForms, known.cv && readCv ? () => readCv({ id: known.match, customer: known.customer, company: known.company, role: known.role, cv: known.cv, score: '–', kind: 'decide' }) : null);
     // No computer has its page any more: it goes back into the line, and the next one that is free fills it in again (roomsAgain).
     if (!match) throw new Error('This form is not open any more.');
     await api('PUT', 'app/rooms', { again: match });

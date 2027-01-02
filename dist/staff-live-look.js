@@ -21,13 +21,14 @@ const gathered = (peer, most = 2500) => new Promise((resolve) => {
   peer.addEventListener('icegatheringstatechange', done); setTimeout(resolve, most); done();
 });
 
-export async function liveLook(form, closed = () => {}) {
+// readCv: opens the CV that goes with this form, when there is one.
+export async function liveLook(form, closed = () => {}, readCv = null) {
   const canvas = el('canvas', { 'aria-label': 'The form of ' + form.company + ', live' }), over = el('p', { class: 'll-over', role: 'status' }), dot = el('span', { class: 'll-dot', hidden: true, 'aria-hidden': 'true' });
   const stage = el('div', { class: 'll-stage', tabindex: '0', role: 'application', 'aria-label': 'Tap, scroll and type as on the computer' }, canvas, dot);
   const state = el('span', { class: 'll-state' }), help = el('p', { class: 'll-help', role: 'status' }), where = el('span', { class: 'cd-ws-sub' });
   const words = el('input', { type: 'text', id: 'll-words', class: 'll-words', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'send', maxlength: '4000' });
   const go = act('Go on', () => send({ t: 'go' }), { hidden: true, class: 'button primary compact' }), again = act('Try again', () => begin(), { hidden: true, class: 'button primary compact' });
-  const page = el('dialog', { class: 'll', 'aria-label': 'Live: ' + form.company }, el('header', { class: 'll-top' }, el('div', {}, el('strong', { text: form.company }), where), state, act('Close', () => page.close())), help,
+  const page = el('dialog', { class: 'll', 'aria-label': 'Live: ' + form.company }, el('header', { class: 'll-top' }, el('div', {}, el('strong', { text: form.company }), where), state, readCv ? act('Read the CV', readCv, { class: 'button secondary compact ll-cv' }) : null, act('Close', () => page.close())), help,
     el('div', { class: 'll-middle' }, stage, el('div', { class: 'll-news' }, over, again)),
     el('form', { class: 'll-foot', onsubmit: (event) => { event.preventDefault(); if (words.value) { send({ t: 'text', text: words.value }); words.value = ''; } } }, el('label', { for: 'll-words', text: 'Text for the box you tapped' }), words, el('button', { type: 'submit', class: 'button secondary compact', text: 'Type it' }),
       act('Enter', () => send({ t: 'key', key: 'Enter' })), act('Delete', () => send({ t: 'key', key: 'Backspace' }), { 'aria-label': 'Delete the last letter' }),

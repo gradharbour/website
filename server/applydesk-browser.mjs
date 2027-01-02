@@ -503,9 +503,11 @@ const BROWSER_OPTIONS = (id) => `(() => {${BROWSER_HELPERS}
   const texts = found.map((o) => (o.innerText || o.textContent || '').replace(/\\s+/g, ' ').trim());
   // A long list draws only the options in sight and says how many there are.
   const size = Math.max(0, ...found.map((o) => Number(o.getAttribute('aria-setsize')) || 0));
-  return { options: texts, part: size > found.length, busy: found.length < 2 && /^(loading|searching)/i.test(texts[0] || lists[0]?.innerText || '') };
+  return { options: texts, own: inside.length > 0, part: size > found.length, busy: found.length < 2 && /^(loading|searching)/i.test(texts[0] || lists[0]?.innerText || '') };
 })()`;
 const BROWSER_PICKED = (id) => `(() => {${BROWSER_HELPERS} const el = document.querySelector('[data-gh-q="${id}"]'); return el ? picked(el) : ''; })()`;
+// What stands in the box already ("+1 US") is written over by the search.
+const BROWSER_OVER = (id) => `(() => { const el = document.querySelector('[data-gh-q="${id}"]'); if (el && el.matches('input') && el.value) el.select(); })()`;
 // Closes the list and takes back what was typed to search it.
 const BROWSER_UNTYPE = (id) => `(() => {
   const el = document.querySelector('[data-gh-q="${id}"]');
@@ -520,27 +522,35 @@ async function browserClick(cdp, sessionId, find) {
 async function browserKey(cdp, sessionId, key, keyCode) {
   for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: keyCode }, sessionId);
 }
-// Opens the list of a question, asks decide(options) which one says the answer, and clicks it. search: the words to type when the list is
+// Opens the list of a question, asks decide(options, part) which one says the answer, and clicks it. search: the words to type when the list is
 // empty or does not show it. Returns { option } once the page shows it as chosen, else { options } with the list closed again, and missed when the list does not know those words.
 async function browserPick(cdp, sessionId, question, search, decide) {
   const find = `[data-gh-q="${question.id}"]`, typing = question.typing === true;
+  // Some lists stay open until somebody clicks elsewhere (Rippling): what stood there before the click belongs to another question.
+  const left = (await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || { options: [] }).options.join('|');
   const read = async (ms, ready) => {
     const until = Date.now() + ms;
     let seen = { options: [] };
-    do { seen = await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || seen; if (!seen.busy && ready(seen)) break; await browserWait(120); } while (Date.now() < until);
+    do {
+      seen = await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || seen;
+      if (left && !seen.own && seen.options.join('|') === left) seen = { options: [] };
+      if (!seen.busy && ready(seen)) break;
+      await browserWait(120);
+    } while (Date.now() < until);
     return seen;
   };
   if (!await browserClick(cdp, sessionId, find)) return { options: [] };
   let seen = await read(1200, (now) => now.options.length > 0);
   if (!seen.options.length && !typing) { await browserKey(cdp, sessionId, 'ArrowDown', 40); seen = await read(800, (now) => now.options.length > 0); }
-  let option = decide(seen.options);
+  let option = decide(seen.options, seen.part);
   const first = seen;
   if (option === null && typing && search) {
+    await browserEval(cdp, sessionId, BROWSER_OVER(question.id));
     await cdp.send('Input.insertText', { text: search }, sessionId);
     // The page may ask its own server for them: up to 4 seconds, and until the list has stopped changing.
     let last = '';
-    seen = await read(4000, (now) => { const text = now.options.join('|'), same = text === last; last = text; option = decide(now.options); return now.options.length > 0 && text !== first.options.join('|') && (option !== null || same); });
-    option = decide(seen.options);
+    seen = await read(4000, (now) => { const text = now.options.join('|'), same = text === last; last = text; option = decide(now.options, now.part); return now.options.length > 0 && text !== first.options.join('|') && (option !== null || same); });
+    option = decide(seen.options, seen.part);
   }
   if (option !== null) {
     const index = seen.options.findIndex((one) => formClean(one) === option);
@@ -555,6 +565,55 @@ async function browserPick(cdp, sessionId, question, search, decide) {
   // All that a person can choose from, or nothing when only a part of the list was seen: they type it then.
   const all = first.options.length ? first : seen;
   return { options: all.part ? [] : all.options, ...(option === null && typing && search ? { missed: search } : {}) };
+}
+
+// ---------- The code of the country in front of a phone number ----------
+// Some forms keep it in a list of its own that begins at the USA (Rippling). Our number in the box beside it would then belong to somebody in America.
+// digits: our number with the code of its country. Returns what the list shows, or null when no such list stands beside our number.
+const BROWSER_DIAL = (digits) => `(() => {${BROWSER_HELPERS}
+  for (const old of document.querySelectorAll('[data-gh-q="dial"], [data-gh-tel]')) { if (old.getAttribute('data-gh-q') === 'dial') old.removeAttribute('data-gh-q'); old.removeAttribute('data-gh-tel'); }
+  const LISTS = 'select, button[aria-haspopup=listbox], [role=combobox], [aria-haspopup=listbox]';
+  const code = (el) => /\\+\\s?(\\d{1,4})\\b/.exec(el.matches('select') ? el.selectedOptions[0]?.text || '' : picked(el))?.[1];
+  for (const el of place().querySelectorAll('input')) {
+    if (!['tel', 'text'].includes(el.type) || combo(el) || !fillable(el) || !(el.type === 'tel' || /phone|mobile|telephone/.test(describe(el)))) continue;
+    const has = el.value.replace(/\\D/g, '');
+    if (has.length < 6 || !${JSON.stringify(digits)}.endsWith(has.replace(/^0+/, ''))) continue;
+    for (let box = el.parentElement, i = 0; box && i < 6; box = box.parentElement, i++) {
+      if ([...box.querySelectorAll('input, textarea')].some((one) => one !== el && fillable(one) && !combo(one))) break;
+      const list = [...box.querySelectorAll(LISTS)].find((one) => shown(one) && !one.disabled && code(one));
+      if (!list) continue;
+      list.setAttribute('data-gh-q', 'dial'); el.setAttribute('data-gh-tel', '');
+      return { code: code(list), kind: list.matches('select') ? 'select' : 'combobox', typing: list.matches('input') && !list.readOnly, options: list.matches('select') ? [...list.options].filter((o) => !o.disabled).map((o) => o.text.trim()) : [] };
+    }
+  }
+  return null;
+})()`;
+const BROWSER_TEL = (number) => `(() => {
+  const el = document.querySelector('[data-gh-tel]');
+  if (!el) return;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(number)});
+  for (const name of ['input', 'change', 'focusout']) el.dispatchEvent(new Event(name, { bubbles: true }));
+})()`;
+// Chooses the code that the number begins with and leaves the rest of the number in its box. Returns { option } when one was chosen, { wrong } when the page keeps another one, else null.
+async function browserDial(cdp, sessionId, phone, from) {
+  const number = String(phone || '').trim(), digits = number.replace(/\D/g, '');
+  if (!number.startsWith('+')) return null;
+  const at = await browserEval(cdp, sessionId, BROWSER_DIAL(digits));
+  if (!at) return null;
+  let chosen = null, now = at;
+  if (!digits.startsWith(at.code)) {
+    const which = (options, part) => { const one = formOption(options, { dial: '+' + digits, from }); return one !== null && !(part && from && !formCountries(one).includes(from)) ? one : null; };
+    const dial = [...(formLands || formLandsRead()).codes.values()].map((land) => String(land.dial || '')).filter((one) => one && digits.startsWith(one)).sort((a, b) => b.length - a.length)[0];
+    if (at.kind === 'select') { chosen = which(at.options); if (chosen) await browserEval(cdp, sessionId, BROWSER_ANSWER([{ id: 'dial', kind: 'select', option: chosen }])); }
+    else chosen = (await browserPick(cdp, sessionId, { id: 'dial', typing: at.typing }, dial ? '+' + dial : null, which)).option || null;
+    await browserQuiet(cdp, sessionId, 600, 150);
+    now = await browserEval(cdp, sessionId, BROWSER_DIAL(digits));
+  }
+  if (!now || !digits.startsWith(now.code)) return { wrong: true };
+  let rest = number.slice(1);
+  for (const one of now.code) rest = rest.slice(rest.indexOf(one) + 1);
+  await browserEval(cdp, sessionId, BROWSER_TEL(rest.replace(/^[\s()-]+/, '')));
+  return chosen ? { option: chosen } : null;
 }
 
 // ---------- A code that was emailed to the customer ----------
@@ -624,6 +683,30 @@ function applydeskSubmitConfirmed(before, after, form = {}) {
   const path = (url) => { try { const u = new URL(url); return u.pathname + u.search; } catch { return ''; } };
   if (afterUrl !== beforeUrl && BROWSER_CONFIRM_URL.test(path(afterUrl)) && !BROWSER_CONFIRM_URL.test(path(beforeUrl))) return true;
   return Boolean(form.formGone && !form.invalid && !form.errors);
+}
+
+// A cookie box in a part of the page that is closed to scripts, or has a tree of its own (Transcend at Rippling, Usercentrics): looked for from outside, and clicked with the
+// mouse, because such a box hears nothing else. Only inside something that calls itself a cookie or consent box. Returns whether something was clicked.
+const COOKIE_REJECT = /^(?:(?:reject|decline|refuse|deny)(?: all)?(?: (?:non[- ]?(?:necessary|essential)|unnecessary|optional|additional))?(?: cookies)?|(?:(?:use|accept|allow) )?(?:only )?(?:strictly )?(?:necessary|essential)(?: cookies)?(?: only)?)$/i;
+const COOKIE_ACCEPT = /^(?:accept(?: all)?(?: cookies)?|allow all|agree|ok|got it|i agree)$/i;
+const COOKIE_HOSTS = `[...document.querySelectorAll('[id*=consent i], [id*=cookie i], [id*=usercentrics i], [id*=didomi i], [class*=consent i], [class*=cookie i]')].some((el) => el.shadowRoot || !el.childElementCount)`;
+async function browserShadowCookies(cdp, sessionId) {
+  if (!await browserEval(cdp, sessionId, COOKIE_HOSTS, 5000)) return false;
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, sessionId, 10000);
+  const buttons = [], words = (node) => (node.nodeType === 3 ? node.nodeValue : (node.children || []).map(words).join(' '));
+  const walk = (node, cookies) => {
+    if (cookies && node.nodeName === 'BUTTON') buttons.push({ id: node.backendNodeId, text: words(node).replace(/\s+/g, ' ').trim() });
+    for (const inner of node.shadowRoots || []) walk(inner, cookies || /cookie|consent|usercentrics|didomi/i.test((node.attributes || []).join(' ') + ' ' + node.nodeName));
+    for (const child of node.children || []) walk(child, cookies);
+  };
+  walk(root, false);
+  const button = buttons.find(({ text }) => COOKIE_REJECT.test(text)) || buttons.find(({ text }) => COOKIE_ACCEPT.test(text));
+  if (!button) return false;
+  const { quads } = await cdp.send('DOM.getContentQuads', { backendNodeId: button.id }, sessionId, 5000);
+  if (!quads?.[0]) return false;
+  const [x1, y1, , , x2, y2] = quads[0], x = (x1 + x2) / 2, y = (y1 + y2) / 2;
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, sessionId);
+  return true;
 }
 
 // Cookie and consent banners (founder rule: reject or accept, get rid of it as soon as possible). Reject-first: a visible
@@ -744,7 +827,7 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
   };
   // Clears a cookie banner if there is one. Never fails a step: a page that cannot be scripted is looked at as it is.
   const dismiss = async (cdp, page) => {
-    try { if (await browserEval(cdp, page.sessionId, BROWSER_DISMISS, 5000)) await browserWait(600); } catch { /* looked at as it is */ }
+    try { if (await browserEval(cdp, page.sessionId, BROWSER_DISMISS, 5000) || await browserShadowCookies(cdp, page.sessionId)) await browserWait(600); } catch { /* looked at as it is */ }
   };
   // Many pages draw their form a moment after they have loaded (Ashby, BambooHR): goes on as soon as there is a box to fill.
   const formThere = async (cdp, page, most = 8000) => {
@@ -884,6 +967,8 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
             const again = await browserEval(cdp, sid, BROWSER_FILL({ fields: safe })) || {};
             for (const t of again.typed || []) if (!total.typed.some((one) => one.step === step && one.field === t.field)) { total.typed.push({ ...t, step }); total.filled++; }
           }
+          const dial = await browserDial(cdp, sid, [safe.find((field) => field.key === 'phone')?.value, bank && formPhoneWhole(bank)].find((one) => one && /^\+/.test(one.trim())), bank ? formLives(bank) : null);
+          if (dial?.option) total.typed.push({ field: 'Country code of the phone number', kind: 'select', key: 'dial', value: dial.option, step });
           const put = new Map(), closed = new Map(); // what went into each question of this page, and the lists that need a person
           let asks = [], byHand = [];
           // Again after every round: an answer can show a follow-up question (a "yes" that asks which permit).
@@ -915,7 +1000,8 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
           total.unanswered = [...new Map(asks.map((ask) => [ask.key, ask])).values()];
           total.byHand = [...new Set(byHand)];
           for (const text of await browserEval(cdp, sid, BROWSER_SAID) || []) if (!total.said.includes(text)) total.said.push(text);
-          if (asks.length || byHand.length) break;
+          if (dial?.wrong) total.byHand.push('Phone number: the code of the country');
+          if (asks.length || byHand.length || dial?.wrong) break;
           const before = await browserEval(cdp, sid, BROWSER_PAGE_MARK);
           if (!await browserEval(cdp, sid, BROWSER_NEXT)) break;
           await browserSettle(cdp, sid, 10000);

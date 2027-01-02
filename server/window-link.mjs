@@ -412,7 +412,7 @@ async function windowLine(env) {
 async function windowForms(env, user) {
   const db = env.DB, at = now();
   const [rows, settings] = await Promise.all([all(stmt(db, `SELECT w.id, w.form, w.practice, w.candidate_id AS customerId, w.match_id AS matchId, COALESCE(${CUSTOMER_NAME}, c.email, w.person) AS person, COALESCE(m.company, w.company) AS company,
-      COALESCE(m.role, w.role) AS role, w.state, w.reason, w.note, w.asks_json, w.answers_json IS NOT NULL AS answered, w.state_at AS since, w.seen_at AS seenAt, k.label AS computer, k.holder
+      COALESCE(m.role, w.role) AS role, m.review_cv_id AS cv, w.state, w.reason, w.note, w.asks_json, w.answers_json IS NOT NULL AS answered, w.state_at AS since, w.seen_at AS seenAt, k.label AS computer, k.holder
     FROM window_forms w JOIN agent_keys k ON k.name = w.agent AND k.revoked_at IS NULL LEFT JOIN candidates c ON c.id = w.candidate_id ${CUSTOMER_NAME_JOINS} LEFT JOIN matches m ON m.id = w.match_id
     WHERE w.seen_at > ?1 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = w.candidate_id)
     ORDER BY w.state IN ${WINDOW_WAITS} DESC, w.state_at, w.rowid LIMIT 200`, windowBefore(at, 24 * 3600000))), applydeskSettings(db)]);

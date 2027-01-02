@@ -325,7 +325,7 @@ function formOption(options, want) {
   }
   if (want.place) {
     const [town, ...rest] = formFold(want.place).split(',').map((part) => part.trim()), land = formCountries(rest.join(' ')).concat(want.home || []);
-    const fits = list.filter((o) => formFold(o).split(/[,(-]/)[0].trim() === town);
+    const named = (one) => list.filter((o) => formFold(o).split(/[,(-]/)[0].trim() === one), fits = named(town).length ? named(town) : named(formTown(town));
     return formOnly(fits) ?? formOnly(fits.filter((o) => land.some((name) => formCountries(o).includes(name))));
   }
   return null;
@@ -424,13 +424,15 @@ function formAsk(q, read) {
     : ['checkboxes', 'radio', 'select', 'buttons'].includes(q.kind) ? null : q.long ? 'long' : q.kind === 'combobox' ? 'text' : q.kind;
   return kind && { key: read.key, question: read.label, kind, options: ['choice', 'choices'].includes(kind) ? options : [], keep: !read.own };
 }
+// "Dublin 9" is a part of Dublin: a list of towns knows only the town.
+function formTown(place) { return place.replace(/ \d{1,2}w?$/i, ''); }
 // What is typed into a list to find an answer in it.
 const formSearch = (words) => words.split('\n')[0].slice(0, 80);
 // Whether a list that opens on a click is worth opening, and the words to search it for.
 function applydeskFormOpens(q, bank = {}, { own = new Map(), kept = new Map(), company = '' } = {}) {
   const read = formReading(q, bank, company);
   const said = own.get(read.key) ?? (read.own ? undefined : kept.get(read.key)), want = read.want || {};
-  const words = said ?? want.text ?? want.country ?? (want.place ? String(want.place).split(',')[0].trim() : want.year ? String(want.year) : null);
+  const words = said ?? want.text ?? want.country ?? (want.place ? formTown(String(want.place).split(',')[0].trim()) : want.year ? String(want.year) : null);
   return { open: q.required === true || said !== undefined || formSays(want), search: typeof words === 'string' ? formSearch(words) : null };
 }
 
@@ -474,7 +476,9 @@ const BROWSER_QUESTIONS_IN = (part) => `(() => {${BROWSER_HELPERS}
     // A choice is often named by its question and by itself: the words of the question are left out.
     const group = el.matches('[role=radio], [role=checkbox], input[type=radio], input[type=checkbox]') && el.closest('[role=radiogroup], [role=group]')?.getAttribute('aria-labelledby')?.split(/\\s+/) || [];
     const by = el.getAttribute('aria-labelledby'); if (by) for (const id of by.split(/\\s+/)) if (id !== el.id && !group.includes(id)) parts.push(document.getElementById(id)?.innerText);
-    parts.push(el.getAttribute('aria-label'));
+    // "textbox" beside the real words only tells a screen reader what kind of a box it is (Rippling).
+    const named = el.getAttribute('aria-label');
+    if (!(parts.some((one) => tidy(one)) && /^(?:text ?(?:box|field|area)|input|search|select|combo ?box|drop ?down|list ?box)$/i.test(tidy(named)))) parts.push(named);
     const said = parts.map(tidy).filter(Boolean);
     if (['radio', 'checkbox'].includes(el.type) || el.matches('[role=radio], [role=checkbox]') || (said.length && !(el.type === 'file' && vague(said.join(' '))))) return said;
     const head = el.matches('button, [role=button]') ? null : headOf([el]);
