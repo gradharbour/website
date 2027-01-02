@@ -416,12 +416,12 @@ async function fromBefore() {
   tell(await said('open'));
   await until('the app opens', onScreen);
   await until('it asks for its first page', () => existsSync(join(home, 'window.on')));
-  // The window of the version before may still be open: it goes, and the new one comes by itself. Only that one is closed here.
-  const after = await version();
-  await until('the app of the new version is there', async () => {
-    const all = (await readFile(join(home, 'log/window.log'), 'utf8')).trim().split(/\r?\n/), at = all.findLastIndex((one) => / starts$/.test(one));
-    return all[at].includes('version ' + after) && all.slice(at).some((one) => one.endsWith('the app is there'));
-  }, 300000); // it begins anew when nobody touched it for two minutes (dist/newer.js)
+  // The window of the version before is still open. By itself it begins anew when nobody touched it for two minutes, and for ten while its welcome stands open, as here
+  // (dist/newer.js, check-apply-window.mjs). Nobody waits that long here: it is closed and opened again, as a person does it.
+  const after = await version(), all = async () => (await readFile(join(home, 'log/window.log'), 'utf8')).trim().split(/\r?\n/);
+  const fresh = (lines) => { const at = lines.findLastIndex((one) => / starts$/.test(one)); return lines[at].includes('version ' + after) && lines.slice(at); };
+  if (!fresh(await all())) { await close(); tell(await said('open')); await until('the app opens again', onScreen); }
+  await until('the app of the new version is there', async () => (fresh(await all()) || []).some((one) => one.endsWith('the app is there')));
   await itsStart();
   await close();
   done('it brought itself up to date, to version ' + (await version()) + ', and the app opens');
