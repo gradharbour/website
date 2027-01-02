@@ -421,7 +421,7 @@ async function fromBefore() {
   await until('the app of the new version is there', async () => {
     const all = (await readFile(join(home, 'log/window.log'), 'utf8')).trim().split(/\r?\n/), at = all.findLastIndex((one) => / starts$/.test(one));
     return all[at].includes('version ' + after) && all.slice(at).some((one) => one.endsWith('the app is there'));
-  });
+  }, 300000); // it begins anew when nobody touched it for two minutes (dist/newer.js)
   await itsStart();
   await close();
   done('it brought itself up to date, to version ' + (await version()) + ', and the app opens');
