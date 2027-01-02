@@ -38,7 +38,7 @@ export function mindSheet(mind, practice, changed) {
   }
   function setUp() {
     const one = about(), own = OWN.includes(kind), parts = [el('h3', { text: one.label }), note(WORDS[kind] || 'Uses a key of your ' + one.maker + ' account, which pays for it. The key stays on this computer and is sealed.')];
-    if (one.customers !== true) parts.push(note('For made-up customers' + (kind === 'chatgpt' ? ' and those an owner allowed it for.' : ' only, for now: ' + one.maker + ' is not on our privacy notice yet.'), 'warn'));
+    if (one.customers !== true) parts.push(note('For made-up customers' + (kind === 'chatgpt' ? ' and those an owner allowed it for.' : ' and those an owner allowed every linked AI for. ' + one.maker + ' is not on our privacy notice yet.'), 'warn'));
     if (one.needs && !known) {
       const key = el('input', { type: 'password', autocomplete: 'off', maxlength: 400, spellcheck: 'false' });
       return [...parts, el('form', { class: 'form-asks', on: () => (key.value.trim() ? look(key.value.trim()) : null) }, field('Key', key), el('p', { class: 'small', text: 'You make one at ' + one.keys + '.' }), el('div', { class: 'acts' }, el('button', { type: 'submit', class: 'btn main', text: 'Connect', disabled: Boolean(busy) })))];

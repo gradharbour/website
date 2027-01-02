@@ -268,7 +268,9 @@ async function roomsAgain(env, user, id) {
     stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-apply', reason = NULL, note = NULL, taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3 WHERE match_id = ?1 AND state = ?4 AND state_at = ?5 AND ${NOT_DELETING} AND ${APPLYDESK_JOB_OPEN}
       AND NOT ${live.replace('q.match_id', '?1')} RETURNING match_id`, id, since, at, row.state, row.state_at),
     auditStaff(db, user, 'ApplyJet moved a role to Ready to apply', row.candidate_id, at, true, { role: id }),
-    stmt(db, `DELETE FROM window_forms WHERE match_id = ?1 AND practice = 0 AND seen_at <= ?2 AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = ?1 AND q.state = 'ready-to-apply' AND q.state_at = ?3)`, id, since, at),
+    // That Submit was pressed by itself stays known: in the form that is filled in anew a person presses it (windowSend).
+    stmt(db, "UPDATE window_forms SET state = 'queue', reason = NULL, note = '' WHERE match_id = ?1 AND practice = 0 AND pressed_at IS NOT NULL AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = ?1 AND q.state = 'ready-to-apply' AND q.state_at = ?2)", id, at),
+    stmt(db, `DELETE FROM window_forms WHERE match_id = ?1 AND practice = 0 AND pressed_at IS NULL AND seen_at <= ?2 AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = ?1 AND q.state = 'ready-to-apply' AND q.state_at = ?3)`, id, since, at),
     applydeskTaskDone(db, id, at),
   ]);
   if (!moved.results?.length) fail(409, 'This role changed a moment ago. Look at it again.');

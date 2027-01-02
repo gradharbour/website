@@ -400,7 +400,12 @@ export function rooms(app) {
     you: (card) => [hand(HANDS[card.reason] || 'Your hand', card), row('', see(card))],
     ready: (card) => [hand(card.reason === 'captcha' ? 'Human check, then Submit' : 'Read it, press Submit', card), row('', see(card))],
     stop: (card) => [hand('Have a look', card), row('', see(card))],
-    person: (card) => (card.cv || card.reason !== 'unreadable' ? [hand(HANDS[card.reason] || 'A person is needed', card), byHand(card)] : [hand('Advert to paste', { note: 'No program can read its page.' }), row('', paste(card, 'main'), page(card, 'link'), closed(card))]),
+    person: (card) => {
+      if (card.cv || card.reason !== 'unreadable') return [hand(HANDS[card.reason] || 'A person is needed', card), byHand(card)];
+      // The window of a computer opens such a page in the customer's browser and reads it there (window-link.mjs). What it found instead of an advert stands in the note.
+      const tried = /^In the browser: (.+)$/s.exec(card.note || '')?.[1], comes = !tried && !card.hand && who(card.customer)?.real;
+      return [comes ? hand('Reads the page next', { note: app.data?.computers.some((one) => one.on && one.works !== 'paused') ? 'The computer opens it in its own browser.' : 'When a computer is on, it opens it in its own browser.' }) : hand('Advert to paste', { note: tried || 'No program can read its page.' }), row('', paste(card, comes ? 'soft' : 'main'), page(card, 'link'), closed(card))];
+    },
     stopped: (card) => (card.score === null ? [hand('Its CV has no score', { note: 'Only a CV measured on ATS Hound goes to a form.' }), card.asked ? row('A new CV comes next') : row('', write(card, 'Write it again', 'main'), page(card, 'link'), closed(card))] : [hand('Its form was stopped', card), byHand(card)]),
     over: (card) => [hand('Is the job still open?', { note: 'Its advert was seen closed.' }), row('', page(card), button('Still open', 'link', () => press(card, { room: 'cv', kind: 'good' }, async () => { await app.api('POST', path(card, '/open'), {}); toast('Good. It counts as open for a day.'); })), closed(card))],
     hand: (card) => [hand('Apply by hand', { note: 'On this job site a person applies.' }), row('', page(card), sentIt(card), closed(card))],

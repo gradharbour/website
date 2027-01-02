@@ -115,7 +115,7 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // ApplyJet settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
-  if (pathname === '/api/staff/applydesk/window' || pathname === '/api/staff/applydesk/gpt') return 'settings';
+  if (/^\/api\/staff\/applydesk\/(?:window|gpt|send|ai)$/.test(pathname)) return 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
   // The dashboard of one customer and of all of them (customer-board.mjs).

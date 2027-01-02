@@ -119,6 +119,8 @@ const ASK = [
   ['POST apply-queue/:id/gone', 'apply-queue/shut/gone', {}, 200],
   ['PUT applydesk/window', 'applydesk/window', { customer: 'ada', on: true }, 200],
   ['PUT applydesk/gpt', 'applydesk/gpt', { customer: 'ada', on: true }, 200],
+  ['PUT applydesk/send', 'applydesk/send', { customer: 'ada', on: true }, 200],
+  ['PUT applydesk/ai', 'applydesk/ai', { customer: 'ada', on: false }, 200],
   ['GET applydesk/settings', 'applydesk/settings', undefined, 200],
   ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) => [method + ' linkedin/*', method === 'GET' ? 'linkedin/ada' : 'linkedin/people/one', method === 'GET' ? undefined : {}]),
   ['GET candidates/:id/vault', 'candidates/ada/vault', undefined, 200],

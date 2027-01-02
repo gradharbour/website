@@ -180,14 +180,15 @@ class Other(unittest.TestCase):
         """real customers only with who is on the privacy notice"""
         here = desk.Here()
         here.choice.use("gpt", "gpt-5.6")
-        with self.assertRaisesRegex(pc.Failed, "made-up customers only"):
-            here.talk()
+        with self.assertRaisesRegex(pc.Failed, "not allowed for this customer yet"):
+            here.talk(True)
+        self.assertIsInstance(here.talk("any"), minds.Mind)          # an owner allowed every linked AI for this customer
         here.practice = True
         self.assertIsInstance(here.talk(), minds.Mind)
         here.practice = False
         here.choice.use("local", "llama3.3", 11434)
         self.assertIsInstance(here.talk(), minds.Mind)
-        self.assertEqual({k: v["customers"] for k, v in minds.MINDS.items() if v["customers"]}, {"claude": True, "chatgpt": "listed", "local": True})
+        self.assertEqual({k: v["customers"] for k, v in minds.MINDS.items() if v["customers"]}, {"claude": True, "chatgpt": "listed", "gpt": "any", "grok": "any", "gemini": "any", "local": True})
 
     def test_trouble_is_said_in_plain_words_and_the_key_goes_nowhere_else(self):
         """trouble is said in plain words and the key goes nowhere else"""

@@ -929,12 +929,13 @@ async function agentRoster(env, agent) {
   // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
   // lookedAt: when a run of any computer that ended well looked for roles for them, so a fresh computer does not search again. null: not in the last days.
   // gpt: an owner allowed that this person's confirmed facts may also go to OpenAI (gptFor). It is only there when it is true, so an older tool never finds it.
+  // ai: the same for every AI that is linked to a computer (aiFor).
   const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, lookedAt, ...parts }) => {
     const live = services.get(candidateId) || [];
     return { candidateId, email, applicationEmail, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
       autopilot: autopilot.get(candidateId)?.running === 1, elsewhere: Boolean(autopilot.get(candidateId)?.kept), paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
       builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null, lookedAt,
-      ...(settings.gptFor.includes(candidateId) ? { gpt: true } : {}) };
+      ...(settings.gptFor.includes(candidateId) || settings.aiFor.includes(candidateId) ? { gpt: true } : {}), ...(settings.aiFor.includes(candidateId) ? { ai: true } : {}) };
   }).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: version,
     logId: newest, sameJob: engineTeamValues(engineShared(shared?.value)).sameJob });

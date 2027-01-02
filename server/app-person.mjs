@@ -90,6 +90,8 @@ const APP_PERSON_MAY = [
   'GET applydesk/settings',
   'PUT applydesk/window',
   'PUT applydesk/gpt',
+  'PUT applydesk/send',
+  'PUT applydesk/ai',
 ];
 const APP_PERSON_NOT = 'apply-queue/results'; // a page of numbers for Operations, and no role with that id
 const APP_PERSON_LINES = APP_PERSON_MAY.map((line) => {

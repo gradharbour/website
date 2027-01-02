@@ -650,6 +650,46 @@ const BROWSER_GREENHOUSE = (openedUrl) => `(() => {${BROWSER_HELPERS}
   }
   return null;
 })()`;
+// The advert on a page that lets no program read it, as a person who opened it sees it. First what the page says of its one job for search engines
+// (JobPosting: the title and the whole text), else the visible text of its main part, without menus and forms. Returns { text, words, url }.
+const ADVERT_WORDS = 60; // as LEAST in applyjet/gradharbour/run.py: with fewer it is not the whole advert
+const BROWSER_ADVERT = `(() => {
+  const count = (text) => (text.match(/\\S+/g) || []).length;
+  const clean = (text) => text.replace(/[ \\t\\u00a0]+/g, ' ').replace(/ ?\\n ?/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+  const SIGNS = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', ndash: '–', mdash: '—', bull: '•', hellip: '…', euro: '€', pound: '£' };
+  const signs = (text) => text.replace(/&(#x?[0-9a-f]{1,6}|[a-z]{2,6});/gi, (all, name) => { if (name[0] !== '#') return SIGNS[name.toLowerCase()] ?? all; const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1)); return code > 31 && code < 0x110000 ? String.fromCodePoint(code) : ' '; });
+  const plain = (html) => { const text = String(html ?? ''), tags = /<[a-z]/i.test(text) ? text : signs(text); return signs(tags.replace(/<(?:br|\\/p|\\/li|\\/h[1-6]|\\/div|\\/tr)[^>]*>/gi, '\\n').replace(/<li[^>]*>/gi, '- ').replace(/<[^>]*>/g, ' ')); };
+  const jobs = [], walk = (one, deep) => {
+    if (!one || typeof one !== 'object' || deep > 4) return;
+    if (Array.isArray(one)) return one.forEach((x) => walk(x, deep + 1));
+    if ([].concat(one['@type']).includes('JobPosting')) jobs.push(one); else walk(one['@graph'] || one.mainEntity, deep + 1);
+  };
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) { try { walk(JSON.parse(script.textContent), 0); } catch (e) { /* not for us */ } }
+  if (jobs.length === 1) {
+    const text = clean(plain(jobs[0].title) + '\\n\\n' + ['description', 'responsibilities', 'qualifications', 'skills'].map((key) => (typeof jobs[0][key] === 'string' ? plain(jobs[0][key]) : '')).filter(Boolean).join('\\n\\n'));
+    if (count(text) >= ${ADVERT_WORDS}) return { text, words: count(text), url: location.href };
+  }
+  if (!document.body) return { text: '', words: 0, url: location.href };
+  const said = (el) => clean(el.innerText || ''), main = [...document.querySelectorAll('main, [role=main], article')].map((el) => [el, count(said(el))]).sort((a, b) => b[1] - a[1])[0];
+  const root = main && main[1] >= ${ADVERT_WORDS} ? main[0] : document.body;
+  let text = said(root);
+  for (const el of root.querySelectorAll('nav, [role=navigation], footer, [role=contentinfo], form, dialog, [role=dialog]')) {
+    const part = said(el), rest = part.length > 20 ? text.split(part).join('\\n') : text;
+    if (count(rest) >= ${ADVERT_WORDS} && count(rest) * 2 > count(text)) text = rest; // a page that stands in a form or a dialog as a whole is its advert
+  }
+  const title = [...document.querySelectorAll('h1')].map(said).find(Boolean) || document.title || '';
+  text = clean(text.includes(title) ? text : title + '\\n\\n' + text);
+  return { text, words: count(text), url: location.href };
+})()`;
+// "Show more" in front of the rest of an advert. Never a link, and never a button that sends a form.
+const BROWSER_MORE = `(() => { let n = 0;
+  for (const el of document.querySelectorAll('button, [role=button], summary')) if (n < 5 && el.type !== 'submit' && el.getClientRects().length && /^(?:show|read|see|view) (?:more|all|(?:the )?full (?:job )?(?:description|advert|details))$/i.test((el.innerText || '').trim())) { el.click(); n += 1; }
+  return n; })()`;
+// Does the text name this job? Half of the longer words of its title are enough: pages shorten a title, and add a place or a team to it.
+function advertNames(text, role) {
+  const low = text.toLowerCase(), words = (String(role || '').toLowerCase().match(/[\p{L}\p{N}+#]{3,}/gu) || []);
+  return !words.length || words.filter((word) => low.includes(word)).length * 2 >= words.length;
+}
 // The provider. transport: { acquire(keepAliveMs) -> browser id, connect(browser id) -> WebSocket-like } so the checks can
 // drive a local Chrome (and an optional mapUrl(url) -> url to send the Greenhouse board address to a local page); readCv(cv) -> Uint8Array | null reads the tailored CV from the file store. The session id ApplyJet
 // stores is "<browser id>|<tab id>": every later step works in the tab open() used, never a popup that opened since.
@@ -737,6 +777,43 @@ function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
         throw error;
       }
       return { sessionId: browser + '|' + targetId };
+    },
+    // Only reads: the advert of a role, in a browser as a person has it. { text } or { no: why }, in words for the team. Nothing is typed, and a human check or a log-in is a person's.
+    async read({ url, role = '' }) {
+      let address;
+      try { address = new URL(url); } catch { return { no: 'Its link is not a web address.' }; }
+      if (!['https:', 'http:'].includes(address.protocol)) return { no: 'Its link is not a web address.' };
+      const browser = await transport.acquire(BROWSER_KEEP_ALIVE_MS);
+      return withPage(browser, async (cdp, page) => {
+        await cdp.send('Page.enable', {}, page.sessionId);
+        // Many pages write their text a moment after they have loaded, or look at the visitor first: read until it stands still.
+        const text = async (most) => {
+          let last = null;
+          for (const until = Date.now() + most; ; await browserWait(500)) {
+            const one = await browserEval(cdp, page.sessionId, BROWSER_ADVERT, 5000).catch(() => null);
+            if (one && one.words >= ADVERT_WORDS && one.text === last?.text && advertNames(one.text, role)) return one;
+            last = one || last;
+            if (Date.now() > until) return last || { text: '', words: 0, url: address.href };
+          }
+        };
+        const good = (one) => one.words >= ADVERT_WORDS && advertNames(one.text, role);
+        await navigate(cdp, page, address.href);
+        let found = await text(12000);
+        // The advert stands in a frame of the employer's applicant system, or on its board.
+        if (!good(found)) {
+          const frame = await browserEval(cdp, page.sessionId, BROWSER_FRAME).catch(() => null), board = frame ? null : await browserEval(cdp, page.sessionId, BROWSER_GREENHOUSE(address.href)).catch(() => null);
+          const next = frame || (board && 'https://job-boards' + (board.eu ? '.eu' : '') + '.greenhouse.io/' + board.token + '/jobs/' + board.jid);
+          if (next) { await navigate(cdp, page, transport.mapUrl ? transport.mapUrl(next) : next); found = await text(8000); }
+        }
+        if (await browserEval(cdp, page.sessionId, BROWSER_MORE).catch(() => 0)) { await browserWait(500); const whole = await text(3000); if (good(whole)) found = whole; }
+        const look = await browserEval(cdp, page.sessionId, BROWSER_LOOK);
+        if (applydeskIsBoard(null, look.url)) return { no: 'It leads to a job site, where a person reads it.' };
+        if (look.gone) return { no: 'The page says that this job is gone.' };
+        if (good(found)) return { text: found.text };
+        const check = applydeskCloudCheck(look);
+        if (check) return { no: check === 'captcha' ? 'The page asks whether you are human.' : 'The page asks for a log-in.' };
+        return { no: found.words < ADVERT_WORDS ? 'The page shows no advert.' : 'The page does not name this job.' };
+      });
     },
     look(sessionId) {
       return withPage(sessionId, async (cdp, page) => { await dismiss(cdp, page); return browserEval(cdp, page.sessionId, BROWSER_LOOK); });

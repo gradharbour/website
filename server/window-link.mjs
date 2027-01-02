@@ -6,11 +6,13 @@
 //   - Nothing here presses Submit. "sent" means that a person pressed it on the computer and the employer's page said thank you.
 //   - A live look is a line between two browsers, the computer's and the phone's. This server only brings the two addresses together, for a moment.
 // The computer, with its key:
-//   GET  /api/agent/window                          { live, people: [{ id, roles: [{ id, company, role, url, go }] }], next }, the real roles that are ready, of the customers who are switched on.
+//   GET  /api/agent/window                          { live, people: [{ id, roles: [{ id, company, role, url, go }] }], next, reads }, the real roles that are ready, of the customers who are switched on.
 //                                                   go: the window begins this form by itself (WINDOW_GO)
 //                                                   next: [{ id, on, facts, decide, cv, ready, low, board }] for every customer on the computer's list, what still has to happen before a form can begin
 //   POST /api/agent/window/roles/:matchId/open      takes the role and gives what goes into its form
+//   POST /api/agent/window/roles/:matchId/send      may ApplyJet press Submit itself now? Yes once for a role, and only for a customer whom an owner switched it on for
 //   GET  /api/agent/window/roles/:matchId/cv|letter the file
+//   POST /api/agent/window/roles/:matchId/advert    { text } or { no: why }: what stood on the page of an advert that no program could read (windowReads, windowAdvert)
 //   POST /api/agent/window/roles/:matchId/login, login/said, code   the log-in for the career page that asks for one, and the code it sends (window-login.mjs)
 //   GET  /api/agent/window/writing[?person=id]      { template: { name, mine, style }, prompts: [{ id, label, text, number }] }: what the AI writes by for this
 //                                                   customer, or for everybody. The window shows it. It is changed in Operations, never with a computer's key
@@ -266,26 +268,49 @@ const windowRoles = () => `FROM applydesk_queue q JOIN matches m ON m.id = q.mat
       AND (q.taken_by IS NULL OR q.taken_by = ?1 OR q.taken_at <= ?3) AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND ${QUEUE_SHOWN}
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) AND NOT ${cvTooLow('v')} AND NOT ${windowElsewhere('?2', '?4')}`;
 const windowMine = (agent, at) => [agent.holder, agent.name, takeCutoff(), windowBefore(at, WINDOW_ON_MS)];
-// For the program that runs all day (engineBeat): when the newest role came that begins by itself on this computer. It opens the window then. Nobody who is paused.
-const windowFill = (agent, at) => [`SELECT MAX(q.state_at) AS since ${windowRoles()} AND ${WINDOW_GO()} AND q.route IS NOT 'job-board' AND NOT ${BOARD_LINKS}
-      AND EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id = q.candidate_id AND p.mode = 'active') AND NOT EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = q.candidate_id AND r.running = 0)`, ...windowMine(agent, at)];
+// For the program that runs all day (engineBeat): when the newest role came that begins by itself on this computer, or whose advert its browser has to read. It opens the window then. Nobody who is paused.
+const windowFill = (agent, at) => [`SELECT MAX(since) AS since FROM (SELECT MAX(q.state_at) AS since ${windowRoles()} AND ${WINDOW_GO()} AND q.route IS NOT 'job-board' AND NOT ${BOARD_LINKS}
+      AND EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id = q.candidate_id AND p.mode = 'active') AND NOT EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = q.candidate_id AND r.running = 0)
+    UNION ALL SELECT MAX(q.state_at) FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE ${windowReadable('?1', '?3')})`, ...windowMine(agent, at)];
 // For the Apply queue (QUEUE_ITEM): does the form of this role begin by itself, or will it once the role is approved? "on": a computer of the team is there, "off": none is on.
 // before: SQL for the time before which a take is over. A role that somebody took is theirs.
 const WINDOW_FILLS = (before) => `CASE WHEN q.candidate_id IN (${WINDOW_CHOSEN}) AND NOT COALESCE(q.taken_at > ${before}, 0) AND ${WINDOW_GO("'ready-to-decide', 'ready-to-apply'")} THEN CASE WHEN EXISTS (SELECT 1 FROM agent_keys k
       WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL AND k.works <> 'paused' AND k.last_seen_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${COMPUTER_ON_MINUTES} minutes')) THEN 'on' ELSE 'off' END END`;
+
+// ---------- Adverts that no program can read ----------
+// Some pages answer only a real browser. The window opens such a page in the customer's own browser, as a person would, and sends the text that stands there (windowAdvert): it counts as if
+// somebody had pasted it, so the next run writes the CV from it. Each page once: what was there instead of an advert stands in the note with this start, and then it is a person's.
+const WINDOW_READ = 'In the browser: ', WINDOW_READS = 40;
+const windowReadable = (holder, cutoff) => `q.candidate_id IN (${WINDOW_CHOSEN}) AND q.state = 'ready-to-decide' AND q.reason = 'unreadable' AND COALESCE(q.note, '') NOT LIKE '${WINDOW_READ}%' AND q.route IS NOT 'job-board' AND NOT ${BOARD_LINKS}
+    AND (q.taken_by IS NULL OR q.taken_by = ${holder} OR q.taken_at <= ${cutoff}) AND m.review_cv_id IS NULL AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND ${QUEUE_SHOWN}
+    AND NOT EXISTS (SELECT 1 FROM role_adverts d WHERE d.match_id = q.match_id AND ${ADVERT_PASTED()}) AND NOT EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = q.candidate_id AND r.running = 0)`;
+const windowReads = (db, agent) => all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, m.company, m.role, m.url FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE ${windowReadable('?1', '?2')}
+    ORDER BY ${ownOrder('q')}, q.state_at DESC, q.match_id LIMIT ${WINDOW_READS}`, agent.holder, takeCutoff()));
+async function windowAdvert(request, env, agent, matchId) {
+  const db = env.DB, { text, no } = await readJson(request, ADVERT_MOST * 4), at = now();
+  const role = await stmt(db, `SELECT m.id, q.candidate_id AS customer FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.match_id = ?3 AND ${windowReadable('?1', '?2')}`, agent.holder, takeCutoff(), matchId).first();
+  if (!role) fail(409, 'Nobody waits for this advert any more.');
+  const more = { candidateId: role.customer, details: { role: role.id }, afterWrite: true };
+  if (typeof text === 'string') return advertGiven(db, text, role, ADVERT_BROWSER + agent.name, (when) => trackActivity(db, 'agent', agent, 'ApplyJet read an advert', role.id, when, more));
+  const why = engineLine(no, 200);
+  if (!why) fail(422, 'Send the text of the advert, or why there is none.');
+  await batch(db, [stmt(db, "UPDATE applydesk_queue SET note = ?2, updated_at = ?3 WHERE match_id = ?1 AND state = 'ready-to-decide' AND reason = 'unreadable'", role.id, WINDOW_READ + why, at), trackActivity(db, 'agent', agent, 'ApplyJet could not read an advert', role.id, at, more)]);
+  return json({ kept: true });
+}
 
 async function windowWork(env, agent) {
   const db = env.DB;
   const chosen = await windowFor(db), next = await windowNext(db, chosen);
   if (!chosen.length) return json({ live: false, people: [], next });
   const rows = await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, q.route, m.company, m.role, m.url, ${WINDOW_GO()} AS go ${windowRoles()} ORDER BY ${ownOrder('q')}, q.state_at, q.match_id LIMIT 300`, ...windowMine(agent, now())));
-  const eligible = await applydeskEligibleFor(db, [...new Set(rows.map((row) => row.person))]), people = new Map();
+  const reads = await windowReads(db, agent);
+  const eligible = await applydeskEligibleFor(db, [...new Set([...rows, ...reads].map((row) => row.person))]), people = new Map();
   for (const { person, route, go, ...role } of rows) {
     if (!eligible.get(person)?.ok || applydeskIsBoard(route, role.url)) continue;
     if (!people.has(person)) people.set(person, { id: person, roles: [] });
     people.get(person).roles.push({ ...role, ...(go ? { go: true } : {}) });
   }
-  return json({ live: true, people: [...people.values()], next });
+  return json({ live: true, people: [...people.values()], next, reads: reads.filter((row) => eligible.get(row.person)?.ok && !applydeskIsBoard(null, row.url)) });
 }
 async function windowOpen(env, agent, matchId) {
   const db = env.DB;
@@ -303,14 +328,34 @@ async function windowOpen(env, agent, matchId) {
   crypto.randomUUID(), agent.name, matchId, at, windowBefore(at, WINDOW_ON_MS)).first()) { await gone(); fail(409, WINDOW_ELSEWHERE); }
   // Nobody has to look at the posting first: the window opens the employer's own page, and a page without a form stops there.
   try { await applydeskTake(db, user, matchId, true); } catch (error) { await gone(); throw error; }
-  const input = await applydeskCloudInput(db, found);
+  const [input, { sendFor }] = await Promise.all([applydeskCloudInput(db, found), applydeskSettings(db)]);
   if (!input.cv) fail(409, 'This role has no tailored CV yet.');
   // What the AI may answer from: the same page that the computers read for the cloud browser (form-ai.mjs).
   const { questions, ...facts } = await formAiPage(db, { matchId, candidateId: found.candidate_id }, []);
   const file = (one) => one && { name: one.filename, type: one.contentType || 'application/pdf' };
   // whose: the program on the computer holds it against the form that it has open (desk.py), so that nothing of one customer ever goes into the form of another.
-  return json({ whose: { customer: found.candidate_id, role: matchId }, fields: input.fields, bank: input.bank, letter: input.coverLetter, files: { cv: file(input.cv), letter: file(input.letter) }, facts,
+  return json({ whose: { customer: found.candidate_id, role: matchId }, fields: input.fields, bank: input.bank, letter: input.coverLetter, files: { cv: file(input.cv), letter: file(input.letter) }, facts, ...(sendFor.includes(found.candidate_id) ? { sends: true } : {}),
     given: { own: [...input.given.own], kept: [...input.given.kept] } });
+}
+// ApplyJet is about to press Submit itself. Everything is looked at once more in this moment: an owner has it switched on for this customer, this computer has the role, its CV has 85 or more,
+// and nobody sent it. It gets its yes once for a role, also after a fall or on another computer: what was pressed without a thank-you of the employer is for a person to look at.
+const WINDOW_PRESSED = 'Submit was pressed for this job before. Look whether the employer has it before you press it again.';
+async function windowSend(env, agent, matchId) {
+  const db = env.DB, row = await windowRole(env, agent, matchId), user = { id: 'agent:' + agent.name, email: agent.holder };
+  if (!(await applydeskSettings(db)).sendFor.includes(row.candidate_id)) fail(409, 'For this customer a person presses Submit.');
+  if (!['ready-to-apply', 'needs-person'].includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  await applydeskRequireEligible(db, user, row.candidate_id);
+  await applydeskRequireJobOpen(db, matchId);
+  await applydeskRequireScore(db, matchId);
+  // A CV without this score waits for a person, as at the door of the rooms.
+  if (!(await stmt(db, `SELECT ${ROOM_GOOD} AS good FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN ${ROOM_CV} WHERE q.match_id = ?`, matchId).first())?.good) fail(409, 'Its CV has no score of ' + AGENT_ATS_FLOOR + ' or more on ATS Hound, so a person presses Submit.');
+  const at = now();
+  const [pressed] = await batch(db, [
+    stmt(db, `UPDATE window_forms SET pressed_at = ?3 WHERE agent = ?1 AND form = ?2 AND practice = 0 AND NOT EXISTS (SELECT 1 FROM window_forms o WHERE o.match_id = ?2 AND o.pressed_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = ?2) RETURNING id`, agent.name, matchId, at),
+    auditStaff(db, user, 'ApplyJet pressed Submit by itself', row.candidate_id, at, true, { role: matchId })]);
+  if (!pressed.results?.length) fail(409, WINDOW_PRESSED);
+  return json({ press: true });
 }
 async function windowFile(env, agent, matchId, kind) {
   const row = await windowRole(env, agent, matchId), input = await applydeskCloudInput(env.DB, row), file = kind === 'cv' ? input.cv : input.letter;
@@ -339,9 +384,11 @@ async function windowAgentRoute(request, env, url, agent) {
   if (pathname === '/api/agent/window/day' && method === 'GET') return json(await windowDay(env.DB, todayInDublin()));
   if (pathname === '/api/agent/window/writing' && method === 'GET') return windowWriting(env.DB, url.searchParams.get('person'));
   if (pathname === '/api/agent/window/forms' && method === 'POST') return windowTold(request, env, agent);
-  const role = pathname.match(/^\/api\/agent\/window\/roles\/([^/]+)\/(open|cv|letter)$/);
+  const role = pathname.match(/^\/api\/agent\/window\/roles\/([^/]+)\/(open|send|advert|cv|letter)$/);
   if (role?.[2] === 'open' && method === 'POST') return windowOpen(env, agent, decodePath(role[1]));
-  if (role && role[2] !== 'open' && method === 'GET') return windowFile(env, agent, decodePath(role[1]), role[2]);
+  if (role?.[2] === 'send' && method === 'POST') return windowSend(env, agent, decodePath(role[1]));
+  if (role?.[2] === 'advert' && method === 'POST') return windowAdvert(request, env, agent, decodePath(role[1]));
+  if (role && !['open', 'send', 'advert'].includes(role[2]) && method === 'GET') return windowFile(env, agent, decodePath(role[1]), role[2]);
   return windowLoginRoute(request, env, url, agent); // log-ins and codes for career pages
 }
 
@@ -454,6 +501,6 @@ async function staffWindowRoute(request, env, url, user) {
 
 // Once a day (publicCleanup): practice after a day, a real form a week after its window was last open. What happened with the role stands in the Apply queue.
 const windowCleanup = (db, at) => [
-  stmt(db, 'DELETE FROM window_forms WHERE seen_at < ?1 AND (practice = 1 OR seen_at < ?2)', windowBefore(at, 24 * 3600000), windowBefore(at, 7 * 24 * 3600000)),
+  stmt(db, 'DELETE FROM window_forms WHERE seen_at < ?1 AND (practice = 1 OR seen_at < ?2) AND (pressed_at IS NULL OR seen_at < ?3)', windowBefore(at, 24 * 3600000), windowBefore(at, 7 * 24 * 3600000), windowBefore(at, 90 * 24 * 3600000)), // that Submit was pressed stays known for longer
   stmt(db, 'DELETE FROM window_looks WHERE asked_at < ?', windowBefore(at, WINDOW_LOOK_MS)),
 ];

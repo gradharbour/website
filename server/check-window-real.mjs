@@ -123,8 +123,10 @@ async function call(who, path, data, method = data ? 'POST' : 'GET', status = 20
 
 // ---------- The employers: the forms of practice, and here they write down what they get ----------
 const FORMS = new URL('./practice-forms/', import.meta.url), pages = await readdir(FORMS), got = [];
+const READ = 'You write clear reports for our team in Dublin every week. '.repeat(10).trim();
 const employer = createServer(async (ask, answer) => {
   const name = (ask.headers.host || '').split('.')[0], path = ask.url.split('?')[0], html = { 'content-type': 'text/html; charset=utf-8' };
+  const shape = { 'calder-two': 'calder-finch', 'quiet-hill': 'calder-finch' }[name] || name; // two more employers with a form of the same shape: one says thank you, one does not
   if (ask.method === 'POST') {
     const parts = []; for await (const part of ask) parts.push(part);
     if (path === '/send') return answer.writeHead(204).end();
@@ -135,7 +137,10 @@ const employer = createServer(async (ask, answer) => {
     return answer.writeHead(200, html).end('<!doctype html><title>Thank you</title><h1>Thank you for applying</h1><p>Your application was received.</p>');
   }
   if (path === '/controls.js' || path === '/look.css') return answer.writeHead(200, { 'content-type': path.endsWith('css') ? 'text/css' : 'text/javascript' }).end(await readFile(new URL('.' + path, FORMS)));
-  const file = (path === '/job' && pages.find((one) => one.slice(3) === name + '-advert.html')) || pages.find((one) => one.slice(3) === name + '.html');
+  // An advert that answers only a real browser, and a page that asks for a log-in instead.
+  if (name === 'reedmoor') return /Chrome/.test(ask.headers['user-agent'] || '') ? answer.writeHead(200, html).end('<!doctype html><title>Jobs</title><main><h1>Analyst</h1><p>' + READ + '</p></main>') : answer.writeHead(403).end();
+  if (name === 'lockwick') return answer.writeHead(200, html).end('<!doctype html><title>Jobs</title><p>Please sign in to view this job.</p><input type="password">');
+  const file = (path === '/job' && pages.find((one) => one.slice(3) === shape + '-advert.html')) || pages.find((one) => one.slice(3) === shape + '.html');
   if (name === 'gone') return answer.writeHead(200, html).end('<!doctype html><title>Careers</title><h1>This position has been filled</h1><p>Have a look at our other jobs.</p>');
   // An employer with accounts, where somebody else is signed in: their address stands in the form and can not be changed there.
   if (name === 'oakhollow') return answer.writeHead(200, html).end(`<!doctype html><title>Oakhollow</title><h1>Analyst at Oakhollow</h1><p id="who">Signed in as somebody@example.net <button type="button" id="out">Sign out</button></p>
@@ -149,7 +154,7 @@ const employer = createServer(async (ask, answer) => {
     + `<script>addEventListener("formdata", (event) => event.formData.append("all-of-it", JSON.stringify(filled())));
       // One of them has no form at all: a script sends the boxes, and the same page says thank you.
       async function sendAll() { const all = new FormData(); for (const box of document.querySelectorAll("input[name]")) all.append(box.name, box.type === "file" ? box.files[0] || "" : box.value); all.append("all-of-it", JSON.stringify(filled()));
-        await fetch("/submitted", { method: "POST", body: all }); document.querySelector("main").innerHTML = "<h1>Thank you for applying</h1><p>Your application was received.</p>"; }</script>`);
+        await fetch("/submitted", { method: "POST", body: all }); document.querySelector("main").innerHTML = ${JSON.stringify(name === 'quiet-hill' ? '<h1>Our offices</h1>' : '<h1>Thank you for applying</h1><p>Your application was received.</p>')}; }</script>`);
 });
 await new Promise((resolve) => { employer.listen(0, '127.0.0.1', resolve); });
 const pageOf = (name) => `http://${name}.localhost:${employer.address().port}/job`;
@@ -256,7 +261,7 @@ try {
   // What the page complains about, without the refusals that belong here: the CV that is missing, somebody who was switched off, papers of somebody else, an advert that nobody has read,
   // and the code from an email while nobody has switched on that the app signs in by itself: then a person types it.
   const REFUSED = ['role=' + LOST + '&kind=cv', '/role?person=sunita&role=sunita-harrowgate', '/code'];
-  const quiet = () => { assert.deepEqual(there.problems.filter((text) => !/robots/.test(text) && !(/ 40[49] \(/.test(text) && REFUSED.some((one) => text.endsWith(one))) && !/404 .*advert$/.test(text) && !/424 .*role=maria-everleigh$/.test(text)), []); return there.problems; };
+  const quiet = () => { assert.deepEqual(there.problems.filter((text) => !/robots/.test(text) && !(/ 40[49] \(/.test(text) && REFUSED.some((one) => text.endsWith(one))) && !/404 .*advert$/.test(text) && !/424 .*role=maria-everleigh$/.test(text) && !/409 .*\/send$/.test(text)), []); return there.problems; };
   const picture = async (page, name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
   const toasted = (words) => there.sees('#app-toast', words), rooms = () => there.click('.views button', 'Rooms'), look = () => there.run("for (const name of ['focus', 'online']) window.dispatchEvent(new Event(name))"), launched = async () => (existsSync(began) ? (await readFile(began, 'utf8')).split(/\r?\n/).filter(Boolean) : []);
   step('open');
@@ -515,6 +520,42 @@ try {
   swapped = null;
   step('by itself');
   assert.equal(got.length, sent.length + 1, 'and nothing went out by itself');
+  // An owner lets ApplyJet press Submit for María: it is filled in, sent once, and stands in her applications. Nobody touches it.
+  await call('olga', '/api/staff/applydesk/send', { customer: 'maria', on: true }, 'PUT');
+  addRole('maria', 'calder-two', { score: 91 }); await look();
+  const alone = await becomes('maria-calder-two', 'sent'), two = () => got.filter((one) => one.name === 'calder-two');
+  assert.deepEqual([alone.steps.at(-1), two().length, two()[0].files.cv?.name ?? Object.values(two()[0].files)[0]?.name], ['ApplyJet sent it. The employer has it', 1, papers['maria-calder-two'].cv.name]);
+  await until('it stands in the applications', () => one("SELECT state FROM applydesk_queue WHERE match_id = 'maria-calder-two'").state === 'applied');
+  // No thank-you: a person looks, and it is not pressed again, also not after Go on.
+  addRole('maria', 'quiet-hill', { score: 91 }); await look();
+  assert.equal((await becomes('maria-quiet-hill', 'you')).note, 'Submit was pressed. Look whether the employer has it');
+  await until('Operations hears of it', () => one("SELECT state FROM applydesk_queue WHERE match_id = 'maria-quiet-hill'").state === 'needs-person');
+  assert.equal((await there.run("import('/work.js').then(({ ask }) => ask('send', { person: 'maria', role: 'maria-quiet-hill' })).catch((error) => error.message)")), 'Submit was pressed for this job before. Look whether the employer has it before you press it again.');
+  // Seán's stands filled in and waits for a person, as before.
+  assert.deepEqual([(await job('sean-calder-finch')).state, got.filter((one) => one.name === 'quiet-hill').length], ['ready', 1]);
+  step('sent by itself, once, and only for whom it is switched on');
+  // The window starts anew and the page of that form is gone. "Open the form" opens it again and fills it in, and now a person presses Submit.
+  // The take of the role is over too, as after a few hours: this window does not have the role in its list any more.
+  sql.exec("UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL WHERE match_id = 'maria-quiet-hill'"); await there.run("import('/work.js').then(({ ask }) => ask('refresh', {})).then(() => true)");
+  await there.run('setTimeout(() => location.reload(), 50)'); await wait(1500); await there.sees(tile('sean'), 'Seán');
+  sql.exec("UPDATE window_forms SET seen_at = '2020-01-01T00:00:00.000Z' WHERE match_id = 'maria-quiet-hill'");
+  await rooms(); await look(); // Cards still come and go just after the start. A press on one that moved away counts for nothing, and the app says so: then it is pressed again, as by a person.
+  const word = () => there.run("(() => { const box = document.getElementById('app-toast'); return box && !box.hidden ? box.textContent : ''; })()"), press = () => there.click(card('you', 'maria-quiet-hill') + ' button', 'Open the form');
+  await press(); assert.equal(await until('the word of the app', async () => { const said = await word(); if (/^The page moved/.test(said)) { await wait(700); await press(); return null; } return said; }), 'Its page was closed. It opens again now and is filled in.');
+  assert.match((await becomes('maria-quiet-hill', 'ready')).help, /^Submit was pressed for this job before/);
+  assert.equal(got.filter((one) => one.name === 'quiet-hill').length, 1, 'never sent twice');
+  step('opened again after a restart');
+  // Adverts that no program can read: the customer's own browser opens their pages out of sight, one after the other, and GradHarbour keeps what stands there.
+  for (const name of ['reedmoor', 'lockwick']) {
+    addRole('maria', name, { state: 'ready-to-decide' });
+    sql.prepare('UPDATE matches SET review_cv_id = NULL WHERE id = ?').run('maria-' + name); sql.prepare("UPDATE applydesk_queue SET reason = 'unreadable', note = 'A program can’t read the page' WHERE match_id = ?").run('maria-' + name);
+  }
+  await look();
+  await until('the advert is read', () => one("SELECT body FROM role_adverts WHERE match_id = 'maria-reedmoor'")?.body === 'Analyst\n\n' + READ);
+  await until('the other page is told of', () => one("SELECT note FROM applydesk_queue WHERE match_id = 'maria-lockwick'").note === 'In the browser: The page asks for a log-in.');
+  assert.equal(one("SELECT reason FROM applydesk_queue WHERE match_id = 'maria-reedmoor'").reason, null);
+  await until('and their pages are closed', async () => !(await there.run("Boolean(window.applyjet.desk.reading())")));
+  step('adverts read in the browser');
   // Start is for the program that writes the CVs too: it begins to work through the day.
   await rooms(); await there.click('header.top button', 'Start'); await until('the program of the day', async () => (await launched()).includes('run'));
   assert.deepEqual(strangers, [], 'nothing went to anybody else');

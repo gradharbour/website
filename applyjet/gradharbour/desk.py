@@ -169,8 +169,8 @@ class Here(pc.Computer):
         d = self.trying or self.choice.now()
         if not self.trying and d["kind"] in pc.WHY:
             return super().talk(gpt or self.practice, d["kind"])
-        if not self.practice and not self.trying and not minds.MINDS[d["kind"]]["customers"]:
-            raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} works with made-up customers only. Choose Claude, or a model on this computer")
+        if not self.practice and not self.trying and minds.MINDS[d["kind"]]["customers"] is not True and gpt != "any":
+            raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} is not allowed for this customer yet. An owner switches it on in the app: Every linked AI")
         return minds.talk(self, self.choice, d, stop, rules) or super().talk()
 
     def agreed(self, kind):
@@ -761,7 +761,10 @@ class Desk:
                 got = self.roster
                 said = self.roles()
                 ready, first = {p["id"]: p["roles"] for p in said["people"]}, {p["id"]: p for p in said.get("next") or []}
-                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], []), "next": first.get(p["candidateId"]), "gpt": p.get("gpt") is True} for p in got]
+                reads = {}                                       # adverts that no program could read: the window opens their pages
+                for one in said.get("reads") or []:
+                    reads.setdefault(one["person"], []).append({k: one.get(k) for k in ("id", "company", "role", "url")})
+                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], []), "reads": reads.get(p["candidateId"], []), "next": first.get(p["candidateId"]), "gpt": p.get("gpt") is True, "ai": p.get("ai") is True} for p in got]
                 self.trouble = None
                 self.shelf.sweep({short(p["id"]) for p in self.people})
             except (pc.Away, pc.Gone) as e:                      # the browsers open all the same, for whoever was on the list a moment ago
@@ -966,6 +969,10 @@ class Desk:
             return self.answers(who, d)
         elif what == "pilot":
             return self.pilot(who, d)
+        elif what == "send":
+            return self.send(who, str(d.get("role") or ""))
+        elif what == "advert":
+            return self.advert(who, d)
         elif what == "wish":
             return self.wish(d)
         elif what == "whole":                                    # "computer, open Word": the voice program for all windows of this computer
@@ -1037,7 +1044,7 @@ class Desk:
             return {**said, "past": pilot.past(self.papers[who, role].get("facts"))}
         p = next(x for x in self.practice.people if x["id"] == who)
         soon = time.strftime("%Y-%m-%d", time.localtime(time.time() + 45 * pc.DAY))
-        return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "past": pilot.past(p["facts"]), "files": {kind: {"name": self.practice.file(who, kind)[0], "type": "application/pdf"} for kind in ("cv", "letter")}}
+        return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "sends": p.get("sends") is True, "past": pilot.past(p["facts"]), "files": {kind: {"name": self.practice.file(who, kind)[0], "type": "application/pdf"} for kind in ("cv", "letter")}}
 
     def file(self, who, role, kind):
         if kind not in ("cv", "letter"):
@@ -1048,7 +1055,7 @@ class Desk:
         """The open questions of a form, answered from the facts by the AI and checked (form_answers.py). What no fact proves is left for a person."""
         role = self.part(who, d.get("role"))
         page = self.papers.get((who, role["id"]), {}) if not self.practice else {"facts": next(x for x in self.practice.people if x["id"] == who)["facts"]}
-        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or [], "rules": page.get("rules"), "gpt": self.person(who).get("gpt")}
+        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or [], "rules": page.get("rules"), "gpt": self.may(who)}
         if not ask["facts"].strip():
             return {"answers": [], "why": "The facts of this customer are not confirmed yet."}
         with self.asking:
@@ -1057,10 +1064,29 @@ class Desk:
             except (pc.Trouble, pc.Failed, pc.Away, pc.Gone, OSError) as e:
                 return {"answers": [], "why": str(e)[:200] or "It is not ready on this computer."}
 
+    def may(self, who):
+        """Which AI besides Claude may read about this customer: "any" that is linked, True: ChatGPT, False: none. An owner says so in the app."""
+        one = self.person(who)
+        return "any" if one.get("ai") is True else one.get("gpt") is True
+
+    def send(self, who, role):
+        """May the window press Submit itself? GradHarbour says yes once for a role. Of a made-up customer nothing leaves this computer."""
+        self.part(who, role)
+        return {"press": True} if self.practice else self.computer.call("POST", f"/api/agent/window/roles/{urllib.parse.quote(role, safe='')}/send", {})
+
+    def advert(self, who, d):
+        """What stood on the page of an advert that no program could read, or why there was none. GradHarbour keeps it, and the next run writes the CV from it."""
+        mine = self.person(who).get("reads") or []
+        one = next((r for r in mine if r["id"] == d.get("role")), None) or self.miss("role")
+        said = {"no": str(d["no"])[:200]} if d.get("no") else {"text": str(d.get("text") or "")}
+        self.computer.call("POST", f"/api/agent/window/roles/{urllib.parse.quote(one['id'], safe='')}/advert", said)
+        mine.remove(one)
+        return {"ok": True}
+
     def pilot(self, who, d):
         """The next steps on a page of a form that our filler does not know, as the AI says them (pilot.py). The window checks each of them and does it (window/pilot.js)."""
         role = self.part(who, d.get("role"))["id"]
-        return self.pilots.steps(f"{who}/{role}", bool(self.practice) or self.person(who).get("gpt") is True, d)
+        return self.pilots.steps(f"{who}/{role}", bool(self.practice) or self.may(who), d)
 
     def handler(desk):
         class Window(Quiet):

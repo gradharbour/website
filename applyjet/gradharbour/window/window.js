@@ -32,7 +32,7 @@ async function load(path = 'state', data) {
   now = await ask(path, data);
   greet(); hearMail(); signedIn().catch(() => {});
   desk.roles(now.people); desk.hold(paused());
-  if (now.practice) made.flow(); else if (!now.newer && !paused()) desk.itself(now.people); // the new version begins it, and after Pause it begins with Start
+  if (now.practice) made.flow(); else if (!now.newer && !paused()) { desk.itself(now.people); desk.read(now.people.flatMap((one) => (one.reads || []).map((role) => ({ ...role, person: one.id })))); } else desk.read([]); // the new version begins it, and after Pause it begins with Start
   // The browser that somebody opened by hand is closed again: the app has the whole screen.
   if (side && side !== 'form' && !now.people.some((one) => one.id === side && one.open.hand)) await whole();
   if (now.newer) { renewal ||= setInterval(renew, 5000); renew(); }
@@ -71,11 +71,15 @@ async function byHand(person, what) {
 const forms = {
   list: () => desk.all().filter((job) => job.state !== 'new').map((job) => ({ id: job.id, state: job.state, customer: job.person, match: matchOf(job), person: nameOf(job.person), company: job.company, role: job.title, note: job.note, reason: job.reason, practice: false })),
   async show(form, item) {
-    const match = form?.form || form?.match || item?.id, job = desk.all().find((one) => one.id === form?.id) || desk.all().find((one) => matchOf(one) === match);
+    // form.form is the number of its line in GradHarbour, never the role.
+    const match = form?.match || item?.id, job = desk.all().find((one) => one.id === form?.id) || desk.all().find((one) => matchOf(one) === match);
     if (job) return view.open(job, item);
     // It stands on another computer of the team: a person sees it live from Operations, as from a phone.
     if (form?.id && form.agent && form.agent !== now.name) return app.operations('live', form.id);
-    throw new Error('This form is not open any more. It opens again by itself when it is still wanted.');
+    // Its page is gone, as after a restart of this window: it goes back into the line, and the next computer that is free, mostly this one, opens it and fills it in again (roomsAgain).
+    if (now.practice || !match) throw new Error('This form is not open any more.');
+    await app.api('PUT', 'app/rooms', { again: match });
+    app.wake(); app.changed(); toast('Its page was closed. It opens again now and is filled in.');
   },
   picture: (form) => { const job = desk.all().find((one) => one.id === form.id); return job ? desk.picture(job) : null; },
   changed: (told) => { hear = told; },

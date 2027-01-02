@@ -4,7 +4,7 @@
 
 What GradHarbour stores: every table and column of the database, every stored file, and the settings that stand under a name. It is written for people and for AI helpers who have to understand the data without reading the code.
 
-State: 131 tables with 1,460 columns, after the migration `0084_orders_by_role`.
+State: 131 tables with 1,461 columns, after the migration `0085_form_pressed`.
 
 ## How to read this page
 
@@ -1354,7 +1354,7 @@ The text of the advert, as it was when the CV was written, or as a person of the
 | --- | --- | --- | --- |
 | `match_id` | text, key | yes | The role. Points to [matches](#matches).id. |
 | `body` | text | yes | The text, up to 60,000 letters. |
-| `agent` | text | yes | The agent that sent it, or the email of the person of the team who pasted it. |
+| `agent` | text | yes | The agent that sent it, the email of the person of the team who pasted it, or browser: and the name of the computer whose browser read the page. |
 | `read_at` | text | yes | When the advert was read. |
 
 ### role_notes
@@ -2531,6 +2531,7 @@ The forms that are open in the ApplyJet window on a computer of the team, so tha
 | `told_at` | text | no | When somebody was alerted about it on a phone or on Telegram. Empty: not yet. |
 | `seen_at` | text | yes | When the window last told of it. |
 | `mailed_at` | text | no | When the last email about it went out. It stays when the form goes on to its next step. Empty: none yet. |
+| `pressed_at` | text | no | When ApplyJet itself pressed Submit. Empty: it did not. |
 
 ### window_looks
 
@@ -3157,7 +3158,7 @@ Some places hold many small things, each under a name. `<...>` stands for what t
 | `sheet` | enabled: does our Google script also write the forms into a Google Sheet? |
 | `templates` | items: up to 20 ready replies of the team, each with id, name, channel, subject and body. |
 | `spend` | The most a day: whatsappAi (answers written by AI) and cloudRuns (customers in the cloud). 0 stops them. digest: do the owners get the daily and the Monday email? |
-| `applydesk` | The Apply queue: owner, parallel (customers at once, 1 to 8), ownerWhatsapp, windowFor (whose forms the ApplyJet window may fill in), gptFor (whose confirmed facts may also go to OpenAI). Switches: cloudLive, cloudCodes, accountAccessLive. |
+| `applydesk` | The Apply queue: owner, parallel (customers at once), ownerWhatsapp, whose forms are filled in (windowFor) and sent (sendFor), whose facts OpenAI (gptFor) or any AI (aiFor) may read. Switches: cloudLive, cloudCodes, accountAccessLive. |
 | `engine` | The settings of ApplyJet for everybody: customer and team. The names are in server/engine-settings.mjs. A customer can have their own in engine_settings. |
 | `work` | How the team works: roleDays and messageDays (working days until something is due), daysOff (0 is Sunday), roleLimit (0 is none), mail and mailHour (the morning email), needsMail (an email when a role needs a person). |
 | `company` | Our company, for the legal pages: legalName, croNumber, registeredAddress, location. |

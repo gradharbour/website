@@ -422,6 +422,8 @@ Set outside the Worker:
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `windowFor` | same row | nobody | The customers whose real forms the ApplyJet window on a computer of the team may fill in (`server/window-link.mjs`), switched one by one with `PUT /api/staff/applydesk/window`. For everybody else: made-up customers only |
 | `gptFor` | same row | nobody | The customers whose confirmed facts may also go to OpenAI, switched one by one with `PUT /api/staff/applydesk/gpt`; the roster tells the computers (`gpt`). Nobody goes on it before the privacy page names OpenAI and a founder said yes in writing |
+| `sendFor` | same row | nobody | The customers for whom the ApplyJet window presses Submit itself, once for a role, switched one by one with `PUT /api/staff/applydesk/send` ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#submit-by-itself)) |
+| `aiFor` | same row | nobody | The customers whose confirmed facts every AI that is linked to a computer may read (GPT, Grok, Gemini), switched one by one with `PUT /api/staff/applydesk/ai`; the roster tells the computers (`ai`) |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
 | `ownerWhatsapp` | same row | none | Number for needs-you alerts |
 | `applydesk_autopilot.running` | Per customer | off | Autopilot on or paused for one customer |
