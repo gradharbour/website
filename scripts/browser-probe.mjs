@@ -145,7 +145,8 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
       if (method === 'ServiceWorker.workerRegistrationUpdated') helper = params.registrations.find((one) => !one.isDeleted)?.registrationId ?? helper;
       if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
       if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((arg) => arg.description || arg.value).join(' '));
-      if (method === 'Log.entryAdded' && params.entry.level === 'error') problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
+      // A made-up website without the line for a live look (server/live-line.mjs) says so with 503, and the look goes its other way. check-window-live.mjs has the line.
+      if (method === 'Log.entryAdded' && params.entry.level === 'error' && !/looks\/line' failed: .*code: 503/.test(params.entry.text)) problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
       if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who))) requests.push(params.request.method + ' ' + params.request.url.slice(base(who).length));
       if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who) + '/api/')) open.set(params.requestId, params.request.method + ' ' + params.request.url.slice(base(who).length));
       if (method === 'Page.frameNavigated' && !params.frame.parentId) open.clear(); // another page: Chrome says nothing more about what the one before had asked
